@@ -7,6 +7,7 @@ use App\Actions\Product\BuildMergedProductDraftAction;
 use App\Actions\Product\DetachVariantFromParentAction;
 use App\Actions\Product\GetVariationAttributesForProductAction;
 use App\Actions\Product\SyncVariantVariationAttributesAction;
+use App\Filament\Forms\ProductAttributeFormLookup;
 use App\Filament\Forms\ProductColorRowsField;
 use App\Filament\Forms\WarehouseStocksFormComponents;
 use App\Filament\Resources\Products\ProductResource;
@@ -19,6 +20,7 @@ use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Placeholder;
+use Filament\Forms\Components\Field;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\SpatieMediaLibraryFileUpload;
@@ -33,12 +35,16 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Vanilo\Product\Models\ProductState;
 
 class ProductVariantsRelationManager extends RelationManager
 {
+    private const EXTERNAL_ID_TAKEN = 'Этот код 1С уже закреплён за другим товаром или торговым предложением.';
+
     protected static string $relationship = 'variants';
 
     protected static ?string $title = 'Торговые предложения';
@@ -63,8 +69,11 @@ class ProductVariantsRelationManager extends RelationManager
 
     public function form(Schema $schema): Schema
     {
-        $parentProduct = $this->getOwnerRecord();
+        return self::offerForm($schema, $this->getOwnerRecord());
+    }
 
+    public static function offerForm(Schema $schema, Product $parentProduct, bool $transferCode = false): Schema
+    {
         // Основные поля вариации (идентичность и базовые данные)
         $components = [
             Section::make('Основные данные вариации')
@@ -80,7 +89,8 @@ class ProductVariantsRelationManager extends RelationManager
                     TextInput::make('sku')
                         ->label('Артикул (SKU)')
                         ->required()
-                        ->unique(ignoreRecord: true)
+                        ->unique(ignorable: $transferCode ? $parentProduct : null, ignoreRecord: true)
+                        ->default($transferCode ? ($parentProduct->sku ?: $parentProduct->external_id) : null)
                         ->maxLength(255)
                         ->helperText('Уникальный артикул вариации'),
 
@@ -98,6 +108,7 @@ class ProductVariantsRelationManager extends RelationManager
 
                     TextInput::make('original_price')
                         ->label('Старая цена')
+                        ->default($transferCode ? $parentProduct->original_price : null)
                         ->numeric()
                         ->prefix('₽')
                         ->visible(fn (): bool => ! $parentProduct->is_sellable_bundle)
@@ -106,7 +117,7 @@ class ProductVariantsRelationManager extends RelationManager
                     TextInput::make('stock')
                         ->label('Остаток (общий)')
                         ->numeric()
-                        ->default(0)
+                        ->default($transferCode ? $parentProduct->stock : 0)
                         ->required()
                         ->visible(fn (): bool => ! $parentProduct->is_sellable_bundle
                             && ! ProductStockSettings::getInstance()->warehouse_accounting_enabled)
@@ -115,7 +126,7 @@ class ProductVariantsRelationManager extends RelationManager
                     Toggle::make('backorder')
                         ->label('Разрешить предзаказ')
                         ->visible(fn (): bool => ! $parentProduct->is_sellable_bundle)
-                        ->default(false),
+                        ->default($transferCode && $parentProduct->backorder),
 
                     Select::make('state')
                         ->label('Статус')
@@ -302,16 +313,23 @@ class ProductVariantsRelationManager extends RelationManager
             ->schema([
                 TextInput::make('external_id')
                     ->label('Внешний ID 1С (external_id)')
+                    ->unique(table: Product::class, ignorable: $transferCode ? $parentProduct : null, ignoreRecord: true)
+                    ->default($transferCode ? $parentProduct->external_id : null)
+                    ->readOnly($transferCode)
+                    ->validationMessages(['unique' => self::EXTERNAL_ID_TAKEN])
+                    ->mutateStateForValidationUsing(self::normalizeExternalId(...))
+                    ->dehydrateStateUsing(self::normalizeExternalId(...))
                     ->maxLength(255)
                     ->helperText('UUID торгового предложения в кэше 1С. Обязателен для автоматической загрузки остатков по складам.')
                     ->columnSpanFull(),
 
-                WarehouseStocksFormComponents::warehouseStocksRepeater()
-                    ->visible(fn (): bool => ProductStockSettings::getInstance()->warehouse_accounting_enabled)
+                WarehouseStocksFormComponents::warehouseStocksRepeater(saveRelationship: ! $transferCode)
+                    ->default(fn () => $transferCode ? $parentProduct->warehouseStocks()->get(['warehouse_id', 'quantity'])->toArray() : [])
+                    ->visible(fn (): bool => $transferCode || ProductStockSettings::getInstance()->warehouse_accounting_enabled)
                     ->helperText('Остатки по складам. Склады подтягиваются из 1С при синхронизации (stockId).'),
             ])
             ->collapsible()
-            ->collapsed()
+            ->collapsed(! $transferCode)
             ->visible(fn (): bool => ! $parentProduct->is_sellable_bundle);
 
         $components[] = Section::make('Изображения торгового предложения')
@@ -358,24 +376,35 @@ class ProductVariantsRelationManager extends RelationManager
                 TextInput::make('weight')->label('Вес (кг)')->numeric(),
                 Repeater::make('offer_attributes')->label('Свои характеристики')->defaultItems(0)->schema([
                     Select::make('attribute_id')->label('Характеристика')->required()->searchable()->live()
-                        ->options(fn () => \App\Models\Product\Attribute::whereIn('id', app(\App\Services\Product\OfferAttributeOverrides::class)->ids($parentProduct))
-                            ->orderBy('sort_order')->pluck('name', 'id'))
-                        ->afterStateUpdated(function (Set $set): void {
+                        ->options(fn () => ProductAttributeFormLookup::current()->options(
+                            'offer:'.$parentProduct->getKey(),
+                            fn () => \App\Models\Product\Attribute::whereIn('id', app(\App\Services\Product\OfferAttributeOverrides::class)->ids($parentProduct))
+                                ->orderBy('sort_order')->pluck('name', 'id'),
+                        ))
+                        ->afterStateUpdated(function (Select $component, Set $set): void {
                             $set('attribute_value_id', null);
                             $set('custom_value', null);
+                            $component->getContainer()->getParentComponent()?->partiallyRender();
                         }),
                     \App\Filament\Forms\AttributeValueSelect::make('attribute_value_id')->label('Значение')
-                        ->options(fn (Get $get) => AttributeValue::where('attribute_id', $get('attribute_id'))->pluck('value', 'id'))
-                        ->multiple(fn (Get $get) => (bool) \App\Models\Product\Attribute::find($get('attribute_id'))?->is_multiple)
+                        ->options(fn (Field $component, Get $get) => ProductAttributeFormLookup::current()
+                            ->values($component, $get->integer('attribute_id', isNullable: true)))
+                        ->multiple(fn (Field $component, Get $get) => (bool) ProductAttributeFormLookup::current()
+                            ->attribute($component, $get->integer('attribute_id', isNullable: true))?->is_multiple)
                         ->searchable()->live()
-                        ->afterStateUpdated(function ($state, Set $set): void {
+                        ->afterStateUpdated(function (Select $component, $state, Set $set): void {
                             if (filled($state)) {
                                 $set('custom_value', null);
                             }
+
+                            $component->getContainer()->getParentComponent()?->partiallyRender();
                         }),
                     TextInput::make('custom_value')->label('Своё значение')->maxLength(1000)
-                        ->visible(fn (Get $get) => (bool) \App\Models\Product\Attribute::find($get('attribute_id'))?->allow_custom_value)
-                        ->live()->afterStateUpdated(function ($state, Set $set): void {
+                        ->visible(fn (Field $component, Get $get) => (bool) ProductAttributeFormLookup::current()
+                            ->attribute($component, $get->integer('attribute_id', isNullable: true))?->allow_custom_value)
+                        ->live()
+                        ->partiallyRenderComponentsAfterStateUpdated(['attribute_value_id'])
+                        ->afterStateUpdated(function ($state, Set $set): void {
                             if (filled($state)) {
                                 $set('attribute_value_id', null);
                             }
@@ -386,6 +415,54 @@ class ProductVariantsRelationManager extends RelationManager
         return $schema
             ->components($components)
             ->columns(1);
+    }
+
+    private static function normalizeExternalId(?string $state): ?string
+    {
+        $code = trim((string) $state);
+
+        return $code === '' ? null : $code;
+    }
+
+    public static function createOffer(Product $parentProduct, array $data, ?string $formPath): Product
+    {
+        $data['is_variable'] = false;
+        $data['parent_product_id'] = $parentProduct->id;
+
+        $formDataForSync = $data;
+        $overrides = $data['offer_attributes'] ?? [];
+        unset($data['offer_attributes']);
+        SyncVariantVariationAttributesAction::stripVariationFormKeys($data);
+
+        $variant = self::saveWithExternalIdValidation(fn (): Product => Product::create($data), $formPath);
+
+        app(SyncVariantVariationAttributesAction::class)->execute($variant, $formDataForSync, $parentProduct);
+        app(\App\Services\Product\OfferAttributeOverrides::class)->save($variant, $parentProduct, $overrides);
+
+        if (!$parentProduct->is_variable) {
+            $parentProduct->update(['is_variable' => true]);
+        }
+
+        $parentProduct->flushCache();
+
+        return $variant;
+    }
+
+    private static function saveWithExternalIdValidation(\Closure $save, ?string $path): Product
+    {
+        try {
+            return $save();
+        } catch (UniqueConstraintViolationException $exception) {
+            $message = $exception->getPrevious()?->getMessage() ?? '';
+            if (! str_contains($message, 'products_external_id_unique')
+                && ! str_contains($message, 'UNIQUE constraint failed: products.external_id')) {
+                throw $exception;
+            }
+
+            throw ValidationException::withMessages([
+                filled($path) ? $path.'.external_id' : 'external_id' => self::EXTERNAL_ID_TAKEN,
+            ]);
+        }
     }
 
     public function table(Table $table): Table
@@ -404,9 +481,12 @@ class ProductVariantsRelationManager extends RelationManager
                     ->searchable()
                     ->sortable()
                     ->weight('bold')
+                    ->width('32rem')
+                    ->wrap()
+                    ->lineClamp(2)
                     ->description(fn(Product $record): string => 'Торговое предложение')
                     ->action(fn (Product $record, RelationManager $livewire) => $livewire->mountTableAction('edit', $record->getKey()))
-                    ->tooltip('Редактировать торговое предложение'),
+                    ->tooltip(fn (Product $record): string => $record->name),
 
                 TextColumn::make('sku')
                     ->label('SKU')
@@ -597,25 +677,7 @@ class ProductVariantsRelationManager extends RelationManager
                                 throw new \Exception('Нельзя создавать торговые предложения для торговых предложений');
                             }
 
-                            $data['parent_product_id'] = $parentProduct->id;
-
-                            $formDataForSync = $data;
-                            $overrides = $data['offer_attributes'] ?? [];
-                            unset($data['offer_attributes']);
-                            SyncVariantVariationAttributesAction::stripVariationFormKeys($data);
-
-                            $variant = Product::create($data);
-
-                            app(SyncVariantVariationAttributesAction::class)->execute($variant, $formDataForSync, $parentProduct);
-                            app(\App\Services\Product\OfferAttributeOverrides::class)->save($variant, $parentProduct, $overrides);
-
-                            if (!$parentProduct->is_variable) {
-                                $parentProduct->update(['is_variable' => true]);
-                            }
-
-                            $parentProduct->flushCache();
-
-                            return $variant;
+                            return self::createOffer($parentProduct, $data, $this->getMountedActionSchema()?->getStatePath());
                         });
                     }),
             ])
@@ -740,7 +802,11 @@ class ProductVariantsRelationManager extends RelationManager
                             }
                             unset($data['offer_attributes']);
                             SyncVariantVariationAttributesAction::stripVariationFormKeys($data);
-                            $record->update($data);
+                            self::saveWithExternalIdValidation(function () use ($record, $data): Product {
+                                $record->update($data);
+
+                                return $record;
+                            }, $this->getMountedActionSchema()?->getStatePath());
                             if ($parent) {
                                 $parent->flushCache();
                             }

@@ -112,6 +112,25 @@ class AppServiceProvider extends ServiceProvider
             return null;
         });
 
+        foreach ([Order::class, User::class, \App\Models\Product\Product::class,
+            PaymentMethod::class, \App\Models\Inventory\Warehouse::class,
+            \App\Models\Pricing\PricingRule::class, \App\Models\Payment\PaymentRefund::class, \App\Models\Product\ProductCollection::class,
+            \App\Models\Product\Category::class, \App\Models\Shipping\WarehouseDeliveryProfile::class, \Vanilo\Payment\Models\PaymentProxy::modelClass()] as $auditedModel) {
+            $auditedModel::observe(\App\Observers\ActivityAuditObserver::class);
+        }
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Auth\Events\Login::class, function ($event): void {
+            $audit = app(\App\Services\Audit\ActivityAudit::class);
+            if ($audit->enabled() && $event->user instanceof User && request()->is('admin_sv/*', 'livewire/*')) {
+                $audit->bestEffort('security', 'admin.login', context: $audit->context($event->user));
+            }
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Auth\Events\Logout::class, function ($event): void {
+            $audit = app(\App\Services\Audit\ActivityAudit::class);
+            if ($audit->enabled() && $event->user instanceof User) {
+                $audit->bestEffort('security', 'auth.session_ended', context: $audit->context($event->user));
+            }
+        });
+
         ProductWarehouseStock::observe(ProductWarehouseStockObserver::class);
         \Vanilo\Payment\Models\PaymentProxy::modelClass()::observe(\App\Observers\PaidPaymentIdentityObserver::class);
         Media::observe(ColorSolutionIconObserver::class);
@@ -121,6 +140,26 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('auth', fn (Request $r) => Limit::perMinute(20)->by($r->ip()));
         RateLimiter::for('auth-settings', fn (Request $r) => Limit::perMinute(120)->by($r->ip()));
         RateLimiter::for('orders', fn (Request $r) => Limit::perMinute(20)->by($r->ip()));
+        RateLimiter::for('sberbank-callback', fn (Request $r) => [
+            Limit::perMinute(max(1, min(5000, (int) config('payment.sberbank_acquiring.callback_per_ip', 120))))->by('ip:'.$r->ip()),
+            Limit::perMinute(max(1, min(10000, (int) config('payment.sberbank_acquiring.callback_global', 600))))->by('global'),
+        ]);
+        RateLimiter::for('onec-orders-read', fn (Request $r) => Limit::perMinute(
+            max(1, min(120, (int) config('onec_orders_read.per_minute', 30)))
+        )->by('onec-orders-read:'.$r->ip())->response(
+            fn (Request $request, array $headers) => response()->json([
+                'message' => 'Too Many Requests',
+                'retry_after' => (int) ($headers['Retry-After'] ?? 60),
+            ], 429, $headers)->header('Cache-Control', 'private, no-store')
+        ));
+        RateLimiter::for('onec-order-status-write', fn (Request $r) => Limit::perMinute(
+            max(1, min(120, (int) config('onec_order_status_write.per_minute', 20)))
+        )->by('onec-order-status-write:'.$r->ip())->response(
+            fn (Request $request, array $headers) => response()->json([
+                'message' => 'Too Many Requests',
+                'retry_after' => (int) ($headers['Retry-After'] ?? 60),
+            ], 429, $headers)->header('Cache-Control', 'private, no-store')
+        ));
         RateLimiter::for('writes', fn (Request $r) => Limit::perMinute(20)->by($r->ip()));
 
         foreach (['address-read' => 'read_requests_per_minute', 'address-geo' => 'geo_requests_per_minute'] as $name => $setting) {

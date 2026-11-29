@@ -165,6 +165,9 @@ class WarehouseDeliveryQuote
                 $warehouses, $quantities, $destination, $point, $unitPrices, $selection
             ));
         }
+        if (! $options && ! isset($serviceErrors) && $otherRegion = app(OtherRegionDelivery::class)->option($warehouses, $quantities, $destination, $point)) {
+            $options[] = $otherRegion;
+        }
         foreach ($options as &$option) {
             $preorderItems = ! empty($option['warehouse_allocations'])
                 ? collect($option['warehouse_allocations'])->flatMap(fn ($a) => $a['items']) : collect($option['items']);
@@ -188,11 +191,14 @@ class WarehouseDeliveryQuote
             }
         }
 
+        $pickup = app(WarehousePickup::class);
+        $pickupRegion = $pickup->regionFromAddress($snapshot);
+
         return [
             'available' => count($options) > 0, 'currency' => 'RUB', 'subtotal' => round($amount, 2),
             'address' => $address, 'selected' => $selected, 'options' => $options,
             'estimate' => ($snapshot['target']['kind'] ?? null) !== 'building',
-            'pickup' => app(WarehousePickup::class)->options($lines, $point),
+            'pickup' => $pickupRegion === null ? [] : $pickup->options($lines, $point, $pickupRegion),
             'reason' => $options ? null : 'Нет подходящего склада или допустимого распределения компонентов между складами с доставкой по этому адресу.',
         ];
     }

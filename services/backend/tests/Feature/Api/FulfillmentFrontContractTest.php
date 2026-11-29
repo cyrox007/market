@@ -7,6 +7,7 @@ use App\Models\Order\OneClickLead;
 use App\Models\Pricing\PricingRule;
 use App\Models\Product\Category;
 use App\Models\Product\Product;
+use App\Models\Product\ProductCollection;
 use App\Models\Product\ProductRegionRule;
 use App\Models\Settings\ProductStockSettings;
 use App\Models\Shipping\AdditionalService;
@@ -36,7 +37,7 @@ class FulfillmentFrontContractTest extends TestCase
 
     private function warehouse(Product $sku, array $attributes = [], array $profile = [], float $quantity = 5): Warehouse
     {
-        $warehouse = Warehouse::create(array_merge(['name' => 'Склад', 'address' => 'Липецк, дом 10', 'source_type' => 'physical', 'stock_mode' => 'quantity', 'latitude' => 52.6, 'longitude' => 39.6], $attributes));
+        $warehouse = Warehouse::create(array_merge(['address_snapshot' => ['path' => [['kind' => 'region', 'externalId' => 'region48']]], 'name' => 'Склад', 'address' => 'Липецк, дом 10', 'source_type' => 'physical', 'stock_mode' => 'quantity', 'latitude' => 52.6, 'longitude' => 39.6], $attributes));
         $warehouse->productStocks()->create(['product_id' => $sku->id, 'quantity' => $quantity]);
         $warehouse->deliveryProfiles()->create(array_merge(['name' => 'Город', 'base_price' => 1000, 'coverage_type' => 'locations', 'delivery_days_min' => 1, 'delivery_days_max' => 2,
             'directory_territories' => [['region_id' => 'region48', 'locality_id' => 'city48']]], $profile));
@@ -170,12 +171,12 @@ class FulfillmentFrontContractTest extends TestCase
         $sku = Product::factory()->create(['stock' => 20]);
         $warehouse = $this->warehouse($sku, ['pickup_enabled' => true, 'external_id' => 'warehouse-code', 'address_snapshot' => [
             'label' => 'Адрес точки самовывоза', 'target' => ['externalId' => 'house-guid', 'source' => 'gar', 'objectId' => '123', 'kladrCode' => '480000010000001'],
-            'path' => [['kind' => 'locality', 'externalId' => 'city48', 'kladrCode' => '4800000100000']],
+            'path' => [['kind' => 'region', 'externalId' => 'region48'], ['kind' => 'locality', 'externalId' => 'city48', 'kladrCode' => '4800000100000']],
         ]]);
         \App\Models\Payment\PaymentMethod::create(['code' => 'card', 'name' => 'Карта', 'is_active' => true, 'is_enabled' => true, 'gateway' => 'manual']);
         $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 2])->assertCreated();
         $response = $this->postJson('/api/v1/orders', ['contact_name' => 'Покупатель', 'contact_phone' => '+79991234567', 'contact_email' => 'pickup@example.test',
-            'payment_method' => 'card', 'delivery_type' => 'pickup', 'warehouse_id' => $warehouse->id])->assertCreated()
+            'payment_method' => 'card', 'delivery_type' => 'pickup', 'pickup_region_external_id' => 'region48', 'warehouse_id' => $warehouse->id])->assertCreated()
             ->assertJsonPath('order.fulfillment.mode', 'pickup')->assertJsonPath('order.fulfillment.warehouse_id', $warehouse->id)->assertJsonPath('order.assembly_cost', 0);
         $this->assertSame(5.0, $warehouse->productStocks()->first()->quantity);
         $this->assertSame(2.0, (float) $warehouse->productStocks()->first()->reserved_quantity);
@@ -203,7 +204,7 @@ class FulfillmentFrontContractTest extends TestCase
             'items' => [['product_id' => $sku->id, 'quantity' => 2]],
             'accept_offer' => true, 'accept_personal_data' => true,
             'contact_name' => 'Покупатель', 'contact_phone' => '+79991234567', 'contact_email' => 'direct@example.test',
-            'payment_method' => 'card', 'delivery_type' => 'pickup', 'warehouse_id' => $warehouse->id,
+            'payment_method' => 'card', 'delivery_type' => 'pickup', 'pickup_region_external_id' => 'region48', 'warehouse_id' => $warehouse->id,
         ])->assertCreated();
         $order = \App\Models\Order\Order::findOrFail($response->json('order.id'));
         $this->assertCount(1, $order->items);
@@ -258,5 +259,41 @@ class FulfillmentFrontContractTest extends TestCase
         }
         $this->postJson('/api/v1/orders/one-click', $data)->assertOk();
         $this->assertSame(0, OneClickLead::count());
+    }
+
+    public function test_regional_products_come_first_under_any_sort_and_across_pages(): void
+    {
+        $older = Product::factory()->create(['created_at' => now()->subDays(3), 'price' => 300]);
+        $regional = Product::factory()->create(['created_at' => now()->subDays(2), 'price' => 200]);
+        $newest = Product::factory()->create(['created_at' => now()->subDay(), 'price' => 100]);
+        $this->warehouse($regional, ['latitude' => null, 'longitude' => null]);
+        $this->warehouse($older, profile: ['is_active' => false]);
+        $this->warehouse($newest, quantity: 0);
+        foreach (['' => [$regional, $newest, $older], '&sort_by=price&sort_order=desc' => [$regional, $older, $newest]] as $sort => $expected) {
+            foreach ($expected as $index => $sku) {
+                $this->getJson('/api/v1/products?directory_external_id=house&per_page=1&page='.($index + 1).$sort)->assertOk()
+                    ->assertJsonPath('data.0.id', $sku->id)->assertJsonPath('data.0.available_in_region', $sku->is($regional));
+            }
+        }
+        $this->getJson('/api/v1/products')->assertOk()->assertJsonPath('data.*.id', [$newest->id, $regional->id, $older->id])
+            ->assertJsonPath('data.0.available_in_region', null);
+    }
+
+    public function test_collections_and_home_blocks_put_regional_products_first_keeping_their_order(): void
+    {
+        $first = Product::factory()->create(['units_sold' => 9, 'created_at' => now()->subDay()]);
+        $second = Product::factory()->create(['units_sold' => 5, 'created_at' => now()->subDays(2)]);
+        $regional = Product::factory()->create(['units_sold' => 1, 'created_at' => now()->subDays(3)]);
+        $this->warehouse($regional);
+        $manual = ProductCollection::create(['name' => 'Ручная', 'slug' => 'manual', 'is_active' => true]);
+        $manual->products()->attach([$second->id => ['sort_order' => 1], $first->id => ['sort_order' => 2], $regional->id => ['sort_order' => 3]]);
+        foreach (['featured', 'new'] as $block) {
+            $this->getJson('/api/v1/products/'.$block.'?directory_external_id=house')->assertOk()
+                ->assertJsonPath('data.*.id', [$regional->id, $first->id, $second->id])->assertJsonPath('data.0.available_in_region', true);
+        }
+        $this->getJson('/api/v1/products/collections/manual?directory_external_id=house')->assertOk()
+            ->assertJsonPath('data.*.id', [$regional->id, $second->id, $first->id]);
+        $this->getJson('/api/v1/products/collections/manual')->assertOk()
+            ->assertJsonPath('data.*.id', [$second->id, $first->id, $regional->id])->assertJsonPath('data.0.available_in_region', null);
     }
 }

@@ -75,7 +75,9 @@ class OrderController extends Controller
                 'per_page' => 'sometimes|integer|min:1|max:50', 'group' => 'sometimes|in:active,completed,cancelled',
                 'status' => 'sometimes|string|max:100',
             ]);
-            $query = Order::where('user_id', $user->id)->withCount('items');
+            $query = Order::where('user_id', $user->id)
+                ->withCount('items')
+                ->with(['items.product.media', 'items.product.parentProduct.media']);
             if (isset($validated['status'])) { $query->where('status', $validated['status']); }
             if (isset($validated['group'])) {
                 $completed = config('customer_orders.completed_statuses');
@@ -125,7 +127,10 @@ class OrderController extends Controller
             $result['total'] += (int) $row->count;
             $result[$presentation->group($row->status)] += (int) $row->count;
         }
-        $last = Order::where('user_id', $user->id)->withCount('items')->orderByDesc('created_at')->orderByDesc('id')->first();
+        $last = Order::where('user_id', $user->id)
+            ->withCount('items')
+            ->with(['items.product.media', 'items.product.parentProduct.media'])
+            ->orderByDesc('created_at')->orderByDesc('id')->first();
         if ($last) {
             $presentation->preload([$last]);
             $result['last_order'] = (new \App\Http\Resources\OrderListResource($last))->resolve($request);
@@ -187,6 +192,7 @@ class OrderController extends Controller
                     },
                 ],
                 'delivery_type' => 'required|in:delivery,pickup',
+                'pickup_region_external_id' => 'required_if:delivery_type,pickup|nullable|string|max:255',
 
                 // Поля для новой системы доставки (сохраняем даже для pickup для информации)
                 'shipping_location_id' => 'prohibited',
@@ -268,8 +274,14 @@ class OrderController extends Controller
                 if (! empty($validated['additional_services']) || ! empty($validated['requires_assembly']) || ! empty($validated['delivery_handling_type_id'])) {
                     throw \Illuminate\Validation\ValidationException::withMessages(['services' => 'Услуги доставки недоступны в расчёте самовывоза.']);
                 }
-                $warehouseQuote = ['selected' => app(\App\Services\Shipping\WarehousePickup::class)->select((int) $validated['warehouse_id'],
-                    isset($validated['store_id']) ? (int) $validated['store_id'] : null, app(\App\Services\Shipping\WarehouseDeliveryQuote::class)->cartLines($cartItems))];
+                $pickupRegion = $validated['pickup_region_external_id'];
+                $warehouseQuote = ['selected' => app(\App\Services\Shipping\WarehousePickup::class)->select(
+                    (int) $validated['warehouse_id'],
+                    isset($validated['store_id']) ? (int) $validated['store_id'] : null,
+                    app(\App\Services\Shipping\WarehouseDeliveryQuote::class)->cartLines($cartItems),
+                    ['kind' => 'region', 'externalId' => $pickupRegion,
+                        'kladrCode' => ctype_digit($pickupRegion) ? $pickupRegion : null],
+                )];
             }
             if ($bundleComposition === null) {
                 foreach ($cartItems as $line) {
@@ -381,7 +393,7 @@ class OrderController extends Controller
                     $deliveryHandlingType = DeliveryHandlingType::find($validated['delivery_handling_type_id']);
                 }
                 $selected = $warehouseQuote['selected'];
-                $deliveryCost = $selected['delivery_cost'];
+                $deliveryCost = $selected['delivery_cost'] ?? 0;
                 $assemblyCost = $selected['assembly_cost'];
                 $deliveryDaysMin = $selected['delivery_days_min'];
                 $deliveryDaysMax = $selected['delivery_days_max'];
@@ -412,12 +424,20 @@ class OrderController extends Controller
             // Онлайн-оплата → ожидание оплаты; самовывоз/другие способы → сразу принят
             $isOnlinePayment = in_array((string) $paymentMethodModel->gateway, ['raiffeisen_acquiring', 'raiffeisen_ecom', 'sberbank_acquiring'], true);
             $initialStatus = OrderStatus::MANAGER_PROCESSING;
+            if ($isOnlinePayment && $directoryDelivery && ($warehouseQuote['selected']['mode'] ?? null) === 'other_region') {
+                return response()->json(['message' => 'Онлайн-оплата будет доступна после согласования.'], 422);
+            }
 
             $gatewayClientConfig = null;
             $guestToken = bin2hex(random_bytes(32));
 
             DB::beginTransaction();
             try {
+                // Match address-book lock ordering before creating an order/address
+                // with a user FK, so parallel checkout and profile writes serialize.
+                if ($directoryDelivery && ! $savedDestination && $user) {
+                    User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+                }
                 if ($bundleComposition !== null) {
                     $lockedComposition = app(\App\Services\Product\SellableBundle::class)->composition(
                         $bundleComposition['bundle_id'], $bundleComposition['primary_sku_id'], $bundleComposition['bundle_quantity']
@@ -494,6 +514,9 @@ class OrderController extends Controller
                 $address = Address::create(array_merge($warehouseQuote['address'], $validated['delivery_details'] ?? [], [
                     'user_id' => $user?->id, 'title' => 'Адрес доставки', 'is_default' => false,
                 ]));
+                if ($user) {
+                    app(\App\Services\Address\DefaultAddressManager::class)->ensure($user);
+                }
                 $order->update(['address_id' => $address->id, 'address_snapshot' => $address->full_address]);
             }
             if ($directoryDelivery || $warehousePickup) {
@@ -566,12 +589,14 @@ class OrderController extends Controller
                 if ($gateway instanceof RaiffeisenEcomGateway) {
                     $gatewayClientConfig = $gateway->getClientConfig($paymentMethodModel, $order);
                 }
+                // Sber registration is performed by CheckoutIdempotency only AFTER
+                // the order, payment intent and replay response have committed.
                 if ($gateway instanceof SberbankAcquiringGateway) {
-                    $gatewayClientConfig = $gateway->getClientConfig($paymentMethodModel, $order);
+                    app(\App\Services\Payment\SberbankPaymentAttempts::class)->prepare($order, $payment);
                 }
             }
 
-            if ($isOnlinePayment && !$gatewayClientConfig) {
+            if ($isOnlinePayment && $paymentMethodModel->gateway !== 'sberbank_acquiring' && !$gatewayClientConfig) {
                 throw new \RuntimeException('payment_init_failed');
             }
 
@@ -709,7 +734,9 @@ class OrderController extends Controller
         ];
 
         if ($order->canPayOnline()) {
-            $gatewayClientConfig = $this->resolveGatewayClientConfigForOrder($order);
+            $gatewayClientConfig = $order->getPaymentGateway() === 'sberbank_acquiring'
+                ? app(\App\Services\Payment\SberbankPaymentAttempts::class)->cachedConfig($order)
+                : $this->resolveGatewayClientConfigForOrder($order);
             if ($gatewayClientConfig) {
                 $payload['gateway_client_config'] = $gatewayClientConfig;
             }
@@ -762,6 +789,10 @@ class OrderController extends Controller
         $gatewayClientConfig = $this->resolveGatewayClientConfigForOrder($order);
 
         if (!$gatewayClientConfig) {
+            if ($order->getPaymentGateway() === 'sberbank_acquiring') {
+                return response()->json(['message' => 'Платёж ещё не подтверждён банком. Повторите проверку позже.', 'code' => 'payment_registration_pending'], 503)
+                    ->header('Cache-Control', 'no-store, private');
+            }
             return response()->json(['message' => 'Онлайн-оплата для этого заказа недоступна'], 404);
         }
 
@@ -772,7 +803,7 @@ class OrderController extends Controller
             'success_url' => $baseUrl . '/orders/' . $order->id . '?payment=success',
             'fail_url' => $baseUrl . '/orders/' . $order->id . '?payment=fail',
             'gateway_client_config' => $gatewayClientConfig,
-        ]);
+        ])->header('Cache-Control', 'no-store, private');
     }
 
     /**

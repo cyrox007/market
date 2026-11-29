@@ -31,7 +31,7 @@ class OrderControllerTest extends TestCase
             $target = $id === 'region48' ? $region : ['kind' => 'building', 'source' => 'gar', 'externalId' => 'house', 'name' => '1'];
             return Http::response(['target' => $target, 'path' => [$region, $city, $street], 'label' => 'Москва, Ленина, д. 1']);
         });
-        $this->warehouse = Warehouse::create(['name' => 'Test warehouse', 'address' => 'Москва, Ленина, д. 1', 'pickup_enabled' => true]);
+        $this->warehouse = Warehouse::create(['address_snapshot' => ['path' => [['kind' => 'region', 'externalId' => 'region48']]], 'name' => 'Test warehouse', 'address' => 'Москва, Ленина, д. 1', 'pickup_enabled' => true]);
         $this->warehouse->deliveryProfiles()->create(['name' => 'Москва', 'base_price' => 500, 'directory_territories' => [['region_id' => 'region48']], 'service_tariffs' => []]);
 
         PaymentMethod::query()->firstOrCreate(
@@ -84,6 +84,47 @@ class OrderControllerTest extends TestCase
         return [$location, $handling, $this->warehouse];
     }
 
+
+    public function test_sber_registration_failure_preserves_order_and_checkout_key_after_commit(): void
+    {
+        $method = PaymentMethod::create(['code' => 'sber-checkout', 'name' => 'Sber', 'gateway' => 'sberbank_acquiring',
+            'is_active' => true, 'is_enabled' => true]);
+        $user = User::factory()->create();
+        $this->actingAs($user, 'web');
+        $product = Product::factory()->create(['state' => 'active', 'price' => 1000, 'stock' => 10, 'backorder' => false]);
+        $this->addProductToCart($product);
+        $level = \Illuminate\Support\Facades\DB::transactionLevel();
+        $client = \Mockery::mock(\App\Services\Payment\SberbankAcquiringClient::class);
+        $observed = [];
+        $client->shouldReceive('registerOrder')->once()->andReturnUsing(function ($order, $amount, $return, $fail, $number, $key) use (&$observed) {
+            $observed = [
+                'level' => \Illuminate\Support\Facades\DB::transactionLevel(),
+                'committed' => \Illuminate\Support\Facades\DB::table('checkout_attempts')->where('order_id', $order->id)->exists(),
+                'intent' => $order->getLatestPayment()->data['sberbank_registration'],
+                'number' => $number, 'key' => $key,
+            ];
+            throw new \RuntimeException('Bank response lost');
+        });
+        $client->shouldReceive('getOrderStatusExtended')->once()->andReturn([]);
+        $this->app->instance(\App\Services\Payment\SberbankAcquiringClient::class, $client);
+        $body = ['contact_name' => 'Test User', 'contact_phone' => '+79991234567',
+            'contact_email' => $user->email, 'payment_method' => $method->code,
+            'delivery_type' => 'pickup', 'pickup_region_external_id' => 'region48', 'warehouse_id' => $this->warehouse->id];
+        $headers = ['Idempotency-Key' => 'sber-committed-checkout-test', 'Authorization' => 'Bearer '.$user->createToken('sber')->plainTextToken];
+        $response = $this->postJson('/api/v1/orders', $body, $headers)->assertCreated()
+            ->assertJsonPath('payment_registration_pending', true);
+        $id = $response->json('order.id');
+        $this->assertSame($level, $observed['level']);
+        $this->assertTrue($observed['committed']);
+        $this->assertSame('submitted', $observed['intent']['state']);
+        $this->assertSame($observed['number'], $observed['intent']['number']);
+        $this->assertSame($observed['key'], $observed['intent']['key']);
+        $this->postJson('/api/v1/orders', $body, $headers)->assertCreated()
+            ->assertJsonPath('order.id', $id)->assertJsonPath('payment_registration_pending', true);
+        $this->assertCount(1, Order::where('payment_method', $method->code)->get());
+        $this->assertCount(1, Order::findOrFail($id)->payments()->get());
+    }
+
     public function test_authenticated_user_can_list_orders(): void
     {
         $user = User::factory()->create();
@@ -114,7 +155,7 @@ class OrderControllerTest extends TestCase
             'contact_phone' => '+79991234567',
             'contact_email' => 'test@example.com',
             'payment_method' => 'card',
-            'delivery_type' => 'pickup',
+            'delivery_type' => 'pickup', 'pickup_region_external_id' => 'region48',
             'warehouse_id' => $this->warehouse->id,
         ]);
 
@@ -423,7 +464,7 @@ class OrderControllerTest extends TestCase
                 'contact_phone' => '+79991234567',
                 'contact_email' => 'john@example.com',
                 'payment_method' => 'card',
-                'delivery_type' => 'pickup',
+                'delivery_type' => 'pickup', 'pickup_region_external_id' => 'region48',
             'warehouse_id' => $this->warehouse->id,
             ]);
 
@@ -462,7 +503,7 @@ class OrderControllerTest extends TestCase
             'contact_phone' => '+79991234567',
             'contact_email' => 'pickup-cost@example.com',
             'payment_method' => 'card',
-            'delivery_type' => 'pickup',
+            'delivery_type' => 'pickup', 'pickup_region_external_id' => 'region48',
             'warehouse_id' => $this->warehouse->id,
             'delivery_cost' => 999,
         ]);

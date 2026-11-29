@@ -3,13 +3,10 @@
 namespace App\Providers\Filament;
 
 use App\Filament\Pages\CatalogSyncPage;
-use App\Filament\Resources\Products\Pages\EditProduct;
-use App\Filament\Resources\Products\Pages\OperatorEditProduct;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
-use Filament\Pages\Dashboard;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
@@ -50,12 +47,6 @@ class AdminSvPanelProvider extends PanelProvider
                 PanelsRenderHook::BODY_END,
                 fn (): string => view('filament.session-recovery')->render(),
             )
-            // В конце body: у Livewire-компонента страницы допустим один корневой элемент
-            ->renderHook(
-                PanelsRenderHook::BODY_END,
-                fn (): string => view('filament.products.save-overlay')->render(),
-                scopes: [EditProduct::class, OperatorEditProduct::class],
-            )
             ->renderHook(PanelsRenderHook::BODY_END, fn (): string => view('filament.editing-presence')->render())
             ->colors([
                 'primary' => Color::Red,
@@ -70,13 +61,13 @@ class AdminSvPanelProvider extends PanelProvider
                 'Блоки товаров',
                 'Пользователи',
                 'Права доступа',
+                'Аудит и безопасность',
                 'Интеграции',
                 'Настройки',
             ])
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
             ->pages([
-                Dashboard::class,
                 CatalogSyncPage::class,
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')

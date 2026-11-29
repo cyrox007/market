@@ -1045,16 +1045,24 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
      */
     public function scopeSearch(Builder $query, string $term): Builder
     {
-        $searchTerm = '%' . $term . '%';
-        return $query->where(function ($q) use ($searchTerm) {
-            $q->where('name', 'like', $searchTerm)
-                ->orWhere('description', 'like', $searchTerm)
-                //->orWhere('excerpt', 'like', $searchTerm)
-                ->orWhere('sku', 'like', $searchTerm)
-                ->orWhere('external_id', 'like', $searchTerm)
-                ->orWhereHas('parentProduct', fn (Builder $parent) => $parent->where(fn (Builder $text) => $text
-                    ->where('name', 'like', $searchTerm)->orWhere('description', 'like', $searchTerm)));
-        });
+        $words = preg_split('/\s+/u', $term, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        foreach (array_unique($words) as $word) {
+            $searchTerm = '%'.$word.'%';
+
+            $query->where(function (Builder $match) use ($searchTerm): void {
+                $match->where('name', 'like', $searchTerm)
+                    ->orWhere('description', 'like', $searchTerm)
+                    ->orWhere('sku', 'like', $searchTerm)
+                    ->orWhere('external_id', 'like', $searchTerm)
+                    ->orWhereHas('manufacturer', fn (Builder $maker) => $maker->where('name', 'like', $searchTerm))
+                    ->orWhereHas('parentProduct', fn (Builder $parent) => $parent->where(fn (Builder $text) => $text
+                        ->where('name', 'like', $searchTerm)
+                        ->orWhere('description', 'like', $searchTerm)
+                        ->orWhereHas('manufacturer', fn (Builder $maker) => $maker->where('name', 'like', $searchTerm))));
+            });
+        }
+
+        return $query;
     }
 
     /**
@@ -1589,11 +1597,25 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
     {
         \Cache::forever('catalog_filters_revision', (string) \Illuminate\Support\Str::uuid());
         // Сбрасываем мета-фильтры категорий (ключи без тегов, поэтому сбрасываем явно)
-        $categoryIds = Category::pluck('id');
-        foreach ($categoryIds as $categoryId) {
-            \Cache::forget('product_filters_meta:cat:' . $categoryId);
+        $keys = Category::pluck('id')->map(fn ($id) => 'product_filters_meta:cat:'.$id)
+            ->push('product_filters_meta:cat:0')->all();
+        $cache = \Cache::store();
+        $store = $cache->getStore();
+        if ($store instanceof \Illuminate\Cache\DatabaseStore) {
+            // Match DatabaseStore::forget(), including the flexible cache timestamp.
+            $prefix = $store->getPrefix();
+            $table = config('cache.stores.'.config('cache.default').'.table', 'cache');
+            foreach (array_chunk($keys, 400) as $batch) {
+                $prefixed = [];
+                foreach ($batch as $key) {
+                    $prefixed[] = $prefix.$key;
+                    $prefixed[] = $prefix.'illuminate:cache:flexible:created:'.$key;
+                }
+                $store->getConnection()->table($table)->whereIn('key', $prefixed)->delete();
+            }
+        } else {
+            $cache->deleteMultiple($keys);
         }
-        \Cache::forget('product_filters_meta:cat:0');
 
         // Используем теги для эффективной инвалидации
         if (static::supportsCacheTags()) {
