@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { ImageIcon } from 'lucide-react';
-import type { Order } from '../../lib/api';
+import type { CustomerOrderCard } from '../../lib/api';
 import { plural } from '../../lib/plural';
 import OrderStatusBadge from './OrderStatusBadge';
 import arrow from './assets/order-chevron.svg';
@@ -17,19 +17,21 @@ function OrderThumbnail({ src, name }: { src?: string | null; name: string }) {
   return <img src={src} alt={name} width={56} height={56} onError={() => setFailedUrl(src)} className="size-14 shrink-0 rounded-btn object-cover" />;
 }
 
-export default function OrderSummaryRow({ order }: { order: Order }) {
+export default function OrderSummaryRow({ order }: { order: CustomerOrderCard }) {
   const items = order.items ?? [];
+  const preview = (order.items_preview ?? items).slice(0, order.items_count > 3 ? 2 : 3);
+  const remaining = order.items_count - preview.length;
   const quantity = items.reduce((sum, item) => sum + item.quantity, 0);
   const date = new Date(order.created_at);
   const dateLabel = Number.isFinite(date.getTime()) ? `от ${dateFormat.format(date).replace(/ г\.$/, '')}` : 'Дата уточняется';
-  const nameOf = (item: (typeof items)[number]) => item.display?.name || item.product?.name || `Товар #${item.product_id}`;
+  const nameOf = (item: (typeof items)[number]) => item.name || item.product?.name || `Товар #${item.product_id}`;
 
   return (
     <Link to={`/orders/${order.id}`} aria-label={`Открыть заказ № ${order.number || order.id}`}
       className="flex h-[88px] min-w-0 items-center gap-5 rounded-btn bg-surface py-4 pl-4 pr-5 text-ink outline-none focus-visible:ring-2 focus-visible:ring-brand-green max-md:h-auto max-vsm:flex-col max-vsm:items-start">
       <span className="flex w-[184px] shrink-0 flex-wrap gap-2 max-md:w-[min(184px,30%)] max-vsm:w-full">
-        {items.slice(0, items.length > 3 ? 2 : 3).map((item) => <OrderThumbnail key={item.id} src={item.product?.image || item.product?.thumbnail} name={nameOf(item)} />)}
-        {items.length > 3 && <span aria-label={`Ещё ${items.length - 2} ${plural(items.length - 2, ['позиция', 'позиции', 'позиций'])}`} className="flex size-14 shrink-0 items-center justify-center rounded-btn bg-surface-grey text-14 font-medium">+{items.length - 2}</span>}
+        {preview.map((item) => <OrderThumbnail key={item.id} src={item.product?.thumbnail || item.product?.image} name={nameOf(item)} />)}
+        {remaining > 0 && <span aria-label={`Ещё ${remaining} ${plural(remaining, ['позиция', 'позиции', 'позиций'])}`} className="flex size-14 shrink-0 items-center justify-center rounded-btn bg-surface-grey text-14 font-medium">+{remaining}</span>}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1.5 max-vsm:w-full">
         <span className="flex min-w-0 items-center gap-x-3 gap-y-1.5 max-vsm:flex-wrap max-vsm:gap-x-2">

@@ -63,7 +63,7 @@ export default function Account() {
     if (activeSection === 'settings' && authenticatedUserId) headingRef.current?.focus();
   }, [activeSection, authenticatedUserId]);
   const {
-    orders, hasOrders, isLoadingOrders, ordersError, reloadOrders,
+    orderSummary, hasOrders, isLoadingOrders, ordersError, reloadOrders,
     addresses, hasAddresses, isLoadingAddresses, addressesError, reloadAddresses: loadAddresses,
     notificationSettings, isLoadingNotifications, notificationsError, reloadNotifications,
     saveNotifications,
@@ -204,11 +204,11 @@ export default function Account() {
 
         {activeSection === 'profile' && <>
           <AccountNavigation
-            orders={{ items: orders, hasData: hasOrders, isLoading: isLoadingOrders, error: ordersError }}
+            orders={{ total: orderSummary?.total ?? 0, active: orderSummary?.active ?? 0, hasData: hasOrders, isLoading: isLoadingOrders, error: ordersError }}
             addresses={{ count: addresses.length, hasData: hasAddresses, isLoading: isLoadingAddresses, error: addressesError }}
             counters={{ wishlistCount, compareCount, hasData: hasCounters, isLoading: isLoadingCounters, error: countersError }}
             />
-          <AccountLastOrder orders={orders} isLoading={isLoadingOrders} error={ordersError} onRetry={reloadOrders} />
+          <AccountLastOrder order={orderSummary?.last_order} isLoading={isLoadingOrders} error={ordersError} onRetry={reloadOrders} />
         </>}
 
         <div className={fullWidth ? 'space-y-6' : 'grid grid-cols-1 lg:grid-cols-4 gap-8'}>
@@ -223,14 +223,14 @@ export default function Account() {
                 <h3 className="font-bold text-lg">{user.name.toUpperCase()}</h3>
                 <p className="text-sm text-gray-600">{user.email}</p>
               </div>
-                {orders.length > 0 && (
+                {orderSummary?.last_order && (
                   <div className="mb-4 pt-4 border-t border-gray-200">
                     <div className="text-xs text-gray-500 mb-1">Последний заказ</div>
                     <Link
-                      to={`/orders/${orders[0].id}`}
+                      to={`/orders/${orderSummary.last_order.id}`}
                       className="text-sm text-red-600 hover:text-red-700 font-medium"
                     >
-                      Заказ {orders[0].number || `#${orders[0].id}`} →
+                      Заказ {orderSummary.last_order.number || `#${orderSummary.last_order.id}`} →
                     </Link>
                   </div>
                 )}

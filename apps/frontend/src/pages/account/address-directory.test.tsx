@@ -14,7 +14,7 @@ vi.mock('../../components/CheckoutAddress', () => ({ default: ({ onChange }: { o
 vi.mock('./AccountEmailSettings', () => ({ default: () => null }));
 vi.mock('../../lib/api', () => ({ api: {
   addresses: { list: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), setDefault: vi.fn() },
-  orders: { list: vi.fn().mockResolvedValue({ data: [] }) },
+  orders: { summary: vi.fn().mockResolvedValue({ total: 0, active: 0, completed: 0, cancelled: 0, last_order: null }) },
   auth: { getNotificationSettings: vi.fn().mockResolvedValue({ settings: { email_promotions: false } }) },
 } }));
 afterEach(cleanup);

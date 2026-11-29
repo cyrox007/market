@@ -17,7 +17,7 @@ vi.mock('../../hooks/useCounters', () => ({ useCounters: () => ({ refreshWishlis
 vi.mock('../../hooks/usePageSeo', () => ({ usePageSeo: vi.fn() }));
 vi.mock('./AccountEmailSettings', () => ({ default: () => null }));
 vi.mock('../../lib/api', () => ({ api: {
-  orders: { list: vi.fn() }, addresses: { list: vi.fn() },
+  orders: { summary: vi.fn() }, addresses: { list: vi.fn() },
   auth: { getNotificationSettings: vi.fn() },
 } }));
 
@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   region.locality = { name: 'Воронеж' };
   region.locationReady = true;
-  vi.mocked(api.orders.list).mockResolvedValue({ data: [] });
+  vi.mocked(api.orders.summary).mockResolvedValue({ total: 0, active: 0, completed: 0, cancelled: 0, last_order: null });
   vi.mocked(api.addresses.list).mockResolvedValue({ data: [] });
   vi.mocked(api.auth.getNotificationSettings).mockResolvedValue({ settings: {
     email_promotions: true, email_order_notifications: true, sms_order_notifications: true, push_notifications: false, new_product_notifications: true,

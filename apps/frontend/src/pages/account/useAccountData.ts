@@ -10,17 +10,17 @@ const readAddresses = () => runSessionRead(async () => {
 });
 
 /** The overview and order list share one owner-scoped cache and session read. */
-export function useAccountOrders(userId: number | undefined, enabled = true) {
+export function useOrderSummary(userId: number | undefined, enabled = true) {
   return useSWR(
-    userId && enabled ? ['account', userId, 'orders'] : null,
-    () => runSessionRead(async () => (await api.orders.list()).data), options,
+    userId && enabled ? ['account', userId, 'order-summary'] : null,
+    () => runSessionRead(api.orders.summary), options,
   );
 }
 
 /** Shared account reads. Keys include the owner; data never carries over to another user. */
 export function useAccountData(userId: number | undefined, section: AccountSection) {
   const overview = section === 'profile';
-  const orders = useAccountOrders(userId, overview);
+  const orders = useOrderSummary(userId, overview);
   const addresses = useSWR(
     userId && (overview || section === 'addresses') ? ['account', userId, 'addresses'] : null,
     readAddresses, options,
@@ -49,7 +49,7 @@ export function useAccountData(userId: number | undefined, section: AccountSecti
   };
 
   return {
-    orders: orders.data ?? [],
+    orderSummary: orders.data,
     hasOrders: orders.data !== undefined,
     isLoadingOrders: orders.isLoading,
     ordersError: orders.error,

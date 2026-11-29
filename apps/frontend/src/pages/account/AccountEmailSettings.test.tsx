@@ -33,7 +33,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 it.each([
-  ['2099-11-22T09:30:00Z', false],
+  ['2099-11-22T09:30:00.000000Z', false],
   ['2099-11-22 09:30:00', false],
   ['2000-11-22T09:30:00Z', true],
 ])('shows the server deadline and distinguishes an expired request (%s)', async (deadline, expired) => {
@@ -43,7 +43,7 @@ it.each([
   if (expired) {
     expect(screen.getByText('Срок подтверждения истёк. Запросите смену почты повторно.')).toBeInTheDocument();
   } else {
-    expect(container.querySelector('time')).toHaveAttribute('datetime', '2099-11-22T09:30:00Z');
+    expect(Date.parse(container.querySelector('time')!.dateTime)).toBe(Date.UTC(2099, 10, 22, 9, 30));
     expect(screen.getByText(/12:30/)).toBeInTheDocument();
   }
   expect(screen.getByText('old@example.test')).toBeInTheDocument();

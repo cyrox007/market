@@ -9,7 +9,7 @@ import Checkbox from '../../components/ui/primitives/Checkbox';
 import Sheet from '../../components/ui/primitives/Sheet';
 import closeIcon from './assets/address-x.svg';
 
-type Field = 'title' | 'apartment' | 'entrance' | 'floor' | 'directory_external_id';
+type Field = 'title' | 'apartment' | 'entrance' | 'floor' | 'is_default' | 'directory_external_id';
 interface Props {
   open: boolean;
   narrow: boolean;
@@ -34,7 +34,6 @@ export default function AccountAddressEditor({ open, narrow, contentPadding, add
   const busy = useRef(false);
   const [persisted, setPersisted] = useState<number | null>(null);
   const persistedId = useRef<number | null>(null);
-  const defaultDone = useRef(Boolean(address?.is_default));
   const [message, setMessage] = useState('');
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const formRef = useRef<HTMLFormElement>(null);
@@ -64,6 +63,7 @@ export default function AccountAddressEditor({ open, narrow, contentPadding, add
       if (!persistedId.current) {
         const data: AddressData = {
           ...form,
+          ...(primary && !address?.is_default ? { is_default: true } : {}),
           title: form.title.trim(),
           ...((!address || destinationChanged) && destination
             ? { directory_external_id: destination }
@@ -75,10 +75,6 @@ export default function AccountAddressEditor({ open, narrow, contentPadding, add
         persistedId.current = result.address.id;
         setPersisted(result.address.id);
       }
-      if (primary && !defaultDone.current) {
-        await runSessionTask(() => api.addresses.setDefault(persistedId.current!));
-        defaultDone.current = true;
-      }
       await onSaved();
       onClose();
     } catch (failure: unknown) {
@@ -86,11 +82,6 @@ export default function AccountAddressEditor({ open, narrow, contentPadding, add
         setMessage(
           'Адрес сохранён, но не удалось завершить обновление. Нажмите «Повторить»: новый адрес повторно не создаётся.',
         );
-        try {
-          await onSaved();
-        } catch {
-          /* The list owns its read error and retry. */
-        }
       } else {
         const data = (failure as { data?: { message?: string; errors?: Record<string, string[]> } })
           ?.data;
@@ -100,6 +91,7 @@ export default function AccountAddressEditor({ open, narrow, contentPadding, add
           'apartment',
           'entrance',
           'floor',
+          'is_default',
           'directory_external_id',
         ] as const)
           if (typeof data?.errors?.[key]?.[0] === 'string') fields[key] = data.errors[key][0];
@@ -183,6 +175,7 @@ export default function AccountAddressEditor({ open, narrow, contentPadding, add
               </p>
             )}
           </div>
+          {address?.postal_code && !destinationChanged && <p>Индекс: {address.postal_code}</p>}
           <div className="grid min-w-0 grid-cols-3 gap-3">
             {(['apartment', 'entrance', 'floor'] as const).map((key, i) => (
               <div key={key} data-field={key} className="min-w-0">
@@ -217,6 +210,7 @@ export default function AccountAddressEditor({ open, narrow, contentPadding, add
             }}
             label="Сделать основным адресом"
           />
+          {errors.is_default && <p role="alert">{errors.is_default}</p>}
         </fieldset>
         <div className="grid grid-cols-2 gap-3">
           <Button

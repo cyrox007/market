@@ -110,14 +110,9 @@ export default function CheckoutAddresses({ checkout: c }: { checkout: CheckoutS
         authenticated
         initialCity={region?.locality}
         onClose={() => setOpen(false)}
-        onSaved={(address) => {
-          setAddresses((previous) => [
-            ...previous.map((item) => ({
-              ...item,
-              is_default: address.is_default ? false : item.is_default,
-            })),
-            address,
-          ]);
+        onSaved={async (address) => {
+          const { data } = await runSessionRead(() => api.addresses.list());
+          setAddresses(data);
           c.selectAddress(address);
         }}
       />

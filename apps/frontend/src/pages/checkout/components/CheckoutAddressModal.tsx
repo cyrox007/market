@@ -52,17 +52,13 @@ function AddressForm({
               await api.addresses.create({
                 directory_external_id: selection.house.externalId,
                 title: title.trim(),
+                ...(makeDefault ? { is_default: true } : {}),
                 apartment: apartment.trim(),
                 entrance: entrance.trim(),
                 floor: floor.trim(),
               })
             ).address;
-          // При ошибке setDefault повторяем только этот шаг, без второго POST /addresses.
           setCreated(saved);
-          if (makeDefault && !saved.is_default) {
-            await api.addresses.setDefault(saved.id);
-            return { ...saved, is_default: true };
-          }
           return saved;
         });
       } else {
@@ -85,12 +81,12 @@ function AddressForm({
             .join(', '),
         };
       }
-      onSaved(address);
+      await onSaved(address);
       onClose();
     } catch (problem) {
-      const data = problem as { message?: string; data?: { message?: string } };
+      const data = problem as { message?: string; data?: { message?: string; errors?: { is_default?: string[] } } };
       setError(
-        data?.data?.message || data?.message || 'Не удалось сохранить адрес. Попробуйте ещё раз.',
+        data?.data?.errors?.is_default?.[0] || data?.data?.message || data?.message || 'Не удалось сохранить адрес. Попробуйте ещё раз.',
       );
     } finally {
       busy.current = false;
@@ -146,7 +142,7 @@ function AddressForm({
           label="Сделать основным адресом"
           checked={makeDefault}
           onChange={setMakeDefault}
-          disabled={saving}
+          disabled={saving || !!created}
         />
       )}
       {error && (

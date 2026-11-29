@@ -1227,7 +1227,18 @@ export interface CustomerOrderPresentation {
   progress: Array<{ code: string; label: string; state: 'completed' | 'current' | 'pending' | 'skipped' | 'cancelled'; occurred_at: string | null }>;
   message: string | null;
 }
+export interface OrderCardItem {
+  id: number;
+  product_id: number;
+  name: string;
+  quantity: number;
+  price: number;
+  total: number;
+  product?: { id: number; name: string; image: string | null; thumbnail: string | null } | null;
+}
 export interface CustomerOrderCard {
+  items: OrderCardItem[];
+  items_preview: OrderCardItem[];
   id: number; number: string; status: string; status_label: string; total: number;
   delivery_type: string; created_at: string; items_count: number;
   presentation: CustomerOrderPresentation;
@@ -1408,6 +1419,7 @@ export interface PaymentMethod {
 }
 
 export interface Address {
+  postal_code?: string | null;
   address_snapshot?: { label?: string | null } | null;
   floor?: string | null;
   room?: string | null;
@@ -1443,7 +1455,7 @@ export interface AddressData {
   house?: string;
   apartment?: string;
   entrance?: string;
-  postal_code?: string;
+  is_default?: boolean;
   shipping_location_id?: number;
 }
 

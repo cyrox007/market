@@ -1,7 +1,5 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import type { Order } from '../../lib/api';
-import { orderGroup } from '../../components/orders/order-group';
 import { plural } from '../../lib/plural';
 import ordersIcon from './assets/account-orders.svg';
 import favoritesIcon from './assets/account-favorites.svg';
@@ -13,7 +11,7 @@ import arrowIcon from './assets/account-arrow.svg';
 
 interface ResourceState { isLoading: boolean; error?: unknown; hasData?: boolean }
 interface Props {
-  orders: ResourceState & { items: Pick<Order, 'status' | 'presentation'>[] };
+  orders: ResourceState & { total: number; active: number };
   addresses: ResourceState & { count: number };
   counters: ResourceState & { wishlistCount?: number; compareCount?: number };
 
@@ -34,11 +32,11 @@ export default function AccountNavigation({ orders, addresses, counters }: Props
     next.set('section', section);
     return `/account?${next}`;
   };
-  const active = orders.items.filter((order) => orderGroup(order) === 'active').length;
+  const active = orders.active;
   const countProducts = (count: number | undefined) => count === undefined ? 'Не удалось загрузить' : `${count} ${plural(count, ['товар', 'товара', 'товаров'])}`;
   const tiles = [
     { title: 'Мои заказы', to: '/orders', icon: ordersIcon, state: orders,
-      description: `${orders.items.length} ${plural(orders.items.length, ['заказ', 'заказа', 'заказов'])}, ${active} ${plural(active, ['активный', 'активных', 'активных'])}` },
+      description: `${orders.total} ${plural(orders.total, ['заказ', 'заказа', 'заказов'])}, ${active} ${plural(active, ['активный', 'активных', 'активных'])}` },
     { title: 'Избранное', to: '/favorites', icon: favoritesIcon, state: counters, description: countProducts(counters.wishlistCount) },
     { title: 'Сравнение', to: '/compare', icon: compareIcon, state: counters, description: countProducts(counters.compareCount) },
     { title: 'Адреса доставки', to: sectionHref('addresses'), icon: addressesIcon, state: addresses,
