@@ -388,10 +388,11 @@ class ProductVariantsRelationManager extends RelationManager
                         }),
                     \App\Filament\Forms\AttributeValueSelect::make('attribute_value_id')->label('Значение')
                         ->options(fn (Field $component, Get $get) => ProductAttributeFormLookup::current()
-                            ->values($component, $get->integer('attribute_id', isNullable: true)))
+                            ->values($component, $get->integer('attribute_id', isNullable: true), ordered: true))
                         ->multiple(fn (Field $component, Get $get) => (bool) ProductAttributeFormLookup::current()
                             ->attribute($component, $get->integer('attribute_id', isNullable: true))?->is_multiple)
                         ->searchable()->live()
+                        ->withQuickCreate()
                         ->afterStateUpdated(function (Select $component, $state, Set $set): void {
                             if (filled($state)) {
                                 $set('custom_value', null);
