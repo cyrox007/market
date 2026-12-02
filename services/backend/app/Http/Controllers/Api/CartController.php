@@ -78,6 +78,7 @@ class CartController extends Controller
             return null;
         }
 
+        $request->attributes->set('warehouse_destination', app(\App\Services\Shipping\CatalogDestination::class)->resolve($request, $location));
         return $location;
     }
 
@@ -379,6 +380,7 @@ class CartController extends Controller
             return response()->json(['message' => 'Товар не найден в корзине'], 404);
         }
 
+        $this->resolveCartDeliveryDestination($request);
         DB::transaction(function () use ($item): void {
             Cart::removeItem($item);
             app(\App\Services\Product\CartFulfillment::class)->reserveCart();
@@ -412,8 +414,26 @@ class CartController extends Controller
         ]);
     }
 
+    /** География удержаний корзины не меняет исторический глобальный лимит количества. */
+    private function resolveCartDeliveryDestination(Request $request): void
+    {
+        $locationId = $request->input('shipping_location_id') ?? $request->input('region_id');
+        $location = $locationId ? ShippingLocation::whereKey($locationId)->where('is_active', true)->first() : null;
+        $hasDestination = $location !== null || $request->filled('directory_external_id') || $request->filled('latitude') || $request->filled('longitude');
+        if ($hasDestination) {
+            $destination = app(\App\Services\Shipping\CatalogDestination::class)->resolve($request, $location);
+            $request->attributes->set('cart_delivery_destination', $destination);
+            if ($request->hasSession()) {
+                $request->session()->put('cart_delivery_destination', $destination);
+            }
+        } elseif ($request->hasSession()) {
+            $request->attributes->set('cart_delivery_destination', $request->session()->get('cart_delivery_destination'));
+        }
+    }
+
     protected function resolveShippingLocationId(Request $request): ?int
     {
+        $this->resolveCartDeliveryDestination($request);
         $shippingLocationId = $request->input('shipping_location_id');
         $legacyRegionId = $request->input('region_id');
         $locationId = $shippingLocationId ?? $legacyRegionId;
