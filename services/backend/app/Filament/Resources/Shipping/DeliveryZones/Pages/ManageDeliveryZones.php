@@ -12,6 +12,10 @@ class ManageDeliveryZones extends ManageRecords
 
     protected function getHeaderActions(): array
     {
-        return [CreateAction::make()->label('Создать зону')];
+        return [
+            \Filament\Actions\Action::make('backToWarehouses')->label('К списку складов')->icon('heroicon-o-arrow-left')->color('gray')
+                ->url(fn () => \App\Filament\Resources\Shipping\Warehouses\WarehouseResource::getUrl('index')),
+            CreateAction::make()->label('Создать зону'),
+        ];
     }
 }
