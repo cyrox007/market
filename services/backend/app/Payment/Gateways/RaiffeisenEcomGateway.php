@@ -9,6 +9,7 @@ use App\Services\Payment\RaiffeisenEcomClient;
 use Vanilo\Contracts\Address;
 use Vanilo\Payment\Contracts\Payment;
 use Vanilo\Payment\Contracts\PaymentRequest;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Шлюз Raiffeisen e-commerce API (pay.raif.ru).
@@ -93,7 +94,7 @@ class RaiffeisenEcomGateway extends AbstractRaiffeisenGateway
                 ];
             }
         } catch (\Throwable $e) {
-            \Log::warning('RaiffeisenEcom API failed, fallback to GET /pay: ' . $e->getMessage());
+            Log::channel('payments')->warning('Raif API недоступен, переход на форму GET /pay: ' . $e->getMessage(), ['order_id' => $order?->id]);
         }
 
         // Fallback: GET /pay с query-параметрами (работает без secretKey, когда POST API заблокирован)

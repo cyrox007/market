@@ -122,6 +122,7 @@ final class SberbankPaymentAttempts
                 $this->bind($payment, (string) ($result['remote_id'] ?? ''), (string) ($result['form_url'] ?? ''));
             } catch (\Throwable $e) {
                 report($e);
+                Log::channel('payments')->error('Ошибка регистрации платежа в Сбере: '.$e->getMessage(), ['order_id' => $order->id, 'payment_id' => $payment->id, 'number' => $intent['number'], 'exception' => $e]);
                 return null;
             }
             return $this->eligible($order->fresh()) ? $this->cachedConfig($order->fresh()) : null;
@@ -205,6 +206,7 @@ final class SberbankPaymentAttempts
                 . config('payment.sberbank_acquiring.pay_page_path', '/pp/pay_ru') . '?orderId=' . rawurlencode($id);
         }
         $this->bind($payment, $id, $url);
+        Log::channel('payments')->info('Регистрация платежа в Сбере восстановлена', ['order_id' => $order->id, 'payment_id' => $payment->id, 'remote_id' => $id]);
         return true;
     }
 
@@ -226,10 +228,11 @@ final class SberbankPaymentAttempts
             if (! $job->reconcile(app(GatewayLoggerInterface::class))) { $complete = false; }
             } catch (\Throwable $e) {
                 report($e);
+                Log::channel('payments')->error('Ошибка сверки платежа Сбера: '.$e->getMessage(), ['order_id' => $order->id, 'payment_id' => $payment->id, 'exception' => $e]);
                 $complete = false;
             }
         }
-        if (! $complete) { Log::warning('Sber order reconciliation incomplete', ['order_id' => $order->id]); }
+        if (! $complete) { Log::channel('payments')->warning('Сверка платежей заказа в Сбере не завершена', ['order_id' => $order->id]); }
         return $complete;
     }
 }
