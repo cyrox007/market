@@ -76,7 +76,7 @@ class WarehouseDeliveryQuote
         $options = [];
         if (array_key_exists('_cart_subtotal', $selection)) { $amount = (float) $selection['_cart_subtotal']; }
         $warehouses = Warehouse::where('is_active', true)->with([
-            'physicalSite', 'deliveryProfiles' => fn ($query) => $query->active()->orderBy('priority')->orderBy('id'),
+            'physicalSite', 'deliveryProfiles' => fn ($query) => $query->active()->with(['deliveryZone', 'serviceProfile'])->orderBy('priority')->orderBy('id'),
             'productStocks' => fn ($query) => $query->whereIn('product_id', array_keys($quantities)),
             'productAvailabilities' => fn ($query) => $query->whereIn('product_id', array_keys($quantities)),
         ])->get();
