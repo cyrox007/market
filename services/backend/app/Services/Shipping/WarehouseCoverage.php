@@ -29,7 +29,7 @@ class WarehouseCoverage
             }
         }
 
-        return ['path' => $path, 'location_ids' => $ids, 'point' => $point,
+        return ['path' => $path, 'municipalPath' => \App\Services\Address\AddressHierarchy::municipalPath($snapshot ?? []), 'location_ids' => $ids, 'point' => $point,
             'specified' => $location !== null || $snapshot !== null || $point !== null];
     }
 
