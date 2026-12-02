@@ -36,7 +36,13 @@ class DeliveryZoneResource extends Resource
 
     public static function form(Schema $schema): Schema
     {
-        return $schema->columns(1)->components([
+        return $schema->columns(1)->components(static::zoneFields());
+    }
+
+    /** Одна форма для справочника и вложенных действий настройки склада. */
+    public static function zoneFields(): array
+    {
+        return [
             Section::make('География')->schema([
                 TextInput::make('name')->label('Название зоны')->required()->maxLength(255),
                 Toggle::make('is_active')->label('Активна')->default(false)
@@ -57,7 +63,7 @@ class DeliveryZoneResource extends Resource
                             ->searchable()->required()->disableOptionsWhenSelectedInSiblingRepeaterItems(),
                     ]),
             ]),
-        ]);
+        ];
     }
 
     public static function table(Table $table): Table
