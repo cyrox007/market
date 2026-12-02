@@ -33,7 +33,7 @@ class WarehouseDeliveryQuote
         }
         $preview = (bool) ($selection['preview'] ?? false);
         $preliminary = $preview ? app(\App\Services\Address\AddressDirectoryClient::class)->hierarchy($buildingId) : null;
-        if ($preview && in_array($preliminary['target']['kind'] ?? null, ['region', 'locality'], true)) {
+        if ($preview && in_array($preliminary['target']['kind'] ?? null, ['region', 'area', 'municipality', 'settlement', 'locality'], true)) {
             $address = ['directory_external_id' => $buildingId, 'address_snapshot' => $preliminary];
         } else {
             $address = app(DeliveryAddressResolver::class)->resolve($buildingId);
@@ -42,7 +42,7 @@ class WarehouseDeliveryQuote
         // Для предварительного расчёта сам выбранный город/регион может отсутствовать
         // в списке предков. Добавляем его, как это делает каталог для населённых пунктов.
         $target = $snapshot['target'] ?? [];
-        if ($preview && in_array($target['kind'] ?? null, ['region', 'locality'], true)
+        if ($preview && in_array($target['kind'] ?? null, ['region', 'area', 'municipality', 'settlement', 'locality'], true)
             && ! collect($snapshot['path'] ?? [])->contains('externalId', $target['externalId'] ?? null)) {
             $snapshot['path'][] = $target;
             $address['address_snapshot'] = $snapshot;
@@ -215,7 +215,9 @@ class WarehouseDeliveryQuote
             'address' => $address, 'selected' => $selected, 'options' => $options,
             'estimate' => ($snapshot['target']['kind'] ?? null) !== 'building',
             'pickup' => $pickupRegion === null ? [] : $pickup->options($lines, $point, $pickupRegion),
-            'reason' => $options ? null : 'Нет подходящего склада или допустимого распределения компонентов между складами с доставкой по этому адресу.',
+            'reason' => $options ? null : ($policy->deliveryBlocked($destination)
+                ? 'Доставка на эту территорию запрещена настройками.'
+                : 'Нет подходящего склада или допустимого распределения компонентов между складами с доставкой по этому адресу.'),
         ];
     }
 }
