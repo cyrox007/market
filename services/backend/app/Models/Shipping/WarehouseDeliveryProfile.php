@@ -16,7 +16,7 @@ class WarehouseDeliveryProfile extends Model
     protected $fillable = [
         'warehouse_id', 'delivery_zone_id', 'delivery_service_profile_id', 'name', 'coverage_type', 'radius_km', 'base_price', 'price_per_km',
         'free_delivery_threshold', 'delivery_days_min', 'delivery_days_max', 'priority',
-        'is_active', 'constraints', 'directory_territories', 'service_tariffs',
+        'is_active', 'constraints', 'directory_territories', 'service_tariffs', 'territory_overrides',
     ];
 
     protected function casts(): array
@@ -33,6 +33,7 @@ class WarehouseDeliveryProfile extends Model
             'constraints' => 'array',
             'directory_territories' => 'array',
             'service_tariffs' => 'array',
+            'territory_overrides' => 'array',
         ];
     }
 
@@ -47,6 +48,9 @@ class WarehouseDeliveryProfile extends Model
             }
             if ($profile->isDirty('directory_territories') && $profile->directory_territories) {
                 $profile->directory_territories = app(\App\Services\Shipping\DirectoryCoverage::class)->verify($profile->directory_territories);
+            }
+            if ($profile->isDirty('territory_overrides') || ($profile->territory_overrides && $profile->isDirty(['delivery_zone_id', 'directory_territories', 'coverage_type', 'base_price', 'delivery_days_min', 'delivery_days_max']))) {
+                $profile->territory_overrides = app(\App\Services\Shipping\WarehouseCoverage::class)->validateOverrides($profile);
             }
             if ((float) $profile->base_price < 0 || (float) $profile->price_per_km < 0
                 || $profile->delivery_days_min < 0 || $profile->delivery_days_max < $profile->delivery_days_min
