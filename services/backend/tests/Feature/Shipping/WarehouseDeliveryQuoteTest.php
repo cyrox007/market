@@ -81,7 +81,10 @@ class WarehouseDeliveryQuoteTest extends TestCase
         ]);
         $sources = app(\App\Services\Shipping\FulfillmentSourceResolver::class)->resolve($this->product, $destination);
         $this->assertSame($near->id, $sources->first()['warehouse_id']);
-        $near->productStocks()->first()->update(['reserved_quantity' => 3]);
+        // Резерв заказа меняется складским сервисом, не через массовое заполнение модели.
+        $stock = $near->productStocks()->firstOrFail();
+        $stock->forceFill(['reserved_quantity' => 3])->save();
+        $this->assertSame(3, (int) $stock->fresh()->reserved_quantity);
         $this->assertSame($central->id, $this->quote()['selected']['warehouse_id']);
         $this->assertSame($central->id, app(\App\Services\Shipping\FulfillmentSourceResolver::class)->resolve($this->product, $destination)->first()['warehouse_id']);
     }
