@@ -55,6 +55,9 @@ class CartStockReservations
             $destination = request()->attributes->get('cart_delivery_destination');
             $policy = app(\App\Services\Shipping\RegionalDeliveryPolicy::class);
             $priorities = $destination ? $policy->priorities($destination) : [];
+            if ($destination && $destination['specified']) {
+                $candidates = $candidates->reject(fn ($candidate) => app(\App\Services\Shipping\WarehouseCoverage::class)->isExcluded($candidate->warehouse, $destination));
+            }
             if ($priorities !== []) {
                 // Сначала блокируем и перечитываем остатки в стабильном порядке ID,
                 // затем применяем логистический приоритет к полученному снимку.
