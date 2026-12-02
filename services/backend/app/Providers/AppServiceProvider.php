@@ -104,6 +104,13 @@ class AppServiceProvider extends ServiceProvider
         foreach ([BaseColor::class, ColorSolution::class, ColorElement::class] as $colorModel) {
             Gate::policy($colorModel, ColorDictionaryPolicy::class);
         }
+        foreach ([
+            \App\Models\Page\DocumentsPage::class,
+            \App\Models\Page\DocumentCategory::class,
+            \App\Models\Page\SiteDocument::class,
+        ] as $documentModel) {
+            Gate::policy($documentModel, \App\Policies\DocumentContentPolicy::class);
+        }
         Gate::before(function ($user, string $ability): ?bool {
             if ($user instanceof User && $user->hasRole('super_admin')) {
                 return true;

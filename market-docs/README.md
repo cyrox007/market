@@ -23,6 +23,7 @@
 | Корзина, заказы и отмена | [API прямого чтения заказов для 1С](onec-direct-orders-read-api.md), [пилот checkout](pilot-checkout-implementation.md), [миниатюры и состав в списках заказов](order-list-items-preview-20261123.md), [основной адрес пользователя](default-address-behavior-20261123.md), [складской контракт](warehouse-only-fulfillment.md) | `CartController`, `OrderController`, `OrderListResource`, `AutomaticOrderRefunds` |
 | Склады и самовывоз | [складская доставка](warehouse-only-fulfillment.md), [несколько складов](bundle-multi-warehouse-stock.md), [тарифы услуг](warehouse-service-store-cleanup.md) | `WarehouseDeliveryQuote`, `WarehouseServices` |
 | Адреса и ГАР | [интеграция адресов](address-directory-frontend-launch.md) | `AddressDirectoryClient`, `DeliveryAddressResolver` |
+| Публичные документы | [Страница «Документы»](documents-page.md) | `DocumentsController`, `DocumentsPage`, `DocumentCategory`, `SiteDocument` |
 | Операторы | [заказы в админке](admin-orders-workspace.md), [ролевой дашборд](admin-role-dashboard-20261123.md) | Filament-ресурсы заказов, виджеты и права |
 
 Основной API: `/api/v1`; фактический перечень определяется `services/backend/routes/api.php`. В этом PR [OpenAPI](../services/backend/public/api-docs/openapi.json) согласована с **93 операциями**; дальнейшую сверку на каждом релизе выполняет [CI-проверка маршрутов](../scripts/check-openapi-routes.mjs).
