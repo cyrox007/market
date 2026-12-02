@@ -344,7 +344,15 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $this->assertSame($this->quote('district-house')['selected']['transport_cost'], $properties['selected']['price']);
         $this->assertSame(3, $properties['selected']['days_min']);
         $this->assertContains('base_price', $properties['selected']['override_fields']);
+        $this->assertStringStartsWith('Исключение:', $properties['selected']['rule_sources']['base_price']);
+        $this->assertStringStartsWith('Базовый профиль:', $properties['selected']['rule_sources']['delivery_days_max']);
         $this->assertSame('no_priority', $map->region('region48')['features'][0]['properties']['status']);
+        \App\Models\Shipping\DeliveryZone::create([
+            'name' => 'Приоритет района', 'is_active' => true,
+            'directory_territories' => [['region_id' => 'region48', 'municipality_id' => 'area48']],
+            'warehouse_priorities' => [['warehouse_id' => $warehouse->id]],
+        ]);
+        $this->assertSame($warehouse->id, $map->region('region48')['features'][0]['properties']['selected']['warehouse_id']);
         $profile->update(['territory_overrides' => [
             ['mode' => 'disabled', 'territories' => [['region_id' => 'region48', 'municipality_id' => 'area48']]],
         ]]);
