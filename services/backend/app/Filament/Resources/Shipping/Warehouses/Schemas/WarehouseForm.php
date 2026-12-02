@@ -218,6 +218,11 @@ class WarehouseForm
                         Livewire::make(DeliveryProfilesRelationManager::class, fn (?Warehouse $record): array => [
                             'ownerRecord' => $record, 'pageClass' => EditWarehouse::class,
                         ])->key('warehouse-delivery-profiles')->visible(fn (?Warehouse $record): bool => (bool) $record?->exists),
+                        Livewire::make(\App\Livewire\Shipping\WarehouseDeliveryCoverage::class, fn (?Warehouse $record): array => [
+                            'warehouseId' => $record?->getKey(),
+                        ])->key('warehouse-delivery-coverage')->columnSpanFull()
+                            ->visible(fn (?Warehouse $record): bool => (bool) $record?->exists && (bool) $record?->is_active
+                                && \App\Livewire\Shipping\WarehouseDeliveryCoverage::canAccess()),
                     ]),
                 ]),
 
