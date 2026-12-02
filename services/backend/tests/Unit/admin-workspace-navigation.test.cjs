@@ -6,7 +6,7 @@ const context={module:{exports:{}}};
 vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname,'../../public/js/admin-workspace.js'),'utf8'),context);
 const {shouldWarnBeforeUnload}=context.module.exports;
 test('successful server redirect does not trigger abandoned-edit warning',()=>{
- assert.equal(shouldWarnBeforeUnload(true,true,false,{redirect:'/admin_sv/products'}),false);
+ assert.equal(shouldWarnBeforeUnload(true,true,false,{redirect:'/office/products'}),false);
 });
 test('failed validation or request still protects an unpersisted draft',()=>{
  assert.equal(shouldWarnBeforeUnload(true,true,false,{}),true);

@@ -97,7 +97,7 @@ class AdminUserPresenceWidget extends Widget
     private function location(object $row, array $resources, array $pages): array
     {
         if ($row->page_kind === 'dashboard') {
-            return ['section' => 'Главная панель', 'action' => 'Просматривает дашборд', 'url' => url('/admin_sv')];
+            return ['section' => 'Главная панель', 'action' => 'Просматривает дашборд', 'url' => url('/office')];
         }
 
         if ($row->page_kind === 'page') {

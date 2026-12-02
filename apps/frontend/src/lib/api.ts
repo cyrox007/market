@@ -999,6 +999,7 @@ export interface Article {
 
 /** `GET /contact` — настройки «Контакты» из админки; поля, которые не заполнены, — пустые массивы и null */
 export interface ContactInfo {
+  home_meta_title?: string | null;
   company_name: string | null;
   address: string | null;
   phones: { phone?: string | null }[];

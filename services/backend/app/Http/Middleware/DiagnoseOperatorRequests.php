@@ -16,7 +16,7 @@ class DiagnoseOperatorRequests
         $until = config('operator_diagnostics.until');
         if (! config('operator_diagnostics.enabled') || ! is_string($until)
             || ! ($expires = strtotime($until)) || $expires <= time()
-            || ! $request->is('admin_sv/session-status', 'livewire/update', 'livewire/upload-file')) {
+            || ! $request->is('office/session-status', 'livewire/update', 'livewire/upload-file')) {
             return $next($request);
         }
 

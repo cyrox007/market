@@ -33,7 +33,7 @@ class AdminSvPanelProvider extends PanelProvider
                 \Filament\Support\Assets\Js::make('warehouse-leaflet', resource_path('vendor/leaflet/leaflet.js')),
             ])
             ->id('admin_sv')
-            ->path('admin_sv')
+            ->path('office')
             ->login()
             ->plugin(ThemeEdinburghPlugin::make())
             ->viteTheme('resources/css/filament/admin_sv/theme.css')

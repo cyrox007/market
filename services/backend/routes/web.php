@@ -6,11 +6,11 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/offer/{token}', [\App\Http\Controllers\Api\PrivateOfferController::class, 'redirect'])->middleware('throttle:30,1');
 
-Route::post('/admin_sv/operator-diagnostics', \App\Http\Controllers\Admin\OperatorDiagnosticsController::class)
+Route::post('/office/operator-diagnostics', \App\Http\Controllers\Admin\OperatorDiagnosticsController::class)
     ->middleware(['auth:web', 'throttle:60,1'])->name('admin.operator-diagnostics');
 
 // Read-only heartbeat for an open operator workspace, including idle/background tabs.
-Route::get('/admin_sv/session-status', function (\Illuminate\Http\Request $request) {
+Route::get('/office/session-status', function (\Illuminate\Http\Request $request) {
     abort_unless($request->user('web')?->canAccessPanel(\Filament\Facades\Filament::getPanel('admin_sv')), 403);
     return response()->json([
         'user_id' => (string) $request->user('web')->getAuthIdentifier(),
@@ -21,9 +21,16 @@ Route::get('/admin_sv/session-status', function (\Illuminate\Http\Request $reque
 Route::get('api-docs/metrics', ApiMetricsController::class)
     ->name('api-docs.metrics');
 
-/* Route::get('/', function () {
-    return view('welcome');
-}); */
+Route::get('/', function () {
+    $html = File::get(public_path('index.html'));
+    $title = trim(\App\Models\Settings\ContactSettings::query()->find(1)?->home_meta_title ?? '');
+
+    if ($title !== '') {
+        $html = preg_replace_callback('/<title>.*?<\/title>/is', fn () => '<title>'.e($title).'</title>', $html, 1);
+    }
+
+    return response($html);
+});
 
 // Always register routes so route caching cannot bypass the runtime simulator guard.
 Route::get('/__local/sber/{id}', [\App\Http\Controllers\LocalSberController::class, 'show'])
@@ -33,7 +40,7 @@ Route::post('/__local/sber/{id}', [\App\Http\Controllers\LocalSberController::cl
 
 Route::get('/{any}', function () {
     return File::get(public_path('index.html'));
-})->where('any', '^(?!api|admin_sv|filament|livewire|storage).*$');
+})->where('any', '^(?!api|admin_sv|office|filament|livewire|storage).*$');
 
 // Маршрут для печати заказа (требует аутентификации через Filament)
 Route::middleware([
@@ -44,11 +51,11 @@ Route::middleware([
     \Illuminate\View\Middleware\ShareErrorsFromSession::class,
     \Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class,
     \Filament\Http\Middleware\Authenticate::class,
-])->prefix('admin_sv')->group(function () {
+])->prefix('office')->group(function () {
     Route::get('/orders/{orderId}/print', OrderPrintController::class)
         ->where('orderId', '[0-9]+')
         ->name('admin.orders.print');
 });
 
-Route::post('/admin_sv/editing-presence', [\App\Http\Controllers\AdminEditingPresenceController::class, 'update'])->middleware(['auth:web', 'throttle:120,1']);
-Route::delete('/admin_sv/editing-presence', [\App\Http\Controllers\AdminEditingPresenceController::class, 'release'])->middleware(['auth:web', 'throttle:120,1']);
+Route::post('/office/editing-presence', [\App\Http\Controllers\AdminEditingPresenceController::class, 'update'])->middleware(['auth:web', 'throttle:120,1']);
+Route::delete('/office/editing-presence', [\App\Http\Controllers\AdminEditingPresenceController::class, 'release'])->middleware(['auth:web', 'throttle:120,1']);

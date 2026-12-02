@@ -65,9 +65,9 @@ class AdminUserPresenceTest extends TestCase
         $second = (string) Str::uuid();
         $page = ['kind' => 'dashboard'];
 
-        $this->postJson('/admin_sv/editing-presence', $this->heartbeat($first, $page))->assertOk();
+        $this->postJson('/office/editing-presence', $this->heartbeat($first, $page))->assertOk();
         $this->travel(1)->seconds();
-        $this->actingAs($anna, 'web')->postJson('/admin_sv/editing-presence', $this->heartbeat($second, $page))->assertOk();
+        $this->actingAs($anna, 'web')->postJson('/office/editing-presence', $this->heartbeat($second, $page))->assertOk();
         $this->assertDatabaseCount('admin_panel_presence', 2);
 
         $this->actingAs($admin, 'web');
@@ -78,7 +78,7 @@ class AdminUserPresenceTest extends TestCase
             ->assertSee('2 активные вкладки');
 
         $this->actingAs($anna, 'web');
-        $this->deleteJson('/admin_sv/editing-presence', [
+        $this->deleteJson('/office/editing-presence', [
             'actor_id' => (string) $anna->id,
             'window_id' => $second,
         ])->assertOk();
@@ -97,13 +97,13 @@ class AdminUserPresenceTest extends TestCase
             'resource' => ProductResource::getSlug(),
             'action' => 'index',
         ];
-        $this->postJson('/admin_sv/editing-presence', $this->heartbeat($window, $validPage))
+        $this->postJson('/office/editing-presence', $this->heartbeat($window, $validPage))
             ->assertForbidden();
         $this->assertDatabaseCount('admin_panel_presence', 0);
 
         Permission::findOrCreate('viewAny products', 'web');
         $viewer->givePermissionTo('viewAny products');
-        $this->actingAs($viewer, 'web')->postJson('/admin_sv/editing-presence', $this->heartbeat($window, $validPage))->assertOk();
+        $this->actingAs($viewer, 'web')->postJson('/office/editing-presence', $this->heartbeat($window, $validPage))->assertOk();
         $this->assertDatabaseHas('admin_panel_presence', [
             'user_id' => $viewer->id,
             'resource_slug' => ProductResource::getSlug(),
@@ -111,7 +111,7 @@ class AdminUserPresenceTest extends TestCase
         ]);
 
         $invalid = ['kind' => 'resource', 'resource' => 'App\\Models\\User', 'action' => 'index'];
-        $this->actingAs($viewer, 'web')->postJson('/admin_sv/editing-presence', $this->heartbeat($window, $invalid))
+        $this->actingAs($viewer, 'web')->postJson('/office/editing-presence', $this->heartbeat($window, $invalid))
             ->assertUnprocessable();
         $this->assertDatabaseCount('admin_panel_presence', 1);
     }
@@ -131,12 +131,12 @@ class AdminUserPresenceTest extends TestCase
             'record' => (string) $product->id,
         ];
 
-        $this->postJson('/admin_sv/editing-presence', $this->heartbeat((string) Str::uuid(), $page))
+        $this->postJson('/office/editing-presence', $this->heartbeat((string) Str::uuid(), $page))
             ->assertForbidden();
         $this->assertDatabaseCount('admin_panel_presence', 0);
 
         $user->givePermissionTo(Permission::findOrCreate('update products', 'web'));
-        $this->actingAs($user, 'web')->postJson('/admin_sv/editing-presence', $this->heartbeat((string) Str::uuid(), $page))
+        $this->actingAs($user, 'web')->postJson('/office/editing-presence', $this->heartbeat((string) Str::uuid(), $page))
             ->assertOk();
         $this->assertDatabaseHas('admin_panel_presence', [
             'user_id' => $user->id,
@@ -151,7 +151,7 @@ class AdminUserPresenceTest extends TestCase
         $admin = $this->staff('Руководитель', 'super_admin');
         $this->actingAs($staff, 'web');
         $window = (string) Str::uuid();
-        $this->postJson('/admin_sv/editing-presence', $this->heartbeat($window, ['kind' => 'dashboard']))
+        $this->postJson('/office/editing-presence', $this->heartbeat($window, ['kind' => 'dashboard']))
             ->assertOk();
 
         $this->travel(91)->seconds();
@@ -162,7 +162,7 @@ class AdminUserPresenceTest extends TestCase
             ->assertSee('Сейчас нет сотрудников');
 
         // Any next heartbeat purges expired rows rather than retaining a history.
-        $this->postJson('/admin_sv/editing-presence', $this->heartbeat((string) Str::uuid(), ['kind' => 'dashboard']))
+        $this->postJson('/office/editing-presence', $this->heartbeat((string) Str::uuid(), ['kind' => 'dashboard']))
             ->assertOk();
         $this->assertDatabaseMissing('admin_panel_presence', ['window_id' => $window]);
     }
@@ -173,17 +173,17 @@ class AdminUserPresenceTest extends TestCase
         $two = $this->staff('Второй', 'manager');
         $window = (string) Str::uuid();
         $this->actingAs($one, 'web');
-        $this->postJson('/admin_sv/editing-presence', $this->heartbeat($window, ['kind' => 'dashboard']))
+        $this->postJson('/office/editing-presence', $this->heartbeat($window, ['kind' => 'dashboard']))
             ->assertOk();
 
         $this->actingAs($two, 'web');
-        $this->deleteJson('/admin_sv/editing-presence', [
+        $this->deleteJson('/office/editing-presence', [
             'actor_id' => (string) $two->id,
             'window_id' => $window,
         ])->assertOk();
 
         $this->assertDatabaseHas('admin_panel_presence', ['user_id' => $one->id, 'window_id' => $window]);
-        $this->actingAs($two, 'web')->postJson('/admin_sv/editing-presence', [
+        $this->actingAs($two, 'web')->postJson('/office/editing-presence', [
             ...$this->heartbeat($window, ['kind' => 'dashboard']),
             'actor_id' => (string) $one->id,
         ])->assertStatus(409);
@@ -203,7 +203,7 @@ class AdminUserPresenceTest extends TestCase
             'action' => 'edit',
             'record' => (string) $product->id,
         ];
-        $this->postJson('/admin_sv/editing-presence', $this->heartbeat((string) Str::uuid(), $page))
+        $this->postJson('/office/editing-presence', $this->heartbeat((string) Str::uuid(), $page))
             ->assertOk();
 
         $admin = $this->staff('Администратор', 'admin');
