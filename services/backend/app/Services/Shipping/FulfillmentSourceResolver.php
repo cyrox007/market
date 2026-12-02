@@ -33,7 +33,7 @@ class FulfillmentSourceResolver
             ->where('is_active', true)
             ->with([
                 'physicalSite',
-                'deliveryProfiles' => fn ($query) => $query->active(),
+                'deliveryProfiles' => fn ($query) => $query->active()->with(['deliveryZone', 'serviceProfile']),
                 'productStocks' => fn ($query) => $query->where('product_id', $product->id),
                 'productAvailabilities' => fn ($query) => $query->where('product_id', $product->id),
             ])
