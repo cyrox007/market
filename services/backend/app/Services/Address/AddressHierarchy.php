@@ -36,8 +36,11 @@ final class AddressHierarchy
         $municipal = self::municipalPath($snapshot);
         $node = $municipal ? end($municipal) : null;
 
-        return $node && in_array($node['kind'], ['municipality', 'settlement'], true)
-            ? $node : $target;
+        if ($node && in_array($node['kind'], ['municipality', 'settlement'], true)) {
+            return $node;
+        }
+
+        return in_array($target['kind'] ?? null, ['municipality', 'settlement'], true) ? [] : $target;
     }
 
     public static function isLocality(array $node): bool
