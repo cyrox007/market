@@ -11,7 +11,9 @@ use App\Filament\Resources\Shipping\DeliveryServiceProfiles\DeliveryServiceProfi
 use App\Filament\Resources\Shipping\Warehouses\WarehouseResource;
 use App\Filament\Resources\Shipping\Warehouses\Pages\ListWarehouses;
 use App\Filament\Resources\Shipping\Warehouses\Pages\EditWarehouse;
-use App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager;
+use App\Filament\Resources\Shipping\Warehouses\Pages\CreateWarehouse;
+use App\Livewire\Shipping\WarehouseDeliveryCoverage;
+use App\Services\Shipping\DeliveryMapBulkEditor;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
@@ -48,6 +50,7 @@ class DeliveryCoverageMapPageTest extends TestCase
         Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
         Http::fake(['*' => Http::response([])]);
 
+        $this->withoutVite();
         $this->assertTrue(WarehouseResource::shouldRegisterNavigation());
         foreach ([DeliveryZoneResource::class, DeliveryServiceProfileResource::class, DeliveryCoverageMapPage::class, DeliveryDiagnosticsPage::class] as $class) {
             $this->assertFalse($class::shouldRegisterNavigation());
@@ -61,9 +64,14 @@ class DeliveryCoverageMapPageTest extends TestCase
             ->assertSee('Общее покрытие складов')
             ->assertSee('Проверить доставку');
         $warehouse = Warehouse::create(['name' => 'Активный склад', 'is_active' => true]);
-        Livewire::test(DeliveryProfilesRelationManager::class, [
-            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
-        ])->assertSee('Карта покрытия склада');
+        Livewire::test(EditWarehouse::class, ['record' => $warehouse->getRouteKey()])
+            ->assertSee('Карта покрытия доставки')
+            ->assertSee('Условия доставки пока не настроены')
+            ->assertDontSee('Карта покрытия склада');
+        $inactive = Warehouse::create(['name' => 'Неактивный склад', 'is_active' => false]);
+        Livewire::test(EditWarehouse::class, ['record' => $inactive->getRouteKey()])
+            ->assertDontSee('Карта покрытия доставки');
+        Livewire::test(CreateWarehouse::class)->assertDontSee('Карта покрытия доставки');
     }
 
     public function test_warehouse_map_context_cannot_be_switched_by_livewire_requests(): void
@@ -77,6 +85,7 @@ class DeliveryCoverageMapPageTest extends TestCase
         $first = Warehouse::create(['name' => 'Контекстный склад', 'is_active' => true]);
         $second = Warehouse::create(['name' => 'Посторонний склад', 'is_active' => true]);
 
+        $this->withoutVite();
         $this->get(DeliveryCoverageMapPage::getUrl(['warehouse' => $first->id]))
             ->assertOk()->assertSee('К настройкам склада')->assertSee($first->name)
             ->assertDontSee($second->name);
@@ -97,6 +106,47 @@ class DeliveryCoverageMapPageTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_embedded_map_uses_current_warehouse_for_coverage_and_bulk_operations(): void
+    {
+        Role::findOrCreate('super_admin', 'web');
+        $user = User::factory()->create();
+        $user->assignRole('super_admin');
+        $this->actingAs($user);
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        Http::fake(['*' => Http::response([])]);
+        $first = Warehouse::create(['name' => 'Встроенный склад', 'is_active' => true]);
+        $second = Warehouse::create(['name' => 'Другой склад', 'is_active' => true]);
+        $input = ['warehouse' => $first->id, 'region' => 'region48', 'territories' => ['area48']];
+        $this->mock(DeliveryMapBulkEditor::class, function ($mock) use ($input): void {
+            $mock->shouldReceive('preview')->once()->with($input)->andReturn(['rows' => [], 'token' => 'test-token']);
+            $mock->shouldReceive('apply')->once()->with($input, 'test-token')->andReturn(['count' => 1, 'profile' => 'Профиль']);
+        });
+
+        Livewire::test(WarehouseDeliveryCoverage::class, ['warehouseId' => $first->id])
+            ->assertSet('warehouseContext', $first->id)
+            ->assertSee($first->name)
+            ->assertDontSee($second->name)
+            ->assertSee('Предварительный просмотр')
+            ->call('coverage', 'region48', $first->id)
+            ->assertHasNoErrors()
+            ->call('profiles', $first->id)
+            ->assertHasNoErrors()
+            ->call('previewBulk', $input)
+            ->assertHasNoErrors()
+            ->call('applyBulk', $input, 'test-token')
+            ->assertDispatched('warehouse-delivery-overrides-saved', warehouseId: $first->id);
+
+        foreach ([
+            ['coverage', ['region48', $second->id]],
+            ['profiles', [$second->id]],
+            ['previewBulk', [['warehouse' => $second->id]]],
+            ['applyBulk', [['warehouse' => $second->id], 'test-token']],
+        ] as [$method, $arguments]) {
+            Livewire::test(WarehouseDeliveryCoverage::class, ['warehouseId' => $first->id])
+                ->call($method, ...$arguments)->assertForbidden();
+        }
+    }
+
     public function test_map_is_not_accessible_to_unprivileged_user(): void
     {
         Role::findOrCreate('viewer', 'web');
@@ -105,6 +155,8 @@ class DeliveryCoverageMapPageTest extends TestCase
         $this->actingAs($user);
         Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
         $this->assertFalse(DeliveryCoverageMapPage::canAccess());
+        $warehouse = Warehouse::create(['name' => 'Склад', 'is_active' => true]);
+        Livewire::test(WarehouseDeliveryCoverage::class, ['warehouseId' => $warehouse->id])->assertForbidden();
         $this->get(DeliveryCoverageMapPage::getUrl(panel: 'admin_sv'))->assertForbidden();
     }
 }
