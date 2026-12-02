@@ -27,7 +27,7 @@ class OperatorDiagnosticsTest extends TestCase
 
     public function test_middleware_records_final_status_without_request_secrets(): void
     {
-        $request = Request::create('/admin_sv/session-status?secret=secret-query', 'GET', ['password' => 'secret-password']);
+        $request = Request::create('/office/session-status?secret=secret-query', 'GET', ['password' => 'secret-password']);
         $request->headers->set('Cookie', 'secret-cookie');
         $request->headers->set('Authorization', 'Bearer secret-auth');
         $request->setUserResolver(fn () => null);
@@ -55,8 +55,8 @@ class OperatorDiagnosticsTest extends TestCase
 
     public function test_browser_report_requires_an_operator(): void
     {
-        $this->postJson('/admin_sv/operator-diagnostics', ['events' => []])->assertUnauthorized();
-        $this->actingAs(User::factory()->create(), 'web')->postJson('/admin_sv/operator-diagnostics', ['events' => []])->assertForbidden();
+        $this->postJson('/office/operator-diagnostics', ['events' => []])->assertUnauthorized();
+        $this->actingAs(User::factory()->create(), 'web')->postJson('/office/operator-diagnostics', ['events' => []])->assertForbidden();
     }
 
     public function test_rendered_error_is_recorded_without_exception_details(): void
@@ -79,7 +79,7 @@ class OperatorDiagnosticsTest extends TestCase
     {
         Role::findOrCreate('manager', 'web');
         $user = User::factory()->create(); $user->assignRole('manager');
-        $this->actingAs($user, 'web')->postJson('/admin_sv/operator-diagnostics', ['events' => [[
+        $this->actingAs($user, 'web')->postJson('/office/operator-diagnostics', ['events' => [[
             'id' => (string) \Illuminate\Support\Str::uuid(), 'event' => 'heartbeat_network', 'time' => 1793100000000,
             'duration_ms' => 1200, 'filename' => 'secret-filename', 'form' => 'secret-form',
         ]]])->assertNoContent();

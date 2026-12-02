@@ -109,7 +109,7 @@ export default defineConfig({
     proxy: {
       '/api': apiProxyTarget,
       '/api-docs': apiProxyTarget,
-      '/admin_sv': apiProxyTarget,
+      '/office': apiProxyTarget,
       '/storage': apiProxyTarget,
     }
   },

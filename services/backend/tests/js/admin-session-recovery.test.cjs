@@ -28,16 +28,16 @@ function boot({ status = 200, userId = '1', storage = memoryStorage(), data = { 
         querySelector: () => ({ content: 'old-token' }), querySelectorAll: () => [],
         createElement: element, body: { appendChild: node => notices.push(node) } };
     const win = { document: doc, sessionStorage: storage, crypto: webcrypto,
-        Headers, URL, Response, XMLHttpRequest: xhr, location: { href: 'https://shop.test/admin_sv/products/8/edit', origin: 'https://shop.test', pathname: '/admin_sv/products/8/edit' },
+        Headers, URL, Response, XMLHttpRequest: xhr, location: { href: 'https://shop.test/office/products/8/edit', origin: 'https://shop.test', pathname: '/office/products/8/edit' },
         setInterval: fn => { tick = fn; }, addEventListener: (name, fn) => { listeners[name] = fn; },
         queueMicrotask, open() {}, Livewire: { all: () => [component], hook: (name, fn) => { hooks[name] = fn; } },
         fetch: async (url, options) => {
             requests.push({ url, options });
-            if (url === '/admin_sv/session-status') return new Response(JSON.stringify({ user_id: userId, csrf_token: 'fresh-token' }), { status: typeof status === 'function' ? status() : status });
+            if (url === '/office/session-status') return new Response(JSON.stringify({ user_id: userId, csrf_token: 'fresh-token' }), { status: typeof status === 'function' ? status() : status });
             return new Response('{}', { status: 200 });
         },
     };
-    start(win, { userId: '1', draftKey: key, statusUrl: '/admin_sv/session-status', interval: 60000, loginUrl: '/admin_sv/login', diagnosticsUrl: diagnostics ? '/admin_sv/operator-diagnostics' : null });
+    start(win, { userId: '1', draftKey: key, statusUrl: '/office/session-status', interval: 60000, loginUrl: '/office/login', diagnosticsUrl: diagnostics ? '/office/operator-diagnostics' : null });
     return { win, doc, events, listeners, hooks, notices, requests, storage, tick: () => tick(),
         change: value => { state = value; watch(value); }, state: () => state };
 }
@@ -81,7 +81,7 @@ test('a fresh token is fetched BEFORE an action, without replaying mutations', a
     const app = boot();
     await app.win.fetch('/livewire/update', { method: 'POST', headers: { 'X-Livewire': '' }, body: JSON.stringify({ _token: 'expired', components: [] }) });
     assert.equal(app.requests.length, 2);
-    assert.equal(app.requests[0].url, '/admin_sv/session-status');
+    assert.equal(app.requests[0].url, '/office/session-status');
     assert.equal(JSON.parse(app.requests[1].options.body)._token, 'fresh-token');
 });
 
@@ -110,7 +110,7 @@ test('diagnostics retain the failed preflight across refresh and deliver only te
     assert.equal(app.requests[0].options.headers['X-Operator-Action'], 'upload');
     const refreshed = boot({ storage, diagnostics: true });
     await refreshed.tick(); await settle();
-    const report = refreshed.requests.find(request => request.url === '/admin_sv/operator-diagnostics');
+    const report = refreshed.requests.find(request => request.url === '/office/operator-diagnostics');
     assert.ok(report);
     const body = JSON.parse(report.options.body);
     assert.equal(body.events[0].status, 503);
@@ -135,7 +135,7 @@ test('diagnostics capture an upload rejected by the proxy without inspecting its
     assert.ok(!saved.includes('private-'));
     assert.equal(xhr.nativeBody, 'private-file-content');
     await app.tick(); await settle();
-    assert.ok(app.requests.some(request => request.url === '/admin_sv/operator-diagnostics'));
+    assert.ok(app.requests.some(request => request.url === '/office/operator-diagnostics'));
 });
 
 test('an open offer editor warns before refresh even when the parent resource draft is durable', async () => {
@@ -212,7 +212,7 @@ test('rapid typing persists the newest state, and canceling changes removes the 
 
 test('explicit logout removes encrypted drafts from the current user tab', async () => {
     const app = boot(); await settle(); app.change({ name: 'Do not leak after logout' }); await settle();
-    app.events.submit({ target: { action: 'https://shop.test/admin_sv/logout' } }); await settle();
+    app.events.submit({ target: { action: 'https://shop.test/office/logout' } }); await settle();
     assert.equal(app.storage.length, 0);
 });
 
