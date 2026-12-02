@@ -34,6 +34,9 @@ class MultiWarehouseBundleDelivery
         $priorities = $policy->priorities($destination);
         $sources = [];
         foreach ($warehouses as $warehouse) {
+            if (app(WarehouseCoverage::class)->isExcluded($warehouse, $destination)) {
+                continue;
+            }
             $distance = $point ? app(WarehouseDistance::class)->kilometres(
                 $warehouse, $point['latitude'], $point['longitude']
             ) : null;
