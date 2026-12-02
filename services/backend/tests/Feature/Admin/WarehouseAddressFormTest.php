@@ -153,6 +153,76 @@ class WarehouseAddressFormTest extends TestCase
         $this->assertDatabaseCount('delivery_zones', 0);
     }
 
+    public function test_operator_can_manage_shared_service_profile_inside_delivery_direction(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        $warehouse = Warehouse::create(['name' => 'Склад']);
+        $manager = Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
+            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
+        ])->mountTableAction('create')->fillForm([
+            'name' => 'Направление', 'coverage_type' => 'radius', 'radius_km' => 15,
+            'base_price' => 1500, 'delivery_days_min' => 2, 'delivery_days_max' => 4,
+            'priority' => 100, 'is_active' => true, 'price_per_km' => 0,
+            'service_tariffs' => ['assembly_price' => 900],
+        ]);
+        $manager->callAction(\Filament\Actions\Testing\TestAction::make('createOption')->schemaComponent('delivery_service_profile_id'), data: [
+            'name' => 'Общие услуги',
+            'service_tariffs' => ['assembly_price' => 450, 'requires_assembly' => true, 'assembly_days' => 2],
+        ])->assertHasNoErrors();
+        $shared = \App\Models\Shipping\DeliveryServiceProfile::where('name', 'Общие услуги')->firstOrFail();
+        $this->assertFalse($shared->is_active);
+        $this->assertSame(450, (int) $shared->service_tariffs['assembly_price']);
+        $manager->assertSchemaStateSet(['delivery_service_profile_id' => $shared->id])
+            ->callAction(\Filament\Actions\Testing\TestAction::make('editOption')->schemaComponent('delivery_service_profile_id'), data: [
+                'name' => 'Обновлённые услуги', 'is_active' => true,
+                'service_tariffs' => ['assembly_price' => 650, 'requires_assembly' => true, 'assembly_days' => 2],
+            ])->assertHasNoErrors();
+        $this->assertSame('Обновлённые услуги', $shared->fresh()->name);
+        $this->assertTrue($shared->fresh()->is_active);
+        $manager->assertSchemaStateSet(['delivery_service_profile_id' => $shared->id])
+            ->callMountedAction()->assertHasNoErrors();
+        $direction = $warehouse->deliveryProfiles()->firstOrFail();
+        $this->assertSame($shared->id, $direction->delivery_service_profile_id);
+        $this->assertSame('1500.00', $direction->base_price);
+        $this->assertSame(650, (int) $direction->effectiveServiceTariffs()['assembly_price']);
+        $this->assertSame(1, \App\Models\Shipping\DeliveryServiceProfile::query()->count());
+
+        $other = Warehouse::create(['name' => 'Другой склад'])->deliveryProfiles()->create([
+            'name' => 'Другой профиль', 'coverage_type' => 'radius', 'radius_km' => 15,
+            'base_price' => 2000, 'delivery_days_min' => 1, 'delivery_days_max' => 2,
+            'priority' => 100, 'is_active' => true, 'delivery_service_profile_id' => $shared->id,
+        ]);
+        $this->assertSame(650, (int) $other->effectiveServiceTariffs()['assembly_price']);
+        $manager->mountTableAction('edit', $direction)
+            ->callAction(\Filament\Actions\Testing\TestAction::make('editOption')->schemaComponent('delivery_service_profile_id'), data: [
+                'is_active' => false,
+            ])->assertHasNoErrors();
+        $this->assertNull($direction->fresh()->effectiveServiceTariffs());
+        $this->assertNull($other->fresh()->effectiveServiceTariffs());
+    }
+
+    public function test_inline_shared_service_actions_respect_policy_for_non_super_admin(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        Role::findOrCreate('admin', 'web');
+        $user = User::factory()->create();
+        $user->assignRole('admin');
+        $this->actingAs($user);
+        $warehouse = Warehouse::create(['name' => 'Склад']);
+        $shared = \App\Models\Shipping\DeliveryServiceProfile::create(['name' => 'Закрытый профиль']);
+        \Illuminate\Support\Facades\Gate::before(fn ($user, $ability, $arguments) =>
+            ($ability === 'create' && ($arguments[0] ?? null) === \App\Models\Shipping\DeliveryServiceProfile::class)
+            || ($ability === 'update' && ($arguments[0] ?? null) instanceof \App\Models\Shipping\DeliveryServiceProfile) ? false : null);
+        $this->assertFalse(\Illuminate\Support\Facades\Gate::allows('create', \App\Models\Shipping\DeliveryServiceProfile::class));
+        $this->assertFalse(\Illuminate\Support\Facades\Gate::allows('update', $shared));
+        Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
+            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
+        ])->mountTableAction('create')->fillForm(['delivery_service_profile_id' => $shared->id])
+            ->assertActionHidden(\Filament\Actions\Testing\TestAction::make('createOption')->schemaComponent('delivery_service_profile_id'))
+            ->assertActionHidden(\Filament\Actions\Testing\TestAction::make('editOption')->schemaComponent('delivery_service_profile_id'));
+        $this->assertDatabaseCount('delivery_service_profiles', 1);
+    }
+
     public function test_operator_can_create_a_directory_delivery_profile(): void
     {
         Http::fake(['*/address/regions*' => Http::response([
