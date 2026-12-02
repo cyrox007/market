@@ -30,13 +30,15 @@ class MultiWarehouseBundleDelivery
         if ($quantities === []) { return []; }
 
         $backorders = \App\Models\Product\Product::whereIn('id', array_keys($quantities))->pluck('backorder', 'id');
+        $policy = app(RegionalDeliveryPolicy::class);
+        $priorities = $policy->priorities($destination);
         $sources = [];
         foreach ($warehouses as $warehouse) {
             $distance = $point ? app(WarehouseDistance::class)->kilometres(
                 $warehouse, $point['latitude'], $point['longitude']
             ) : null;
 
-            $profile = $warehouse->deliveryProfiles->first(function ($profile) use ($warehouse, $destination, $distance, $selection): bool {
+            $profile = app(WarehouseCoverage::class)->orderedProfiles($warehouse, $destination)->first(function ($profile) use ($warehouse, $destination, $distance, $selection): bool {
                 if (! app(WarehouseCoverage::class)->profileMatches($profile, $warehouse, $destination)
                     || ! empty($profile->constraints) || ($profile->price_per_km > 0 && $distance === null)) {
                     return false;
@@ -116,7 +118,9 @@ class MultiWarehouseBundleDelivery
                 }
                 $preorders = $source['warehouse']->stock_mode === 'quantity'
                     ? collect($coverage)->map(fn ($qty, $id) => max(0, $qty - ($source['physical'][$id] ?? 0)))->sum() : 0;
-                $score = [$preorders, (int) $source['remote'], -count($coverage), $source['remote'] ? ($source['distance'] ?? INF) : $source['transport'], (int) $warehouseId];
+                $score = [$preorders, (int) $source['remote'],
+                    ...($priorities !== [] ? [(int) ($source['warehouse']->stock_mode === 'availability'), $policy->rank((int) $warehouseId, $priorities)] : []),
+                    -count($coverage), $source['remote'] ? ($source['distance'] ?? INF) : $source['transport'], (int) $warehouseId];
                 if ($best === null || $score < $best['score']) {
                     $best = ['score' => $score, 'id' => $warehouseId, 'source' => $source, 'items' => $coverage];
                 }
