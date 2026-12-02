@@ -9,7 +9,8 @@ class DeliveryProfileFingerprint
 {
     public function make(WarehouseDeliveryProfile $profile, bool $lock = false): string
     {
-        $attributes = $profile->getAttributes();
+        // Расчёт может использовать клон с индивидуальными условиями. Хешируем сохранённое правило.
+        $attributes = $profile->getRawOriginal();
         if ($profile->delivery_zone_id === null && $profile->delivery_service_profile_id === null) {
             return hash('sha256', json_encode($attributes));
         }
