@@ -74,16 +74,36 @@ class WarehouseCoverage
     }
 
     /** Запрет направления блокирует также fallback этого склада; глобальный запрет — все склады. */
-    public function isExcluded(Warehouse $warehouse, array $destination): bool
+    public function isExcluded(Warehouse $warehouse, array $destination, bool $lock = false): bool
     {
-        if (app(RegionalDeliveryPolicy::class)->deliveryBlocked($destination)) {
+        if (app(RegionalDeliveryPolicy::class)->deliveryBlocked($destination, $lock)) {
             return true;
         }
 
-        return $warehouse->deliveryProfiles->contains(function (WarehouseDeliveryProfile $profile) use ($warehouse, $destination): bool {
-            return $profile->is_active && $this->baseMatches($profile, $warehouse, $destination)
-                && collect($this->matchingOverrides($profile, $destination))->contains('mode', 'disabled');
+        $profiles = $lock ? $warehouse->deliveryProfiles()->orderBy('id')->lockForUpdate()->get() : $warehouse->deliveryProfiles;
+        return $profiles->contains(function (WarehouseDeliveryProfile $profile) use ($warehouse, $destination): bool {
+            if (! $profile->is_active || ! collect($this->matchingOverrides($profile, $destination))->contains('mode', 'disabled')) {
+                return false;
+            }
+            // Запрещённая территория не становится допустимой при выходе за радиус.
+            $base = $profile->delivery_zone_id === null ? $profile->directory_territories
+                : $profile->deliveryZone?->directory_territories;
+
+            return ($profile->delivery_zone_id === null || $profile->deliveryZone?->is_active)
+                && app(DirectoryCoverage::class)->matches($base ?? [], $destination);
         });
+    }
+
+    /** Повторная проверка запретов для сохранённой географии заказа, в том числе other_region. */
+    public function assertOrderDeliveryAllowed(Warehouse $warehouse, array $quote): void
+    {
+        if (($quote['mode'] ?? null) === 'pickup' || empty($quote['address_directory']['path'])) {
+            return;
+        }
+        $destination = $this->destination(null, $quote['address_directory']);
+        if ($this->isExcluded($warehouse, $destination, lock: true)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['delivery' => 'Территория исключена из доставки. Пересчитайте заказ.']);
+        }
     }
 
     private function matchingOverrides(WarehouseDeliveryProfile $profile, array $destination): array
