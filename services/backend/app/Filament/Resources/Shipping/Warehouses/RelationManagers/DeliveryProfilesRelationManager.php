@@ -2,7 +2,9 @@
 
 namespace App\Filament\Resources\Shipping\Warehouses\RelationManagers;
 
+use App\Filament\Resources\Shipping\DeliveryServiceProfiles\DeliveryServiceProfileResource;
 use App\Filament\Resources\Shipping\DeliveryZones\DeliveryZoneResource;
+use App\Models\Shipping\DeliveryServiceProfile;
 use App\Models\Shipping\DeliveryZone;
 use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
@@ -122,7 +124,38 @@ class DeliveryProfilesRelationManager extends RelationManager
             Select::make('delivery_service_profile_id')->label('Общий профиль услуг')
                 ->options(fn () => \App\Models\Shipping\DeliveryServiceProfile::query()->orderBy('name')->pluck('name', 'id'))
                 ->searchable()->live()
-                ->helperText('Общий набор тарифов заменяет индивидуальные настройки; неактивный набор отключает направление.'),
+                ->getSelectedRecordUsing(fn (Select $component): ?DeliveryServiceProfile => DeliveryServiceProfile::find($component->getState()))
+                ->createOptionForm(fn (): array => DeliveryServiceProfileResource::serviceFields())
+                ->createOptionAction(fn (Action $action): Action => $action
+                    ->label('Создать общий профиль услуг')->modalHeading('Новый общий профиль услуг')
+                    ->visible(fn (): bool => Gate::allows('create', DeliveryServiceProfile::class)))
+                ->createOptionUsing(function (array $data): int {
+                    Gate::authorize('create', DeliveryServiceProfile::class);
+                    $profile = DeliveryServiceProfile::create($data);
+                    $this->notifyCoverageChanged();
+
+                    return $profile->getKey();
+                })
+                ->editOptionForm(fn (): array => DeliveryServiceProfileResource::serviceFields())
+                ->fillEditOptionActionFormUsing(function (Select $component): array {
+                    $profile = DeliveryServiceProfile::findOrFail($component->getState());
+                    Gate::authorize('update', $profile);
+
+                    return $profile->attributesToArray();
+                })
+                ->editOptionAction(fn (Action $action, Select $component): Action => $action
+                    ->label('Редактировать общий профиль услуг')->modalHeading('Редактирование общего профиля услуг')
+                    ->modalDescription('Изменения вступают в силу сразу для всех связанных направлений и складов, даже если закрыть форму направления без сохранения. Неактивный профиль отключает связанные направления.')
+                    ->visible(fn (): bool => filled($component->getState())
+                        && ($profile = DeliveryServiceProfile::find($component->getState())) !== null
+                        && Gate::allows('update', $profile)))
+                ->updateOptionUsing(function (array $data, Select $component): void {
+                    $profile = DeliveryServiceProfile::findOrFail($component->getState());
+                    Gate::authorize('update', $profile);
+                    $profile->update($data);
+                    $this->notifyCoverageChanged();
+                })
+                ->helperText('Выберите, создайте или отредактируйте общий набор тарифов. Он заменяет индивидуальные настройки, не складывается с ними. Новый профиль по умолчанию неактивен.'),
             \App\Filament\Forms\DeliveryServiceTariffsField::make()
                 ->visible(fn ($get) => blank($get('delivery_service_profile_id'))),
         ]);
