@@ -27,7 +27,7 @@ class WarehouseCoverage
 
     public function profileMatches(WarehouseDeliveryProfile $profile, Warehouse $warehouse, array $destination): bool
     {
-        if (! $warehouse->is_active || ! $profile->is_active || $profile->service_tariffs === null || ! empty($profile->constraints)) {
+        if (! $warehouse->is_active || ! $profile->is_active || $profile->effectiveServiceTariffs() === null || ! empty($profile->constraints)) {
             return false;
         }
         $territory = $profile->delivery_zone_id === null
