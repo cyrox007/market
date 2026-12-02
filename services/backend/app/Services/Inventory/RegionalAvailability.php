@@ -21,7 +21,7 @@ class RegionalAvailability
         }
 
         return Warehouse::where('is_active', true)->where('stock_mode', 'quantity')
-            ->with(['physicalSite', 'deliveryProfiles'])->get()
+            ->with(['physicalSite', 'deliveryProfiles.serviceProfile'])->get()
             ->filter(fn (Warehouse $warehouse) => app(WarehouseCoverage::class)->firstProfile($warehouse, $destination) !== null)
             ->values();
     }
