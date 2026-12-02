@@ -105,17 +105,29 @@ class DeliveryProfilesRelationManager extends RelationManager
         ])->emptyStateHeading('Условия доставки пока не настроены')
             ->emptyStateDescription('Добавьте направление, стоимость и срок доставки.')
             ->headerActions([
-                \Filament\Actions\Action::make('warehouseCoverage')->label('Карта покрытия склада')->icon('heroicon-o-map')->color('gray')
-                    ->visible(fn (): bool => \App\Filament\Pages\DeliveryCoverageMapPage::canAccess() && (bool) $this->getOwnerRecord()->is_active)
-                    ->url(fn () => \App\Filament\Pages\DeliveryCoverageMapPage::getUrl(['warehouse' => $this->getOwnerRecord()->getKey()])),
                 CreateAction::make()->label('Добавить профиль доставки')
                     ->modalHeading('Новый профиль доставки')->modalWidth(\Filament\Support\Enums\Width::FourExtraLarge)
-                    ->createAnother(false)->mutateDataUsing(fn (array $data): array => $this->tariffData($data)),
+                    ->createAnother(false)->mutateDataUsing(fn (array $data): array => $this->tariffData($data))
+                    ->after(fn () => $this->notifyCoverageChanged()),
             ])->recordActions([
                 EditAction::make()->modalHeading('Редактирование профиля доставки')->modalWidth(\Filament\Support\Enums\Width::FourExtraLarge)
-                    ->mutateDataUsing(fn (array $data): array => $this->tariffData($data)),
-                DeleteAction::make(),
+                    ->mutateDataUsing(fn (array $data): array => $this->tariffData($data))
+                    ->after(fn () => $this->notifyCoverageChanged()),
+                DeleteAction::make()->after(fn () => $this->notifyCoverageChanged()),
             ])->defaultSort('priority');
+    }
+
+    protected function notifyCoverageChanged(): void
+    {
+        $this->dispatch('warehouse-delivery-profiles-changed', warehouseId: (int) $this->getOwnerRecord()->getKey());
+    }
+
+    #[\Livewire\Attributes\On('warehouse-delivery-overrides-saved')]
+    public function refreshDeliveryProfiles(int $warehouseId): void
+    {
+        if ((int) $this->getOwnerRecord()->getKey() === $warehouseId) {
+            $this->resetTable();
+        }
     }
 
     public function tariffData(array $data): array
