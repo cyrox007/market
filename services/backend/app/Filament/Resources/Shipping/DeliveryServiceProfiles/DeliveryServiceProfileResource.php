@@ -27,6 +27,7 @@ class DeliveryServiceProfileResource extends Resource
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTruck;
     protected static string|UnitEnum|null $navigationGroup = 'Доставка';
     protected static ?int $navigationSort = 42;
+    protected static bool $shouldRegisterNavigation = false;
 
     public static function form(Schema $schema): Schema
     {
