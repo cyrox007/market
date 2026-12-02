@@ -4,7 +4,7 @@ import type { Cache, ScopedMutator } from 'swr';
 import { api } from '../lib/api';
 import { onIdle, runSessionRead, runSessionTask } from '../lib/session-queue';
 import { createIntentSync } from '../lib/intent-sync';
-import type { Cart, CartItem } from '../lib/api';
+import type { Cart, CartItem, LocationParams } from '../lib/api';
 import { useCounters } from './useCounters';
 import { useRegion } from './useRegion';
 import { useCartToast } from '../contexts/cart-toast-context';
@@ -33,6 +33,7 @@ interface CartSync {
   context: {
     cartKey: string;
     regionId: number | null;
+    localityId?: string;
     showCartToast: (message: string, type?: 'success' | 'error') => void;
   };
 }
@@ -51,6 +52,13 @@ async function ensureRemoved(request: Promise<unknown>): Promise<void> {
  * Один синхронизатор на кэш SWR. market-docs/32
  */
 const cartSyncs = new WeakMap<Cache, CartSync>();
+
+function cartLocation(regionId: number | null, localityId?: string): LocationParams | undefined {
+  return regionId || localityId ? {
+    ...(regionId ? { region_id: regionId } : {}),
+    ...(localityId ? { directory_external_id: localityId } : {}),
+  } : undefined;
+}
 
 function replacePricedLine(
   cart: Cart | undefined,
@@ -84,13 +92,15 @@ function getCartSync(cache: Cache, mutate: ScopedMutator): CartSync {
       send: async (productId, quantity, confirmed) => {
         sync.dirty = true;
         const regionId = sync.context.regionId ?? undefined;
+        const localityId = sync.context.localityId;
+        const location = localityId ? { directory_external_id: localityId } : {};
         if (productId < 0) {
           const previous = sync.lines.get(productId)!;
           if (quantity === 0) {
-            await ensureRemoved(api.cart.remove(previous.id));
+            await ensureRemoved(localityId ? api.cart.remove(previous.id, cartLocation(sync.context.regionId, localityId)) : api.cart.remove(previous.id));
             return 0;
           }
-          const result = await api.cart.update(previous.id, { quantity, region_id: regionId });
+          const result = await api.cart.update(previous.id, { quantity, region_id: regionId, ...location });
           sync.lines.set(productId, result.item);
           sync.lineKeys.set(result.item.id, productId);
           updateCart((cart) => {
@@ -108,18 +118,19 @@ function getCartSync(cache: Cache, mutate: ScopedMutator): CartSync {
         // Сервер пересоздаёт строку на каждое изменение — id берём из последнего ответа
         const lineId = sync.lineIds.get(productId) ?? 0;
         if (quantity === 0) {
-          if (lineId > 0) await ensureRemoved(api.cart.remove(lineId));
+          if (lineId > 0) await ensureRemoved(localityId ? api.cart.remove(lineId, cartLocation(sync.context.regionId, localityId)) : api.cart.remove(lineId));
           sync.lineIds.delete(productId);
           return 0;
         }
         // POST суммирует с тем, что уже в корзине, PUT ставит количество
         const result =
           lineId > 0
-            ? await api.cart.update(lineId, { quantity, region_id: regionId })
+            ? await api.cart.update(lineId, { quantity, region_id: regionId, ...location })
             : await api.cart.add({
                 product_id: productId,
                 quantity: quantity - confirmed,
                 region_id: regionId,
+                ...location,
               });
         sync.lineIds.set(productId, result.item.id);
         if (result.was_adjusted) sync.context.showCartToast(result.message, 'success');
@@ -144,8 +155,8 @@ function getCartSync(cache: Cache, mutate: ScopedMutator): CartSync {
   onIdle(() => {
     if (!sync.dirty) return;
     sync.dirty = false;
-    const { cartKey, regionId } = sync.context;
-    runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined))
+    const { cartKey, regionId, localityId } = sync.context;
+    runSessionRead(() => api.cart.get(cartLocation(regionId, localityId)))
       .then((fresh) => {
         // Пока шла сверка, успели кликнуть — после их отправки будет новая сверка
         if (sync.quantities.hasPending()) return;
@@ -162,16 +173,23 @@ function getCartSync(cache: Cache, mutate: ScopedMutator): CartSync {
 
 export function useCart() {
   const { setCartCount } = useCounters();
-  const { getRegionId } = useRegion();
+  const { getRegionId, locality } = useRegion();
+  const localityId = locality?.externalId;
+  const localityIdRef = useRef<string | undefined>(undefined);
+  localityIdRef.current = localityId;
   const regionIdRef = useRef<number | null>(null);
   regionIdRef.current = getRegionId();
 
   const regionId = regionIdRef.current;
-  const cartKey = regionId ? `/api/cart?region_id=${regionId}` : '/api/cart';
+  const locationQuery = new URLSearchParams();
+  if (regionId) locationQuery.set('region_id', String(regionId));
+  if (localityId) locationQuery.set('directory_external_id', localityId);
+  const cartKey = locationQuery.size ? `/api/cart?${locationQuery}` : '/api/cart';
   const { cache, mutate } = useSWRConfig();
   const cartSync = getCartSync(cache, mutate);
   cartSync.context.cartKey = cartKey;
   cartSync.context.regionId = regionId;
+  cartSync.context.localityId = localityId;
   cartSync.context.showCartToast = useCartToast().showCartToast;
 
   const {
@@ -181,7 +199,7 @@ export function useCart() {
     mutate: mutateCart,
   } = useSWR(
     cartKey,
-    () => runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined)),
+    () => runSessionRead(() => api.cart.get(cartLocation(regionId, localityId))),
     {
       revalidateOnFocus: false,
       revalidateOnReconnect: true,
@@ -199,7 +217,7 @@ export function useCart() {
 
   const syncCartFromServer = useCallback(async () => {
     const rid = regionIdRef.current;
-    const fresh = await api.cart.get(rid ? { region_id: rid } : undefined);
+    const fresh = await api.cart.get(cartLocation(rid, localityIdRef.current));
     await mutateCart(fresh, { revalidate: false });
     return fresh;
   }, [mutateCart]);
@@ -236,6 +254,7 @@ export function useCart() {
             product_id: productId,
             quantity,
             region_id: rid ?? undefined,
+            ...(localityIdRef.current ? { directory_external_id: localityIdRef.current } : {}),
             ...(variationAttributes?.length ? { variation_attributes: variationAttributes } : {}),
           });
 
@@ -269,6 +288,7 @@ export function useCart() {
           const result = await api.cart.update(itemId, {
             quantity,
             region_id: rid ?? undefined,
+            ...(localityIdRef.current ? { directory_external_id: localityIdRef.current } : {}),
           });
           await syncCartFromServer();
           return result;
@@ -292,6 +312,7 @@ export function useCart() {
           const result = await api.cart.update(itemId, {
             quantity,
             region_id: rid ?? undefined,
+            ...(localityIdRef.current ? { directory_external_id: localityIdRef.current } : {}),
             ...(variationAttributes?.length ? { variation_attributes: variationAttributes } : {}),
           });
           await syncCartFromServer();
@@ -316,7 +337,9 @@ export function useCart() {
         });
 
         try {
-          await api.cart.remove(itemId);
+          const destination = cartLocation(regionIdRef.current, localityIdRef.current);
+          if (localityIdRef.current) await api.cart.remove(itemId, destination);
+          else await api.cart.remove(itemId);
           await syncCartFromServer();
         } catch (err) {
           await syncCartFromServer();
