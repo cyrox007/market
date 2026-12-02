@@ -11,7 +11,7 @@ class DirectoryCoverage
     {
         $verified = [];
         foreach ($territories as $territory) {
-            $id = ($territory['locality_id'] ?? null) ?: (($territory['region_id'] ?? null) ?: ($territory['externalId'] ?? null));
+            $id = ($territory['locality_id'] ?? null) ?: (($territory['municipality_id'] ?? null) ?: (($territory['region_id'] ?? null) ?: ($territory['externalId'] ?? null)));
             if (! $id) {
                 throw ValidationException::withMessages(['directory_territories' => 'Выберите территорию из справочника.']);
             }
@@ -22,10 +22,10 @@ class DirectoryCoverage
                 throw ValidationException::withMessages(['directory_territories' => 'Справочник недоступен. Покрытие не изменено, повторите позже.']);
             }
             $target = $snapshot['target'] ?? [];
-            if (($target['externalId'] ?? null) !== $id || ! in_array($target['kind'] ?? null, ['region', 'locality'], true)) {
-                throw ValidationException::withMessages(['directory_territories' => 'Покрытие должно быть регионом или населённым пунктом.']);
+            if (($target['externalId'] ?? null) !== $id || ! in_array($target['kind'] ?? null, ['region', 'area', 'municipality', 'settlement', 'locality'], true)) {
+                throw ValidationException::withMessages(['directory_territories' => 'Выберите регион, район, муниципальное образование или населённый пункт из справочника.']);
             }
-            if (! empty($territory['locality_id']) && ! empty($territory['region_id'])
+            if (($target['kind'] ?? null) !== 'region' && ! empty($territory['region_id'])
                 && ! collect($snapshot['path'] ?? [])->contains('externalId', $territory['region_id'])) {
                 throw ValidationException::withMessages(['directory_territories' => 'Населённый пункт не принадлежит выбранному региону.']);
             }
@@ -34,10 +34,24 @@ class DirectoryCoverage
                 'label' => $snapshot['label'] ?? $target['label'] ?? $target['name'],
                 'region_id' => $target['kind'] === 'region' ? $id : ($territory['region_id'] ?? null),
                 'locality_id' => $target['kind'] === 'locality' ? $id : null,
+                'municipality_id' => in_array($target['kind'], ['area', 'municipality', 'settlement'], true) ? $id : null,
             ];
         }
 
         return array_values($verified);
+    }
+
+    /** Глубина фактически совпавшего узла, а не сравнение названий. */
+    public function specificity(array $territories, array $snapshot): int
+    {
+        $rank = 0;
+        foreach (array_values($snapshot['path'] ?? []) as $index => $node) {
+            if ($this->matches($territories, ['path' => [$node]])) {
+                $rank = max($rank, $index + 1);
+            }
+        }
+
+        return $rank;
     }
 
     public function matches(array $territories, array $snapshot): bool
