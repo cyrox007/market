@@ -2,7 +2,11 @@
 
 namespace App\Filament\Resources\Shipping\Warehouses\RelationManagers;
 
+use App\Filament\Resources\Shipping\DeliveryZones\DeliveryZoneResource;
+use App\Models\Shipping\DeliveryZone;
+use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
+use Illuminate\Support\Facades\Gate;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Select;
@@ -42,7 +46,38 @@ class DeliveryProfilesRelationManager extends RelationManager
                     ->options(fn () => \App\Models\Shipping\DeliveryZone::query()->orderBy('name')->pluck('name', 'id'))
                     ->searchable()->live()
                     ->visible(fn ($get) => in_array($get('coverage_type'), ['locations', 'hybrid'], true))
-                    ->helperText('Выберите общую зону либо укажите индивидуальное покрытие ниже.'),
+                    ->getSelectedRecordUsing(fn (Select $component): ?DeliveryZone => DeliveryZone::find($component->getState()))
+                    ->createOptionForm(fn (): array => DeliveryZoneResource::zoneFields())
+                    ->createOptionAction(fn (Action $action): Action => $action
+                        ->label('Создать общую зону')->modalHeading('Новая общая зона доставки')
+                        ->visible(fn (): bool => Gate::allows('create', DeliveryZone::class)))
+                    ->createOptionUsing(function (array $data): int {
+                        Gate::authorize('create', DeliveryZone::class);
+                        $zone = DeliveryZone::create($data);
+                        $this->notifyCoverageChanged();
+
+                        return $zone->getKey();
+                    })
+                    ->editOptionForm(fn (): array => DeliveryZoneResource::zoneFields())
+                    ->fillEditOptionActionFormUsing(function (Select $component): array {
+                        $zone = DeliveryZone::findOrFail($component->getState());
+                        Gate::authorize('update', $zone);
+
+                        return $zone->attributesToArray();
+                    })
+                    ->editOptionAction(fn (Action $action, Select $component): Action => $action
+                        ->label('Редактировать общую зону')->modalHeading('Редактирование общей зоны')
+                        ->modalDescription('Изменения вступают в силу сразу для всех связанных направлений и складов, даже если закрыть форму направления без сохранения.')
+                        ->visible(fn (): bool => filled($component->getState())
+                            && ($zone = DeliveryZone::find($component->getState())) !== null
+                            && Gate::allows('update', $zone)))
+                    ->updateOptionUsing(function (array $data, Select $component): void {
+                        $zone = DeliveryZone::findOrFail($component->getState());
+                        Gate::authorize('update', $zone);
+                        $zone->update($data);
+                        $this->notifyCoverageChanged();
+                    })
+                    ->helperText('Выберите, создайте или отредактируйте общую зону прямо здесь. Общая зона используется всеми связанными складами. Новая зона сохраняется отдельно, по умолчанию как черновик.'),
                 \App\Filament\Forms\DeliveryTerritoriesField::make()
                     ->required(fn ($get) => blank($get('delivery_zone_id')) && in_array($get('coverage_type'), ['locations', 'hybrid'], true))
                     ->visible(fn ($get) => blank($get('delivery_zone_id')) && in_array($get('coverage_type'), ['locations', 'hybrid'], true)),
