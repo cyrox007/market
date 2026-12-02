@@ -41,6 +41,7 @@ class DeliveryCoverageMap
                     'per_km' => $profile ? (float) $profile->price_per_km : null,
                     'free_threshold' => $profile?->free_delivery_threshold,
                     'days_min' => $profile?->delivery_days_min, 'days_max' => $profile?->delivery_days_max,
+                    'rule_sources' => $profile ? $coverage->ruleSources($profile, $destination) : [],
                     'override_fields' => $profile ? array_values(array_intersect(array_keys($profile->getDirty()), ['base_price', 'price_per_km', 'delivery_days_min', 'delivery_days_max'])) : [],
                     'rank' => $policy->rank($warehouse->id, $priorities),
                 ];
