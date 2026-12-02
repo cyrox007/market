@@ -26,7 +26,31 @@ final class AddressHierarchy
             $seen[$previous] = true;
         }
 
-        return $targetId !== null && $previous !== $targetId ? null : $path;
+        if ($targetId !== null && $previous !== $targetId) {
+            return null;
+        }
+        // ОКТМО — дополнительное классификаторное свойство, а не ключ покрытия.
+        $codes = [];
+        foreach ($path as &$node) {
+            if (! in_array($node['kind'], ['municipality', 'settlement'], true)) {
+                unset($node['oktmoCode']);
+                continue;
+            }
+            $code = $node['oktmoCode'] ?? null;
+            $node['oktmoCode'] = is_string($code) && preg_match('/^[0-9]{8}$/D', $code) && $code !== '00000000' ? $code : null;
+            if ($node['oktmoCode'] !== null) {
+                $codes[$code] = ($codes[$code] ?? 0) + 1;
+            }
+        }
+        unset($node);
+        foreach ($path as &$node) {
+            if (isset($node['oktmoCode']) && $codes[$node['oktmoCode']] > 1) {
+                $node['oktmoCode'] = null;
+            }
+        }
+        unset($node);
+
+        return $path;
     }
 
     /** Select a municipal object only if the independent chain confirms its identity. */
