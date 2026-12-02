@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import LegalContactDetails from '../../components/legal/LegalContactDetails';
 import LegalPageTemplate from '../../components/legal/LegalPageTemplate';
 import { organizationRequisites } from '../../data/organizationRequisites';
 import { usePageSeo } from '../../hooks/usePageSeo';
@@ -91,17 +92,7 @@ export default function PrivacyPage() {
         Для реализации прав свяжитесь с Оператором по контактам ниже.
       </p>
 
-      <h2>9. Контакты оператора</h2>
-      <p>
-        {r.fullName}
-        <br />
-        Юридический адрес: {r.legalAddress}
-        <br />
-        Тел.:{' '}
-        <a className="text-red-600 hover:underline" href={r.phoneHref}>
-          {r.phoneDisplay}
-        </a>
-      </p>
+      <LegalContactDetails heading="9. Контакты оператора" />
 
       <h2>10. Изменения политики</h2>
       <p>

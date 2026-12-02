@@ -10,13 +10,13 @@ class AdminSessionRecoveryTest extends TestCase
 {
     public function test_guests_cannot_prolong_a_session(): void
     {
-        $this->getJson('/admin_sv/session-status')->assertUnauthorized();
+        $this->getJson('/office/session-status')->assertUnauthorized();
     }
 
     public function test_customers_cannot_use_admin_heartbeat(): void
     {
         $this->actingAs(User::factory()->create(), 'web')
-            ->getJson('/admin_sv/session-status')->assertForbidden();
+            ->getJson('/office/session-status')->assertForbidden();
     }
 
     public function test_operator_heartbeat_returns_current_token_without_rotating_it(): void
@@ -25,13 +25,13 @@ class AdminSessionRecoveryTest extends TestCase
         $user = User::factory()->create();
         $user->assignRole('manager');
         $this->actingAs($user, 'web')->withSession(['_token' => 'current-token'])
-            ->getJson('/admin_sv/session-status', ['X-CSRF-TOKEN' => 'current-token'])
+            ->getJson('/office/session-status', ['X-CSRF-TOKEN' => 'current-token'])
             ->assertOk()->assertJsonPath('csrf_token', 'current-token')
             ->assertJsonPath('user_id', (string) $user->id)
             ->assertHeader('Cache-Control', 'no-store, private')
             ->assertSessionHas('_token', 'current-token');
         $this->actingAs($user, 'web')->withSession(['_token' => 'current-token'])
-            ->getJson('/admin_sv/session-status', ['X-CSRF-TOKEN' => 'old-token'])
+            ->getJson('/office/session-status', ['X-CSRF-TOKEN' => 'old-token'])
             ->assertOk()->assertJsonPath('csrf_token', 'current-token');
     }
 
@@ -47,10 +47,10 @@ class AdminSessionRecoveryTest extends TestCase
         });
         $login = $this->post('/_test/operator-login')->assertNoContent();
         $this->withCookie(config('session.cookie'), $login->getCookie(config('session.cookie'))->getValue());
-        $this->getJson('/admin_sv/session-status')->assertOk();
+        $this->getJson('/office/session-status')->assertOk();
         for ($minute = 0; $minute < 180; $minute += 30) {
             $this->travel(30)->minutes();
-            $this->getJson('/admin_sv/session-status')->assertOk();
+            $this->getJson('/office/session-status')->assertOk();
         }
         $this->assertAuthenticatedAs($user, 'web');
     }

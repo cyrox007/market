@@ -5,14 +5,14 @@ import { readFileSync } from 'node:fs';
 import { randomUUID, randomFillSync } from 'node:crypto';
 const source = readFileSync(new URL('../../services/backend/resources/views/filament/editing-presence.blade.php', import.meta.url),'utf8')
  .split('<script>')[1].split('</script>')[0]
- .replace('@js($presenceResources)',JSON.stringify([{slug:'products',url:'https://example.test/admin_sv/products',product:true}]))
- .replace('@js($presencePages)',JSON.stringify([{slug:'dashboard',url:'https://example.test/admin_sv'}]))
+ .replace('@js($presenceResources)',JSON.stringify([{slug:'products',url:'https://example.test/office/products',product:true}]))
+ .replace('@js($presencePages)',JSON.stringify([{slug:'dashboard',url:'https://example.test/office'}]))
  .replace("@js((string) auth('web')->id())",'"17"')
- .replace("@js(url('/admin_sv/editing-presence'))",'"https://example.test/admin_sv/editing-presence"');
+ .replace("@js(url('/office/editing-presence'))",'"https://example.test/office/editing-presence"');
 function setup(all,{randomUUIDAvailable=true}={}) {
  let tick,time=Date.now();const requests=[];const events={},documentEvents={};
  const document={hidden:false,visibilityState:'visible',querySelectorAll:()=>[],querySelector:()=>null,addEventListener(name,fn){documentEvents[name]=fn;}};
- const context={URL,Map,Array,String,JSON,Date:{now:()=>time},crypto:{ ...(randomUUIDAvailable ? {randomUUID} : {}), getRandomValues:randomFillSync },location:{href:'https://example.test/admin_sv/products/1/edit',pathname:'/admin_sv/products/1/edit'},
+ const context={URL,Map,Array,String,JSON,Date:{now:()=>time},crypto:{ ...(randomUUIDAvailable ? {randomUUID} : {}), getRandomValues:randomFillSync },location:{href:'https://example.test/office/products/1/edit',pathname:'/office/products/1/edit'},
  document,
  setInterval(fn){tick=fn;},setTimeout(){},
  fetch:async(url,options)=>{requests.push({...JSON.parse(options.body),_method:options.method});return {ok:true,json:async()=>({records:{}})};},

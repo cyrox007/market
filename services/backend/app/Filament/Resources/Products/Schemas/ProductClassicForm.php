@@ -262,24 +262,13 @@ class ProductClassicForm extends ProductForm
                                 ->attribute($component, $get->integer('attribute_id', isNullable: true))?->is_multiple)
                             ->searchable()
                             ->live()
-                            ->disabled(fn ($get) => ! $get('attribute_id'))
+                            ->withQuickCreate()
                             ->afterStateUpdated(function (Select $component, $state, $set) {
                                 if ($state !== null && $state !== '' && $state !== []) {
                                     $set('custom_value', null);
                                 }
 
                                 $component->getContainer()->getParentComponent()?->partiallyRender();
-                            })
-                            ->createOptionForm([
-                                TextInput::make('value')->label('Значение')->required()->maxLength(255)
-                                    ->skipRenderAfterStateUpdated(),
-                            ])
-                            ->createOptionUsing(function (array $data, Get $get): int {
-                                $attributeId = $get('attribute_id');
-                                $id = \App\Filament\Resources\Products\Attributes\AttributeValueQuickCreate::create($data, $attributeId);
-                                ProductAttributeFormLookup::current()->forgetValues((int) $attributeId);
-
-                                return $id;
                             }),
 
                         TextInput::make('custom_value')

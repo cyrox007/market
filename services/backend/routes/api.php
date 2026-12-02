@@ -131,6 +131,9 @@ Route::prefix('v1')->group(function () {
 
     // About (public)
     Route::get('/about', [AboutController::class, 'show']);
+    Route::get('/documents', [\App\Http\Controllers\Api\DocumentsController::class, 'show']);
+    Route::get('/documents/{document}/view', [\App\Http\Controllers\Api\DocumentsController::class, 'view'])->whereNumber('document');
+    Route::get('/documents/{document}/download', [\App\Http\Controllers\Api\DocumentsController::class, 'download'])->whereNumber('document');
 
     // Newsletter (public)
     Route::prefix('newsletter')->group(function () {

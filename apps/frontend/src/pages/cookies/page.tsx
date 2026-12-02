@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import LegalContactDetails from '../../components/legal/LegalContactDetails';
 import LegalPageTemplate from '../../components/legal/LegalPageTemplate';
-import { organizationRequisites } from '../../data/organizationRequisites';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import type { SeoMeta } from '../../lib/api';
 
@@ -19,64 +20,35 @@ export default function CookiesPage() {
   );
   usePageSeo(seo);
 
-  const r = organizationRequisites;
-
   return (
     <LegalPageTemplate
       title="Cookie-файлы"
       heroSubtitle="Как и зачем мы используем cookie"
       breadcrumbLabel="Cookie-файлы"
     >
-      <h2>1. Что такое cookie</h2>
-      <p>
-        Cookie — это небольшие файлы, которые сохраняются в браузере на вашем устройстве. Они
-        помогают распознавать пользователя, сохранять настройки и обеспечивать работу отдельных
-        функций сайта.
-      </p>
-
-      <h2>2. Какие cookie мы используем</h2>
+      <h2>1. Технические cookie</h2>
+      <p>Сайт использует cookie для работы сессии и защиты запросов к серверу.</p>
       <ul>
-        <li>
-          <strong>Технические (обязательные)</strong> — необходимы для корректной работы сайта
-          (например, сохранение выбора региона или содержимого корзины).
-        </li>
-        <li>
-          <strong>Функциональные</strong> — запоминают ваши предпочтения и настройки интерфейса.
-        </li>
-        <li>
-          <strong>Аналитические</strong> — помогают понять, как пользователи взаимодействуют с
-          сайтом, чтобы улучшать сервис (если подключены системы аналитики).
-        </li>
+        <li><code>svetofor-mebeli-session</code> связывает запросы браузера с сессией сайта.</li>
+        <li><code>XSRF-TOKEN</code> помогает защищать запросы от подделки.</li>
+        <li><code>beget</code> запоминает прохождение проверки браузера на стороне хостинга.</li>
       </ul>
 
-      <h2>3. Для чего используются cookie</h2>
-      <ul>
-        <li>обеспечение работы сайта и его функций;</li>
-        <li>персонализация интерфейса;</li>
-        <li>статистика и улучшение качества сервиса;</li>
-        <li>защита и предотвращение мошеннических действий.</li>
-      </ul>
-
-      <h2>4. Как управлять cookie</h2>
+      <h2>2. Локальное хранилище браузера</h2>
       <p>
-        Вы можете ограничить или отключить использование cookie в настройках браузера. Обратите
-        внимание: отключение обязательных cookie может привести к некорректной работе сайта.
+        Выбранный регион и населённый пункт, а также отметка об ознакомлении с уведомлением
+        о cookie сохраняются в локальном хранилище браузера.
       </p>
 
-      <h2>5. Контакты</h2>
+      <h2>3. Управление данными сайта</h2>
       <p>
-        По вопросам, связанным с обработкой данных и использованием cookie, вы можете связаться с
-        нами:
-        <br />
-        {r.fullName}
-        <br />
-        Юридический адрес: {r.legalAddress}
-        <br />
-        Тел.:{' '}
-        <a className="text-red-600 hover:underline" href={r.phoneHref}>
-          {r.phoneDisplay}
-        </a>
+        Удалить cookie и данные сайта можно в настройках браузера. После очистки может
+        потребоваться заново выбрать регион или войти в личный кабинет. Блокировка технических
+        cookie может повлиять на работу сайта.
       </p>
+
+      <LegalContactDetails heading="4. Контакты" />
+      <p><Link to="/privacy">Политика конфиденциальности</Link></p>
     </LegalPageTemplate>
   );
 }

@@ -10,7 +10,7 @@
 
 Исходный список доменов — «auth, products, categories, cart, checkout, orders, users». Соответствие реальной структуре:
 
-- **`users`** — отдельного домена в API нет. Функции пользователя распределены: профиль внутри `auth/*`, адреса — `/addresses`, управление пользователями и ролями — только в Filament-админке (`/admin_sv`).
+- **`users`** — отдельного домена в API нет. Функции пользователя распределены: профиль внутри `auth/*`, адреса — `/addresses`, управление пользователями и ролями — только в Filament-админке (`/office`).
 - **`checkout`** — не эндпоинт, а сценарий из нескольких вызовов (см. раздел «Сценарий checkout»).
 - Домены, которых нет в исходном списке, но которые критичны для денег: **платежи и колбэки**, **доставка (shipping)**, **регионы**.
 
@@ -217,7 +217,7 @@
 
 Проверка владения реализована: `show`/`update`/`destroy`/`setDefault` сверяют `address->user_id !== $user->id` и возвращают `403 Forbidden`; `index` фильтрует по `user_id`. IDOR закрыт. Валидация полей адреса — в контроллере (`city`/`street`/`house` и т.п.).
 
-Управление пользователями и ролями — Filament-админка (`/admin_sv`), spatie/permission.
+Управление пользователями и ролями — Filament-админка (`/office`), spatie/permission.
 
 ---
 
@@ -255,8 +255,8 @@
 | `GET /api-docs/metrics` | `routes/web.php` | **Без middleware.** Отдаёт тайминги всех маршрутов. Гейт — только флаг `api_metrics.metrics_route_enabled` (по умолчанию `true`). Отдаёт `{"routes":[]}`, пока сбор метрик выключен (например, без Redis/при `API_METRICS_STORE_ENABLED=false`); при включённом сборе публично раскрывает тайминги API. |
 | `POST /internal/cache/invalidate` | `apps/frontend/server/index.ts` | SSR-сервер. Секрет проверяется, **но при пустом `FRONTEND_SSR_CACHE_INVALIDATE_SECRET` проверка пропускается** — незаданная переменная открывает эндпоинт всем. |
 | `GET /up` | `bootstrap/app.php` | Health-check Laravel. |
-| `GET /admin_sv/orders/{id}/print` | `routes/web.php` | Под Filament-аутентификацией. |
-| `GET /{any}` | `routes/web.php` | Catch-all, отдаёт `index.html` мимо `api|admin_sv|filament|livewire|storage`. |
+| `GET /office/orders/{id}/print` | `routes/web.php` | Под Filament-аутентификацией. |
+| `GET /{any}` | `routes/web.php` | Catch-all, отдаёт `index.html` мимо `api|admin_sv|office|filament|livewire|storage`. |
 | `OPTIONS /api/v1/{any}` | `routes/api.php` | Ручной preflight поверх глобального `HandleCors`. |
 
 ---

@@ -28,7 +28,7 @@ beforeEach(() => {
   vi.mocked(api.addressDirectory.regions).mockResolvedValue({ data: regions });
 });
 
-/** Регион — первым шагом: пункты ищем только внутри него */
+/** Выбираем регион для ограничения поиска. */
 async function pickRegion(name = 'обл. Липецкая') {
   fireEvent.change(await screen.findByLabelText('Регион'), { target: { value: 'Лип' } });
   fireEvent.click(await screen.findByRole('button', { name }));
@@ -53,29 +53,22 @@ describe('LocationModal locality selection', () => {
     view.rerender(<LocationModal isOpen={false} onClose={() => undefined} />);
     expect(signal?.aborted).toBe(true);
   });
-  it('пункт ищется только после выбора региона', async () => {
+  it('ищет город по всей стране при вводе в английской раскладке', async () => {
+    vi.mocked(api.addressDirectory.localities).mockResolvedValue({ data: [city] });
     render(<LocationModal isOpen onClose={vi.fn()} />);
-    expect(await screen.findByLabelText('Населённый пункт')).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Регион'), { target: { value: 'лип' } });
+    fireEvent.change(screen.getByLabelText('Населённый пункт'), { target: { value: 'kbgtwr' } });
+    expect(await screen.findByRole('button', { name: /г\. Липецк/ })).toBeInTheDocument();
+    expect(api.addressDirectory.localities).toHaveBeenCalledWith(
+      { parentExternalId: undefined, q: 'липецк', limit: 50 },
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('исправляет раскладку в фильтре регионов', async () => {
+    render(<LocationModal isOpen onClose={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText('Регион'), { target: { value: 'kbg' } });
     expect(screen.getByRole('button', { name: 'обл. Липецкая' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'респ. Адыгея' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'обл. Липецкая' }));
-    expect(screen.getByLabelText('Населённый пункт')).toBeEnabled();
-    expect(screen.getByText('обл. Липецкая')).toBeInTheDocument();
-  });
-
-  it('регион текущего пункта — по regionExternalId из справочника', async () => {
-    saved.locality = { ...city, label: 'Липецк', regionExternalId: lipetskaya.externalId } as typeof city;
-    render(<LocationModal isOpen onClose={vi.fn()} />);
-    expect(await screen.findByRole('button', { name: 'Изменить регион' })).toBeInTheDocument();
-    expect(screen.getByText('обл. Липецкая')).toBeInTheDocument();
-  });
-
-  it('регион текущего пункта подставляется сам', async () => {
-    saved.locality = city;
-    render(<LocationModal isOpen onClose={vi.fn()} />);
-    expect(await screen.findByLabelText('Населённый пункт')).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Изменить регион' })).toBeInTheDocument();
   });
 
   it('регионы не загрузились — сообщение и повтор', async () => {
@@ -100,6 +93,29 @@ describe('LocationModal locality selection', () => {
     );
     await waitFor(() => expect(selectLocality).toHaveBeenCalledWith(city, null));
     expect(close).toHaveBeenCalled();
+  });
+
+  it('повторно запрашивает координаты после таймаута и показывает точную причину сбоя', async () => {
+    const getCurrentPosition = vi.fn((_success, failure) => failure({ code: 3 }));
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { getCurrentPosition } });
+    render(<LocationModal isOpen onClose={vi.fn()} />);
+    await screen.findByLabelText('Регион');
+    fireEvent.click(screen.getByRole('button', { name: 'Определить моё местоположение' }));
+    expect(getCurrentPosition).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/Браузер не успел определить местоположение/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Населённый пункт')).toBeEnabled();
+    expect(api.localities.detect).not.toHaveBeenCalled();
+  });
+
+  it('не запрашивает разрешение повторно после отказа', async () => {
+    const getCurrentPosition = vi.fn((_success, failure) => failure({ code: 1 }));
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { getCurrentPosition } });
+    render(<LocationModal isOpen onClose={vi.fn()} />);
+    await screen.findByLabelText('Регион');
+    fireEvent.click(screen.getByRole('button', { name: 'Определить моё местоположение' }));
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Доступ к геолокации запрещён/)).toBeInTheDocument();
+    expect(api.localities.detect).not.toHaveBeenCalled();
   });
 
   it('requests nearby settlements and requires explicit confirmation', async () => {

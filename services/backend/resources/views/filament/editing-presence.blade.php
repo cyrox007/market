@@ -20,11 +20,11 @@ foreach(\Filament\Facades\Filament::getPanel('admin_sv')->getPages() as $page){
  const windowId=typeof crypto.randomUUID==='function'?crypto.randomUUID():
   'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const v=crypto.getRandomValues(new Uint8Array(1))[0]&15;return (c==='x'?v:(v&3)|8).toString(16);});
  let busy=false, reported=false, lastInteractionAt=Date.now();
- const endpoint=@js(url('/admin_sv/editing-presence'));
+ const endpoint=@js(url('/office/editing-presence'));
  function target(url,editOnly=false){try{const path=new URL(url,location.href).pathname;for(const r of resources){const base=new URL(r.url).pathname;const tail=path.slice(base.length).match(/^\/([^/]+)(?:\/(edit|operator-edit))?$/);if(path.startsWith(base)&&tail&&(!editOnly||tail[2])&&!['create','import','sort'].includes(tail[1]))return {resource:r.slug,record:decodeURIComponent(tail[1])};}}catch{}return null;}
  function currentPage(){
   const path=new URL(location.href).pathname.replace(/\/+$/,'')||'/';
-  if(path==='/admin_sv') return {kind:'dashboard'};
+  if(path==='/office') return {kind:'dashboard'};
   for(const r of resources){
    const base=new URL(r.url,location.href).pathname.replace(/\/+$/,'');
    if(path===base) return {kind:'resource',resource:r.slug,action:'index'};

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { cn } from '../../../../lib/cn';
 
@@ -6,6 +7,7 @@ export interface CategoryCardItem {
   name: string;
   to: string;
   image?: string | null;
+  fallbackImage?: string;
 }
 
 export default function CategoryCard({
@@ -15,6 +17,10 @@ export default function CategoryCard({
   item: CategoryCardItem;
   className?: string;
 }) {
+  const [failedImage, setFailedImage] = useState<string | null>(null);
+  const image = item.image && item.image !== failedImage ? item.image : item.fallbackImage;
+  const isDesignIllustration = image?.startsWith('/home/category-');
+
   return (
     <Link
       to={item.to}
@@ -22,12 +28,18 @@ export default function CategoryCard({
       aria-label={item.name}
     >
       <div className="aspect-[188/149] overflow-hidden rounded-card bg-surface-grey max-vsm:aspect-auto max-vsm:h-[149px]">
-        {item.image ? (
+        {image ? (
           <img
-            src={item.image}
+            src={image}
             alt=""
             loading="lazy"
-            className="size-full object-cover transition-transform duration-slow group-hover:scale-105"
+            onError={() => {
+              if (item.image && image === item.image) setFailedImage(item.image);
+            }}
+            className={cn(
+              'size-full transition-transform duration-slow group-hover:scale-105',
+              isDesignIllustration ? 'object-contain p-2' : 'object-cover',
+            )}
           />
         ) : null}
       </div>

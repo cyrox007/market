@@ -21,7 +21,7 @@ final class ActivityAudit
             $source = match (true) {
                 $request->is('api/v1/integration/*') => 'integration',
                 $request->is('api/v1/payment/*/callback') => 'bank',
-                $request->is('admin_sv', 'admin_sv/*', 'livewire/*') => 'admin',
+                $request->is('office', 'office/*', 'livewire/*') => 'admin',
                 default => 'storefront',
             };
             $actor ??= in_array($source, ['bank','integration'], true) ? null : ($request->user() ?? $request->user('web'));

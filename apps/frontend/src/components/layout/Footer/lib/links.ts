@@ -21,9 +21,6 @@ export const FOOTER_COLUMNS: FooterColumn[] = [
   {
     title: 'Клиентам',
     links: [
-      { label: 'Кредит и рассрочка' },
-      { label: 'Доставка и сборка', to: '/delivery' },
-      { label: 'Контакты', to: '/contacts' },
       { label: 'Возврат товара', to: '/returns' },
     ],
   },

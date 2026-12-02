@@ -237,7 +237,7 @@ async function createServer() {
           try {
             // Главная: stale-while-revalidate — следующий пользователь сразу получает кэш, в фоне кэш обновляется
             // Ключи без region_id: бэкенд отдаёт один и тот же список товаров (регион только для корзины), кэш общий для всех
-            const [categoriesResponse, featuredResponse, slidersResponse] =
+            const [categoriesResponse, featuredResponse, slidersResponse, contactResponse] =
               await Promise.allSettled([
                 withCacheSWR(
                   createCacheKey('/categories', undefined, undefined),
@@ -254,8 +254,23 @@ async function createServer() {
                   () => ssrApi.sliders.home(),
                   { ttl: 120 },
                 ),
+                ssrApi.contact.get(),
               ]);
 
+            const title = contactResponse.status === 'fulfilled'
+              ? contactResponse.value.contact.home_meta_title?.trim()
+              : null;
+            if (title) {
+              ssrContext.seo = {
+                title,
+                open_graph_title: title,
+                description: null,
+                image: null,
+                canonical_url: null,
+                robots: null,
+                locale: null,
+              };
+            }
             ssrContext.home = {};
             if (categoriesResponse.status === 'fulfilled') {
               ssrContext.home.categories = categoriesResponse.value.data;
@@ -396,6 +411,16 @@ async function createServer() {
             }
           } catch (error) {
             console.error('SSR room data loading error:', error);
+          }
+        }
+
+        // Документы запрашиваем без общего кеша, чтобы снятие публикации вступало в силу сразу.
+        if (new URL(url, 'http://ssr.local').pathname.replace(/\/$/, '') === '/documents') {
+          try {
+            ssrContext.documents = await ssrApi.documents.get();
+            ssrContext.seo = { ...ssrContext.documents.page.seo, canonical_url: ssrContext.documents.page.seo.canonical_url ?? null };
+          } catch (error) {
+            console.error('SSR documents data loading error:', error);
           }
         }
 

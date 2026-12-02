@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { LoaderCircle, Search, X } from 'lucide-react';
 import { useRegion } from '../hooks/useRegion';
 import { api, type CustomerLocality, type DirectoryRegion } from '../lib/api';
 
 interface LocationModalProps { isOpen: boolean; onClose: () => void; isFirstVisit?: boolean }
 
 const LOCALITY_LIMIT = 50;
-/** Регион пункта — regionExternalId из /localities/{id}; у старых сохранённых — по началу подписи */
-const regionOf = (locality: CustomerLocality | null, regions: DirectoryRegion[]) => {
-  if (!locality) return null;
-  const byId = locality.regionExternalId && regions.find((r) => r.externalId === locality.regionExternalId);
-  return byId || (regions.find((r) => locality.label === r.label || locality.label.startsWith(`${r.label},`)) ?? null);
-};
+const SPINNER = 'size-4 shrink-0 motion-safe:animate-spin';
+function normalizeSearch(value: string) {
+  const query = value.trim();
+  if (!/^[a-z\[\];',.`\s-]+$/i.test(query)) return query;
+  const latin = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
+  const cyrillic = 'йцукенгшщзхъфывапролджэячсмитьбюё';
+  return Array.from(query.toLowerCase(), (char) => cyrillic[latin.indexOf(char)] ?? char).join('');
+}
 
 export default function LocationModal({ isOpen, onClose, isFirstVisit = false }: LocationModalProps) {
   const { locality, selectLocality } = useRegion();
@@ -45,9 +47,14 @@ export default function LocationModal({ isOpen, onClose, isFirstVisit = false }:
   const closeHandler = useRef(onClose);
   useEffect(() => { closeHandler.current = onClose; }, [onClose]);
 
-  async function detect() {
+  function detect() {
     if (geoWait || detecting) return;
-    if (!navigator.geolocation) {
+    if (window.isSecureContext === false) {
+      setGeoMessage('Для геолокации откройте сайт по HTTPS или выберите город вручную.');
+      return;
+    }
+    const geolocation = navigator.geolocation;
+    if (!geolocation) {
       setGeoMessage('Браузер не поддерживает геолокацию. Используйте поиск.');
       return;
     }
@@ -57,7 +64,7 @@ export default function LocationModal({ isOpen, onClose, isFirstVisit = false }:
     setDetecting(true);
     setCandidates([]);
     setGeoMessage('Получаем координаты браузера…');
-    navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+    async function onPosition({ coords }: GeolocationPosition) {
       if (controller.signal.aborted) return;
       setGeoMessage('Координаты получены. Ищем ближайшие населённые пункты…');
       try {
@@ -75,17 +82,37 @@ export default function LocationModal({ isOpen, onClose, isFirstVisit = false }:
       } finally {
         if (!controller.signal.aborted) setDetecting(false);
       }
-    }, (failure) => {
-      if (controller.signal.aborted) return;
-      setDetecting(false);
-      setGeoMessage(failure.code === 1 ? 'Доступ к геолокации запрещён. Разрешите его в браузере или используйте поиск.' : 'Не удалось получить координаты. Попробуйте ещё раз или используйте поиск.');
-    }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+    }
+
+    function requestPosition(retry = false) {
+      geolocation.getCurrentPosition(onPosition, (failure) => {
+        if (controller.signal.aborted) return;
+        if (!retry && (failure.code === 2 || failure.code === 3)) {
+          setGeoMessage('Координаты пока недоступны. Пробуем ещё раз…');
+          requestPosition(true);
+          return;
+        }
+
+        setDetecting(false);
+        if (failure.code === 1) {
+          setGeoMessage('Доступ к геолокации запрещён. Разрешите его в браузере или выберите город вручную.');
+        } else if (failure.code === 3) {
+          setGeoMessage('Браузер не успел определить местоположение. Повторите попытку или выберите город вручную.');
+        } else {
+          setGeoMessage('Браузер не смог определить местоположение. Проверьте службы геолокации устройства или выберите город вручную.');
+        }
+      }, { enableHighAccuracy: retry, timeout: retry ? 15000 : 10000, maximumAge: 300000 });
+    }
+
+    requestPosition();
   }
 
   useEffect(() => {
     active.current = isOpen;
     if (!isOpen) return;
     setDetecting(false);
+    setGeoMessage('');
+    setCandidates([]);
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') closeHandler.current(); };
@@ -106,10 +133,8 @@ export default function LocationModal({ isOpen, onClose, isFirstVisit = false }:
       if (controller.signal.aborted) return;
       const list = [...response.data].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
       setRegions(list);
-      setRegion((current) => current ?? regionOf(locality, list));
     }).catch(() => { if (!controller.signal.aborted) setRegionsFailed(true); });
     return () => controller.abort();
-    // Регион текущего пункта — один раз, когда пришёл список
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, regionsAttempt]);
 
@@ -120,17 +145,20 @@ export default function LocationModal({ isOpen, onClose, isFirstVisit = false }:
     // One automatic attempt; explicit button allows retries.
   }, [isOpen, isFirstVisit, locality]);
 
+  const searchQuery = normalizeSearch(query);
+  const hasSearch = searchQuery.length >= 2;
+
   useEffect(() => {
     if (!isOpen) return;
     setResults([]);
     setError('');
-    if (!region || query.trim().length < 2 || searchPaused) { setSearching(false); return; }
+    if (!hasSearch || searchPaused) { setSearching(false); return; }
     const controller = new AbortController();
     setSearching(true);
     const timer = setTimeout(async () => {
       try {
         const response = await api.addressDirectory.localities(
-          { parentExternalId: region.externalId, q: query.trim(), limit: LOCALITY_LIMIT },
+          { parentExternalId: region?.externalId, q: searchQuery, limit: LOCALITY_LIMIT },
           controller.signal,
         );
         if (!controller.signal.aborted) setResults(response.data.filter((item) => /^(?:\d{13}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(item.externalId)));
@@ -144,7 +172,7 @@ export default function LocationModal({ isOpen, onClose, isFirstVisit = false }:
       }
     }, 400);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [isOpen, region, query, searchPaused]);
+  }, [isOpen, region, searchQuery, hasSearch, searchPaused]);
 
   async function choose(item: CustomerLocality) {
     if (saving || searchPaused) return;
@@ -166,22 +194,25 @@ export default function LocationModal({ isOpen, onClose, isFirstVisit = false }:
   }
 
   if (!isOpen) return null;
-  const rows = region && query.trim().length >= 2 ? results : candidates;
-  const filter = regionFilter.trim().toLocaleLowerCase('ru');
+  const rows = hasSearch ? results : candidates;
+  const filter = normalizeSearch(regionFilter).toLocaleLowerCase('ru');
   const shownRegions = filter
     ? regions.filter((r) => r.label.toLocaleLowerCase('ru').includes(filter))
     : regions;
   const chooseRegion = (next: DirectoryRegion | null) => {
     setRegion(next);
     setRegionFilter('');
-    setQuery('');
   };
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-labelledby="locality-title" className="relative w-full max-w-2xl rounded-2xl bg-white p-8 max-h-[85vh] overflow-y-auto" onClick={(event) => event.stopPropagation()}>
         <button aria-label="Закрыть" onClick={onClose} className="absolute right-6 top-6 text-gray-400"><X /></button>
         <h2 id="locality-title" className="mb-2 pr-8 text-2xl font-bold">Выберите город доставки</h2>
-        <p className="mb-5 text-sm text-gray-600">Выберите регион, затем найдите ваш город, посёлок или село.</p>
+        <p className="mb-5 text-sm text-gray-600">Введите название населённого пункта. Регион можно выбрать для уточнения.</p>
+        <div className="relative mb-4">
+          <Search className="absolute left-3 top-3 text-gray-400" size={20} />
+          <input aria-label="Населённый пункт" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Город, посёлок или село…" className="w-full rounded-lg border border-gray-300 py-3 pl-10 pr-4 text-sm" autoFocus />
+        </div>
         {regionsFailed ? (
           <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">
             Не удалось загрузить регионы.{' '}
@@ -196,31 +227,33 @@ export default function LocationModal({ isOpen, onClose, isFirstVisit = false }:
           <div className="mb-4">
             <div className="relative mb-2">
               <Search className="absolute left-3 top-3 text-gray-400" size={20} />
-              <input aria-label="Регион" value={regionFilter} onChange={(event) => setRegionFilter(event.target.value)} placeholder="Область, край, республика…" className="w-full rounded-lg border border-gray-300 py-3 pl-10 pr-4 text-sm" autoFocus />
+              <input aria-label="Регион" value={regionFilter} onChange={(event) => setRegionFilter(event.target.value)} placeholder="Фильтр по региону" className="w-full rounded-lg border border-gray-300 py-3 pl-10 pr-4 text-sm" />
             </div>
-            <div className="max-h-56 space-y-1 overflow-y-auto">
+            {(!hasSearch || filter) && <div className="max-h-56 space-y-1 overflow-y-auto">
               {shownRegions.map((item) => <button key={item.externalId} type="button" onClick={() => chooseRegion(item)} className="w-full rounded-lg px-4 py-2 text-left text-sm hover:bg-gray-50">{item.label}</button>)}
               {!shownRegions.length && <p className="px-4 py-2 text-sm text-gray-500">Регион не найден.</p>}
-            </div>
+            </div>}
           </div>
         ) : (
-          <p role="status" className="mb-4 text-sm text-gray-600">Загружаем регионы…</p>
+          <p role="status" className="mb-4 flex items-center gap-2 text-sm text-gray-600">
+            <LoaderCircle aria-hidden="true" className={SPINNER} /> Загружаем регионы…
+          </p>
         )}
-        <div className="relative mb-4">
-          <Search className="absolute left-3 top-3 text-gray-400" size={20} />
-          <input aria-label="Населённый пункт" value={query} disabled={!region} onChange={(event) => setQuery(event.target.value)} placeholder={region ? 'Введите минимум 2 буквы…' : 'Сначала выберите регион'} className="w-full rounded-lg border border-gray-300 py-3 pl-10 pr-4 text-sm disabled:bg-gray-50" autoFocus={Boolean(region)} />
-        </div>
-        <button disabled={detecting || saving || geoWait > 0} onClick={() => void detect()} className="mb-3 rounded-lg border border-gray-300 px-4 py-2 text-sm disabled:opacity-50">{geoWait ? `Повторить через ${geoWait} с` : detecting ? 'Определяем…' : locality ? 'Определить заново' : 'Определить моё местоположение'}</button>
+        <button disabled={detecting || saving || geoWait > 0} onClick={() => void detect()} className="mb-3 inline-flex items-center gap-2 rounded-lg border border-gray-300 px-4 py-2 text-sm disabled:opacity-50">{detecting && <LoaderCircle aria-hidden="true" className={SPINNER} />}{geoWait ? `Повторить через ${geoWait} с` : detecting ? 'Определяем…' : locality ? 'Определить заново' : 'Определить моё местоположение'}</button>
         {searchWait > 0 && <p role="status" className="mb-3 text-sm text-gray-600">Поиск можно повторить через {searchWait} с. Запрос сохранён.</p>}
         <p role="status" className="mb-3 text-sm text-gray-600">{geoMessage}</p>
         {error && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</p>}
-        {searching ? <p role="status">Ищем населённые пункты…</p> : (
+        {searching ? <p role="status" className="flex items-center gap-2 text-sm text-gray-600">
+          <LoaderCircle aria-hidden="true" className={SPINNER} /> Ищем населённые пункты…
+        </p> : (
           <div className="space-y-2">
             {rows.map((item) => <button key={item.externalId} disabled={saving} onClick={() => void choose(item)} className="w-full rounded-lg border border-gray-200 px-4 py-3 text-left hover:bg-gray-50 disabled:opacity-50"><span className="block font-medium">{item.name}</span><span className="text-sm text-gray-500">{item.label}</span></button>)}
-            {region && query.trim().length >= 2 && !rows.length && !error && !searchWait && <p className="text-sm text-gray-500">Ничего не найдено. Уточните название.</p>}
+            {hasSearch && !rows.length && !error && !searchWait && <p className="text-sm text-gray-500">Ничего не найдено. Уточните название.</p>}
           </div>
         )}
-        {saving && <p role="status" className="mt-3 text-sm">Сохраняем выбор…</p>}
+        {saving && <p role="status" className="mt-3 flex items-center gap-2 text-sm">
+          <LoaderCircle aria-hidden="true" className={SPINNER} /> Сохраняем выбор…
+        </p>}
         {locality && <p className="mt-5 border-t pt-4 text-sm text-gray-600">Текущий выбор: {locality.label || locality.name}</p>}
         <button onClick={onClose} className="mt-5 text-sm text-gray-500">Выбрать позже</button>
       </div>

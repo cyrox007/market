@@ -146,10 +146,11 @@ export const api = {
     regions: (signal?: AbortSignal) =>
       fetchAPI<{ data: DirectoryRegion[] }>('/localities/regions', { signal }),
     localities: (
-      params: { parentExternalId: string; q?: string; limit?: number },
+      params: { parentExternalId?: string; q?: string; limit?: number },
       signal?: AbortSignal,
     ) => {
-      const query = new URLSearchParams({ parentExternalId: params.parentExternalId });
+      const query = new URLSearchParams();
+      if (params.parentExternalId) query.set('parentExternalId', params.parentExternalId);
       if (params.q) query.append('q', params.q);
       if (params.limit) query.append('limit', String(params.limit));
       return fetchAPI<{ data: CustomerLocality[] }>(`/address-directory/localities?${query}`, {
@@ -535,6 +536,11 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(data),
       }),
+  },
+  documents: {
+    get: () => fetchAPI<DocumentsPageResponse>('/documents'),
+    fileUrl: (id: number, mode: 'view' | 'download') =>
+      `${API_BASE_URL.replace(/\/$/, '')}/documents/${id}/${mode}`,
   },
   about: {
     get: () => fetchAPI<{ about: AboutPage }>('/about'),
@@ -994,6 +1000,7 @@ export interface Article {
 
 /** `GET /contact` — настройки «Контакты» из админки; поля, которые не заполнены, — пустые массивы и null */
 export interface ContactInfo {
+  home_meta_title?: string | null;
   company_name: string | null;
   address: string | null;
   phones: { phone?: string | null }[];
@@ -1109,6 +1116,34 @@ export interface Advantage {
   icon?: string | null;
   color?: string | null;
   priority?: number;
+}
+
+export interface DocumentsPageResponse {
+  page: {
+    hero_title: string;
+    hero_description: string | null;
+    info_title: string | null;
+    info_text: string | null;
+    help_title: string | null;
+    help_text: string | null;
+    help_link_label: string | null;
+    email: string | null;
+    phone: string | null;
+    seo: SeoMeta;
+  };
+  categories: Array<{
+    id: number;
+    title: string;
+    icon: string;
+    color: string;
+    files: Array<{
+      id: number;
+      name: string;
+      format: string;
+      size_bytes: number;
+      can_preview: boolean;
+    }>;
+  }>;
 }
 
 export interface AboutPage {

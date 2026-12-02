@@ -104,6 +104,13 @@ class AppServiceProvider extends ServiceProvider
         foreach ([BaseColor::class, ColorSolution::class, ColorElement::class] as $colorModel) {
             Gate::policy($colorModel, ColorDictionaryPolicy::class);
         }
+        foreach ([
+            \App\Models\Page\DocumentsPage::class,
+            \App\Models\Page\DocumentCategory::class,
+            \App\Models\Page\SiteDocument::class,
+        ] as $documentModel) {
+            Gate::policy($documentModel, \App\Policies\DocumentContentPolicy::class);
+        }
         Gate::before(function ($user, string $ability): ?bool {
             if ($user instanceof User && $user->hasRole('super_admin')) {
                 return true;
@@ -120,7 +127,7 @@ class AppServiceProvider extends ServiceProvider
         }
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Auth\Events\Login::class, function ($event): void {
             $audit = app(\App\Services\Audit\ActivityAudit::class);
-            if ($audit->enabled() && $event->user instanceof User && request()->is('admin_sv/*', 'livewire/*')) {
+            if ($audit->enabled() && $event->user instanceof User && request()->is('office/*', 'livewire/*')) {
                 $audit->bestEffort('security', 'admin.login', context: $audit->context($event->user));
             }
         });

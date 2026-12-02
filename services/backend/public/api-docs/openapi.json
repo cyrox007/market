@@ -8771,6 +8771,247 @@
         }
       }
     },
+    "/api/v1/documents": {
+      "get": {
+        "operationId": "getDocumentsPage",
+        "summary": "Настройки страницы и опубликованные документы",
+        "tags": [
+          "Content"
+        ],
+        "responses": {
+          "200": {
+            "description": "Содержимое страницы",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "page",
+                    "categories"
+                  ],
+                  "properties": {
+                    "page": {
+                      "type": "object",
+                      "required": [
+                        "hero_title",
+                        "hero_description",
+                        "info_title",
+                        "info_text",
+                        "help_title",
+                        "help_text",
+                        "help_link_label",
+                        "email",
+                        "phone",
+                        "seo"
+                      ],
+                      "properties": {
+                        "hero_title": {
+                          "type": "string"
+                        },
+                        "hero_description": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "info_title": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "info_text": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "help_title": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "help_text": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "help_link_label": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "email": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "phone": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "seo": {
+                          "$ref": "#/components/schemas/SeoMeta"
+                        }
+                      }
+                    },
+                    "categories": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "title",
+                          "icon",
+                          "color",
+                          "files"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "integer"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string"
+                          },
+                          "color": {
+                            "type": "string",
+                            "enum": [
+                              "red",
+                              "yellow",
+                              "green"
+                            ]
+                          },
+                          "files": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "id",
+                                "name",
+                                "format",
+                                "size_bytes",
+                                "can_preview"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "type": "integer"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "format": {
+                                  "type": "string"
+                                },
+                                "size_bytes": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "can_preview": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{document}/view": {
+      "get": {
+        "operationId": "viewSiteDocument",
+        "summary": "Просмотр опубликованного документа",
+        "tags": [
+          "Content"
+        ],
+        "parameters": [
+          {
+            "name": "document",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Файл (фактический MIME-тип документа)",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Документ или раздел не опубликован либо файл отсутствует"
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{document}/download": {
+      "get": {
+        "operationId": "downloadSiteDocument",
+        "summary": "Скачивание опубликованного документа",
+        "tags": [
+          "Content"
+        ],
+        "parameters": [
+          {
+            "name": "document",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Файл (фактический MIME-тип документа)",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Документ или раздел не опубликован либо файл отсутствует"
+          }
+        }
+      }
+    },
     "/api/v1/about": {
       "get": {
         "operationId": "getAbout",
@@ -10734,7 +10975,7 @@
           "Integration 1C"
         ],
         "summary": "Защищённое прямое чтение заказов после периода охлаждения",
-        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /admin_sv/onec-orders-access (только super_admin), отзывается там же. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включается отдельно. GET не предоставляет запись статусов.",
+        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включается отдельно. GET не предоставляет запись статусов.",
         "security": [
           {
             "oneCOrdersToken": []

@@ -1,7 +1,9 @@
+import useSWR from 'swr';
 import { Link } from 'react-router-dom';
 import { Clock, Mail, Phone, Users } from 'lucide-react';
 import { VkIcon, WhatsAppIcon } from '../../ui/icons/brands';
 import { organizationRequisites } from '../../../data/organizationRequisites';
+import { api } from '../../../lib/api';
 import { FOOTER_COLUMNS, FOOTER_CONTACTS } from './lib/links';
 
 /**
@@ -86,6 +88,24 @@ function requisiteLines() {
  * в первом ряду, часы и соцсети во втором. Ниже 550 — снова столбец.
  */
 function Contacts() {
+  const { data } = useSWR('/contact', () => api.contact.get(), {
+    revalidateOnFocus: false,
+    dedupingInterval: 300_000,
+  });
+  const networks = data?.contact?.social_networks ?? [];
+  const socials = [
+    { label: 'ВКонтакте', Icon: VkIcon, hosts: ['vk.com', 'vk.ru'] },
+    { label: 'WhatsApp', Icon: WhatsAppIcon, hosts: ['wa.me', 'whatsapp.com'] },
+  ].flatMap(({ label, Icon, hosts }) => {
+    const link = networks.find(({ url }) => {
+      const parsed = parseSocialUrl(url?.trim() ?? '');
+      return parsed?.protocol === 'https:'
+        && parsed.pathname.length > 1
+        && hosts.some((host) => parsed.hostname === host || parsed.hostname.endsWith('.' + host));
+    });
+    return link ? [{ label, Icon, url: link.url.trim() }] : [];
+  });
+
   return (
     <div className="grid grid-cols-1 gap-4 max-md:w-full max-md:grid-cols-2 max-vsm:grid-cols-1">
       <a
@@ -113,29 +133,26 @@ function Contacts() {
         </span>
       </p>
 
-      <div className="flex items-center gap-3">
-        <Users className={`${CONTACT_ICON} text-ink-inverse`} aria-hidden="true" />
-        <div className="flex items-center gap-2">
-          <a
-            href={FOOTER_CONTACTS.vk}
-            target="_blank"
-            rel="noreferrer"
-            aria-label="ВКонтакте"
-            className={SOCIAL}
-          >
-            <VkIcon className="size-6" />
-          </a>
-          <a
-            href={FOOTER_CONTACTS.whatsapp}
-            target="_blank"
-            rel="noreferrer"
-            aria-label="WhatsApp"
-            className={SOCIAL}
-          >
-            <WhatsAppIcon className="size-6" />
-          </a>
+      {socials.length > 0 && (
+        <div className="flex items-center gap-3">
+          <Users className={`${CONTACT_ICON} text-ink-inverse`} aria-hidden="true" />
+          <div className="flex items-center gap-2">
+            {socials.map(({ label, Icon, url }) => (
+              <a key={label} href={url} target="_blank" rel="noreferrer" aria-label={label} className={SOCIAL}>
+                <Icon className="size-6" />
+              </a>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
+}
+
+function parseSocialUrl(value: string) {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
 }
