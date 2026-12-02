@@ -31,12 +31,18 @@ class DeliveryServiceProfileResource extends Resource
 
     public static function form(Schema $schema): Schema
     {
-        return $schema->columns(1)->components([
+        return $schema->columns(1)->components(static::serviceFields());
+    }
+
+    /** Одна схема для общего справочника и вложенных действий склада. */
+    public static function serviceFields(): array
+    {
+        return [
             TextInput::make('name')->label('Название')->required()->maxLength(255),
             Toggle::make('is_active')->label('Активен')->default(false)
                 ->helperText('Неактивный профиль исключает все связанные направления из автоматического расчёта.'),
             DeliveryServiceTariffsField::make(),
-        ]);
+        ];
     }
 
     public static function table(Table $table): Table
