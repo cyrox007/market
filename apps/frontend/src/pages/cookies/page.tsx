@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import useSWR from 'swr';
+import LegalContactDetails from '../../components/legal/LegalContactDetails';
 import LegalPageTemplate from '../../components/legal/LegalPageTemplate';
 import { usePageSeo } from '../../hooks/usePageSeo';
-import { api, type SeoMeta } from '../../lib/api';
+import type { SeoMeta } from '../../lib/api';
 
 export default function CookiesPage() {
   const seo: SeoMeta = useMemo(
@@ -19,16 +19,6 @@ export default function CookiesPage() {
     [],
   );
   usePageSeo(seo);
-
-  const { data } = useSWR('/contact', () => api.contact.get(), {
-    revalidateOnFocus: false,
-    dedupingInterval: 300_000,
-  });
-  const contact = data?.contact;
-  const company = contact?.company_name?.trim();
-  const address = contact?.address?.trim();
-  const phones = contact?.phones.map(({ phone }) => phone?.trim() || '').filter(Boolean) ?? [];
-  const emails = contact?.emails.map(({ email }) => email?.trim() || '').filter(Boolean) ?? [];
 
   return (
     <LegalPageTemplate
@@ -57,23 +47,7 @@ export default function CookiesPage() {
         cookie может повлиять на работу сайта.
       </p>
 
-      {(company || address || phones.length > 0 || emails.length > 0) && (
-        <>
-          <h2>4. Контакты</h2>
-          {company && <p>{company}</p>}
-          {address && <p>Адрес — {address}</p>}
-          {phones.map((phone) => (
-            <p key={phone}>
-              Телефон — <a href={`tel:${phone.replace(/[^+\d]/g, '')}`}>{phone}</a>
-            </p>
-          ))}
-          {emails.map((email) => (
-            <p key={email}>
-              Электронная почта — <a href={`mailto:${email}`}>{email}</a>
-            </p>
-          ))}
-        </>
-      )}
+      <LegalContactDetails heading="4. Контакты" />
       <p><Link to="/privacy">Политика конфиденциальности</Link></p>
     </LegalPageTemplate>
   );
