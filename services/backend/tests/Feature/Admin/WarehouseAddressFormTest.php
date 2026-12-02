@@ -54,8 +54,9 @@ class WarehouseAddressFormTest extends TestCase
         $this->assertSame('123', $warehouse->address_external_id);
         $this->assertSame('Воронеж, ДОМ 10', $warehouse->address);
         $this->assertSame('warehouse_point', $warehouse->coordinate_precision);
-        $this->assertSame(1, $warehouse->processing_days_min);
-        $this->assertSame(3, $warehouse->processing_days_max);
+        // Новый физический склад не настраивает срок подготовки в форме.
+        $this->assertSame(0, $warehouse->processing_days_min);
+        $this->assertSame(0, $warehouse->processing_days_max);
     }
 
     public function test_saved_address_hydrates_without_hierarchy_request(): void
