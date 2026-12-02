@@ -30,7 +30,9 @@ class WarehouseCoverage
         if (! $warehouse->is_active || ! $profile->is_active || $profile->service_tariffs === null || ! empty($profile->constraints)) {
             return false;
         }
-        $territory = app(DirectoryCoverage::class)->matches($profile->directory_territories ?? [], $destination);
+        $territory = $profile->delivery_zone_id === null
+            ? app(DirectoryCoverage::class)->matches($profile->directory_territories ?? [], $destination)
+            : app(RegionalDeliveryPolicy::class)->matchingZones($destination)->contains('id', $profile->delivery_zone_id);
         $point = $destination['point'] ?? null;
         $distance = $point ? app(WarehouseDistance::class)->kilometres($warehouse, $point['latitude'], $point['longitude']) : null;
         $radius = $distance !== null && $profile->radius_km !== null && $distance <= (float) $profile->radius_km;
@@ -43,9 +45,21 @@ class WarehouseCoverage
         };
     }
 
+    /** Сначала наиболее конкретная общая зона, затем прежний порядок профилей. */
+    public function orderedProfiles(Warehouse $warehouse, array $destination): \Illuminate\Support\Collection
+    {
+        $zones = app(RegionalDeliveryPolicy::class)->matchingZones($destination)->pluck('id')->all();
+
+        return $warehouse->deliveryProfiles->sortBy(function (WarehouseDeliveryProfile $profile) use ($zones): array {
+            $rank = array_search($profile->delivery_zone_id, $zones, true);
+
+            return [$rank === false ? PHP_INT_MAX : $rank, $profile->priority, $profile->id];
+        })->values();
+    }
+
     public function firstProfile(Warehouse $warehouse, array $destination): ?WarehouseDeliveryProfile
     {
-        return $warehouse->deliveryProfiles->sortBy([['priority', 'asc'], ['id', 'asc']])
+        return $this->orderedProfiles($warehouse, $destination)
             ->first(fn ($profile) => $this->profileMatches($profile, $warehouse, $destination));
     }
 }
