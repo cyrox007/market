@@ -152,6 +152,7 @@ class MultiWarehouseBundleDelivery
                     $backordered[] = ['product_id' => (int) $skuId, 'quantity' => (int) $qty];
                 }
             }
+            [$supplyMin, $supplyMax] = app(SupplyLeadTime::class)->days($warehouse, regional: $profile?->delivery_zone_id !== null);
             $allocations[] = [
                 'backorder_items' => $backordered,
                 'warehouse_id' => (int) $warehouse->id,
@@ -162,24 +163,25 @@ class MultiWarehouseBundleDelivery
                     $warehouse->getAttributes(), $warehouse->physicalSite?->getAttributes(),
                 ])),
                 'profile_id' => $profile?->id,
-                'profile_fingerprint' => $profile ? hash('sha256', json_encode($profile->getAttributes())) : null,
+                'profile_fingerprint' => $profile ? app(DeliveryProfileFingerprint::class)->make($profile) : null,
                 'items' => $items,
                 'transport_cost' => $transportCost,
                 ...$best['source']['services'],
                 'service_options' => $best['source']['service_options'],
-                'processing_days_min' => (int) $warehouse->processing_days_min,
-                'processing_days_max' => (int) $warehouse->processing_days_max,
+                'processing_days_min' => $supplyMin,
+                'processing_days_max' => $supplyMax,
                 'delivery_days_min' => (int) $profile?->delivery_days_min,
                 'delivery_days_max' => (int) $profile?->delivery_days_max,
             ];
             if ($warehouse->stock_mode === 'availability') {
                 foreach (array_keys($best['items']) as $skuId) {
                     $availability = $warehouse->productAvailabilities->firstWhere('product_id', $skuId);
+                    [$min, $max] = app(SupplyLeadTime::class)->days($warehouse, $availability);
                     $allocations[array_key_last($allocations)]['processing_days_min'] = max(
-                        $allocations[array_key_last($allocations)]['processing_days_min'], (int) ($availability->processing_days_min ?? 0)
+                        $allocations[array_key_last($allocations)]['processing_days_min'], $min
                     );
                     $allocations[array_key_last($allocations)]['processing_days_max'] = max(
-                        $allocations[array_key_last($allocations)]['processing_days_max'], (int) ($availability->processing_days_max ?? 0)
+                        $allocations[array_key_last($allocations)]['processing_days_max'], $max
                     );
                 }
             }
