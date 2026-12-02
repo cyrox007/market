@@ -31,7 +31,13 @@ class DeliveryCoverageMapPage extends Page
     {
         abort_unless(static::canAccess(), 403);
 
-        return app(WarehouseAddressOptions::class)->initial('regions', null);
+        // Импортированные идентификаторы могут отличаться от legacy-кодов списка регионов.
+        $imported = \App\Models\Shipping\DeliveryTerritoryBoundary::query()
+            ->get(['region_external_id', 'hierarchy'])->groupBy('region_external_id')
+            ->map(fn ($rows) => collect($rows->first()->hierarchy['path'])->firstWhere('kind', 'region')['label']
+                ?? collect($rows->first()->hierarchy['path'])->firstWhere('kind', 'region')['name'] ?? $rows->first()->region_external_id)->all();
+
+        return $imported + app(WarehouseAddressOptions::class)->initial('regions', null);
     }
 
     public function warehouses(): array
