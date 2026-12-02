@@ -40,6 +40,7 @@ class WarehouseDeliveryQuoteTest extends TestCase
                 'outside' => [['kind' => 'locality', 'externalId' => 'other', 'name' => 'Другой']],
                 'area48' => [$region, $area],
                 'village48', 'district-house' => [$region, $area, $village],
+                'other-village-house' => [$region, $area, ['kind' => 'locality', 'externalId' => 'village49', 'name' => 'Другое село']],
                 default => [$region, $city],
             };
 
@@ -200,6 +201,10 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $this->assertSame(0.0, $selected['transport_cost']);
         $this->assertSame(5, $selected['transit_days_min']);
         $this->assertSame(7, $selected['transit_days_max']);
+        $otherVillage = $this->quote('other-village-house')['selected'];
+        $this->assertSame(0.0, $otherVillage['transport_cost']);
+        $this->assertSame(2, $otherVillage['transit_days_min']);
+        $this->assertSame(4, $otherVillage['transit_days_max']);
         $this->assertSame(1500.0, $this->quote()['selected']['transport_cost']);
         $this->assertSame(2, $this->quote()['selected']['transit_days_min']);
         $this->assertSame($selected['profile_fingerprint'], app(\App\Services\Shipping\DeliveryProfileFingerprint::class)->make($profile->fresh()));
@@ -209,6 +214,18 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $this->assertSame(0.0, $source['base_price']);
         $this->assertSame(5, $source['delivery_days_min']);
         $this->assertSame(1500.0, (float) $profile->fresh()->base_price);
+
+        $order = Order::factory()->create(['fulfillment_snapshot' => $selected]);
+        $rules = $profile->territory_overrides;
+        $rules[0]['base_price'] = 999;
+        $profile->update(['territory_overrides' => $rules]);
+        try {
+            \Illuminate\Support\Facades\DB::transaction(fn () => app(WarehouseOrderStock::class)->reserve($order));
+            $this->fail('Изменение исключения должно отменить старый расчёт.');
+        } catch (\Illuminate\Validation\ValidationException $error) {
+            $this->assertArrayHasKey('delivery', $error->errors());
+        }
+        $this->assertSame(5.0, $warehouse->productStocks()->firstOrFail()->quantity);
     }
 
     public function test_direction_exclusion_cannot_fall_back_to_another_profile_or_remote_delivery_from_same_warehouse(): void
