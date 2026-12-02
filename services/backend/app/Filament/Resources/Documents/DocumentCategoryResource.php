@@ -51,7 +51,7 @@ class DocumentCategoryResource extends Resource
             IconColumn::make('is_published')->label('Опубликован')->boolean(),
         ])->defaultSort('sort_order')->recordActions([
             EditAction::make(),
-            DeleteAction::make(),
+            DeleteAction::make()->visible(fn (DocumentCategory $record): bool => ! $record->documents()->exists()),
         ]);
     }
 
