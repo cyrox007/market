@@ -12,7 +12,7 @@ class DeliveryZone extends Model
 {
     use InvalidatesFulfillment;
 
-    protected $fillable = ['name', 'directory_territories', 'warehouse_priorities', 'priority', 'is_active'];
+    protected $fillable = ['name', 'directory_territories', 'warehouse_priorities', 'priority', 'is_active', 'blocks_delivery'];
 
     protected $attributes = ['warehouse_priorities' => '[]', 'priority' => 100, 'is_active' => false];
 
@@ -21,6 +21,7 @@ class DeliveryZone extends Model
         'warehouse_priorities' => 'array',
         'priority' => 'integer',
         'is_active' => 'boolean',
+        'blocks_delivery' => 'boolean',
     ];
 
     protected static function booted(): void
