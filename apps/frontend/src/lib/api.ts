@@ -188,15 +188,12 @@ export const api = {
       }),
   },
   cart: {
-    get: (params?: { region_id?: number }) => {
-      const query = new URLSearchParams();
-      if (params?.region_id) query.append('region_id', params.region_id.toString());
-      return fetchAPI<Cart>(`/cart?${query.toString()}`);
-    },
+    get: (params?: LocationParams) => fetchAPI<Cart>(`/cart${locationSearch(params)}`),
     add: (data: {
       product_id: number;
       quantity?: number;
       region_id?: number;
+      directory_external_id?: string;
       color?: string;
       size?: string;
     }) =>
@@ -212,7 +209,7 @@ export const api = {
       }),
     update: (
       itemId: number,
-      data: { quantity: number; region_id?: number; color?: string; size?: string },
+      data: { quantity: number; region_id?: number; directory_external_id?: string; color?: string; size?: string },
     ) =>
       fetchAPI<{
         item: CartItem;
@@ -224,8 +221,8 @@ export const api = {
         method: 'PUT',
         body: JSON.stringify(data),
       }),
-    remove: (itemId: number) =>
-      fetchAPI<{ message: string }>(`/cart/${itemId}`, {
+    remove: (itemId: number, params?: LocationParams) =>
+      fetchAPI<{ message: string }>(`/cart/${itemId}${locationSearch(params)}`, {
         method: 'DELETE',
       }),
     clear: () =>
