@@ -29,7 +29,7 @@ class CatalogDestination
             if (\App\Services\Address\AddressHierarchy::isLocality($target)) {
                 $snapshot['path'] = array_merge($snapshot['path'] ?? [], [$target]);
             }
-            if (! in_array($target['kind'] ?? null, ['region', 'locality', 'building'], true) && ! \App\Services\Address\AddressHierarchy::isLocality($target)) {
+            if (! in_array($target['kind'] ?? null, ['region', 'area', 'municipality', 'settlement', 'locality', 'building'], true) && ! \App\Services\Address\AddressHierarchy::isLocality($target)) {
                 throw ValidationException::withMessages(['directory_external_id' => 'Выберите регион, населённый пункт или здание.']);
             }
             if (($target['kind'] ?? null) === 'building') {
