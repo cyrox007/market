@@ -119,6 +119,23 @@ class WarehouseCoverage
             ->sortBy('specificity')->values()->all();
     }
 
+    /** Источник каждого параметра для административной диагностики. */
+    public function ruleSources(WarehouseDeliveryProfile $profile, array $destination): array
+    {
+        $fields = ['base_price', 'price_per_km', 'delivery_days_min', 'delivery_days_max'];
+        $sources = array_fill_keys($fields, 'Базовый профиль: '.$profile->name);
+        foreach ($this->matchingOverrides($profile, $destination) as $rule) {
+            if ($rule['mode'] !== 'override') { continue; }
+            $labels = collect($rule['territories'])->filter(fn ($territory) => app(DirectoryCoverage::class)->matches([$territory], $destination))
+                ->pluck('label')->implode(', ');
+            foreach ($fields as $field) {
+                if (isset($rule[$field])) { $sources[$field] = 'Исключение: '.$labels; }
+            }
+        }
+
+        return $sources;
+    }
+
     /** Применяем только непустые значения. Клон используется для расчёта, а не сохранения. */
     public function effectiveProfile(WarehouseDeliveryProfile $profile, array $destination): ?WarehouseDeliveryProfile
     {
