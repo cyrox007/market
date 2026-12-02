@@ -47,6 +47,7 @@ class DirectoryCoverage
             }
             $verified[$id] = [
                 'externalId' => $id, 'kind' => $target['kind'], 'kladrCode' => $target['kladrCode'] ?? (ctype_digit($id) ? $id : null),
+                ...(in_array($target['kind'], ['municipality', 'settlement'], true) ? ['oktmoCode' => $target['oktmoCode'] ?? null] : []),
                 'label' => $snapshot['label'] ?? $target['label'] ?? $target['name'],
                 'region_id' => $target['kind'] === 'region' ? $id : ($territory['region_id'] ?? collect($snapshot['path'] ?? [])->firstWhere('kind', 'region')['externalId'] ?? null),
                 'locality_id' => $target['kind'] === 'locality' ? $id : null,
