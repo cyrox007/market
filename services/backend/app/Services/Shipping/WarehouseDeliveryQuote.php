@@ -108,7 +108,7 @@ class WarehouseDeliveryQuote
             }
             $distance = $point ? app(WarehouseDistance::class)->kilometres($warehouse, $point['latitude'], $point['longitude']) : null;
             $preparationMax = max($preparationMin, $preparationMax);
-            foreach ($warehouse->deliveryProfiles as $profile) {
+            foreach (app(WarehouseCoverage::class)->orderedProfiles($warehouse, $destination) as $profile) {
                 if (! app(WarehouseCoverage::class)->profileMatches($profile, $warehouse, $destination)) {
                     continue;
                 }
@@ -179,7 +179,12 @@ class WarehouseDeliveryQuote
             }
         }
         unset($option);
-        $options = collect($options)->sortBy([['has_preorders', 'asc'], ['total_fulfillment_cost', 'asc'], ['delivery_days_max', 'asc'], ['warehouse_id', 'asc']])->values()->all();
+        $policy = app(RegionalDeliveryPolicy::class);
+        $priorities = $policy->priorities($destination);
+        $options = ($priorities !== []
+            ? collect($options)->sortBy(fn (array $option): array => $policy->sourceScore($option, $priorities))
+            : collect($options)->sortBy([['has_preorders', 'asc'], ['total_fulfillment_cost', 'asc'], ['delivery_days_max', 'asc'], ['warehouse_id', 'asc']]))
+            ->values()->all();
         if (! $options && isset($serviceErrors)) {
             throw $serviceErrors;
         }
