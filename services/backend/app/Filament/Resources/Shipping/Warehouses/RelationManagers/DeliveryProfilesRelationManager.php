@@ -57,6 +57,25 @@ class DeliveryProfilesRelationManager extends RelationManager
                 Toggle::make('is_active')->label('Профиль активен')->default(true)->columnSpanFull()
                     ->helperText('Выключенный профиль не участвует в новых расчётах. Сохранённые условия прежних заказов не переписываются.'),
             ])->columns(2)->columnSpanFull(),
+            Section::make('Исключения и индивидуальные условия')->description('Дочерние территории наследуют параметры. Пустое поле оставляет наследование, 0 — явное значение. Запрет не допускает резервную доставку с этого склада.')->schema([
+                \Filament\Forms\Components\Repeater::make('territory_overrides')
+                    ->label('Правила внутри покрытия')->defaultItems(0)->addActionLabel('Добавить исключение')
+                    ->schema([
+                        Select::make('mode')->label('Действие')->options([
+                            'override' => 'Индивидуальные условия',
+                            'disabled' => 'Запретить доставку с этого склада',
+                        ])->required()->default('override')->live(),
+                        \App\Filament\Forms\DeliveryTerritoriesField::make('territories')->required(),
+                        TextInput::make('base_price')->label('Базовый тариф, ₽')->numeric()->minValue(0)
+                            ->visible(fn ($get) => $get('mode') === 'override'),
+                        TextInput::make('price_per_km')->label('Доплата за км, ₽')->numeric()->minValue(0)
+                            ->visible(fn ($get) => $get('mode') === 'override'),
+                        TextInput::make('delivery_days_min')->label('Срок от, дней')->integer()->minValue(0)
+                            ->visible(fn ($get) => $get('mode') === 'override'),
+                        TextInput::make('delivery_days_max')->label('Срок до, дней')->integer()->minValue(0)
+                            ->visible(fn ($get) => $get('mode') === 'override'),
+                    ])->columns(2),
+            ])->visible(fn ($get) => in_array($get('coverage_type'), ['locations', 'hybrid'], true))->columnSpanFull(),
             Section::make('Дополнительный расчёт')->collapsed()->schema([
                 TextInput::make('price_per_km')->label('Доплата за километр по прямой')->numeric()->minValue(0)->default(0)->prefix('₽')
                     ->helperText('Необязательно: 0 отключает доплату. Прибавляется к базовой цене за каждый километр по прямой. Нужны координаты склада и покупателя.'),
@@ -99,6 +118,9 @@ class DeliveryProfilesRelationManager extends RelationManager
     public function tariffData(array $data): array
     {
         unset($data['use_profile_tariffs']);
+        if (($data['coverage_type'] ?? null) === 'radius') {
+            $data['territory_overrides'] = [];
+        }
         if (empty($data['delivery_service_profile_id'])) {
             $data['service_tariffs'] = $data['service_tariffs'] ?? [];
         }
