@@ -86,6 +86,7 @@ class MultiWarehouseBundleStock
         $sources = [];
         foreach ($allocations as $source) {
             $warehouse = $this->verifySource($source, ($quote['mode'] ?? null) === 'other_region');
+            app(WarehouseCoverage::class)->assertOrderDeliveryAllowed($warehouse, $quote);
             $sources[$warehouse->id] = $warehouse;
         }
         $quote['demand_reservation'] = true;
