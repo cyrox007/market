@@ -10,7 +10,8 @@ import type { Cart, CartItem } from '../lib/api';
 const showCartToast = vi.fn();
 
 vi.mock('./useCounters', () => ({ useCounters: () => ({ setCartCount: vi.fn() }) }));
-vi.mock('./useRegion', () => ({ useRegion: () => ({ getRegionId: () => null }) }));
+const region = vi.hoisted(() => ({ locality: undefined as { externalId: string } | undefined }));
+vi.mock('./useRegion', () => ({ useRegion: () => ({ getRegionId: () => null, locality: region.locality }) }));
 vi.mock('../contexts/cart-toast-context', () => ({ useCartToast: () => ({ showCartToast }) }));
 
 const api = vi.hoisted(() => ({
@@ -44,7 +45,25 @@ const quantityOf = (cart: Cart | null, productId: number) =>
 
 beforeEach(() => {
   vi.resetAllMocks();
+  region.locality = undefined;
   resetSessionQueue();
+});
+
+describe('useCart locality', () => {
+  it('passes the selected directory locality to cart reads and mutations', async () => {
+    region.locality = { externalId: 'city48' };
+    api.cart.add.mockResolvedValue({ item: line(55, 7, 1), was_adjusted: false, message: '' });
+    api.cart.update.mockResolvedValue({ item: line(55, 7, 2), was_adjusted: false, message: '' });
+    api.cart.remove.mockResolvedValue({});
+    const { result } = await renderCart(cartOf(), cartOf(line(55, 7, 1)));
+    expect(api.cart.get).toHaveBeenCalledWith({ directory_external_id: 'city48' });
+    await act(async () => { await result.current.addToCart(7, 1); });
+    expect(api.cart.add).toHaveBeenCalledWith(expect.objectContaining({ directory_external_id: 'city48' }));
+    await act(async () => { await result.current.updateQuantity(55, 2); });
+    expect(api.cart.update).toHaveBeenCalledWith(55, expect.objectContaining({ directory_external_id: 'city48' }));
+    await act(async () => { await result.current.removeFromCart(55); });
+    expect(api.cart.remove).toHaveBeenCalledWith(55, { directory_external_id: 'city48' });
+  });
 });
 
 describe('useCart.setCartQuantity', () => {
