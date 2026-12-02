@@ -56,6 +56,92 @@ class WarehouseDeliveryQuoteTest extends TestCase
         return app(WarehouseDeliveryQuote::class)->calculate($id, [['product_id' => $this->product->id, 'quantity' => $quantity]]);
     }
 
+    public function test_regional_priority_falls_back_to_central_and_ignores_physical_preparation(): void
+    {
+        $near = $this->warehouse(['base_price' => 4000], 3, ['name' => 'Ближний склад']);
+        $central = $this->warehouse(['base_price' => 1000], 10, ['name' => 'ЦС']);
+        $zone = \App\Models\Shipping\DeliveryZone::create([
+            'name' => 'Регион', 'is_active' => true,
+            'directory_territories' => [['region_id' => 'region48']],
+            'warehouse_priorities' => [['warehouse_id' => $near->id], ['warehouse_id' => $central->id]],
+        ]);
+        foreach ([$near, $central] as $warehouse) {
+            $warehouse->deliveryProfiles()->first()->update(['delivery_zone_id' => $zone->id]);
+        }
+
+        $quote = $this->quote()['selected'];
+        $this->assertSame($near->id, $quote['warehouse_id']);
+        $this->assertSame(2, $quote['delivery_days_min']);
+        $this->assertSame(4, $quote['delivery_days_max']);
+        $this->assertSame(0, $quote['processing_days_min']);
+        $this->assertSame($central->id, $this->quote(quantity: 5)['selected']['warehouse_id']);
+
+        $destination = app(\App\Services\Shipping\WarehouseCoverage::class)->destination(null, [
+            'path' => [['kind' => 'region', 'externalId' => 'region48']],
+        ]);
+        $sources = app(\App\Services\Shipping\FulfillmentSourceResolver::class)->resolve($this->product, $destination);
+        $this->assertSame($near->id, $sources->first()['warehouse_id']);
+        $near->productStocks()->first()->update(['reserved_quantity' => 3]);
+        $this->assertSame($central->id, $this->quote()['selected']['warehouse_id']);
+        $this->assertSame($central->id, app(\App\Services\Shipping\FulfillmentSourceResolver::class)->resolve($this->product, $destination)->first()['warehouse_id']);
+    }
+
+    public function test_city_direction_overrides_region_and_inherits_source_priority(): void
+    {
+        $warehouse = $this->warehouse();
+        $region = \App\Models\Shipping\DeliveryZone::create([
+            'name' => 'Область', 'is_active' => true, 'priority' => 1,
+            'directory_territories' => [['region_id' => 'region48']],
+            'warehouse_priorities' => [['warehouse_id' => $warehouse->id]],
+        ]);
+        $city = \App\Models\Shipping\DeliveryZone::create([
+            'name' => 'Город', 'is_active' => true, 'priority' => 999,
+            'directory_territories' => [['region_id' => 'region48', 'locality_id' => 'city48']],
+            'warehouse_priorities' => [],
+        ]);
+        $warehouse->deliveryProfiles()->first()->update(['delivery_zone_id' => $region->id, 'priority' => 1]);
+        $profile = $warehouse->deliveryProfiles()->create([
+            'name' => 'Городской тариф', 'coverage_type' => 'locations', 'delivery_zone_id' => $city->id,
+            'priority' => 999, 'base_price' => 600, 'delivery_days_min' => 1, 'delivery_days_max' => 2,
+        ]);
+        $quote = $this->quote()['selected'];
+        $this->assertSame($profile->id, $quote['profile_id']);
+        $this->assertSame(600.0, $quote['delivery_cost']);
+        $fingerprint = $quote['profile_fingerprint'];
+        $city->update(['is_active' => false]);
+        $this->assertNotSame($fingerprint, app(\App\Services\Shipping\DeliveryProfileFingerprint::class)->make($profile->fresh()));
+        $this->assertSame(1500.0, $this->quote()['selected']['delivery_cost']);
+    }
+
+    public function test_shared_service_profile_and_factory_lead_time_are_used(): void
+    {
+        $warehouse = $this->warehouse(attributes: ['source_type' => 'manufacturer', 'stock_mode' => 'availability']);
+        $warehouse->productAvailabilities()->create([
+            'product_id' => $this->product->id, 'available_to_order' => true,
+            'processing_days_min' => 10, 'processing_days_max' => 14,
+        ]);
+        $zone = \App\Models\Shipping\DeliveryZone::create([
+            'name' => 'Область', 'is_active' => true,
+            'directory_territories' => [['region_id' => 'region48']],
+            'warehouse_priorities' => [['warehouse_id' => $warehouse->id]],
+        ]);
+        $services = \App\Models\Shipping\DeliveryServiceProfile::create([
+            'name' => 'Сборка', 'is_active' => true,
+            'service_tariffs' => ['assembly_price' => 500, 'requires_assembly' => true],
+        ]);
+        $profile = $warehouse->deliveryProfiles()->first();
+        $profile->update(['delivery_zone_id' => $zone->id, 'delivery_service_profile_id' => $services->id]);
+        $quote = $this->quote()['selected'];
+        $this->assertSame(12, $quote['delivery_days_min']);
+        $this->assertSame(18, $quote['delivery_days_max']);
+        $this->assertSame(500.0, $quote['assembly_cost']);
+        $services->update(['service_tariffs' => ['assembly_price' => 800, 'requires_assembly' => true]]);
+        $this->assertNotSame($quote['profile_fingerprint'], app(\App\Services\Shipping\DeliveryProfileFingerprint::class)->make($profile->fresh()));
+        $this->assertSame(800.0, $this->quote()['selected']['assembly_cost']);
+        $services->update(['is_active' => false]);
+        $this->assertFalse($this->quote()['available']);
+    }
+
     public function test_region_inheritance_price_and_total_days(): void
     {
         $this->warehouse();
