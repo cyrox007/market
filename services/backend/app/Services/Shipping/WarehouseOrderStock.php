@@ -39,6 +39,7 @@ class WarehouseOrderStock
         if (! $warehouse?->is_active || $warehouse->stock_mode !== $quote['stock_mode']) {
             throw ValidationException::withMessages(['delivery' => 'Условия доставки изменились. Пересчитайте заказ.']);
         }
+        app(WarehouseCoverage::class)->assertOrderDeliveryAllowed($warehouse, $quote);
         if (isset($quote['warehouse_fingerprint']) && hash('sha256', json_encode([$warehouse->getAttributes(), $warehouse->physicalSite?->getAttributes()])) !== $quote['warehouse_fingerprint']) {
             throw ValidationException::withMessages(['delivery' => 'Параметры склада изменились. Пересчитайте заказ.']);
         }
