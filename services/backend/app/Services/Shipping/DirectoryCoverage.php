@@ -29,6 +29,10 @@ class DirectoryCoverage
                 && ! collect($snapshot['path'] ?? [])->contains('externalId', $territory['region_id'])) {
                 throw ValidationException::withMessages(['directory_territories' => 'Населённый пункт не принадлежит выбранному региону.']);
             }
+            if (! empty($territory['municipality_id']) && ! empty($territory['locality_id'])
+                && ! collect($snapshot['path'] ?? [])->contains('externalId', $territory['municipality_id'])) {
+                throw ValidationException::withMessages(['directory_territories' => 'Населённый пункт не принадлежит выбранному району.']);
+            }
             $verified[$id] = [
                 'externalId' => $id, 'kind' => $target['kind'], 'kladrCode' => $target['kladrCode'] ?? (ctype_digit($id) ? $id : null),
                 'label' => $snapshot['label'] ?? $target['label'] ?? $target['name'],
