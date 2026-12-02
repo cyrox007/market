@@ -28,7 +28,7 @@ class WarehouseStockResolver
         $destination ??= request()->attributes->get('warehouse_destination') ?? app(WarehouseCoverage::class)->destination($location);
         return $product->warehouseStocks()
             ->whereHas('warehouse', fn ($q) => $q->where('is_active', true)->where('stock_mode', 'quantity'))
-            ->with(['warehouse.physicalSite', 'warehouse.deliveryProfiles'])
+            ->with(['warehouse.physicalSite', 'warehouse.deliveryProfiles.serviceProfile'])
             ->get()->filter(function ($stock) use ($destination): bool {
                 if (! $destination['specified']) {
                     return true;
@@ -64,7 +64,7 @@ class WarehouseStockResolver
         }
         $stocks = $product->warehouseStocks()
             ->whereHas('warehouse', fn ($q) => $q->where('is_active', true)->where('stock_mode', 'quantity'))
-            ->with(['warehouse.physicalSite', 'warehouse.deliveryProfiles'])->get()
+            ->with(['warehouse.physicalSite', 'warehouse.deliveryProfiles.serviceProfile'])->get()
             ->filter(fn ($stock) => app(CartStockReservations::class)->available($stock->warehouse_id, $stock->product_id, (float) $stock->quantity) >= 1);
 
         return $stocks->isNotEmpty()
@@ -83,7 +83,7 @@ class WarehouseStockResolver
         return \App\Models\Inventory\SourceProductAvailability::where('product_id', $product->id)
             ->when(! $product->backorder, fn ($q) => $q->where('available_to_order', true))
             ->whereHas('warehouse', fn ($q) => $q->where('is_active', true)->where('stock_mode', 'availability'))
-            ->with(['warehouse.physicalSite', 'warehouse.deliveryProfiles'])->get()
+            ->with(['warehouse.physicalSite', 'warehouse.deliveryProfiles.serviceProfile'])->get()
             ->contains(function ($row) use ($destination): bool {
                 return ! $destination['specified'] || app(WarehouseCoverage::class)->firstProfile($row->warehouse, $destination) !== null;
             });
