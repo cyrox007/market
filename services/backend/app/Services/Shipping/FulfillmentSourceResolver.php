@@ -58,6 +58,8 @@ class FulfillmentSourceResolver
                     return null;
                 }
 
+                [$supplyMin, $supplyMax] = app(SupplyLeadTime::class)->days($warehouse, $availability, $profile->delivery_zone_id !== null);
+
                 return [
                     'warehouse_id' => $warehouse->id,
                     'source_name' => $warehouse->name,
@@ -75,8 +77,8 @@ class FulfillmentSourceResolver
                     'base_price' => (float) $profile->base_price,
                     'delivery_days_min' => (int) $profile->delivery_days_min,
                     'delivery_days_max' => (int) $profile->delivery_days_max,
-                    'processing_days_min' => (int) ($availability?->processing_days_min ?? $warehouse->processing_days_min),
-                    'processing_days_max' => (int) ($availability?->processing_days_max ?? $warehouse->processing_days_max),
+                    'processing_days_min' => $supplyMin,
+                    'processing_days_max' => $supplyMax,
                 ];
             })
             ->filter();
