@@ -22,10 +22,6 @@ interface TopBarProps {
 
 const DEFAULT_LINKS: TopBarLink[] = [
   { to: '/stores', label: 'Магазины' },
-  { to: '/delivery', label: 'Доставка и сборка' },
-  // Маршрута /credit в router/config.tsx нет — ссылка увела бы на 404
-  { to: '/credit', label: 'Кредит и рассрочка', disabled: true },
-  { to: '/contacts', label: 'Контакты' },
 ];
 
 /** Верхняя полоса шапки. Замеры и адаптив — market-docs/13-header.md */
