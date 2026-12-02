@@ -89,7 +89,8 @@ class WarehouseAddressFormTest extends TestCase
         $manager = Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
             'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
         ]);
-        $manager->callTableAction('edit', $profile, data: ['name' => 'Renamed'])->assertHasNoTableActionErrors();
+        $manager->callTableAction('edit', $profile, data: ['name' => 'Renamed'])->assertHasNoTableActionErrors()
+            ->assertDispatched('warehouse-delivery-profiles-changed', warehouseId: $warehouse->id);
         $this->assertIsArray($profile->fresh()->service_tariffs);
         $this->assertNull($profile->fresh()->services_location_id);
 
