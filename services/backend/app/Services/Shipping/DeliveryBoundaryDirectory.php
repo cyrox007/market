@@ -38,7 +38,7 @@ class DeliveryBoundaryDirectory
             }
             $geometry = $this->geometry($feature['geometry'] ?? null, $points);
             $snapshot = $directory->hierarchy($id);
-            $target = $snapshot['target'] ?? [];
+            $target = \App\Services\Address\AddressHierarchy::territoryTarget($snapshot);
             if (($target['externalId'] ?? null) !== $id
                 || ! in_array($target['kind'] ?? null, ['area', 'municipality', 'settlement'], true)
                 || ! collect($snapshot['path'] ?? [])->contains(fn ($node) => ($node['kind'] ?? null) === 'region' && ($node['externalId'] ?? null) === $regionId)) {
@@ -50,7 +50,7 @@ class DeliveryBoundaryDirectory
                 'region_external_id' => $regionId,
                 'label' => mb_substr((string) ($snapshot['label'] ?? $target['label'] ?? $target['name'] ?? $id), 0, 255),
                 'kind' => $target['kind'],
-                'hierarchy' => ['path' => $destination['path']],
+                'hierarchy' => ['path' => $destination['path'], 'municipalPath' => $destination['municipalPath'], 'external_id' => $id],
                 'geometry' => $geometry,
                 'source' => $source,
                 'source_date' => $date,
@@ -89,7 +89,7 @@ class DeliveryBoundaryDirectory
         }
         try {
             $snapshot = app(AddressDirectoryClient::class)->hierarchy($id);
-            $target = $snapshot['target'] ?? [];
+            $target = \App\Services\Address\AddressHierarchy::territoryTarget($snapshot);
             if (($target['externalId'] ?? null) === $id
                 && in_array($target['kind'] ?? null, ['area', 'municipality', 'settlement'], true)
                 && collect($snapshot['path'] ?? [])->contains(fn ($node) => ($node['kind'] ?? null) === 'region' && ($node['externalId'] ?? null) === $regionId)) {
