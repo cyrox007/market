@@ -11,12 +11,14 @@ class OtherRegionDelivery
     /** Ближайший склад вне зоны покупателя, где свободен весь заказ, иначе раскладка по складам; остатки в $warehouses уже за вычетом удержаний в корзинах. */
     public function option(Collection $warehouses, array $quantities, array $destination, ?array $point): ?array
     {
+        $policy = app(RegionalDeliveryPolicy::class);
+        $priorities = $policy->priorities($destination);
         $nearest = $warehouses
             ->filter(fn (Warehouse $warehouse) => $warehouse->is_active && $warehouse->stock_mode === 'quantity'
                 && app(WarehouseCoverage::class)->firstProfile($warehouse, $destination) === null
                 && collect($quantities)->every(fn ($quantity, $id) => ($warehouse->productStocks->firstWhere('product_id', $id)?->quantity ?? 0) >= $quantity))
             ->map(fn (Warehouse $warehouse) => [$warehouse, $point ? app(WarehouseDistance::class)->kilometres($warehouse, $point['latitude'], $point['longitude']) : null])
-            ->sortBy(fn (array $candidate) => [$candidate[1] === null, $candidate[1] ?? 0, $candidate[0]->id])
+            ->sortBy(fn (array $candidate) => [$policy->rank((int) $candidate[0]->id, $priorities), $candidate[1] === null, $candidate[1] ?? 0, $candidate[0]->id])
             ->first();
         if ($nearest) {
             [$warehouse, $distance] = $nearest;
