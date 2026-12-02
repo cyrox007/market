@@ -536,6 +536,11 @@ export const api = {
         body: JSON.stringify(data),
       }),
   },
+  documents: {
+    get: () => fetchAPI<DocumentsPageResponse>('/documents'),
+    fileUrl: (id: number, mode: 'view' | 'download') =>
+      `${API_BASE_URL.replace(/\/$/, '')}/documents/${id}/${mode}`,
+  },
   about: {
     get: () => fetchAPI<{ about: AboutPage }>('/about'),
   },
@@ -1109,6 +1114,34 @@ export interface Advantage {
   icon?: string | null;
   color?: string | null;
   priority?: number;
+}
+
+export interface DocumentsPageResponse {
+  page: {
+    hero_title: string;
+    hero_description: string | null;
+    info_title: string | null;
+    info_text: string | null;
+    help_title: string | null;
+    help_text: string | null;
+    help_link_label: string | null;
+    email: string | null;
+    phone: string | null;
+    seo: SeoMeta;
+  };
+  categories: Array<{
+    id: number;
+    title: string;
+    icon: string;
+    color: string;
+    files: Array<{
+      id: number;
+      name: string;
+      format: string;
+      size_bytes: number;
+      can_preview: boolean;
+    }>;
+  }>;
 }
 
 export interface AboutPage {
