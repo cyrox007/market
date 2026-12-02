@@ -29,7 +29,10 @@ class WarehouseCoverage
             }
         }
 
-        return ['path' => $path, 'municipalPath' => \App\Services\Address\AddressHierarchy::municipalPath($snapshot ?? []), 'location_ids' => $ids, 'point' => $point,
+        return ['path' => $path, 'municipalPath' => \App\Services\Address\AddressHierarchy::municipalPath($snapshot ?? []),
+            'external_id' => $target['externalId'] ?? $snapshot['external_id'] ?? null,
+            'target_kind' => \App\Services\Address\AddressHierarchy::isLocality($target) ? 'locality' : ($snapshot['target_kind'] ?? $target['kind'] ?? collect($path)->last()['kind'] ?? null),
+            'location_ids' => $ids, 'point' => $point,
             'specified' => $location !== null || $snapshot !== null || $point !== null];
     }
 
