@@ -22,17 +22,22 @@ class RegionalDeliveryPolicy
         $coverage = app(DirectoryCoverage::class);
 
         return $this->zones->map(function (DeliveryZone $zone) use ($destination, $coverage): array {
-            $specificity = 0;
-            foreach ($zone->directory_territories as $territory) {
-                if ($coverage->matches([$territory], $destination)) {
-                    $specificity = max($specificity, ($territory['kind'] ?? null) === 'locality' ? 2 : 1);
-                }
-            }
+            $specificity = $coverage->specificity($zone->directory_territories, $destination);
 
             return ['zone' => $zone, 'specificity' => $specificity];
         })->filter(fn (array $row): bool => $row['specificity'] > 0)
             ->sortBy(fn (array $row): array => [-$row['specificity'], $row['zone']->priority, $row['zone']->id])
             ->pluck('zone')->values();
+    }
+
+    /** Явный глобальный запрет не является отсутствием тарифа. */
+    public function deliveryBlocked(array $destination, bool $lock = false): bool
+    {
+        $zones = $lock
+            ? DeliveryZone::query()->where('is_active', true)->where('blocks_delivery', true)->orderBy('id')->lockForUpdate()->get()
+            : $this->matchingZones($destination)->where('blocks_delivery', true);
+
+        return $zones->contains(fn (DeliveryZone $zone): bool => app(DirectoryCoverage::class)->matches($zone->directory_territories, $destination));
     }
 
     /** Пустой список города наследует порядок подходящего региона. */
