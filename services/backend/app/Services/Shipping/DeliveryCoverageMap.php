@@ -68,6 +68,7 @@ class DeliveryCoverageMap
 
         return [
             'type' => 'FeatureCollection', 'features' => $features,
+            'sources' => $warehouses->map(fn ($warehouse) => ['id' => $warehouse->id, 'name' => $warehouse->name])->values()->all(),
             'warehouses' => $warehouses->map(function ($warehouse) {
                 $point = $warehouse->dispatchCoordinates();
 
