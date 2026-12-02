@@ -10,13 +10,20 @@ class DeliveryProfileFingerprint
     public function make(WarehouseDeliveryProfile $profile, bool $lock = false): string
     {
         $attributes = $profile->getAttributes();
-        if ($profile->delivery_zone_id === null) {
+        if ($profile->delivery_zone_id === null && $profile->delivery_service_profile_id === null) {
             return hash('sha256', json_encode($attributes));
         }
 
-        $query = $profile->deliveryZone();
-        $zone = $lock ? $query->lockForUpdate()->first() : $query->first();
+        $related = [];
+        foreach (['deliveryZone' => 'delivery_zone_id', 'serviceProfile' => 'delivery_service_profile_id'] as $relation => $key) {
+            if ($profile->{$key} === null) {
+                continue;
+            }
+            $query = $profile->{$relation}();
+            $record = $lock ? $query->lockForUpdate()->first() : $profile->{$relation};
+            $related[$relation] = $record?->getAttributes();
+        }
 
-        return hash('sha256', json_encode([$attributes, $zone?->getAttributes()]));
+        return hash('sha256', json_encode([$attributes, $related]));
     }
 }
