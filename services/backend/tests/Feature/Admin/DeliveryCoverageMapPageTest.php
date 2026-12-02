@@ -33,7 +33,10 @@ class DeliveryCoverageMapPageTest extends TestCase
 
     public function test_map_is_not_accessible_to_unprivileged_user(): void
     {
-        $this->actingAs(User::factory()->create());
+        Role::findOrCreate('viewer', 'web');
+        $user = User::factory()->create();
+        $user->assignRole('viewer');
+        $this->actingAs($user);
         Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
         $this->assertFalse(DeliveryCoverageMapPage::canAccess());
         $this->get(DeliveryCoverageMapPage::getUrl(panel: 'admin_sv'))->assertForbidden();
