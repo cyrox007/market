@@ -5,6 +5,8 @@ namespace App\Filament\Pages;
 use App\Models\Inventory\Warehouse;
 use App\Services\Address\WarehouseAddressOptions;
 use App\Services\Shipping\DeliveryCoverageMap;
+use App\Services\Shipping\DeliveryMapBulkEditor;
+use Illuminate\Validation\ValidationException;
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\Validator;
 
@@ -46,6 +48,45 @@ class DeliveryCoverageMapPage extends Page
         abort_unless(static::canAccess(), 403);
 
         return Warehouse::where('is_active', true)->orderBy('name')->pluck('name', 'id')->all();
+    }
+
+    public function profiles(int $warehouseId): array
+    {
+        abort_unless(static::canAccess(), 403);
+
+        return Warehouse::whereKey($warehouseId)->where('is_active', true)->firstOrFail()
+            ->deliveryProfiles()->active()->whereIn('coverage_type', ['locations', 'hybrid'])
+            ->orderBy('name')->get(['id', 'name'])->map(fn ($profile) => ['id' => $profile->id, 'name' => $profile->name])->all();
+    }
+
+    public function previewBulk(array $input): array
+    {
+        abort_unless(static::canAccess(), 403);
+
+        try {
+            return ['ok' => true, ...app(DeliveryMapBulkEditor::class)->preview($input)];
+        } catch (ValidationException $error) {
+            return ['ok' => false, 'error' => $error->validator->errors()->first()];
+        } catch (\RuntimeException $error) {
+            report($error);
+
+            return ['ok' => false, 'error' => 'Не удалось проверить настройки. Проверьте доступность справочника.'];
+        }
+    }
+
+    public function applyBulk(array $input, string $token): array
+    {
+        abort_unless(static::canAccess(), 403);
+
+        try {
+            return ['ok' => true, ...app(DeliveryMapBulkEditor::class)->apply($input, $token)];
+        } catch (ValidationException $error) {
+            return ['ok' => false, 'error' => $error->validator->errors()->first()];
+        } catch (\RuntimeException $error) {
+            report($error);
+
+            return ['ok' => false, 'error' => 'Настройки не сохранены. Повторите проверку.'];
+        }
     }
 
     public function coverage(string $regionId, ?int $warehouseId = null): array
