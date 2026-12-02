@@ -5,7 +5,7 @@
         labels: {configured:'Настроено', blocked:'Запрещено', unconfigured:'Нет настроенного направления', address_required:'Нужен адрес / координаты', no_priority:'Нет заданного приоритета'},
         statusColors: {configured:'#16a34a', blocked:'#dc2626', unconfigured:'#94a3b8', address_required:'#d97706', no_priority:'#64748b'},
         fieldLabels: {base_price:'Базовая цена', price_per_km:'Доплата за км', delivery_days_min:'Срок от', delivery_days_max:'Срок до'},
-        warehouseColor(id) { return 'hsl('+((Math.max(0,(this.data?.warehouses ?? []).findIndex(w => w.id === id))*137.508)%360)+' 65% 43%)'; },
+        warehouseColor(id) { return 'hsl('+((Math.max(0,(this.data?.sources ?? []).findIndex(w => w.id === id))*137.508)%360)+' 65% 43%)'; },
         init() {
             if (this.disposed || this.map) return;
             if (!window.L) {
@@ -101,7 +101,7 @@
             <p x-show="layer === 'price'" class="mt-2 text-sm">Стоимость: до 3 000 ₽ — зелёный, до 5 000 ₽ — оранжевый, выше — фиолетовый. Красный — запрет.</p>
             <p x-show="layer === 'time'" class="mt-2 text-sm">Перевозка: до 3 дней — зелёный, до 7 — оранжевый, дольше — фиолетовый. Красный — запрет.</p>
             <div x-show="layer === 'warehouse'" class="mt-2 flex flex-wrap gap-3 text-sm">
-                <template x-for="w in data?.warehouses ?? []" :key="w.id">
+                <template x-for="w in data?.sources ?? []" :key="w.id">
                     <span><span class="inline-block h-3 w-3 rounded" :style="'background:'+warehouseColor(w.id)"></span> <span x-text="w.name"></span></span>
                 </template>
             </div>
