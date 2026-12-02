@@ -80,6 +80,29 @@ class DeliveryBoundaryDirectory
             ->orderBy('label')->limit(50)->pluck('label', 'external_id')->all();
     }
 
+    public function search(?string $regionId, string $search): array
+    {
+        $options = $this->options($regionId, $search);
+        $id = trim($search);
+        if (! $regionId || isset($options[$id]) || ! preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i', $id)) {
+            return $options;
+        }
+        try {
+            $snapshot = app(AddressDirectoryClient::class)->hierarchy($id);
+            $target = $snapshot['target'] ?? [];
+            if (($target['externalId'] ?? null) === $id
+                && in_array($target['kind'] ?? null, ['area', 'municipality', 'settlement'], true)
+                && collect($snapshot['path'] ?? [])->contains(fn ($node) => ($node['kind'] ?? null) === 'region' && ($node['externalId'] ?? null) === $regionId)) {
+                $options[$id] = $snapshot['label'] ?? $target['label'] ?? $id;
+            }
+        } catch (\RuntimeException|ValidationException $error) {
+            // Отсутствие результата не является подтверждением принадлежности.
+            report($error);
+        }
+
+        return $options;
+    }
+
     private function validateMetadata(string $regionId, string $source, string $date): void
     {
         \Illuminate\Support\Facades\Validator::make(['region' => $regionId, 'source' => $source, 'date' => $date], [
@@ -105,7 +128,7 @@ class DeliveryBoundaryDirectory
                 }
                 foreach ($ring as $point) {
                     if (! is_array($point) || ! array_is_list($point) || count($point) !== 2
-                        || ! is_numeric($point[0]) || ! is_numeric($point[1])
+                        || (! is_int($point[0]) && ! is_float($point[0])) || (! is_int($point[1]) && ! is_float($point[1]))
                         || ! is_finite((float) $point[0]) || ! is_finite((float) $point[1])
                         || abs((float) $point[0]) > 180 || abs((float) $point[1]) > 90 || ++$points > self::MAX_POINTS) {
                         $this->invalid('Некорректные координаты WGS84 или превышен лимит точек. Упростите геометрию.');
