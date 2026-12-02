@@ -61,6 +61,7 @@ class ContactSettingsPage extends Page implements HasForms
         $workingHours = array_values($workingHours);
 
         $this->form->fill([
+            'home_meta_title' => $settings->home_meta_title ?? null,
             'company_name' => $settings->company_name ?? null,
             'address' => $settings->address ?? null,
             'phones' => $phones,
@@ -84,6 +85,13 @@ class ContactSettingsPage extends Page implements HasForms
                             ->label(__('filament/admin_sv/contact_settings_page.адрес'))
                             ->rows(3),
                     ])->columns(1),
+                Section::make('SEO главной страницы')
+                    ->schema([
+                        TextInput::make('home_meta_title')
+                            ->label('Meta Title')
+                            ->maxLength(255)
+                            ->helperText('Заголовок вкладки браузера и HTML-тег title главной страницы.'),
+                    ]),
                 Section::make(__('filament/admin_sv/contact_settings_page.контакты'))
                     ->schema([
                         Repeater::make('phones')

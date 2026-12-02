@@ -112,6 +112,9 @@ export function createSSRApi(req: IncomingMessage) {
   const fetchAPI = createSSRFetch(req);
 
   return {
+    contact: {
+      get: () => fetchAPI<{ contact: { home_meta_title?: string | null } }>('/contact'),
+    },
     auth: {
       me: () => fetchAPI<{ user: any }>('/auth/me'),
     },

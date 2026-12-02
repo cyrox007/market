@@ -21,9 +21,16 @@ Route::get('/office/session-status', function (\Illuminate\Http\Request $request
 Route::get('api-docs/metrics', ApiMetricsController::class)
     ->name('api-docs.metrics');
 
-/* Route::get('/', function () {
-    return view('welcome');
-}); */
+Route::get('/', function () {
+    $html = File::get(public_path('index.html'));
+    $title = trim(\App\Models\Settings\ContactSettings::query()->find(1)?->home_meta_title ?? '');
+
+    if ($title !== '') {
+        $html = preg_replace_callback('/<title>.*?<\/title>/is', fn () => '<title>'.e($title).'</title>', $html, 1);
+    }
+
+    return response($html);
+});
 
 // Always register routes so route caching cannot bypass the runtime simulator guard.
 Route::get('/__local/sber/{id}', [\App\Http\Controllers\LocalSberController::class, 'show'])
