@@ -1,6 +1,6 @@
 <x-filament-panels::page>
     <div x-data="{
-        region: '', warehouse: '', layer: 'status', busy: false, error: '', selected: null, data: null,
+        region: '', warehouse: @js((string) ($this->warehouseContext ?? '')), layer: 'status', busy: false, error: '', selected: null, data: null,
         multi: false, picked: [], profiles: [], profile: '', mode: 'override', basePrice: '', perKm: '', daysMin: '', daysMax: '', preview: null, notice: '',
         map: null, polygons: null, markers: null, timer: null, observer: null, disposed: false, attempts: 0,
         labels: {configured:'Настроено', blocked:'Запрещено', unconfigured:'Нет настроенного направления', address_required:'Нужен адрес / координаты', no_priority:'Нет заданного приоритета'},
@@ -109,8 +109,10 @@
                 </label>
                 <label>Источник
                     <x-filament::input.wrapper>
-                        <x-filament::input.select x-model="warehouse" x-bind:disabled="busy" x-on:change="load()">
-                            <option value="">По настроенной очереди</option>
+                        <x-filament::input.select x-model="warehouse" x-bind:disabled="busy || @js($this->warehouseContext !== null)" x-on:change="load()">
+                            @if($this->warehouseContext === null)
+                                <option value="">По настроенной очереди</option>
+                            @endif
                             @foreach($this->warehouses() as $id => $label)
                                 <option value="{{ $id }}">{{ $label }}</option>
                             @endforeach
