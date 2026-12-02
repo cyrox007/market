@@ -14,7 +14,7 @@ class WarehouseDeliveryProfile extends Model
     protected $attributes = ['service_tariffs' => '[]'];
 
     protected $fillable = [
-        'warehouse_id', 'delivery_zone_id', 'name', 'coverage_type', 'radius_km', 'base_price', 'price_per_km',
+        'warehouse_id', 'delivery_zone_id', 'delivery_service_profile_id', 'name', 'coverage_type', 'radius_km', 'base_price', 'price_per_km',
         'free_delivery_threshold', 'delivery_days_min', 'delivery_days_max', 'priority',
         'is_active', 'constraints', 'directory_territories', 'service_tariffs',
     ];
@@ -55,6 +55,21 @@ class WarehouseDeliveryProfile extends Model
                 throw \Illuminate\Validation\ValidationException::withMessages(['coverage_type' => 'Проверьте радиус, стоимость и диапазон сроков доставки.']);
             }
         });
+    }
+
+    public function serviceProfile(): BelongsTo
+    {
+        return $this->belongsTo(DeliveryServiceProfile::class, 'delivery_service_profile_id');
+    }
+
+    /** Индивидуальные тарифы не подменяют отключённый общий профиль. */
+    public function effectiveServiceTariffs(): ?array
+    {
+        if ($this->delivery_service_profile_id === null) {
+            return $this->service_tariffs;
+        }
+
+        return $this->serviceProfile?->is_active ? $this->serviceProfile->service_tariffs : null;
     }
 
     public function deliveryZone(): BelongsTo
