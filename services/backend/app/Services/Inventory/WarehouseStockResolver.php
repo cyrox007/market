@@ -65,7 +65,8 @@ class WarehouseStockResolver
         $stocks = $product->warehouseStocks()
             ->whereHas('warehouse', fn ($q) => $q->where('is_active', true)->where('stock_mode', 'quantity'))
             ->with(['warehouse.physicalSite', 'warehouse.deliveryProfiles.serviceProfile'])->get()
-            ->filter(fn ($stock) => app(CartStockReservations::class)->available($stock->warehouse_id, $stock->product_id, (float) $stock->quantity) >= 1);
+            ->filter(fn ($stock) => ! app(WarehouseCoverage::class)->isExcluded($stock->warehouse, $destination)
+                && app(CartStockReservations::class)->available($stock->warehouse_id, $stock->product_id, (float) $stock->quantity) >= 1);
 
         return $stocks->isNotEmpty()
             && ! $stocks->contains(fn ($stock) => app(WarehouseCoverage::class)->firstProfile($stock->warehouse, $destination) !== null);
