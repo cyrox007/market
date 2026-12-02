@@ -45,6 +45,49 @@ class FulfillmentFrontContractTest extends TestCase
         return $warehouse;
     }
 
+    public function test_cart_holds_follow_regional_priority_and_full_quantity_like_delivery_quote(): void
+    {
+        $sku = Product::factory()->create(['stock' => 20]);
+        // ЦС создан первым и дешевле: старый алгоритм удерживал бы именно его.
+        $central = $this->warehouse($sku, ['name' => 'ЦС'], ['base_price' => 500], 10);
+        $preferred = $this->warehouse($sku, ['name' => 'Региональный'], ['base_price' => 2000], 3);
+        $zone = \App\Models\Shipping\DeliveryZone::create([
+            'name' => 'Регион', 'is_active' => true,
+            'directory_territories' => [['region_id' => 'region48']],
+            'warehouse_priorities' => [['warehouse_id' => $preferred->id], ['warehouse_id' => $central->id]],
+        ]);
+        foreach ([$central, $preferred] as $warehouse) {
+            $warehouse->deliveryProfiles()->firstOrFail()->update(['delivery_zone_id' => $zone->id]);
+        }
+        $item = $this->postJson('/api/v1/cart', [
+            'product_id' => $sku->id, 'quantity' => 2, 'directory_external_id' => 'city48',
+        ])->assertCreated()->json('item.id');
+        $this->assertDatabaseHas('cart_stock_reservations', [
+            'product_id' => $sku->id, 'warehouse_id' => $preferred->id, 'quantity' => 2,
+        ]);
+        $this->assertDatabaseMissing('cart_stock_reservations', [
+            'product_id' => $sku->id, 'warehouse_id' => $central->id,
+        ]);
+        $this->postJson('/api/v1/shipping/quote', [
+            'directory_external_id' => 'house', 'items' => [['product_id' => $sku->id, 'quantity' => 2]],
+        ])->assertOk()->assertJsonPath('selected.warehouse_id', $preferred->id);
+
+        $this->putJson("/api/v1/cart/{$item}", [
+            'quantity' => 5, 'directory_external_id' => 'city48',
+        ])->assertOk()->assertJsonPath('updated_quantity', 5);
+        $this->assertDatabaseHas('cart_stock_reservations', [
+            'product_id' => $sku->id, 'warehouse_id' => $central->id, 'quantity' => 5,
+        ]);
+        $this->assertDatabaseMissing('cart_stock_reservations', [
+            'product_id' => $sku->id, 'warehouse_id' => $preferred->id,
+        ]);
+        $this->postJson('/api/v1/shipping/quote', [
+            'directory_external_id' => 'house', 'items' => [['product_id' => $sku->id, 'quantity' => 5]],
+        ])->assertOk()->assertJsonPath('selected.warehouse_id', $central->id);
+        $this->assertSame(3.0, $preferred->productStocks()->firstOrFail()->quantity);
+        $this->assertSame(10.0, $central->productStocks()->firstOrFail()->quantity);
+    }
+
     public function test_price_facets_and_cards_exclude_inactive_variants(): void
     {
         $category = Category::factory()->create();
