@@ -29,9 +29,11 @@ class WarehouseDeliveryQuoteTest extends TestCase
             $city = ['kind' => 'locality', 'externalId' => 'city48', 'name' => 'Липецк', 'kladrCode' => '4800000100000'];
             $area = ['kind' => 'area', 'externalId' => 'area48', 'name' => 'Муниципальный район'];
             $village = ['kind' => 'locality', 'externalId' => 'village48', 'name' => 'Село'];
+            $area2 = ['kind' => 'area', 'externalId' => 'area49', 'name' => 'Другой район'];
+            $area3 = ['kind' => 'area', 'externalId' => 'area50', 'name' => 'Третий район'];
             $target = match ($id) {
                 'region48' => $region, 'city48' => $city,
-                'area48' => $area, 'village48' => $village,
+                'area48' => $area, 'village48' => $village, 'area49' => $area2, 'area50' => $area3,
                 default => ['kind' => 'building', 'source' => 'gar', 'externalId' => $id, 'name' => '10',
                     'latitude' => 52.6, 'longitude' => 39.6, 'coordinatePrecision' => 'building', 'coordinateSource' => 'osm'],
             };
@@ -39,6 +41,8 @@ class WarehouseDeliveryQuoteTest extends TestCase
             $path = match ($id) {
                 'outside' => [['kind' => 'locality', 'externalId' => 'other', 'name' => 'Другой']],
                 'area48' => [$region, $area],
+                'area49', 'area49-house' => [$region, $area2],
+                'area50', 'area50-house' => [$region, $area3],
                 'village48', 'district-house' => [$region, $area, $village],
                 'other-village-house' => [$region, $area, ['kind' => 'locality', 'externalId' => 'village49', 'name' => 'Другое село']],
                 default => [$region, $city],
@@ -366,6 +370,105 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $properties = $map->region('region48')['features'][0]['properties'];
         $this->assertTrue($properties['global_block']);
         $this->assertSame('blocked', $properties['status']);
+    }
+
+    private function prepareBulkMap(): array
+    {
+        $warehouse = $this->warehouse();
+        $profile = $warehouse->deliveryProfiles()->firstOrFail();
+        $collection = $this->boundaryCollection();
+        foreach (['area49', 'area50'] as $id) {
+            $collection['features'][] = $this->boundaryCollection($id)['features'][0];
+        }
+        app(\App\Services\Shipping\DeliveryBoundaryDirectory::class)->import(
+            'region48', $collection, 'Тестовые границы', now()->toDateString(), false
+        );
+
+        return [$warehouse, $profile, [
+            'region' => 'region48', 'warehouse' => $warehouse->id, 'profile' => $profile->id,
+            'territories' => ['area48', 'area49'], 'mode' => 'override', 'base_price' => 0,
+        ]];
+    }
+
+    public function test_bulk_map_preview_and_apply_preserve_unselected_and_unspecified_fields(): void
+    {
+        [$warehouse, $profile, $input] = $this->prepareBulkMap();
+        $profile->update(['territory_overrides' => [[
+            'mode' => 'override', 'base_price' => 1800, 'delivery_days_min' => 3,
+            'territories' => array_map(fn ($id) => ['region_id' => 'region48', 'municipality_id' => $id], ['area48', 'area50']),
+        ]]]);
+        $original = $profile->fresh()->territory_overrides;
+        $editor = app(\App\Services\Shipping\DeliveryMapBulkEditor::class);
+        $plan = $editor->preview($input);
+        $this->assertSame($original, $profile->fresh()->territory_overrides);
+        $this->assertSame(1800.0, $plan['rows'][0]['before']['price']);
+        $this->assertSame(0.0, $plan['rows'][0]['after']['price']);
+        $this->assertSame(3, $plan['rows'][0]['after']['days_min']);
+        $this->assertSame(2, $plan['rows'][1]['after']['days_min']);
+        $this->assertSame(2, $editor->apply($input, $plan['token'])['count']);
+        $this->assertSame(0.0, $this->quote('district-house')['selected']['transport_cost']);
+        $this->assertSame(0.0, $this->quote('area49-house')['selected']['transport_cost']);
+        $this->assertSame(1800.0, $this->quote('area50-house')['selected']['transport_cost']);
+        $this->assertSame(1500.0, $this->quote()['selected']['transport_cost']);
+        $this->assertSame(3, $this->quote('district-house')['selected']['transit_days_min']);
+    }
+
+    public function test_bulk_map_disable_and_inherit_are_scoped_to_selected_territories(): void
+    {
+        [$warehouse, $profile, $input] = $this->prepareBulkMap();
+        $editor = app(\App\Services\Shipping\DeliveryMapBulkEditor::class);
+        $input['mode'] = 'disabled';
+        $plan = $editor->preview($input);
+        $this->assertSame('blocked', $plan['rows'][0]['after']['status']);
+        $editor->apply($input, $plan['token']);
+        $this->assertFalse($this->quote('district-house')['available']);
+        $this->assertFalse($this->quote('area49-house')['available']);
+        $this->assertTrue($this->quote('area50-house')['available']);
+        $input['mode'] = 'inherit';
+        $input['territories'] = ['area48'];
+        $plan = $editor->preview($input);
+        $editor->apply($input, $plan['token']);
+        $this->assertTrue($this->quote('district-house')['available']);
+        $this->assertFalse($this->quote('area49-house')['available']);
+    }
+
+    public function test_bulk_map_rejects_stale_preview_and_modified_input(): void
+    {
+        [$warehouse, $profile, $input] = $this->prepareBulkMap();
+        $editor = app(\App\Services\Shipping\DeliveryMapBulkEditor::class);
+        $plan = $editor->preview($input);
+        foreach ([['base_price' => 100], ['territories' => ['area50']]] as $change) {
+            try {
+                $editor->apply(array_replace($input, $change), $plan['token']);
+                $this->fail('Изменённый запрос требует нового предпросмотра.');
+            } catch (\Illuminate\Validation\ValidationException $error) {
+                $this->assertArrayHasKey('territories', $error->errors());
+            }
+        }
+        $profile->update(['base_price' => 2200]);
+        try {
+            $editor->apply($input, $plan['token']);
+            $this->fail('Устаревший предпросмотр не должен сохраняться.');
+        } catch (\Illuminate\Validation\ValidationException $error) {
+            $this->assertArrayHasKey('territories', $error->errors());
+        }
+        $this->assertEmpty($profile->fresh()->territory_overrides);
+        $this->assertSame(2200.0, (float) $profile->fresh()->base_price);
+    }
+
+    public function test_bulk_map_rejects_unimported_territory_and_conflicting_inherited_days(): void
+    {
+        [$warehouse, $profile, $input] = $this->prepareBulkMap();
+        $editor = app(\App\Services\Shipping\DeliveryMapBulkEditor::class);
+        foreach ([['territories' => ['area48', 'city48']], ['delivery_days_min' => 10]] as $change) {
+            try {
+                $editor->preview(array_replace($input, $change));
+                $this->fail('Некорректное массовое изменение должно быть отклонено.');
+            } catch (\Illuminate\Validation\ValidationException $error) {
+                $this->assertNotEmpty($error->errors());
+            }
+        }
+        $this->assertEmpty($profile->fresh()->territory_overrides);
     }
 
     public function test_region_inheritance_price_and_total_days(): void
