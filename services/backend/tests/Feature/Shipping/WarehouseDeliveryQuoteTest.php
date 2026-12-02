@@ -41,8 +41,10 @@ class WarehouseDeliveryQuoteTest extends TestCase
             $path = match ($id) {
                 'outside' => [['kind' => 'locality', 'externalId' => 'other', 'name' => 'Другой']],
                 'area48' => [$region, $area],
-                'area49', 'area49-house' => [$region, $area2],
-                'area50', 'area50-house' => [$region, $area3],
+                'area49' => [$region, $area2],
+                'area49-house' => [$region, $area2, ['kind' => 'locality', 'externalId' => 'village-area49', 'name' => 'Село района 49']],
+                'area50' => [$region, $area3],
+                'area50-house' => [$region, $area3, ['kind' => 'locality', 'externalId' => 'village-area50', 'name' => 'Село района 50']],
                 'village48', 'district-house' => [$region, $area, $village],
                 'other-village-house' => [$region, $area, ['kind' => 'locality', 'externalId' => 'village49', 'name' => 'Другое село']],
                 default => [$region, $city],
