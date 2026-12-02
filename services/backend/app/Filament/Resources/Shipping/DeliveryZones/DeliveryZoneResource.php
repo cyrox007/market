@@ -40,6 +40,8 @@ class DeliveryZoneResource extends Resource
                 TextInput::make('name')->label('Название зоны')->required()->maxLength(255),
                 Toggle::make('is_active')->label('Активна')->default(false)
                     ->helperText('Черновик не участвует в расчёте. Проверьте направления перед включением.'),
+                Toggle::make('blocks_delivery')->label('Запретить доставку из всех складов')->default(false)
+                    ->helperText('Активная зона с запретом исключает доставку по всем направлениям. Самовывоз не отключается.'),
                 TextInput::make('priority')->label('Приоритет среди зон одного уровня')->integer()->minValue(0)->required()->default(100)
                     ->helperText('Меньшее число важнее. Город всегда конкретнее региона.'),
                 DeliveryTerritoriesField::make()->required(),
