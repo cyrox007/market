@@ -27,13 +27,23 @@ class WarehouseDeliveryQuoteTest extends TestCase
             $id = rawurldecode(basename(parse_url($request->url(), PHP_URL_PATH)));
             $region = ['kind' => 'region', 'externalId' => 'region48', 'name' => 'Липецкая область', 'kladrCode' => '4800000000000'];
             $city = ['kind' => 'locality', 'externalId' => 'city48', 'name' => 'Липецк', 'kladrCode' => '4800000100000'];
+            $area = ['kind' => 'area', 'externalId' => 'area48', 'name' => 'Муниципальный район'];
+            $village = ['kind' => 'locality', 'externalId' => 'village48', 'name' => 'Село'];
             $target = match ($id) {
                 'region48' => $region, 'city48' => $city,
+                'area48' => $area, 'village48' => $village,
                 default => ['kind' => 'building', 'source' => 'gar', 'externalId' => $id, 'name' => '10',
                     'latitude' => 52.6, 'longitude' => 39.6, 'coordinatePrecision' => 'building', 'coordinateSource' => 'osm'],
             };
 
-            return Http::response(['target' => $target, 'path' => $id === 'outside' ? [['kind' => 'locality', 'externalId' => 'other', 'name' => 'Другой']] : [$region, $city], 'label' => 'Липецкая область, Липецк, д. 10']);
+            $path = match ($id) {
+                'outside' => [['kind' => 'locality', 'externalId' => 'other', 'name' => 'Другой']],
+                'area48' => [$region, $area],
+                'village48', 'district-house' => [$region, $area, $village],
+                default => [$region, $city],
+            };
+
+            return Http::response(['target' => $target, 'path' => $path, 'label' => 'Липецкая область, Липецк, д. 10']);
         });
     }
 
@@ -175,6 +185,83 @@ class WarehouseDeliveryQuoteTest extends TestCase
             $this->assertSame(0, (int) $stock->reserved_quantity);
             $this->assertArrayNotHasKey('stock_state', $order->fresh()->fulfillment_snapshot);
         }
+    }
+
+    public function test_municipal_and_locality_rules_override_only_set_fields(): void
+    {
+        $warehouse = $this->warehouse();
+        $profile = $warehouse->deliveryProfiles()->firstOrFail();
+        $profile->update(['territory_overrides' => [
+            ['mode' => 'override', 'territories' => [['region_id' => 'region48', 'municipality_id' => 'area48']], 'base_price' => 0],
+            ['mode' => 'override', 'territories' => [['region_id' => 'region48', 'municipality_id' => 'area48', 'locality_id' => 'village48']],
+                'delivery_days_min' => 5, 'delivery_days_max' => 7],
+        ]]);
+        $selected = $this->quote('district-house')['selected'];
+        $this->assertSame(0.0, $selected['transport_cost']);
+        $this->assertSame(5, $selected['transit_days_min']);
+        $this->assertSame(7, $selected['transit_days_max']);
+        $this->assertSame(1500.0, $this->quote()['selected']['transport_cost']);
+        $this->assertSame(2, $this->quote()['selected']['transit_days_min']);
+        $this->assertSame($selected['profile_fingerprint'], app(\App\Services\Shipping\DeliveryProfileFingerprint::class)->make($profile->fresh()));
+        $destination = app(\App\Services\Shipping\WarehouseCoverage::class)->destination(null,
+            app(\App\Services\Address\AddressDirectoryClient::class)->hierarchy('district-house'));
+        $source = app(\App\Services\Shipping\FulfillmentSourceResolver::class)->resolve($this->product, $destination)->first();
+        $this->assertSame(0.0, $source['base_price']);
+        $this->assertSame(5, $source['delivery_days_min']);
+        $this->assertSame(1500.0, (float) $profile->fresh()->base_price);
+    }
+
+    public function test_direction_exclusion_cannot_fall_back_to_another_profile_or_remote_delivery_from_same_warehouse(): void
+    {
+        $warehouse = $this->warehouse();
+        $profile = $warehouse->deliveryProfiles()->firstOrFail();
+        $profile->update(['territory_overrides' => [
+            ['mode' => 'disabled', 'territories' => [['region_id' => 'region48', 'municipality_id' => 'area48']]],
+        ]]);
+        $warehouse->deliveryProfiles()->create([
+            'name' => 'Другое направление', 'coverage_type' => 'locations', 'base_price' => 100,
+            'delivery_days_min' => 1, 'delivery_days_max' => 2,
+            'directory_territories' => [['region_id' => 'region48']],
+        ]);
+        $this->assertFalse($this->quote('district-house')['available']);
+        $this->assertTrue($this->quote()['available']);
+        $alternative = $this->warehouse(['base_price' => 5000], 5, ['name' => 'Другой склад']);
+        $this->assertSame($alternative->id, $this->quote('district-house')['selected']['warehouse_id']);
+    }
+
+    public function test_global_exclusion_blocks_all_warehouses_and_rejects_stale_order_reservation(): void
+    {
+        $warehouse = $this->warehouse();
+        $this->warehouse(['base_price' => 2000], 5, ['name' => 'Резерв']);
+        $quote = $this->quote('district-house');
+        $selected = $quote['selected'];
+        $selected['address_directory'] = app(\App\Services\Address\FulfillmentAddress::class)->snapshot($quote['address']['address_snapshot']);
+        $order = Order::factory()->create(['fulfillment_snapshot' => $selected]);
+        $zone = \App\Models\Shipping\DeliveryZone::create([
+            'name' => 'Глобальный запрет', 'is_active' => true, 'blocks_delivery' => true,
+            'directory_territories' => [['region_id' => 'region48', 'municipality_id' => 'area48']],
+        ]);
+        $this->assertFalse($this->quote('district-house')['available']);
+        $this->assertTrue($this->quote()['available']);
+        try {
+            \Illuminate\Support\Facades\DB::transaction(fn () => app(WarehouseOrderStock::class)->reserve($order));
+            $this->fail('Глобальный запрет не должен обходиться старым расчётом.');
+        } catch (\Illuminate\Validation\ValidationException $error) {
+            $this->assertArrayHasKey('delivery', $error->errors());
+        }
+        $this->assertSame(5.0, $warehouse->productStocks()->firstOrFail()->quantity);
+        $zone->update(['is_active' => false]);
+        $this->assertTrue($this->quote('district-house')['available']);
+    }
+
+    public function test_inherited_range_is_validated_when_saving_overrides(): void
+    {
+        $profile = $this->warehouse()->deliveryProfiles()->firstOrFail();
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $profile->update(['territory_overrides' => [
+            ['mode' => 'override', 'territories' => [['region_id' => 'region48', 'municipality_id' => 'area48']],
+                'delivery_days_min' => 10],
+        ]]);
     }
 
     public function test_region_inheritance_price_and_total_days(): void
