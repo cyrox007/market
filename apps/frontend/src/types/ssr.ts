@@ -1,5 +1,5 @@
 import type { CatalogSort } from '../lib/catalog-query';
-import type { Category, HomeSliders, ProductListParams, ProductListResponse, Review } from '../lib/api';
+import type { Category, DocumentsPageResponse, HomeSliders, ProductListParams, ProductListResponse, Review } from '../lib/api';
 
 /** SEO для текущей страницы (товар, категория и т.д.) — подставляется в <head> при SSR */
 export interface SeoMetaSSR {
@@ -13,6 +13,7 @@ export interface SeoMetaSSR {
 }
 
 export interface SSRContext {
+  documents?: DocumentsPageResponse;
   privateOfferContext?: string | null;
   /** SEO текущей страницы (для подстановки в head при SSR) */
   seo?: SeoMetaSSR | null;
