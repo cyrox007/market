@@ -61,7 +61,7 @@
             if (fit && this.polygons.getBounds().isValid()) this.map.fitBounds(this.polygons.getBounds(), {padding:[16,16]});
         },
         toggle(id) {
-            if (this.busy) return;
+            if (this.busy || !this.warehouse) return;
             if (this.picked.includes(id)) this.picked=this.picked.filter(x=>x!==id);
             else if (this.picked.length < 50) this.picked=[...this.picked,id];
             else {this.error='Не более 50 территорий за операцию.';return;}
@@ -69,7 +69,7 @@
         },
         payload() {
             return {region:this.region,warehouse:Number(this.warehouse),profile:Number(this.profile),territories:[...this.picked],mode:this.mode,
-                base_price:this.basePrice || null,price_per_km:this.perKm || null,delivery_days_min:this.daysMin || null,delivery_days_max:this.daysMax || null};
+                base_price:this.basePrice === '' ? null : this.basePrice,price_per_km:this.perKm === '' ? null : this.perKm,delivery_days_min:this.daysMin === '' ? null : this.daysMin,delivery_days_max:this.daysMax === '' ? null : this.daysMax};
         },
         async checkBulk() {
             if (this.busy || !this.profile || !this.picked.length) return;
