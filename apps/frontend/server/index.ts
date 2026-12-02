@@ -399,6 +399,16 @@ async function createServer() {
           }
         }
 
+        // Документы запрашиваем без общего кеша, чтобы снятие публикации вступало в силу сразу.
+        if (new URL(url, 'http://ssr.local').pathname.replace(/\/$/, '') === '/documents') {
+          try {
+            ssrContext.documents = await ssrApi.documents.get();
+            ssrContext.seo = { ...ssrContext.documents.page.seo, canonical_url: ssrContext.documents.page.seo.canonical_url ?? null };
+          } catch (error) {
+            console.error('SSR documents data loading error:', error);
+          }
+        }
+
         // Страница поиска /search?q=...
         const searchMatch = url.match(/^\/search/);
         if (searchMatch) {
