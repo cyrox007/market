@@ -39,6 +39,14 @@ class WarehouseDeliveryQuote
             $address = app(DeliveryAddressResolver::class)->resolve($buildingId);
         }
         $snapshot = $address['address_snapshot'];
+        // Для предварительного расчёта сам выбранный город/регион может отсутствовать
+        // в списке предков. Добавляем его, как это делает каталог для населённых пунктов.
+        $target = $snapshot['target'] ?? [];
+        if ($preview && in_array($target['kind'] ?? null, ['region', 'locality'], true)
+            && ! collect($snapshot['path'] ?? [])->contains('externalId', $target['externalId'] ?? null)) {
+            $snapshot['path'][] = $target;
+            $address['address_snapshot'] = $snapshot;
+        }
         $point = app(BuildingCoordinates::class)->find($snapshot);
         if ($preview && ($snapshot['target']['kind'] ?? null) === 'locality'
             && isset($snapshot['target']['latitude'], $snapshot['target']['longitude'])) {
