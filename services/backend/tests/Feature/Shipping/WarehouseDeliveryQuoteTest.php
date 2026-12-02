@@ -59,7 +59,7 @@ class WarehouseDeliveryQuoteTest extends TestCase
             if (in_array($id, ['mun48', 'mun-city48', 'mun-house'], true)) {
                 $municipalPath = [
                     [...$region, 'parentExternalId' => null],
-                    [...$municipality, 'kind' => 'municipality', 'parentExternalId' => 'region48'],
+                    [...$municipality, 'kind' => 'municipality', 'parentExternalId' => 'region48', 'oktmoCode' => '01234567'],
                 ];
                 if ($id !== 'mun48') {
                     $municipalPath[] = [...$municipalCity, 'parentExternalId' => 'mun48'];
@@ -539,6 +539,31 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $this->assertArrayNotHasKey('municipalPath', app(\App\Services\Address\FulfillmentAddress::class)->snapshot($snapshot));
         $destination = app(\App\Services\Shipping\WarehouseCoverage::class)->destination(null, $snapshot);
         $this->assertNull($destination['municipalPath']);
+    }
+
+    public function test_municipal_oktmo_is_metadata_not_a_delivery_matching_key(): void
+    {
+        $snapshot = app(\App\Services\Address\AddressDirectoryClient::class)->hierarchy('mun48');
+        $this->assertSame('01234567', \App\Services\Address\AddressHierarchy::territoryTarget($snapshot)['oktmoCode']);
+        $coverage = app(\App\Services\Shipping\DirectoryCoverage::class);
+        $territories = $coverage->verify([['region_id' => 'region48', 'municipality_id' => 'mun48', 'oktmoCode' => '99999999']]);
+        $this->assertSame('01234567', $territories[0]['oktmoCode']);
+        $house = app(\App\Services\Address\AddressDirectoryClient::class)->hierarchy('mun-house');
+        $saved = app(\App\Services\Address\FulfillmentAddress::class)->snapshot($house);
+        $this->assertSame('01234567', $saved['municipalPath'][1]['oktmoCode']);
+        $destination = app(\App\Services\Shipping\WarehouseCoverage::class)->destination(null, $saved);
+        $this->assertTrue($coverage->matches($territories, $destination));
+        $this->assertFalse($coverage->matches([[...$territories[0], 'externalId' => 'different-municipality']], $destination));
+        foreach ([null, 12345678, '12345678901', '00000000', 'invalid'] as $invalid) {
+            $house['municipalPath'][1]['oktmoCode'] = $invalid;
+            $this->assertNull(\App\Services\Address\AddressHierarchy::municipalPath($house)[1]['oktmoCode']);
+        }
+        $house['municipalPath'][1]['oktmoCode'] = '01234567';
+        $house['municipalPath'][2]['kind'] = 'settlement';
+        $house['municipalPath'][2]['oktmoCode'] = '01234567';
+        $normalized = \App\Services\Address\AddressHierarchy::municipalPath($house);
+        $this->assertNull($normalized[1]['oktmoCode']);
+        $this->assertNull($normalized[2]['oktmoCode']);
     }
 
     public function test_region_inheritance_price_and_total_days(): void
