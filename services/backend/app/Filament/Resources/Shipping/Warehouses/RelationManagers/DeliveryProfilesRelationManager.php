@@ -32,38 +32,27 @@ class DeliveryProfilesRelationManager extends RelationManager
                     'radius' => 'Радиус от склада',
                     'hybrid' => 'Территории и радиус одновременно',
                 ])->default('locations')->live()->required()->columnSpanFull()
+                    ->afterStateUpdated(fn ($state, $set) => $state === 'radius' ? $set('delivery_zone_id', null) : null)
                     ->helperText('Обязательно. Территории — по справочнику; радиус — по координатам; совместный режим требует выполнения обоих условий.'),
                 TextInput::make('radius_km')->label('Радиус по прямой')->numeric()->minValue(0.01)->suffix('км')
                     ->helperText('Обязательно для радиуса и совместного режима. Максимальное расстояние по прямой от склада; без координат склада и покупателя такой профиль не применяется.')
                     ->required(fn ($get) => in_array($get('coverage_type'), ['radius', 'hybrid'], true))
                     ->visible(fn ($get) => in_array($get('coverage_type'), ['radius', 'hybrid'], true)),
-                \Filament\Forms\Components\Repeater::make('directory_territories')->label('Покрытие по ГАР / КЛАДР')
-                    ->required(fn ($get) => in_array($get('coverage_type'), ['locations', 'hybrid'], true))
-                    ->minItems(1)
-                    ->helperText('Обязательно для территорий и совместного режима. Добавьте хотя бы одну территорию. Регион включает его дочерние адреса; населённый пункт сужает покрытие.')
-                    ->schema([
-                        \App\Filament\Forms\DirectorySelectLoading::apply(Select::make('region_id'), 'регионы')->label('1. Регион')->searchable()->live()->required()
-                            ->helperText('Обязательно для этой территории. Выберите субъект страны из ГАР.')
-                            ->options(fn (): array => app(\App\Services\Address\WarehouseAddressOptions::class)->initial('regions', null))
-                            ->getSearchResultsUsing(fn (string $search): array => app(\App\Services\Address\WarehouseAddressOptions::class)->search('regions', null, $search))
-                            ->getOptionLabelUsing(fn ($value) => $value ? (app(\App\Services\Address\AddressDirectoryClient::class)->hierarchy($value)['label'] ?? $value) : null)
-                            ->afterStateUpdated(fn ($set) => $set('locality_id', null)),
-                        \App\Filament\Forms\DirectorySelectLoading::apply(Select::make('locality_id'), 'населённые пункты', ['region_id'])->label('2. Населённый пункт (необязательно)')->searchable()
-                            ->options(fn ($get): array => filled($get('region_id'))
-                                ? app(\App\Services\Address\WarehouseAddressOptions::class)->search('localities', $get('region_id'), '') : [])
-                            ->helperText('Необязательно: пусто означает весь регион. Для конкретного города или села введите начало названия; первоначально показаны первые 50 вариантов.')
-                            ->placeholder('Весь выбранный регион')->disabled(fn ($get) => blank($get('region_id')))
-                            ->getSearchResultsUsing(fn (string $search, $get): array => app(\App\Services\Address\WarehouseAddressOptions::class)->search('localities', $get('region_id'), $search))
-                            ->getOptionLabelUsing(fn ($value) => $value ? (app(\App\Services\Address\AddressDirectoryClient::class)->hierarchy($value)['label'] ?? $value) : null),
-                    ])->columns(2)->defaultItems(0)->addActionLabel('Добавить территорию')
-                    ->visible(fn ($get) => in_array($get('coverage_type'), ['locations', 'hybrid'], true))->columnSpanFull(),
+                Select::make('delivery_zone_id')->label('Общая зона доставки')
+                    ->options(fn () => \App\Models\Shipping\DeliveryZone::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id'))
+                    ->searchable()->live()
+                    ->visible(fn ($get) => in_array($get('coverage_type'), ['locations', 'hybrid'], true))
+                    ->helperText('Выберите общую зону либо укажите индивидуальное покрытие ниже.'),
+                \App\Filament\Forms\DeliveryTerritoriesField::make()
+                    ->required(fn ($get) => blank($get('delivery_zone_id')) && in_array($get('coverage_type'), ['locations', 'hybrid'], true))
+                    ->visible(fn ($get) => blank($get('delivery_zone_id')) && in_array($get('coverage_type'), ['locations', 'hybrid'], true)),
                 \Filament\Schemas\Components\Grid::make(['default' => 1, 'md' => 3])->schema([
                     TextInput::make('base_price')->label('Стоимость доставки')->numeric()->minValue(0)->default(0)->prefix('₽')->required()
                         ->helperText('Обязательно. Базовая цена перевозки за заказ, без подъёма и сборки. 0 — без базовой платы; доплата за километры считается отдельно.'),
                     TextInput::make('delivery_days_min')->label('Перевозка от')->numeric()->minValue(0)->default(0)->suffix('дн.')->required()
-                        ->helperText('Обязательно. Минимальная длительность перевозки после подготовки заказа. 0 — без дополнительного дня перевозки.'),
+                        ->helperText('Обязательно. Минимальная длительность перевозки после поступления товара в источник отправки. 0 — без дополнительного дня перевозки.'),
                     TextInput::make('delivery_days_max')->label('Перевозка до')->numeric()->minValue(0)->gte('delivery_days_min')->default(0)->suffix('дн.')->required()
-                        ->helperText('Обязательно. Максимальная длительность перевозки; не меньше значения «от». Подготовка склада прибавляется отдельно.'),
+                        ->helperText('Обязательно. Максимальная длительность перевозки; не меньше значения «от». Срок поставки от производителя учитывается отдельно.'),
                 ])->columnSpanFull(),
                 Toggle::make('is_active')->label('Профиль активен')->default(true)->columnSpanFull()
                     ->helperText('Выключенный профиль не участвует в новых расчётах. Сохранённые условия прежних заказов не переписываются.'),
@@ -115,10 +104,10 @@ class DeliveryProfilesRelationManager extends RelationManager
 
     public function table(Table $table): Table
     {
-        return $table->columns([
+        return $table->modifyQueryUsing(fn ($query) => $query->with('deliveryZone'))->columns([
             TextColumn::make('name')->label('Направление')->searchable(),
             TextColumn::make('coverage_summary')->label('Территории ГАР / КЛАДР')
-                ->state(fn ($record): string => $record->coverage_type === 'radius' ? "Радиус {$record->radius_km} км" : collect($record->directory_territories ?? [])->pluck('label')->implode('; ')),
+                ->state(fn ($record): string => $record->coverage_type === 'radius' ? "Радиус {$record->radius_km} км" : ($record->deliveryZone?->name ?? collect($record->directory_territories ?? [])->pluck('label')->implode('; '))),
             TextColumn::make('base_price')->label('Цена')->money('RUB'),
             TextColumn::make('delivery_days_min')->label('Срок')->formatStateUsing(fn ($state, $record) => "{$state}–{$record->delivery_days_max} дн."),
             IconColumn::make('is_active')->label('Активен')->boolean(),
