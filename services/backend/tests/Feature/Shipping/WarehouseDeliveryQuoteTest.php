@@ -281,6 +281,85 @@ class WarehouseDeliveryQuoteTest extends TestCase
         ]]);
     }
 
+    private function boundaryCollection(string $id = 'area48'): array
+    {
+        return [
+            'type' => 'FeatureCollection', 'features' => [[
+                'type' => 'Feature', 'properties' => ['externalId' => $id],
+                'geometry' => ['type' => 'Polygon', 'coordinates' => [[[39, 52], [40, 52], [40, 53], [39, 52]]]],
+            ]],
+        ];
+    }
+
+    public function test_boundary_preview_does_not_write_and_import_is_scoped_to_region(): void
+    {
+        $directory = app(\App\Services\Shipping\DeliveryBoundaryDirectory::class);
+        $date = now()->toDateString();
+        $result = $directory->import('region48', $this->boundaryCollection(), 'Тестовый набор', $date);
+        $this->assertTrue($result['preview']);
+        $this->assertDatabaseCount('delivery_territory_boundaries', 0);
+        $directory->import('region48', $this->boundaryCollection(), 'Тестовый набор', $date, false);
+        $this->assertDatabaseHas('delivery_territory_boundaries', ['external_id' => 'area48', 'region_external_id' => 'region48']);
+        $this->assertArrayHasKey('area48', $directory->options('region48'));
+        $this->assertSame([], $directory->options('other-region'));
+        $this->assertSame([], app(\App\Services\Shipping\DeliveryCoverageMap::class)->region('other-region')['features']);
+        try {
+            $directory->import('region48', $this->boundaryCollection('city48'), 'Тестовый набор', $date, false);
+            $this->fail('Населённый пункт нельзя выдавать за муниципальную границу.');
+        } catch (\Illuminate\Validation\ValidationException $error) {
+            $this->assertArrayHasKey('geometry', $error->errors());
+        }
+        $this->assertDatabaseHas('delivery_territory_boundaries', ['external_id' => 'area48']);
+    }
+
+    public function test_invalid_boundary_geometry_does_not_replace_snapshot(): void
+    {
+        $directory = app(\App\Services\Shipping\DeliveryBoundaryDirectory::class);
+        $date = now()->toDateString();
+        $directory->import('region48', $this->boundaryCollection(), 'Тестовый набор', $date, false);
+        $bad = $this->boundaryCollection();
+        $bad['features'][0]['geometry']['coordinates'][0][1] = [181, 52];
+        try {
+            $directory->import('region48', $bad, 'Другой набор', $date, false);
+            $this->fail('Координаты вне WGS84 должны быть отклонены.');
+        } catch (\Illuminate\Validation\ValidationException $error) {
+            $this->assertArrayHasKey('geometry', $error->errors());
+        }
+        $this->assertDatabaseHas('delivery_territory_boundaries', ['external_id' => 'area48', 'source' => 'Тестовый набор']);
+    }
+
+    public function test_map_uses_same_territorial_rules_as_delivery_quote(): void
+    {
+        $warehouse = $this->warehouse();
+        $profile = $warehouse->deliveryProfiles()->firstOrFail();
+        $profile->update(['territory_overrides' => [
+            ['mode' => 'override', 'territories' => [['region_id' => 'region48', 'municipality_id' => 'area48']], 'base_price' => 2100, 'delivery_days_min' => 3],
+        ]]);
+        app(\App\Services\Shipping\DeliveryBoundaryDirectory::class)->import(
+            'region48', $this->boundaryCollection(), 'Тестовый набор', now()->toDateString(), false
+        );
+        $map = app(\App\Services\Shipping\DeliveryCoverageMap::class);
+        $properties = $map->region('region48', $warehouse->id)['features'][0]['properties'];
+        $this->assertSame('configured', $properties['status']);
+        $this->assertSame($this->quote('district-house')['selected']['transport_cost'], $properties['selected']['price']);
+        $this->assertSame(3, $properties['selected']['days_min']);
+        $this->assertContains('base_price', $properties['selected']['override_fields']);
+        $this->assertSame('no_priority', $map->region('region48')['features'][0]['properties']['status']);
+        $profile->update(['territory_overrides' => [
+            ['mode' => 'disabled', 'territories' => [['region_id' => 'region48', 'municipality_id' => 'area48']]],
+        ]]);
+        $this->assertSame('blocked', $map->region('region48', $warehouse->id)['features'][0]['properties']['status']);
+        $this->assertFalse($this->quote('district-house')['available']);
+        $profile->update(['territory_overrides' => []]);
+        \App\Models\Shipping\DeliveryZone::create([
+            'name' => 'Глобальный запрет', 'is_active' => true, 'blocks_delivery' => true,
+            'directory_territories' => [['region_id' => 'region48', 'municipality_id' => 'area48']],
+        ]);
+        $properties = $map->region('region48')['features'][0]['properties'];
+        $this->assertTrue($properties['global_block']);
+        $this->assertSame('blocked', $properties['status']);
+    }
+
     public function test_region_inheritance_price_and_total_days(): void
     {
         $this->warehouse();
