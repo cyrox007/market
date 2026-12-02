@@ -31,7 +31,10 @@ class WarehouseDeliveryQuoteTest extends TestCase
             $village = ['kind' => 'locality', 'externalId' => 'village48', 'name' => 'Село'];
             $area2 = ['kind' => 'area', 'externalId' => 'area49', 'name' => 'Другой район'];
             $area3 = ['kind' => 'area', 'externalId' => 'area50', 'name' => 'Третий район'];
+            $municipality = ['kind' => 'area', 'externalId' => 'mun48', 'name' => 'Муниципальный округ'];
+            $municipalCity = ['kind' => 'locality', 'externalId' => 'mun-city48', 'name' => 'Город округа'];
             $target = match ($id) {
+                'mun48' => $municipality, 'mun-city48' => $municipalCity,
                 'region48' => $region, 'city48' => $city,
                 'area48' => $area, 'village48' => $village, 'area49' => $area2, 'area50' => $area3,
                 default => ['kind' => 'building', 'source' => 'gar', 'externalId' => $id, 'name' => '10',
@@ -40,6 +43,8 @@ class WarehouseDeliveryQuoteTest extends TestCase
 
             $path = match ($id) {
                 'outside' => [['kind' => 'locality', 'externalId' => 'other', 'name' => 'Другой']],
+                'mun48' => [$region, $municipality],
+                'mun-city48', 'mun-house', 'mun-unknown-house' => [$region, $area, $municipalCity],
                 'area48' => [$region, $area],
                 'area49' => [$region, $area2],
                 'area49-house' => [$region, $area2, ['kind' => 'locality', 'externalId' => 'village-area49', 'name' => 'Село района 49']],
@@ -50,7 +55,22 @@ class WarehouseDeliveryQuoteTest extends TestCase
                 default => [$region, $city],
             };
 
-            return Http::response(['target' => $target, 'path' => $path, 'label' => 'Липецкая область, Липецк, д. 10']);
+            $municipalPath = null;
+            if (in_array($id, ['mun48', 'mun-city48', 'mun-house'], true)) {
+                $municipalPath = [
+                    [...$region, 'parentExternalId' => null],
+                    [...$municipality, 'kind' => 'municipality', 'parentExternalId' => 'region48'],
+                ];
+                if ($id !== 'mun48') {
+                    $municipalPath[] = [...$municipalCity, 'parentExternalId' => 'mun48'];
+                }
+                if ($id === 'mun-house') {
+                    $municipalPath[] = [...$target, 'parentExternalId' => 'mun-city48'];
+                }
+            }
+
+            return Http::response(['target' => $target, 'path' => $path, 'label' => 'Липецкая область, Липецк, д. 10',
+                'municipalPath' => $municipalPath]);
         });
     }
 
@@ -471,6 +491,54 @@ class WarehouseDeliveryQuoteTest extends TestCase
             }
         }
         $this->assertEmpty($profile->fresh()->territory_overrides);
+    }
+
+    public function test_independent_municipal_path_applies_rule_without_administrative_membership(): void
+    {
+        $warehouse = $this->warehouse();
+        $profile = $warehouse->deliveryProfiles()->firstOrFail();
+        $profile->update(['territory_overrides' => [
+            ['mode' => 'override', 'territories' => [['region_id' => 'region48', 'municipality_id' => 'mun48']], 'base_price' => 2100],
+            ['mode' => 'override', 'territories' => [['region_id' => 'region48', 'municipality_id' => 'mun48', 'locality_id' => 'mun-city48']], 'delivery_days_min' => 3],
+        ]]);
+        $this->assertSame('municipality', $profile->fresh()->territory_overrides[0]['territories'][0]['kind']);
+        $selected = $this->quote('mun-house')['selected'];
+        $this->assertSame(2100.0, $selected['transport_cost']);
+        $this->assertSame(3, $selected['transit_days_min']);
+        $snapshot = app(\App\Services\Address\AddressDirectoryClient::class)->hierarchy('mun-house');
+        $this->assertNotContains('mun48', array_column($snapshot['path'], 'externalId'));
+        $saved = app(\App\Services\Address\FulfillmentAddress::class)->snapshot($snapshot);
+        $this->assertContains('mun48', array_column($saved['municipalPath'], 'externalId'));
+        $destination = app(\App\Services\Shipping\WarehouseCoverage::class)->destination(null, $saved);
+        $coverage = app(\App\Services\Shipping\DirectoryCoverage::class);
+        $this->assertTrue($coverage->matches($profile->fresh()->territory_overrides[0]['territories'], $destination));
+        $this->assertGreaterThan(
+            $coverage->specificity($profile->fresh()->territory_overrides[0]['territories'], $destination),
+            $coverage->specificity($profile->fresh()->territory_overrides[1]['territories'], $destination)
+        );
+    }
+
+    public function test_municipal_exclusion_cannot_be_bypassed_by_missing_independent_path(): void
+    {
+        $this->warehouse();
+        \App\Models\Shipping\DeliveryZone::create([
+            'name' => 'Запрет округа', 'is_active' => true, 'blocks_delivery' => true,
+            'directory_territories' => [['region_id' => 'region48', 'municipality_id' => 'mun48']],
+        ]);
+        $this->assertFalse($this->quote('mun-house')['available']);
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $this->expectExceptionMessage('Не удалось подтвердить муниципальную принадлежность адреса.');
+        $this->quote('mun-unknown-house');
+    }
+
+    public function test_municipal_path_rejects_broken_parent_and_does_not_infer_membership(): void
+    {
+        $snapshot = app(\App\Services\Address\AddressDirectoryClient::class)->hierarchy('mun-house');
+        $snapshot['municipalPath'][1]['parentExternalId'] = 'incorrect';
+        $this->assertNull(\App\Services\Address\AddressHierarchy::municipalPath($snapshot));
+        $this->assertArrayNotHasKey('municipalPath', app(\App\Services\Address\FulfillmentAddress::class)->snapshot($snapshot));
+        $destination = app(\App\Services\Shipping\WarehouseCoverage::class)->destination(null, $snapshot);
+        $this->assertNull($destination['municipalPath']);
     }
 
     public function test_region_inheritance_price_and_total_days(): void
