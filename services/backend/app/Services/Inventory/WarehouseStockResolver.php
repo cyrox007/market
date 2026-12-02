@@ -29,7 +29,7 @@ class WarehouseStockResolver
         return $product->warehouseStocks()
             ->whereHas('warehouse', fn ($q) => $q->where('is_active', true)->where('stock_mode', 'quantity'))
             ->with(['warehouse.physicalSite', 'warehouse.deliveryProfiles.serviceProfile'])
-            ->get()->filter(function ($stock) use ($destination): bool {
+            ->orderBy('warehouse_id')->get()->filter(function ($stock) use ($destination): bool {
                 if (! $destination['specified']) {
                     return true;
                 }
