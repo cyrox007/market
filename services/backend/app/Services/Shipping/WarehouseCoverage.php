@@ -19,7 +19,10 @@ class WarehouseCoverage
         }
         $ids = $location?->getAncestorsIds() ?? [];
         if (! $snapshot && $location) {
-            foreach (ShippingLocation::whereIn('id', $ids)->get() as $node) {
+            $nodes = ShippingLocation::whereIn('id', $ids)->get()->keyBy('id');
+            foreach (array_reverse($ids) as $id) {
+                $node = $nodes->get($id);
+                if (! $node) { continue; }
                 if (filled($node->code)) {
                     $path[] = ['kind' => $node->type, 'externalId' => (string) $node->code, 'kladrCode' => (string) $node->code];
                 }
@@ -81,15 +84,15 @@ class WarehouseCoverage
         }
 
         $profiles = $lock ? $warehouse->deliveryProfiles()->orderBy('id')->lockForUpdate()->get() : $warehouse->deliveryProfiles;
-        return $profiles->contains(function (WarehouseDeliveryProfile $profile) use ($warehouse, $destination): bool {
+        return $profiles->contains(function (WarehouseDeliveryProfile $profile) use ($destination, $lock): bool {
             if (! $profile->is_active || ! collect($this->matchingOverrides($profile, $destination))->contains('mode', 'disabled')) {
                 return false;
             }
             // Запрещённая территория не становится допустимой при выходе за радиус.
-            $base = $profile->delivery_zone_id === null ? $profile->directory_territories
-                : $profile->deliveryZone?->directory_territories;
+            $zone = $profile->delivery_zone_id === null ? null : ($lock ? $profile->deliveryZone()->lockForUpdate()->first() : $profile->deliveryZone);
+            $base = $profile->delivery_zone_id === null ? $profile->directory_territories : $zone?->directory_territories;
 
-            return ($profile->delivery_zone_id === null || $profile->deliveryZone?->is_active)
+            return ($profile->delivery_zone_id === null || $zone?->is_active)
                 && app(DirectoryCoverage::class)->matches($base ?? [], $destination);
         });
     }
