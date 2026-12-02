@@ -145,6 +145,38 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $this->assertFalse($this->quote()['available']);
     }
 
+    public function test_changed_shared_conditions_reject_reservation_without_stock_changes(): void
+    {
+        $warehouse = $this->warehouse();
+        $zone = \App\Models\Shipping\DeliveryZone::create([
+            'name' => 'Область', 'is_active' => true,
+            'directory_territories' => [['region_id' => 'region48']],
+            'warehouse_priorities' => [['warehouse_id' => $warehouse->id]],
+        ]);
+        $services = \App\Models\Shipping\DeliveryServiceProfile::create([
+            'name' => 'Услуги', 'is_active' => true, 'service_tariffs' => ['assembly_price' => 500],
+        ]);
+        $warehouse->deliveryProfiles()->firstOrFail()->update([
+            'delivery_zone_id' => $zone->id, 'delivery_service_profile_id' => $services->id,
+        ]);
+
+        foreach ([$zone, $services] as $setting) {
+            $selected = $this->quote()['selected'];
+            $order = Order::factory()->create(['fulfillment_snapshot' => $selected]);
+            $setting->update(['name' => $setting->name.' (обновлено)']);
+            try {
+                \Illuminate\Support\Facades\DB::transaction(fn () => app(WarehouseOrderStock::class)->reserve($order));
+                $this->fail('Изменение общих условий должно потребовать пересчёта.');
+            } catch (\Illuminate\Validation\ValidationException $error) {
+                $this->assertArrayHasKey('delivery', $error->errors());
+            }
+            $stock = $warehouse->productStocks()->firstOrFail();
+            $this->assertSame(5.0, $stock->quantity);
+            $this->assertSame(0, (int) $stock->reserved_quantity);
+            $this->assertArrayNotHasKey('stock_state', $order->fresh()->fulfillment_snapshot);
+        }
+    }
+
     public function test_region_inheritance_price_and_total_days(): void
     {
         $this->warehouse();
