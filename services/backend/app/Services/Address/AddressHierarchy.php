@@ -4,6 +4,42 @@ namespace App\Services\Address;
 
 final class AddressHierarchy
 {
+    /** Separate authoritative municipal chain; absent/invalid data is never inferred from path. */
+    public static function municipalPath(array $snapshot): ?array
+    {
+        $path = $snapshot['municipalPath'] ?? null;
+        if (! is_array($path) || ! array_is_list($path) || $path === [] || count($path) > 32) {
+            return null;
+        }
+        $region = collect($snapshot['path'] ?? [])->firstWhere('kind', 'region');
+        $targetId = $snapshot['target']['externalId'] ?? $snapshot['external_id'] ?? null;
+        $seen = [];
+        $previous = null;
+        foreach ($path as $index => $node) {
+            if (! is_array($node) || ! is_string($node['externalId'] ?? null) || $node['externalId'] === ''
+                || ! is_string($node['kind'] ?? null) || isset($seen[$node['externalId']])
+                || ($index === 0 && ($node['kind'] !== 'region' || ($region && $region['externalId'] !== $node['externalId'])))
+                || ($node['parentExternalId'] ?? null) !== $previous) {
+                return null;
+            }
+            $previous = $node['externalId'];
+            $seen[$previous] = true;
+        }
+
+        return $targetId !== null && $previous !== $targetId ? null : $path;
+    }
+
+    /** Select a municipal object only if the independent chain confirms its identity. */
+    public static function territoryTarget(array $snapshot): array
+    {
+        $target = $snapshot['target'] ?? [];
+        $municipal = self::municipalPath($snapshot);
+        $node = $municipal ? end($municipal) : null;
+
+        return $node && in_array($node['kind'], ['municipality', 'settlement'], true)
+            ? $node : $target;
+    }
+
     public static function isLocality(array $node): bool
     {
         return ($node['kind'] ?? null) === 'locality'
