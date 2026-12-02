@@ -12,9 +12,13 @@ class OtherRegionDelivery
     public function option(Collection $warehouses, array $quantities, array $destination, ?array $point): ?array
     {
         $policy = app(RegionalDeliveryPolicy::class);
+        if ($policy->deliveryBlocked($destination)) {
+            return null;
+        }
         $priorities = $policy->priorities($destination);
         $nearest = $warehouses
             ->filter(fn (Warehouse $warehouse) => $warehouse->is_active && $warehouse->stock_mode === 'quantity'
+                && ! app(WarehouseCoverage::class)->isExcluded($warehouse, $destination)
                 && app(WarehouseCoverage::class)->firstProfile($warehouse, $destination) === null
                 && collect($quantities)->every(fn ($quantity, $id) => ($warehouse->productStocks->firstWhere('product_id', $id)?->quantity ?? 0) >= $quantity))
             ->map(fn (Warehouse $warehouse) => [$warehouse, $point ? app(WarehouseDistance::class)->kilometres($warehouse, $point['latitude'], $point['longitude']) : null])
