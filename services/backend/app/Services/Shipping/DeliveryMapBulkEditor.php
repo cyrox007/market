@@ -72,7 +72,16 @@ class DeliveryMapBulkEditor
         }
         $query = $warehouse->deliveryProfiles()->orderBy('id');
         $profiles = ($lock ? $query->lockForUpdate() : $query)->get();
-        $profiles->load(['deliveryZone', 'serviceProfile']);
+        if ($lock) {
+            // До вычисления предпросмотра перечитываем связанные параметры под блокировкой.
+            foreach ($profiles as $row) {
+                foreach (['deliveryZone' => 'delivery_zone_id', 'serviceProfile' => 'delivery_service_profile_id'] as $relation => $key) {
+                    $row->setRelation($relation, $row->{$key} === null ? null : $row->{$relation}()->lockForUpdate()->first());
+                }
+            }
+        } else {
+            $profiles->load(['deliveryZone', 'serviceProfile']);
+        }
         $warehouse->setRelation('deliveryProfiles', $profiles);
         $profile = $profiles->firstWhere('id', (int) $data['profile']);
         if (! $profile || ! $profile->is_active || ! in_array($profile->coverage_type, ['locations', 'hybrid'], true)
@@ -165,7 +174,7 @@ class DeliveryMapBulkEditor
         $selected = $blocked ? null : $coverage->firstProfile($warehouse, $destination);
 
         return [
-            'status' => $blocked ? 'blocked' : ($selected ? 'configured' : 'address_required_or_unconfigured'),
+            'status' => $blocked ? 'blocked' : ($selected && (float) $selected->price_per_km === 0.0 ? 'configured' : 'address_required_or_unconfigured'),
             'profile' => $selected?->name,
             'selected_profile_id' => $selected?->id,
             'price' => $effective ? (float) $effective->base_price : null,
