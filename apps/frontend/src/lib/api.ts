@@ -146,10 +146,11 @@ export const api = {
     regions: (signal?: AbortSignal) =>
       fetchAPI<{ data: DirectoryRegion[] }>('/localities/regions', { signal }),
     localities: (
-      params: { parentExternalId: string; q?: string; limit?: number },
+      params: { parentExternalId?: string; q?: string; limit?: number },
       signal?: AbortSignal,
     ) => {
-      const query = new URLSearchParams({ parentExternalId: params.parentExternalId });
+      const query = new URLSearchParams();
+      if (params.parentExternalId) query.set('parentExternalId', params.parentExternalId);
       if (params.q) query.append('q', params.q);
       if (params.limit) query.append('limit', String(params.limit));
       return fetchAPI<{ data: CustomerLocality[] }>(`/address-directory/localities?${query}`, {
