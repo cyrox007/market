@@ -86,8 +86,7 @@ class WarehouseDeliveryQuote
                 $stock->quantity = app(\App\Services\Inventory\CartStockReservations::class)->available($warehouse->id, $stock->product_id, (float) $stock->quantity);
             }
             $availability = $warehouse->productAvailabilities->keyBy('product_id');
-            $preparationMin = (int) $warehouse->processing_days_min;
-            $preparationMax = (int) $warehouse->processing_days_max;
+            [$preparationMin, $preparationMax] = app(SupplyLeadTime::class)->days($warehouse);
             $backordered = [];
             foreach ($quantities as $id => $quantity) {
                 if ($warehouse->stock_mode === 'availability') {
@@ -97,8 +96,9 @@ class WarehouseDeliveryQuote
                         }
                         $backordered[] = ['product_id' => (int) $id, 'quantity' => $quantity];
                     }
-                    $preparationMin = max($preparationMin, (int) ($availability[$id]->processing_days_min ?? 0));
-                    $preparationMax = max($preparationMax, (int) ($availability[$id]->processing_days_max ?? 0));
+                    [$min, $max] = app(SupplyLeadTime::class)->days($warehouse, $availability[$id] ?? null);
+                    $preparationMin = max($preparationMin, $min);
+                    $preparationMax = max($preparationMax, $max);
                 } elseif (($stocks[$id]->quantity ?? 0) < $quantity) {
                     if (! isset($stocks[$id]) || ! in_array((int) $id, $backorderIds, true)) {
                         continue 2;
@@ -128,11 +128,14 @@ class WarehouseDeliveryQuote
                     $serviceErrors = $error;
                     continue;
                 }
+                if ($profile->delivery_zone_id !== null && $warehouse->stock_mode === 'quantity') {
+                    [$preparationMin, $preparationMax] = app(SupplyLeadTime::class)->days($warehouse, regional: true);
+                }
                 $options[] = [
                     'warehouse_id' => $warehouse->id, 'warehouse_name' => $warehouse->name,
                     'warehouse_external_id' => $warehouse->external_id,
                     'stock_mode' => $warehouse->stock_mode, 'profile_id' => $profile->id, 'profile_name' => $profile->name,
-                    'profile_fingerprint' => hash('sha256', json_encode($profile->getAttributes())),
+                    'profile_fingerprint' => app(DeliveryProfileFingerprint::class)->make($profile),
                     'warehouse_fingerprint' => hash('sha256', json_encode([$warehouse->getAttributes(), $warehouse->physicalSite?->getAttributes()])),
                     'delivery_cost' => round($price + $services['handling_cost'], 2), 'transport_cost' => $price,
                     ...$services,
