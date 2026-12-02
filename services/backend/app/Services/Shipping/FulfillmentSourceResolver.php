@@ -27,7 +27,9 @@ class FulfillmentSourceResolver
         }
         $context = array_merge($destination, ['point' => $coordinates]);
 
-        return Warehouse::query()
+        $policy = app(RegionalDeliveryPolicy::class);
+        $priorities = $policy->priorities($context);
+        $sources = Warehouse::query()
             ->where('is_active', true)
             ->with([
                 'physicalSite',
@@ -45,9 +47,12 @@ class FulfillmentSourceResolver
 
                 $stock = $warehouse->productStocks->first();
                 $availability = $warehouse->productAvailabilities->first();
+                $free = $stock ? app(\App\Services\Inventory\CartStockReservations::class)->available(
+                    $warehouse->id, $stock->product_id, (float) $stock->quantity
+                ) : 0;
                 $canSupply = $warehouse->stock_mode === 'availability'
                     ? (bool) $availability?->available_to_order
-                    : (float) ($stock?->quantity ?? 0) > 0;
+                    : $free > 0;
 
                 if (! $canSupply) {
                     return null;
@@ -63,7 +68,7 @@ class FulfillmentSourceResolver
                     'distance_available' => $coordinates !== null && $warehouse->dispatchCoordinates() !== null,
                     'source_type' => $warehouse->source_type,
                     'stock_mode' => $warehouse->stock_mode,
-                    'quantity' => $stock?->quantity,
+                    'quantity' => $stock ? $free : null,
                     'available_to_order' => $availability?->available_to_order,
                     'profile_id' => $profile->id,
                     'profile_name' => $profile->name,
@@ -74,8 +79,13 @@ class FulfillmentSourceResolver
                     'processing_days_max' => (int) ($availability?->processing_days_max ?? $warehouse->processing_days_max),
                 ];
             })
-            ->filter()
-            ->sortBy([
+            ->filter();
+
+        if ($priorities !== []) {
+            return $sources->sortBy(fn (array $source): array => $policy->sourceScore($source, $priorities))->values();
+        }
+
+        return $sources->sortBy([
                 ...($coordinates !== null ? [['distance_available', 'desc'], ['distance_km', 'asc']] : []),
                 ['delivery_days_min', 'asc'],
                 ['base_price', 'asc'],
