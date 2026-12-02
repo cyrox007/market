@@ -14,6 +14,8 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
 
   const fallback: Record<string, any> = {};
 
+  if (ssrContext.documents) fallback['/api/documents'] = ssrContext.documents;
+
   // Шапка: дерево категорий есть на любом маршруте
   if (ssrContext.categoryTree?.length) {
     fallback['/api/categories/tree'] = { tree: ssrContext.categoryTree };
