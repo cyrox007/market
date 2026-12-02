@@ -16,12 +16,20 @@ class DeliveryDiagnosticsPage extends Page
     protected static string|\UnitEnum|null $navigationGroup = 'Доставка';
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-calculator';
     protected static ?int $navigationSort = 43;
+    protected static bool $shouldRegisterNavigation = false;
     protected string $view = 'filament.pages.delivery-diagnostics';
 
     public string $productId = '';
     public string $destinationId = '';
     public int $quantity = 1;
     public array $result = [];
+
+    protected function getHeaderActions(): array
+    {
+        return [\Filament\Actions\Action::make('backToWarehouses')->label('К списку складов')
+            ->icon('heroicon-o-arrow-left')->color('gray')
+            ->url(fn () => \App\Filament\Resources\Shipping\Warehouses\WarehouseResource::getUrl('index'))];
+    }
 
     public static function canAccess(): bool
     {
