@@ -111,6 +111,8 @@ class AppServiceProvider extends ServiceProvider
         ] as $documentModel) {
             Gate::policy($documentModel, \App\Policies\DocumentContentPolicy::class);
         }
+        Gate::policy(\App\Models\Shipping\DeliveryZone::class, \App\Policies\DeliveryZonePolicy::class);
+        $this->app->scoped(\App\Services\Shipping\RegionalDeliveryPolicy::class);
         Gate::before(function ($user, string $ability): ?bool {
             if ($user instanceof User && $user->hasRole('super_admin')) {
                 return true;
