@@ -24,10 +24,13 @@ class DeliveryTerritoriesField
                                 $set('municipality_id', null);
                                 $set('locality_id', null);
                             }),
-                        \Filament\Forms\Components\TextInput::make('municipality_id')
-                            ->label('ID района / муниципального образования (ГАР)')
-                            ->maxLength(128)->live()->disabled(fn ($get) => blank($get('region_id')))
-                            ->helperText('Необязательно. Проверяется по иерархии справочника; выбор округа охватывает дочерние адреса. Пока ввод идентификатора вручную.')
+                        Select::make('municipality_id')
+                            ->label('2. Район / муниципальное образование')
+                            ->searchable()->live()->disabled(fn ($get) => blank($get('region_id')))
+                            ->options(fn ($get): array => app(\App\Services\Shipping\DeliveryBoundaryDirectory::class)->options($get('region_id')))
+                            ->getSearchResultsUsing(fn (string $search, $get): array => app(\App\Services\Shipping\DeliveryBoundaryDirectory::class)->search($get('region_id'), $search))
+                            ->getOptionLabelUsing(fn ($value) => $value ? (app(\App\Services\Address\AddressDirectoryClient::class)->hierarchy($value)['label'] ?? $value) : null)
+                            ->helperText('Поиск по названию после импорта границ региона. Можно также ввести точный UUID ГАР. Пусто — весь регион; принадлежность проверяется справочником.')
                             ->afterStateUpdated(fn ($set) => $set('locality_id', null)),
                         \App\Filament\Forms\DirectorySelectLoading::apply(Select::make('locality_id'), 'населённые пункты', ['region_id'])->label('3. Населённый пункт (необязательно)')->searchable()
                             ->options(fn ($get): array => filled($get('region_id'))
