@@ -102,6 +102,57 @@ class WarehouseAddressFormTest extends TestCase
         $this->assertNull($profile->fresh()->services_location_id);
     }
 
+    public function test_operator_can_manage_shared_zone_inside_delivery_profile(): void
+    {
+        Http::fake(['*/address/regions*' => Http::response([
+            ['externalId' => 'region48', 'name' => 'Липецкая область', 'label' => 'Липецкая область'],
+        ]), '*' => Http::response([
+            'target' => ['kind' => 'region', 'externalId' => 'region48', 'name' => 'Липецкая область'],
+            'path' => [], 'label' => 'Липецкая область',
+        ])]);
+        $warehouse = Warehouse::create(['name' => 'Склад']);
+        $manager = Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
+            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
+        ])->mountTableAction('create')->fillForm([
+            'name' => 'Липецкое направление', 'coverage_type' => 'locations',
+            'base_price' => 1500, 'delivery_days_min' => 2, 'delivery_days_max' => 4,
+            'priority' => 100, 'is_active' => true, 'price_per_km' => 0,
+        ]);
+        $manager->callAction(\Filament\Actions\Testing\TestAction::make('createOption')->schemaComponent('delivery_zone_id'), data: [
+            'name' => 'Общая зона', 'priority' => 100,
+            'directory_territories' => [['region_id' => 'region48']],
+            'warehouse_priorities' => [['warehouse_id' => $warehouse->id]],
+        ])->assertHasNoErrors();
+        $zone = \App\Models\Shipping\DeliveryZone::where('name', 'Общая зона')->firstOrFail();
+        $this->assertFalse($zone->is_active);
+        $this->assertSame('region48', $zone->directory_territories[0]['externalId']);
+        $manager->assertSchemaStateSet(['delivery_zone_id' => $zone->id])
+            ->callAction(\Filament\Actions\Testing\TestAction::make('editOption')->schemaComponent('delivery_zone_id'), data: [
+                'name' => 'Обновлённая зона',
+            ])->assertHasNoErrors();
+        $this->assertSame('Обновлённая зона', $zone->fresh()->name);
+        $this->assertSame('region48', $zone->fresh()->directory_territories[0]['externalId']);
+        $manager->assertSchemaStateSet(['delivery_zone_id' => $zone->id])
+            ->callMountedAction()->assertHasNoErrors();
+        $profile = $warehouse->deliveryProfiles()->firstOrFail();
+        $this->assertSame($zone->id, $profile->delivery_zone_id);
+        $this->assertSame('1500.00', $profile->base_price);
+        $this->assertSame(1, \App\Models\Shipping\DeliveryZone::query()->count());
+    }
+
+    public function test_inline_zone_actions_respect_shared_zone_policy(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        $warehouse = Warehouse::create(['name' => 'Склад']);
+        \Illuminate\Support\Facades\Gate::before(fn ($user, $ability, $arguments) =>
+            $ability === 'create' && ($arguments[0] ?? null) === \App\Models\Shipping\DeliveryZone::class ? false : null);
+        $manager = Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
+            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
+        ])->mountTableAction('create');
+        $manager->assertActionHidden(\Filament\Actions\Testing\TestAction::make('createOption')->schemaComponent('delivery_zone_id'));
+        $this->assertDatabaseCount('delivery_zones', 0);
+    }
+
     public function test_operator_can_create_a_directory_delivery_profile(): void
     {
         Http::fake(['*/address/regions*' => Http::response([
