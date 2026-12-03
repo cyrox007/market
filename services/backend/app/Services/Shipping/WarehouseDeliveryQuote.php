@@ -96,7 +96,7 @@ class WarehouseDeliveryQuote
         foreach ($warehouses as $warehouse) {
             $stocks = $warehouse->productStocks->keyBy('product_id');
             foreach ($stocks as $stock) {
-                $stock->quantity = app(\App\Services\Inventory\CartStockReservations::class)->available($warehouse->id, $stock->product_id, (float) $stock->quantity);
+                $stock->quantity = app(\App\Services\Inventory\CartStockReservations::class)->available($warehouse->id, $stock->product_id, (float) $stock->quantity, excludeOwn: $diagnosticWarehouseId === null);
             }
             $availability = $warehouse->productAvailabilities->keyBy('product_id');
             [$preparationMin, $preparationMax] = app(SupplyLeadTime::class)->days($warehouse);
@@ -219,7 +219,7 @@ class WarehouseDeliveryQuote
             'available' => count($options) > 0, 'currency' => 'RUB', 'subtotal' => round($amount, 2),
             'address' => $address, 'selected' => $selected, 'options' => $options,
             'estimate' => ($snapshot['target']['kind'] ?? null) !== 'building',
-            'pickup' => $pickupRegion === null ? [] : $pickup->options($lines, $point, $pickupRegion),
+            'pickup' => $diagnosticWarehouseId !== null || $pickupRegion === null ? [] : $pickup->options($lines, $point, $pickupRegion),
             'reason' => $options ? null : ($policy->deliveryBlocked($destination)
                 ? 'Доставка на эту территорию запрещена настройками.'
                 : ($diagnosticWarehouseId !== null
