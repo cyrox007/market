@@ -26,19 +26,31 @@ class WarehouseDeliveryQuote
         return $lines;
     }
 
-    public function calculate(string $buildingId, array $lines, ?ShippingLocation $priceRegion = null, array $selection = []): array
+    public function calculate(string $buildingId, array $lines, ?ShippingLocation $priceRegion = null, array $selection = [], ?int $diagnosticWarehouseId = null): array
     {
+        // Internal, read-only admin preview scope; never derived from checkout selection.
+        if ($diagnosticWarehouseId !== null && (empty($selection['preview']) || isset($selection['warehouse_id']))) {
+            throw new \InvalidArgumentException('Warehouse diagnostic scope requires preview without warehouse selection.');
+        }
         if (! $lines) {
             throw ValidationException::withMessages(['cart' => 'Корзина пуста.']);
         }
         $preview = (bool) ($selection['preview'] ?? false);
         $preliminary = $preview ? app(\App\Services\Address\AddressDirectoryClient::class)->hierarchy($buildingId) : null;
-        if ($preview && in_array($preliminary['target']['kind'] ?? null, ['region', 'locality'], true)) {
+        if ($preview && in_array($preliminary['target']['kind'] ?? null, ['region', 'area', 'municipality', 'settlement', 'locality'], true)) {
             $address = ['directory_external_id' => $buildingId, 'address_snapshot' => $preliminary];
         } else {
             $address = app(DeliveryAddressResolver::class)->resolve($buildingId);
         }
         $snapshot = $address['address_snapshot'];
+        // Для предварительного расчёта сам выбранный город/регион может отсутствовать
+        // в списке предков. Добавляем его, как это делает каталог для населённых пунктов.
+        $target = $snapshot['target'] ?? [];
+        if ($preview && in_array($target['kind'] ?? null, ['region', 'area', 'municipality', 'settlement', 'locality'], true)
+            && ! collect($snapshot['path'] ?? [])->contains('externalId', $target['externalId'] ?? null)) {
+            $snapshot['path'][] = $target;
+            $address['address_snapshot'] = $snapshot;
+        }
         $point = app(BuildingCoordinates::class)->find($snapshot);
         if ($preview && ($snapshot['target']['kind'] ?? null) === 'locality'
             && isset($snapshot['target']['latitude'], $snapshot['target']['longitude'])) {
@@ -75,19 +87,19 @@ class WarehouseDeliveryQuote
             ->keys()->map(fn ($id) => (int) $id)->all();
         $options = [];
         if (array_key_exists('_cart_subtotal', $selection)) { $amount = (float) $selection['_cart_subtotal']; }
-        $warehouses = Warehouse::where('is_active', true)->with([
-            'physicalSite', 'deliveryProfiles' => fn ($query) => $query->active()->orderBy('priority')->orderBy('id'),
+        $warehouses = Warehouse::where('is_active', true)
+            ->when($diagnosticWarehouseId !== null, fn ($query) => $query->whereKey($diagnosticWarehouseId))->with([
+            'physicalSite', 'deliveryProfiles' => fn ($query) => $query->active()->with(['deliveryZone', 'serviceProfile'])->orderBy('priority')->orderBy('id'),
             'productStocks' => fn ($query) => $query->whereIn('product_id', array_keys($quantities)),
             'productAvailabilities' => fn ($query) => $query->whereIn('product_id', array_keys($quantities)),
         ])->get();
         foreach ($warehouses as $warehouse) {
             $stocks = $warehouse->productStocks->keyBy('product_id');
             foreach ($stocks as $stock) {
-                $stock->quantity = app(\App\Services\Inventory\CartStockReservations::class)->available($warehouse->id, $stock->product_id, (float) $stock->quantity);
+                $stock->quantity = app(\App\Services\Inventory\CartStockReservations::class)->available($warehouse->id, $stock->product_id, (float) $stock->quantity, excludeOwn: $diagnosticWarehouseId === null);
             }
             $availability = $warehouse->productAvailabilities->keyBy('product_id');
-            $preparationMin = (int) $warehouse->processing_days_min;
-            $preparationMax = (int) $warehouse->processing_days_max;
+            [$preparationMin, $preparationMax] = app(SupplyLeadTime::class)->days($warehouse);
             $backordered = [];
             foreach ($quantities as $id => $quantity) {
                 if ($warehouse->stock_mode === 'availability') {
@@ -97,8 +109,9 @@ class WarehouseDeliveryQuote
                         }
                         $backordered[] = ['product_id' => (int) $id, 'quantity' => $quantity];
                     }
-                    $preparationMin = max($preparationMin, (int) ($availability[$id]->processing_days_min ?? 0));
-                    $preparationMax = max($preparationMax, (int) ($availability[$id]->processing_days_max ?? 0));
+                    [$min, $max] = app(SupplyLeadTime::class)->days($warehouse, $availability[$id] ?? null);
+                    $preparationMin = max($preparationMin, $min);
+                    $preparationMax = max($preparationMax, $max);
                 } elseif (($stocks[$id]->quantity ?? 0) < $quantity) {
                     if (! isset($stocks[$id]) || ! in_array((int) $id, $backorderIds, true)) {
                         continue 2;
@@ -108,7 +121,7 @@ class WarehouseDeliveryQuote
             }
             $distance = $point ? app(WarehouseDistance::class)->kilometres($warehouse, $point['latitude'], $point['longitude']) : null;
             $preparationMax = max($preparationMin, $preparationMax);
-            foreach ($warehouse->deliveryProfiles as $profile) {
+            foreach (app(WarehouseCoverage::class)->orderedProfiles($warehouse, $destination) as $profile) {
                 if (! app(WarehouseCoverage::class)->profileMatches($profile, $warehouse, $destination)) {
                     continue;
                 }
@@ -128,11 +141,14 @@ class WarehouseDeliveryQuote
                     $serviceErrors = $error;
                     continue;
                 }
+                if ($profile->delivery_zone_id !== null && $warehouse->stock_mode === 'quantity') {
+                    [$preparationMin, $preparationMax] = app(SupplyLeadTime::class)->days($warehouse, regional: true);
+                }
                 $options[] = [
                     'warehouse_id' => $warehouse->id, 'warehouse_name' => $warehouse->name,
                     'warehouse_external_id' => $warehouse->external_id,
                     'stock_mode' => $warehouse->stock_mode, 'profile_id' => $profile->id, 'profile_name' => $profile->name,
-                    'profile_fingerprint' => hash('sha256', json_encode($profile->getAttributes())),
+                    'profile_fingerprint' => app(DeliveryProfileFingerprint::class)->make($profile),
                     'warehouse_fingerprint' => hash('sha256', json_encode([$warehouse->getAttributes(), $warehouse->physicalSite?->getAttributes()])),
                     'delivery_cost' => round($price + $services['handling_cost'], 2), 'transport_cost' => $price,
                     ...$services,
@@ -160,7 +176,7 @@ class WarehouseDeliveryQuote
         }
         // Multi-source delivery is opt-in and only considered when no single
         // warehouse can deliver the complete order.
-        if (! empty($selection['allow_multi_warehouse']) && (! $options || collect($options)->every(fn ($option) => collect($option['items'])->sum('preorder_quantity') > 0))) {
+        if ($diagnosticWarehouseId === null && ! empty($selection['allow_multi_warehouse']) && (! $options || collect($options)->every(fn ($option) => collect($option['items'])->sum('preorder_quantity') > 0))) {
             $options = array_merge($options, app(MultiWarehouseBundleDelivery::class)->options(
                 $warehouses, $quantities, $destination, $point, $unitPrices, $selection
             ));
@@ -179,7 +195,12 @@ class WarehouseDeliveryQuote
             }
         }
         unset($option);
-        $options = collect($options)->sortBy([['has_preorders', 'asc'], ['total_fulfillment_cost', 'asc'], ['delivery_days_max', 'asc'], ['warehouse_id', 'asc']])->values()->all();
+        $policy = app(RegionalDeliveryPolicy::class);
+        $priorities = $policy->priorities($destination);
+        $options = ($priorities !== []
+            ? collect($options)->sortBy(fn (array $option): array => $policy->sourceScore($option, $priorities))
+            : collect($options)->sortBy([['has_preorders', 'asc'], ['total_fulfillment_cost', 'asc'], ['delivery_days_max', 'asc'], ['warehouse_id', 'asc']]))
+            ->values()->all();
         if (! $options && isset($serviceErrors)) {
             throw $serviceErrors;
         }
@@ -198,8 +219,15 @@ class WarehouseDeliveryQuote
             'available' => count($options) > 0, 'currency' => 'RUB', 'subtotal' => round($amount, 2),
             'address' => $address, 'selected' => $selected, 'options' => $options,
             'estimate' => ($snapshot['target']['kind'] ?? null) !== 'building',
-            'pickup' => $pickupRegion === null ? [] : $pickup->options($lines, $point, $pickupRegion),
-            'reason' => $options ? null : 'Нет подходящего склада или допустимого распределения компонентов между складами с доставкой по этому адресу.',
+            'pickup' => $diagnosticWarehouseId !== null || $pickupRegion === null ? [] : $pickup->options($lines, $point, $pickupRegion),
+            'reason' => $options ? null : ($policy->deliveryBlocked($destination)
+                ? 'Доставка на эту территорию запрещена настройками.'
+                : ($diagnosticWarehouseId !== null
+                    ? ($warehouses->isEmpty() ? 'Склад неактивен или не найден.'
+                        : (app(WarehouseCoverage::class)->isExcluded($warehouses->first(), $destination)
+                            ? 'Доставка с этого склада запрещена настройками.'
+                            : 'Этот склад не обеспечивает указанное количество товара и подходящие условия доставки. Проверьте свободный остаток, направление, услуги и координаты адреса.'))
+                    : 'Нет подходящего склада или допустимого распределения компонентов между складами с доставкой по этому адресу.')),
         ];
     }
 }

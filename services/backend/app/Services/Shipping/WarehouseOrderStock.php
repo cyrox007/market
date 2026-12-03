@@ -39,6 +39,7 @@ class WarehouseOrderStock
         if (! $warehouse?->is_active || $warehouse->stock_mode !== $quote['stock_mode']) {
             throw ValidationException::withMessages(['delivery' => 'Условия доставки изменились. Пересчитайте заказ.']);
         }
+        app(WarehouseCoverage::class)->assertOrderDeliveryAllowed($warehouse, $quote);
         if (isset($quote['warehouse_fingerprint']) && hash('sha256', json_encode([$warehouse->getAttributes(), $warehouse->physicalSite?->getAttributes()])) !== $quote['warehouse_fingerprint']) {
             throw ValidationException::withMessages(['delivery' => 'Параметры склада изменились. Пересчитайте заказ.']);
         }
@@ -53,7 +54,7 @@ class WarehouseOrderStock
         } elseif (($quote['mode'] ?? null) !== 'other_region') {
             $profile = \App\Models\Shipping\WarehouseDeliveryProfile::lockForUpdate()->find($quote['profile_id']);
             if (! $profile?->is_active || $profile->warehouse_id !== $warehouse->id
-                || hash('sha256', json_encode($profile->getAttributes())) !== ($quote['profile_fingerprint'] ?? null)) {
+                || app(DeliveryProfileFingerprint::class)->make($profile, lock: true) !== ($quote['profile_fingerprint'] ?? null)) {
                 throw ValidationException::withMessages(['delivery' => 'Условия доставки изменились. Пересчитайте заказ.']);
             }
         }

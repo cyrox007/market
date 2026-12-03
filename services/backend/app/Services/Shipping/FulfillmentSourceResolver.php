@@ -27,11 +27,13 @@ class FulfillmentSourceResolver
         }
         $context = array_merge($destination, ['point' => $coordinates]);
 
-        return Warehouse::query()
+        $policy = app(RegionalDeliveryPolicy::class);
+        $priorities = $policy->priorities($context);
+        $sources = Warehouse::query()
             ->where('is_active', true)
             ->with([
                 'physicalSite',
-                'deliveryProfiles' => fn ($query) => $query->active(),
+                'deliveryProfiles' => fn ($query) => $query->active()->with(['deliveryZone', 'serviceProfile']),
                 'productStocks' => fn ($query) => $query->where('product_id', $product->id),
                 'productAvailabilities' => fn ($query) => $query->where('product_id', $product->id),
             ])
@@ -45,13 +47,18 @@ class FulfillmentSourceResolver
 
                 $stock = $warehouse->productStocks->first();
                 $availability = $warehouse->productAvailabilities->first();
+                $free = $stock ? app(\App\Services\Inventory\CartStockReservations::class)->available(
+                    $warehouse->id, $stock->product_id, (float) $stock->quantity
+                ) : 0;
                 $canSupply = $warehouse->stock_mode === 'availability'
                     ? (bool) $availability?->available_to_order
-                    : (float) ($stock?->quantity ?? 0) > 0;
+                    : $free > 0;
 
                 if (! $canSupply) {
                     return null;
                 }
+
+                [$supplyMin, $supplyMax] = app(SupplyLeadTime::class)->days($warehouse, $availability, $profile->delivery_zone_id !== null);
 
                 return [
                     'warehouse_id' => $warehouse->id,
@@ -63,19 +70,24 @@ class FulfillmentSourceResolver
                     'distance_available' => $coordinates !== null && $warehouse->dispatchCoordinates() !== null,
                     'source_type' => $warehouse->source_type,
                     'stock_mode' => $warehouse->stock_mode,
-                    'quantity' => $stock?->quantity,
+                    'quantity' => $stock ? $free : null,
                     'available_to_order' => $availability?->available_to_order,
                     'profile_id' => $profile->id,
                     'profile_name' => $profile->name,
                     'base_price' => (float) $profile->base_price,
                     'delivery_days_min' => (int) $profile->delivery_days_min,
                     'delivery_days_max' => (int) $profile->delivery_days_max,
-                    'processing_days_min' => (int) ($availability?->processing_days_min ?? $warehouse->processing_days_min),
-                    'processing_days_max' => (int) ($availability?->processing_days_max ?? $warehouse->processing_days_max),
+                    'processing_days_min' => $supplyMin,
+                    'processing_days_max' => $supplyMax,
                 ];
             })
-            ->filter()
-            ->sortBy([
+            ->filter();
+
+        if ($priorities !== []) {
+            return $sources->sortBy(fn (array $source): array => $policy->sourceScore($source, $priorities))->values();
+        }
+
+        return $sources->sortBy([
                 ...($coordinates !== null ? [['distance_available', 'desc'], ['distance_km', 'asc']] : []),
                 ['delivery_days_min', 'asc'],
                 ['base_price', 'asc'],

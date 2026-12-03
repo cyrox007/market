@@ -30,13 +30,18 @@ class MultiWarehouseBundleDelivery
         if ($quantities === []) { return []; }
 
         $backorders = \App\Models\Product\Product::whereIn('id', array_keys($quantities))->pluck('backorder', 'id');
+        $policy = app(RegionalDeliveryPolicy::class);
+        $priorities = $policy->priorities($destination);
         $sources = [];
         foreach ($warehouses as $warehouse) {
+            if (app(WarehouseCoverage::class)->isExcluded($warehouse, $destination)) {
+                continue;
+            }
             $distance = $point ? app(WarehouseDistance::class)->kilometres(
                 $warehouse, $point['latitude'], $point['longitude']
             ) : null;
 
-            $profile = $warehouse->deliveryProfiles->first(function ($profile) use ($warehouse, $destination, $distance, $selection): bool {
+            $profile = app(WarehouseCoverage::class)->orderedProfiles($warehouse, $destination)->first(function ($profile) use ($warehouse, $destination, $distance, $selection): bool {
                 if (! app(WarehouseCoverage::class)->profileMatches($profile, $warehouse, $destination)
                     || ! empty($profile->constraints) || ($profile->price_per_km > 0 && $distance === null)) {
                     return false;
@@ -116,7 +121,9 @@ class MultiWarehouseBundleDelivery
                 }
                 $preorders = $source['warehouse']->stock_mode === 'quantity'
                     ? collect($coverage)->map(fn ($qty, $id) => max(0, $qty - ($source['physical'][$id] ?? 0)))->sum() : 0;
-                $score = [$preorders, (int) $source['remote'], -count($coverage), $source['remote'] ? ($source['distance'] ?? INF) : $source['transport'], (int) $warehouseId];
+                $score = [$preorders, (int) $source['remote'],
+                    ...($priorities !== [] ? [(int) ($source['warehouse']->stock_mode === 'availability'), $policy->rank((int) $warehouseId, $priorities)] : []),
+                    -count($coverage), $source['remote'] ? ($source['distance'] ?? INF) : $source['transport'], (int) $warehouseId];
                 if ($best === null || $score < $best['score']) {
                     $best = ['score' => $score, 'id' => $warehouseId, 'source' => $source, 'items' => $coverage];
                 }
@@ -148,6 +155,7 @@ class MultiWarehouseBundleDelivery
                     $backordered[] = ['product_id' => (int) $skuId, 'quantity' => (int) $qty];
                 }
             }
+            [$supplyMin, $supplyMax] = app(SupplyLeadTime::class)->days($warehouse, regional: $profile?->delivery_zone_id !== null);
             $allocations[] = [
                 'backorder_items' => $backordered,
                 'warehouse_id' => (int) $warehouse->id,
@@ -158,24 +166,25 @@ class MultiWarehouseBundleDelivery
                     $warehouse->getAttributes(), $warehouse->physicalSite?->getAttributes(),
                 ])),
                 'profile_id' => $profile?->id,
-                'profile_fingerprint' => $profile ? hash('sha256', json_encode($profile->getAttributes())) : null,
+                'profile_fingerprint' => $profile ? app(DeliveryProfileFingerprint::class)->make($profile) : null,
                 'items' => $items,
                 'transport_cost' => $transportCost,
                 ...$best['source']['services'],
                 'service_options' => $best['source']['service_options'],
-                'processing_days_min' => (int) $warehouse->processing_days_min,
-                'processing_days_max' => (int) $warehouse->processing_days_max,
+                'processing_days_min' => $supplyMin,
+                'processing_days_max' => $supplyMax,
                 'delivery_days_min' => (int) $profile?->delivery_days_min,
                 'delivery_days_max' => (int) $profile?->delivery_days_max,
             ];
             if ($warehouse->stock_mode === 'availability') {
                 foreach (array_keys($best['items']) as $skuId) {
                     $availability = $warehouse->productAvailabilities->firstWhere('product_id', $skuId);
+                    [$min, $max] = app(SupplyLeadTime::class)->days($warehouse, $availability);
                     $allocations[array_key_last($allocations)]['processing_days_min'] = max(
-                        $allocations[array_key_last($allocations)]['processing_days_min'], (int) ($availability->processing_days_min ?? 0)
+                        $allocations[array_key_last($allocations)]['processing_days_min'], $min
                     );
                     $allocations[array_key_last($allocations)]['processing_days_max'] = max(
-                        $allocations[array_key_last($allocations)]['processing_days_max'], (int) ($availability->processing_days_max ?? 0)
+                        $allocations[array_key_last($allocations)]['processing_days_max'], $max
                     );
                 }
             }

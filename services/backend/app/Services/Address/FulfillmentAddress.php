@@ -38,6 +38,7 @@ final class FulfillmentAddress
             'source' => $target['source'] ?? null,
             'label' => $hierarchy['label'] ?? $target['label'] ?? null,
             'path' => array_values($hierarchy['path'] ?? []),
+            ...(AddressHierarchy::municipalPath($hierarchy) !== null ? ['municipalPath' => AddressHierarchy::municipalPath($hierarchy)] : []),
             'details' => array_intersect_key($details, array_flip(['apartment', 'room', 'entrance', 'floor', 'intercom', 'comment'])),
             'latitude' => $target['latitude'] ?? null,
             'longitude' => $target['longitude'] ?? null,

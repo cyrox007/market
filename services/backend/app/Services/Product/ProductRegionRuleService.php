@@ -69,6 +69,12 @@ class ProductRegionRuleService
             return null;
         }
         $sources = app(\App\Services\Shipping\FulfillmentSourceResolver::class)->resolve($variant ?? $product, $destination);
+        if (app(\App\Services\Shipping\RegionalDeliveryPolicy::class)->priorities($destination) !== []) {
+            $selected = $sources->first();
+
+            return $selected ? $selected['processing_days_min'] + $selected['delivery_days_min'] : null;
+        }
+
         return $sources->map(fn ($source): int => $source['processing_days_min'] + $source['delivery_days_min'])->min();
 
     }

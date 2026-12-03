@@ -46,7 +46,7 @@ class MultiWarehouseBundleStock
         }
         $profile = WarehouseDeliveryProfile::lockForUpdate()->find($source['profile_id']);
         if (! $profile?->is_active || (int) $profile->warehouse_id !== (int) $warehouse->id
-            || hash('sha256', json_encode($profile->getAttributes())) !== ($source['profile_fingerprint'] ?? null)) {
+            || app(DeliveryProfileFingerprint::class)->make($profile, lock: true) !== ($source['profile_fingerprint'] ?? null)) {
             throw ValidationException::withMessages(['delivery' => 'Условия доставки с одного из складов изменились.']);
         }
 
@@ -86,6 +86,7 @@ class MultiWarehouseBundleStock
         $sources = [];
         foreach ($allocations as $source) {
             $warehouse = $this->verifySource($source, ($quote['mode'] ?? null) === 'other_region');
+            app(WarehouseCoverage::class)->assertOrderDeliveryAllowed($warehouse, $quote);
             $sources[$warehouse->id] = $warehouse;
         }
         $quote['demand_reservation'] = true;

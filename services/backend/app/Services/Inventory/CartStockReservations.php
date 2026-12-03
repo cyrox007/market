@@ -52,6 +52,41 @@ class CartStockReservations
             $candidates = app(WarehouseStockResolver::class)->eligibleStocks($sku, null)->sortBy('warehouse_id');
             $remaining = $quantity;
             $allocations = [];
+            $destination = request()->attributes->get('cart_delivery_destination');
+            $policy = app(\App\Services\Shipping\RegionalDeliveryPolicy::class);
+            $priorities = $destination ? $policy->priorities($destination) : [];
+            if ($destination && $destination['specified']) {
+                $candidates = $candidates->reject(fn ($candidate) => app(\App\Services\Shipping\WarehouseCoverage::class)->isExcluded($candidate->warehouse, $destination));
+            }
+            if ($priorities !== []) {
+                // Сначала блокируем и перечитываем остатки в стабильном порядке ID,
+                // затем применяем логистический приоритет к полученному снимку.
+                $candidates = $candidates->map(function ($candidate) use ($sku, $destination, $policy, $priorities, $quantity) {
+                    $stock = ProductWarehouseStock::whereKey($candidate->id)->lockForUpdate()->first();
+                    if (! $stock) { return null; }
+                    $free = (int) floor($this->available($stock->warehouse_id, $sku->id, (float) $stock->quantity));
+                    $warehouse = $candidate->warehouse;
+                    $profile = app(\App\Services\Shipping\WarehouseCoverage::class)->firstProfile($warehouse, $destination);
+                    $point = $destination['point'] ?? null;
+                    $distance = $point ? app(\App\Services\Shipping\WarehouseDistance::class)->kilometres($warehouse, $point['latitude'], $point['longitude']) : null;
+                    if ($profile && $profile->price_per_km > 0 && $distance === null) { $profile = null; }
+                    return [
+                        'stock' => $stock,
+                        'free' => $free,
+                        'score' => [
+                            (int) ($profile === null),
+                            (int) ($free < $quantity),
+                            ...$policy->sourceScore([
+                                'warehouse_id' => $warehouse->id,
+                                'stock_mode' => 'quantity',
+                                'distance_km' => $distance,
+                                'base_price' => $profile?->base_price,
+                                'delivery_days_max' => $profile?->delivery_days_max,
+                            ], $priorities),
+                        ],
+                    ];
+                })->filter(fn ($row) => $row !== null && $row['free'] > 0)->sortBy('score')->pluck('stock');
+            }
             foreach ($candidates as $candidate) {
                 $stock = ProductWarehouseStock::whereKey($candidate->id)->lockForUpdate()->first();
                 if (! $stock) { continue; }

@@ -64,7 +64,7 @@ class WarehouseForm
                                     'quantity' => 'По фактическим остаткам',
                                     'availability' => 'Доступность под заказ',
                                 ])
-                                ->default('quantity')
+                                ->default('quantity')->live()
                                 ->required(),
 
                             Toggle::make('is_active')
@@ -209,15 +209,25 @@ class WarehouseForm
                             \Filament\Forms\Components\ViewField::make('_warehouse_map')->view('filament.forms.warehouse-map')->dehydrated(false)->columnSpanFull(),
                         ])->columns(2),
                     Tab::make('Доставка')->schema([
-                        Section::make('Подготовка заказа')->schema([
+                        Section::make('Срок поставки от производителя или поставщика')->description('Для физических остатков в общих зонах дополнительный срок не начисляется. Исторические профили без общей зоны сохраняют прежний расчёт до переноса.')->schema([
                             TextInput::make('processing_days_min')->label('От')->numeric()->minValue(0)->default(0)->suffix('дн.'),
                             TextInput::make('processing_days_max')->label('До')->numeric()->minValue(0)->gte('processing_days_min')->default(0)->suffix('дн.'),
-                        ])->columns(2),
+                        ])->columns(2)->visible(fn (Get $get): bool => $get('stock_mode') === 'availability'),
                         Text::make('Сначала сохраните склад — затем здесь можно будет настроить территории, цены и сроки.')
                             ->visible(fn (?Warehouse $record): bool => ! $record?->exists),
                         Livewire::make(DeliveryProfilesRelationManager::class, fn (?Warehouse $record): array => [
                             'ownerRecord' => $record, 'pageClass' => EditWarehouse::class,
                         ])->key('warehouse-delivery-profiles')->visible(fn (?Warehouse $record): bool => (bool) $record?->exists),
+                        Livewire::make(\App\Livewire\Shipping\WarehouseDeliveryCoverage::class, fn (?Warehouse $record): array => [
+                            'warehouseId' => $record?->getKey(),
+                        ])->key('warehouse-delivery-coverage')->columnSpanFull()
+                            ->visible(fn (?Warehouse $record): bool => (bool) $record?->exists && (bool) $record?->is_active
+                                && \App\Livewire\Shipping\WarehouseDeliveryCoverage::canAccess()),
+                        Livewire::make(\App\Livewire\Shipping\WarehouseDeliveryDiagnostics::class, fn (?Warehouse $record): array => [
+                            'warehouseId' => $record?->getKey(),
+                        ])->key('warehouse-delivery-diagnostics')->columnSpanFull()
+                            ->visible(fn (?Warehouse $record): bool => (bool) $record?->exists && (bool) $record?->is_active
+                                && \App\Livewire\Shipping\WarehouseDeliveryDiagnostics::canAccess()),
                     ]),
                 ]),
 

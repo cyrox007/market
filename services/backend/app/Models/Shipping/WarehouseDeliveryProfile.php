@@ -14,9 +14,9 @@ class WarehouseDeliveryProfile extends Model
     protected $attributes = ['service_tariffs' => '[]'];
 
     protected $fillable = [
-        'warehouse_id', 'name', 'coverage_type', 'radius_km', 'base_price', 'price_per_km',
+        'warehouse_id', 'delivery_zone_id', 'delivery_service_profile_id', 'name', 'coverage_type', 'radius_km', 'base_price', 'price_per_km',
         'free_delivery_threshold', 'delivery_days_min', 'delivery_days_max', 'priority',
-        'is_active', 'constraints', 'directory_territories', 'service_tariffs',
+        'is_active', 'constraints', 'directory_territories', 'service_tariffs', 'territory_overrides',
     ];
 
     protected function casts(): array
@@ -33,6 +33,7 @@ class WarehouseDeliveryProfile extends Model
             'constraints' => 'array',
             'directory_territories' => 'array',
             'service_tariffs' => 'array',
+            'territory_overrides' => 'array',
         ];
     }
 
@@ -42,8 +43,14 @@ class WarehouseDeliveryProfile extends Model
             if ($profile->isDirty('service_tariffs') && $profile->service_tariffs !== null) {
                 $profile->service_tariffs = app(\App\Services\Shipping\WarehouseServices::class)->validateTariffs($profile->service_tariffs ?? []);
             }
+            if ($profile->delivery_zone_id !== null && $profile->coverage_type === 'radius') {
+                throw \Illuminate\Validation\ValidationException::withMessages(['delivery_zone_id' => 'Общая зона применяется только к территориям или гибридному покрытию.']);
+            }
             if ($profile->isDirty('directory_territories') && $profile->directory_territories) {
                 $profile->directory_territories = app(\App\Services\Shipping\DirectoryCoverage::class)->verify($profile->directory_territories);
+            }
+            if ($profile->isDirty('territory_overrides') || ($profile->territory_overrides && $profile->isDirty(['delivery_zone_id', 'directory_territories', 'coverage_type', 'base_price', 'delivery_days_min', 'delivery_days_max']))) {
+                $profile->territory_overrides = app(\App\Services\Shipping\WarehouseCoverage::class)->validateOverrides($profile);
             }
             if ((float) $profile->base_price < 0 || (float) $profile->price_per_km < 0
                 || $profile->delivery_days_min < 0 || $profile->delivery_days_max < $profile->delivery_days_min
@@ -52,6 +59,26 @@ class WarehouseDeliveryProfile extends Model
                 throw \Illuminate\Validation\ValidationException::withMessages(['coverage_type' => 'Проверьте радиус, стоимость и диапазон сроков доставки.']);
             }
         });
+    }
+
+    public function serviceProfile(): BelongsTo
+    {
+        return $this->belongsTo(DeliveryServiceProfile::class, 'delivery_service_profile_id');
+    }
+
+    /** Индивидуальные тарифы не подменяют отключённый общий профиль. */
+    public function effectiveServiceTariffs(): ?array
+    {
+        if ($this->delivery_service_profile_id === null) {
+            return $this->service_tariffs;
+        }
+
+        return $this->serviceProfile?->is_active ? $this->serviceProfile->service_tariffs : null;
+    }
+
+    public function deliveryZone(): BelongsTo
+    {
+        return $this->belongsTo(DeliveryZone::class);
     }
 
     public function warehouse(): BelongsTo

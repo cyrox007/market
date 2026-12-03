@@ -21,6 +21,7 @@
 | Каталог, SKU и цветовые решения | [отдельные SKU и цвета](catalog-individual-sku-api.md), [комплекты](bundle-multi-warehouse-stock.md) | `ProductController`, `ProductColors`, `SellableBundle`, `BundlePricing` |
 | Цены и акции | [вывод старых правил](retired-product-region-rules.md), [скидки корзины](cart-discounts-and-delivery-estimates.md) | `PricingEngine`, `CartItemResource` |
 | Корзина, заказы и отмена | [API прямого чтения заказов для 1С](onec-direct-orders-read-api.md), [пилот checkout](pilot-checkout-implementation.md), [миниатюры и состав в списках заказов](order-list-items-preview-20261123.md), [основной адрес пользователя](default-address-behavior-20261123.md), [складской контракт](warehouse-only-fulfillment.md) | `CartController`, `OrderController`, `OrderListResource`, `AutomaticOrderRefunds` |
+| Региональная доставка | [План разработки и очередь](regional-logistics-roadmap.md), [Зоны, приоритеты, направления и услуги](regional-logistics.md) | `RegionalDeliveryPolicy`, `WarehouseCoverage`, `WarehouseDeliveryQuote` |
 | Склады и самовывоз | [складская доставка](warehouse-only-fulfillment.md), [несколько складов](bundle-multi-warehouse-stock.md), [тарифы услуг](warehouse-service-store-cleanup.md) | `WarehouseDeliveryQuote`, `WarehouseServices` |
 | Адреса и ГАР | [интеграция адресов](address-directory-frontend-launch.md) | `AddressDirectoryClient`, `DeliveryAddressResolver` |
 | Публичные документы | [Страница «Документы»](documents-page.md) | `DocumentsController`, `DocumentsPage`, `DocumentCategory`, `SiteDocument` |
