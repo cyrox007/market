@@ -223,6 +223,11 @@ class WarehouseForm
                         ])->key('warehouse-delivery-coverage')->columnSpanFull()
                             ->visible(fn (?Warehouse $record): bool => (bool) $record?->exists && (bool) $record?->is_active
                                 && \App\Livewire\Shipping\WarehouseDeliveryCoverage::canAccess()),
+                        Livewire::make(\App\Livewire\Shipping\WarehouseDeliveryDiagnostics::class, fn (?Warehouse $record): array => [
+                            'warehouseId' => $record?->getKey(),
+                        ])->key('warehouse-delivery-diagnostics')->columnSpanFull()
+                            ->visible(fn (?Warehouse $record): bool => (bool) $record?->exists && (bool) $record?->is_active
+                                && \App\Livewire\Shipping\WarehouseDeliveryDiagnostics::canAccess()),
                     ]),
                 ]),
 
