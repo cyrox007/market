@@ -2,24 +2,72 @@
     region: '', warehouse: @js((string) ($this->warehouseContext ?? '')), layer: 'status', busy: false, error: '', selected: null, data: null,
     multi: false, picked: [], profiles: [], profile: '', mode: 'override', basePrice: '', perKm: '', daysMin: '', daysMax: '', preview: null, notice: '',
     map: null, polygons: null, markers: null, timer: null, observer: null, disposed: false, attempts: 0,
+    mapState: 'loading', mapError: '', tileWarning: false,
     labels: {configured:'Настроено', blocked:'Запрещено', unconfigured:'Нет настроенного направления', address_required:'Нужен адрес / координаты', no_priority:'Нет заданного приоритета'},
     statusColors: {configured:'#16a34a', blocked:'#dc2626', unconfigured:'#94a3b8', address_required:'#d97706', no_priority:'#64748b'},
     fieldLabels: {base_price:'Базовая цена', price_per_km:'Доплата за км', delivery_days_min:'Срок от', delivery_days_max:'Срок до'},
     warehouseColor(id) { return 'hsl('+((Math.max(0,(this.data?.sources ?? []).findIndex(w => w.id === id))*137.508)%360)+' 65% 43%)'; },
     init() {
+        this.$nextTick(() => this.startMap());
+    },
+    startMap() {
         if (this.disposed || this.map) return;
-        if (!window.L) {
-            if (++this.attempts < 40) this.timer = setTimeout(() => this.init(), 250);
-            else this.error = 'Картографическая библиотека не загрузилась.';
+        clearTimeout(this.timer);
+        const canvas = this.$refs.canvas;
+        if (!canvas || !canvas.isConnected || !window.L) {
+            if (++this.attempts < 40) this.timer = setTimeout(() => this.startMap(), 250);
+            else { this.mapState = 'failed'; this.mapError = 'Не удалось загрузить картографическую библиотеку или контейнер.'; }
             return;
         }
-        this.map = L.map(this.$refs.canvas).setView([55.75,37.62],5);
-        this.map.attributionControl.setPrefix(false);
-        L.tileLayer(@js(config('address_directory.map_tiles')), {maxZoom:19, attribution:'© OpenStreetMap contributors'}).addTo(this.map);
-        this.markers = L.layerGroup().addTo(this.map);
-        this.observer = new ResizeObserver(() => this.map?.invalidateSize());
-        this.observer.observe(this.$refs.canvas);
-        if (this.data) this.draw(true);
+        // Filament renders inactive tabs with display:none. Wait until the
+        // actual canvas has dimensions; never spend library retries on a hidden tab.
+        if (!this.observer) {
+            this.observer = new ResizeObserver(() => {
+                if (this.disposed || !canvas.clientWidth || !canvas.clientHeight) return;
+                if (this.map) this.map.invalidateSize();
+                else if (this.mapState !== 'failed') this.startMap();
+            });
+            this.observer.observe(canvas);
+        }
+        if (!canvas.clientWidth || !canvas.clientHeight) {
+            this.mapState = 'waiting';
+            return;
+        }
+        this.mapError = '';
+        this.mapState = 'loading';
+        try {
+            this.map = L.map(canvas);
+            this.map.setView([55.75,37.62],5);
+            this.map.attributionControl.setPrefix(false);
+            const tiles = L.tileLayer(@js(config('address_directory.map_tiles')), {maxZoom:19, attribution:'© OpenStreetMap contributors'});
+            let loaded = 0, failed = 0;
+            tiles.on('loading', () => { loaded = 0; failed = 0; });
+            tiles.on('tileload', () => { loaded++; });
+            tiles.on('tileerror', () => { failed++; this.tileWarning = true; });
+            tiles.on('load', () => { this.tileWarning = failed > 0 || loaded === 0; });
+            tiles.addTo(this.map);
+            this.markers = L.layerGroup().addTo(this.map);
+            this.mapState = 'ready';
+            this.$nextTick(() => {
+                if (this.disposed || !this.map) return;
+                this.map.invalidateSize();
+                if (this.data) this.draw(true);
+            });
+        } catch (e) {
+            this.map?.remove();
+            this.map = null; this.markers = null; this.polygons = null;
+            this.mapState = 'failed'; this.mapError = 'Не удалось инициализировать карту. Повторите попытку.';
+            console.error('Delivery coverage map initialization failed', e);
+        }
+    },
+    retryMap() {
+        if (this.disposed) return;
+        clearTimeout(this.timer);
+        this.map?.remove();
+        this.map = null; this.markers = null; this.polygons = null;
+        this.observer?.disconnect(); this.observer = null;
+        this.attempts = 0; this.mapError = ''; this.tileWarning = false; this.mapState = 'loading';
+        this.init();
     },
     color(p) {
         if (p.status !== 'configured') return this.statusColors[p.status] ?? '#94a3b8';
@@ -42,7 +90,7 @@
         finally { this.busy = false; }
     },
     draw(fit) {
-        if (!this.map) return;
+        if (!this.map || !this.markers) return;
         if (this.polygons) this.map.removeLayer(this.polygons);
         this.markers.clearLayers();
         this.polygons = L.geoJSON(this.data?.features ?? [], {
@@ -92,7 +140,7 @@
     },
     describe(s) { return s.status==='blocked'?'Запрещено':s.status==='configured'?(s.profile ?? 'Настроено'):'Нужен адрес или нет направления'; },
     money(v) { return v === null || v === undefined ? '—' : Number(v).toLocaleString('ru-RU')+' ₽'; },
-    destroy() { this.disposed=true; clearTimeout(this.timer); this.observer?.disconnect(); this.map?.remove(); }
+    destroy() { this.disposed=true; clearTimeout(this.timer); this.observer?.disconnect(); this.map?.remove(); this.map=null; }
 }" class="space-y-4"
     x-on:warehouse-delivery-profiles-changed.window="if (warehouse === String($event.detail.warehouseId)) { preview=null; if (region) load(); }"
     x-on:keydown.enter="if ($event.target.matches('input:not([type=checkbox])')) $event.preventDefault()">
@@ -147,7 +195,13 @@
         <p x-show="busy" role="status" class="mt-2">Загрузка покрытия…</p>
         <p x-show="error" x-text="error" role="alert" class="mt-2 text-danger-600"></p>
         <p x-show="data && !data.features.length" class="mt-2 text-warning-600">Для региона ещё не загружены сопоставленные границы. Не означает запрет доставки. Используйте настройки направлений и проверку доставки.</p>
-        <div wire:ignore x-ref="canvas" style="height:520px;z-index:0;border-radius:8px" class="mt-4"></div>
+        <div class="mt-3 space-y-2" aria-live="polite">
+            <p x-cloak x-show="mapState === 'loading' || mapState === 'waiting'" role="status">Подготовка карты…</p>
+            <p x-cloak x-show="mapState === 'failed'" x-text="mapError" role="alert" class="text-danger-600"></p>
+            <p x-cloak x-show="tileWarning" role="alert" class="text-warning-600">Не удалось загрузить часть подложки OpenStreetMap. Проверьте соединение или настройки источника карты. Список территорий остаётся доступен.</p>
+            <x-filament::button type="button" color="gray" x-cloak x-show="mapState === 'failed' || tileWarning" x-on:click="retryMap()">Повторить загрузку карты</x-filament::button>
+        </div>
+        <div wire:ignore x-ref="canvas" style="height:520px;width:100%;z-index:0;border-radius:8px" class="mt-4"></div>
         <div class="mt-3 flex flex-wrap items-center gap-3">
             <label><input type="checkbox" x-model="multi" x-bind:disabled="busy || !warehouse" /> Выделять территории на карте</label>
             <span x-text="'Выбрано: '+picked.length"></span>
