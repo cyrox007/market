@@ -26,8 +26,12 @@ class WarehouseDeliveryQuote
         return $lines;
     }
 
-    public function calculate(string $buildingId, array $lines, ?ShippingLocation $priceRegion = null, array $selection = []): array
+    public function calculate(string $buildingId, array $lines, ?ShippingLocation $priceRegion = null, array $selection = [], ?int $diagnosticWarehouseId = null): array
     {
+        // Internal, read-only admin preview scope; never derived from checkout selection.
+        if ($diagnosticWarehouseId !== null && (empty($selection['preview']) || isset($selection['warehouse_id']))) {
+            throw new \InvalidArgumentException('Warehouse diagnostic scope requires preview without warehouse selection.');
+        }
         if (! $lines) {
             throw ValidationException::withMessages(['cart' => 'Корзина пуста.']);
         }
@@ -83,7 +87,8 @@ class WarehouseDeliveryQuote
             ->keys()->map(fn ($id) => (int) $id)->all();
         $options = [];
         if (array_key_exists('_cart_subtotal', $selection)) { $amount = (float) $selection['_cart_subtotal']; }
-        $warehouses = Warehouse::where('is_active', true)->with([
+        $warehouses = Warehouse::where('is_active', true)
+            ->when($diagnosticWarehouseId !== null, fn ($query) => $query->whereKey($diagnosticWarehouseId))->with([
             'physicalSite', 'deliveryProfiles' => fn ($query) => $query->active()->with(['deliveryZone', 'serviceProfile'])->orderBy('priority')->orderBy('id'),
             'productStocks' => fn ($query) => $query->whereIn('product_id', array_keys($quantities)),
             'productAvailabilities' => fn ($query) => $query->whereIn('product_id', array_keys($quantities)),
@@ -171,7 +176,7 @@ class WarehouseDeliveryQuote
         }
         // Multi-source delivery is opt-in and only considered when no single
         // warehouse can deliver the complete order.
-        if (! empty($selection['allow_multi_warehouse']) && (! $options || collect($options)->every(fn ($option) => collect($option['items'])->sum('preorder_quantity') > 0))) {
+        if ($diagnosticWarehouseId === null && ! empty($selection['allow_multi_warehouse']) && (! $options || collect($options)->every(fn ($option) => collect($option['items'])->sum('preorder_quantity') > 0))) {
             $options = array_merge($options, app(MultiWarehouseBundleDelivery::class)->options(
                 $warehouses, $quantities, $destination, $point, $unitPrices, $selection
             ));
@@ -217,7 +222,12 @@ class WarehouseDeliveryQuote
             'pickup' => $pickupRegion === null ? [] : $pickup->options($lines, $point, $pickupRegion),
             'reason' => $options ? null : ($policy->deliveryBlocked($destination)
                 ? 'Доставка на эту территорию запрещена настройками.'
-                : 'Нет подходящего склада или допустимого распределения компонентов между складами с доставкой по этому адресу.'),
+                : ($diagnosticWarehouseId !== null
+                    ? ($warehouses->isEmpty() ? 'Склад неактивен или не найден.'
+                        : (app(WarehouseCoverage::class)->isExcluded($warehouses->first(), $destination)
+                            ? 'Доставка с этого склада запрещена настройками.'
+                            : 'Этот склад не обеспечивает указанное количество товара и подходящие условия доставки. Проверьте свободный остаток, направление, услуги и координаты адреса.'))
+                    : 'Нет подходящего склада или допустимого распределения компонентов между складами с доставкой по этому адресу.')),
         ];
     }
 }
