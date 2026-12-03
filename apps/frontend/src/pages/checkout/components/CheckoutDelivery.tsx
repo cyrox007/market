@@ -6,6 +6,7 @@ import Input from '../../../components/ui/primitives/Input';
 import CheckoutAddresses from './CheckoutAddresses';
 import type { CheckoutState } from '../hooks/useWarehouseCheckout';
 import CheckoutPickupNotice from './CheckoutPickupNotice';
+import { MapPin } from 'lucide-react';
 
 const radioClass =
   '!flex-row-reverse !justify-end !gap-3 !rounded-none !bg-transparent !p-0 !text-14 !font-medium';
@@ -44,39 +45,56 @@ export default function CheckoutDelivery({ checkout: c }: { checkout: CheckoutSt
         hidden={c.mode !== 'delivery'}
         className={c.mode === 'delivery' ? 'space-y-4' : 'hidden'}
       >
-        <CheckoutAddresses checkout={c} />
-        {!c.user && (
-          <div className="grid grid-cols-2 gap-3">
-            {(['apartment', 'entrance', 'intercom'] as const).map((key) => (
-              <label key={key} className="flex min-w-0 flex-col gap-2 text-14 text-ink-secondary">
-                <span>
-                  {{ apartment: 'Квартира / помещение', entrance: 'Подъезд', intercom: 'Домофон' }[key]}
-                </span>
+        {c.user ? (
+          <CheckoutAddresses checkout={c} />
+        ) : (
+          <fieldset className="min-w-0 space-y-4 rounded-field border border-surface-border bg-surface p-5 max-vsm:p-4">
+            <legend className="sr-only">Адрес доставки</legend>
+            <div
+              aria-hidden="true"
+              className="flex items-center gap-2 text-16 font-semibold text-ink"
+            >
+              <MapPin className="size-5" />
+              Адрес доставки
+            </div>
+            <CheckoutAddresses checkout={c} />
+            <div className="grid grid-cols-2 gap-3">
+              {(['apartment', 'entrance', 'intercom'] as const).map((key) => (
+                <label key={key} className="flex min-w-0 flex-col gap-2 text-14 text-ink-secondary">
+                  <span>
+                    {
+                      {
+                        apartment: 'Квартира / помещение',
+                        entrance: 'Подъезд',
+                        intercom: 'Домофон',
+                      }[key]
+                    }
+                  </span>
+                  <Input
+                    shape="rounded"
+                    tone="outline"
+                    inputSize="field"
+                    value={c.details[key]}
+                    maxLength={64}
+                    onChange={(event) => c.setDetails({ ...c.details, [key]: event.target.value })}
+                  />
+                </label>
+              ))}
+              <label className="flex min-w-0 flex-col gap-2 text-14 text-ink-secondary">
+                <span>Этаж</span>
                 <Input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={c.floor}
+                  onChange={(event) => c.setFloor(Number(event.target.value))}
                   shape="rounded"
-                  tone="outline"
                   inputSize="field"
-                  value={c.details[key]}
-                  maxLength={64}
-                  onChange={(event) => c.setDetails({ ...c.details, [key]: event.target.value })}
+                  tone="outline"
                 />
               </label>
-            ))}
-          </div>
-        )}
-        {!c.user && (
-          <label className="flex min-w-0 flex-col gap-2 text-14 text-ink-secondary">
-            <span>Этаж</span>
-            <Input
-              type="number"
-              min={1}
-              max={100}
-              value={c.floor}
-              onChange={(event) => c.setFloor(Number(event.target.value))}
-              shape="rounded"
-              tone="outline"
-            />
-          </label>
+            </div>
+          </fieldset>
         )}
         {c.calculating && (
           <p role="status" className="text-14 text-ink-secondary">
