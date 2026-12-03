@@ -3,7 +3,8 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { api } from '../../lib/api';
-import { useAccountData, useOrderSummary } from './useAccountData';
+import { useAccountData } from './useAccountData';
+import { useOrderSummary } from '../../hooks/useOrderSummary';
 
 vi.mock('../../lib/api', () => ({ api: {
   orders: { summary: vi.fn() }, addresses: { list: vi.fn() },

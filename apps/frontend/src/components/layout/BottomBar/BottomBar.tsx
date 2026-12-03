@@ -9,6 +9,8 @@ interface BottomBarProps {
   wishlistCount?: number;
   cartCount?: number;
   isAuthenticated?: boolean;
+  onGuestProfileClick?: () => void;
+  profileLoading?: boolean;
 }
 
 interface TabItem {
@@ -26,6 +28,8 @@ export default function BottomBar({
   wishlistCount = 0,
   cartCount = 0,
   isAuthenticated = false,
+  onGuestProfileClick,
+  profileLoading = false,
 }: BottomBarProps) {
   const { openCart } = useCartPanel();
   const tabs: TabItem[] = [
@@ -41,29 +45,62 @@ export default function BottomBar({
       aria-label="Нижнее меню"
       className="fixed inset-x-0 bottom-0 z-30 hidden border-t border-surface-border bg-surface px-2 pb-[calc(4px+env(safe-area-inset-bottom))] pt-1 max-vsm:flex"
     >
-      {tabs.map(({ to, label, icon: Icon, count, end }) => (
-        <NavLink
-          key={label}
-          to={to}
-          onClick={to === '/cart' ? (event) => {
-            if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-            event.preventDefault(); openCart();
-          } : undefined}
-          end={end}
-          aria-label={count && count > 0 ? `${label}, ${count}` : undefined}
-          className={({ isActive }) =>
-            `flex min-w-0 flex-1 flex-col items-center gap-1 py-2 text-12 font-medium outline-none transition-colors focus-visible:text-brand-green motion-reduce:transition-none ${
-              isActive ? 'text-ink' : 'text-ink-secondary'
-            }`
-          }
-        >
-          <span className="relative inline-flex">
-            <Icon className="size-6" strokeWidth={1.6} aria-hidden="true" />
-            {count !== undefined && <CounterBadge count={count} />}
-          </span>
-          <span className="whitespace-nowrap">{label}</span>
-        </NavLink>
-      ))}
+      {tabs.map(({ to, label, icon: Icon, count, end }) => {
+        const tabClass =
+          'flex min-w-0 flex-1 flex-col items-center gap-1 py-2 text-12 font-medium outline-none transition-colors focus-visible:text-brand-green motion-reduce:transition-none';
+        const content = (
+          <>
+            <span className="relative inline-flex">
+              <Icon className="size-6" strokeWidth={1.6} aria-hidden="true" />
+              {count !== undefined && <CounterBadge count={count} />}
+            </span>
+            <span className="whitespace-nowrap">{label}</span>
+          </>
+        );
+        if (to === '/login' && onGuestProfileClick) {
+          return (
+            <button
+              key={label}
+              type="button"
+              aria-haspopup="dialog"
+              disabled={profileLoading}
+              onClick={onGuestProfileClick}
+              className={`${tabClass} text-ink-secondary`}
+            >
+              {content}
+            </button>
+          );
+        }
+        return (
+          <NavLink
+            key={label}
+            to={to}
+            onClick={
+              to === '/cart'
+                ? (event) => {
+                    if (
+                      event.button ||
+                      event.ctrlKey ||
+                      event.metaKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    )
+                      return;
+                    event.preventDefault();
+                    openCart();
+                  }
+                : undefined
+            }
+            end={end}
+            aria-label={count && count > 0 ? `${label}, ${count}` : undefined}
+            className={({ isActive }) =>
+              `${tabClass} ${isActive ? 'text-ink' : 'text-ink-secondary'}`
+            }
+          >
+            {content}
+          </NavLink>
+        );
+      })}
     </nav>
   );
 }

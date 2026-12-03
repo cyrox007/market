@@ -4,6 +4,8 @@ import { api, type Order } from '../../../lib/api';
 import { consumeGuestOrderLink } from '../../../lib/guest-order-access';
 import OrderStatusBadge from '../../../components/orders/OrderStatusBadge';
 import OrderTracking from '../../../components/orders/OrderTracking';
+import OrderProgress from '../../../components/orders/OrderProgress';
+import OrderPaymentStatus from '../../../components/orders/OrderPaymentStatus';
 import OrderItemsList from '../../../components/orders/OrderItemsList';
 import { formatDate } from '../../../utils/orderUtils';
 import { useAuth } from '../../../hooks/useAuth';
@@ -18,7 +20,12 @@ import {
   type GatewayClientConfig,
 } from '../../../utils/paymentUtils';
 import Icon from '../../../components/ui/icons/Icon';
-import { ChevronRight, Info, TriangleAlert } from 'lucide-react';
+import { Info, TriangleAlert } from 'lucide-react';
+import backIcon from '../../../components/orders/assets/FiChevronLeft.svg';
+import chevron from '../../../components/orders/assets/FiChevronRight.svg';
+import truck from '../../../components/orders/assets/FiTruck.svg';
+import person from '../../../components/orders/assets/FiUser.svg';
+import clock from '../../../components/orders/assets/FiClock.svg';
 import { Button } from '../../../components/ui/primitives';
 import { PAGE_CONTAINER } from '../../../lib/layout';
 
@@ -323,78 +330,110 @@ export default function OrderDetail() {
     );
   }
 
+  const managerAction = order.manager_contact?.primary_action;
+  const pickup = order.delivery_type === 'pickup';
+  const address = order.address;
+  const deliveryAddress = address && [
+    address.full_address || [address.city, address.street, address.house].filter(Boolean).join(', '),
+    address.apartment && `кв. ${address.apartment}`,
+    address.entrance && `подъезд ${address.entrance}`,
+  ].filter(Boolean).join(', ');
+  const fulfillmentAddress = pickup
+    ? order.fulfillment?.address_directory?.label || order.fulfillment?.address
+    : deliveryAddress;
+  const deliverySchedule = [
+    order.delivery_date && formatDate(order.delivery_date),
+    order.delivery_time,
+  ].filter(Boolean).join(', ');
+  const itemCount = order.items?.reduce((count, item) => count + item.quantity, 0);
+  const panel = 'rounded-popover bg-surface-grey p-6 max-vsm:p-4';
+
   return (
-    <div className="min-h-screen bg-white">
-      <div className="max-w-7xl mx-auto px-4 py-6">
-        {/* Breadcrumbs */}
-        <div className="flex items-center gap-2 text-sm mb-2">
-          <Link to="/" className="text-gray-600 hover:text-red-600">
-            Главная
+    <div className={`${PAGE_CONTAINER} flex flex-col gap-6 pb-16 pt-6 text-ink`}>
+      <nav aria-label="Хлебные крошки" className="flex flex-wrap items-center gap-2 text-14 max-vsm:text-12">
+        <Link to="/" className="hover:text-brand-green">Главная</Link>
+        {user && <>
+          <img src={chevron} alt="" />
+          <Link to="/account" className="hover:text-brand-green">Профиль</Link>
+        </>}
+        <img src={chevron} alt="" />
+        <Link to="/orders" className="hover:text-brand-green">Мои заказы</Link>
+        <img src={chevron} alt="" className="max-md:hidden" />
+        <span aria-current="page" className="text-ink-secondary max-md:hidden">Заказ № {order.number}</span>
+      </nav>
+
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-3">
+        <div className="flex min-w-0 items-center gap-3 max-vsm:w-full">
+          <Link to="/orders" aria-label="Вернуться к заказам" className="grid size-6 shrink-0 place-items-center rounded-full focus-visible:ring-2 focus-visible:ring-brand-green">
+            <img src={backIcon} alt="" />
           </Link>
-          <ChevronRight className="size-[1em] text-gray-400" />
-          <Link to="/orders" className="text-gray-600 hover:text-red-600">
-            Мои заказы
-          </Link>
-          <ChevronRight className="size-[1em] text-gray-400" />
-          <span className="text-gray-900">Заказ № {order.number}</span>
+          <h1 className="break-words font-display text-36 font-bold tracking-tight max-vsm:text-24">Заказ № {order.number}</h1>
         </div>
+        <div className="flex flex-wrap items-center gap-3 md:mr-auto vsm:max-md:ml-auto">
+          {order.presentation ? (
+            <span className={`rounded-pill px-2.5 py-1 text-12 font-medium ${order.presentation.group === 'cancelled' ? 'bg-brand-red/10 text-brand-red' : 'bg-brand-green/10 text-brand-green'}`}>
+              {order.presentation.status.label}
+            </span>
+          ) : <OrderStatusBadge status={order.status} />}
+          <time dateTime={order.created_at} className="text-14 text-ink-secondary">
+            от {formatDate(order.created_at).replace(/\s*г\.$/, '')}
+          </time>
+        </div>
+      </header>
 
-        <div className="bg-white border border-gray-200 rounded-2xl p-8">
-          <div className="flex items-start justify-between mb-6 pb-6 border-b border-gray-200">
-            <div>
-              <h1 className="text-3xl font-bold mb-2">Заказ № {order.number}</h1>
-              <p className="text-gray-600">Дата заказа: {formatDate(order.created_at)}</p>
-            </div>
-            <OrderStatusBadge status={order.status} />
+      <div className="space-y-6 empty:hidden">
+        {order.cooling_until && order.status === 'manager_processing' && (
+          <div className="mb-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900">
+            <p>В обработке у менеджера. Период охлаждения: {formatCountdown(secondsLeft)}.</p>
+            <p>До {new Date(order.cooling_until).toLocaleTimeString('ru-RU')} заказ можно отменить самостоятельно. Затем — через обращение в поддержку.</p>
+            {order.payment_status === 'paid' ? <p>Оплата получена.</p> : order.can_pay ? <p>Оплатите заказ до окончания этого срока, иначе он будет отменён.</p> : null}
           </div>
+        )}
+        {order.cancellation_request && <p role="status" className="mb-4">Обращение об отмене передано менеджеру.</p>}
+        {!order.presentation?.payment.refund_label && order.refund_task && <p role="status" className="mb-4">{order.refund_task.status === 'completed' ? 'Возврат оплаты подтверждён.' : 'Возврат оплаты обрабатывается. Отмена заказа не означает мгновенного зачисления денег.'}</p>}
 
-          {order.cooling_until && order.status === 'manager_processing' && (
-            <div className="mb-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900">
-              <p>В обработке у менеджера. Период охлаждения: {formatCountdown(secondsLeft)}.</p>
-              <p>До {new Date(order.cooling_until).toLocaleTimeString('ru-RU')} заказ можно отменить самостоятельно. Затем — через обращение в поддержку.</p>
-              {order.payment_status === 'paid' ? <p>Оплата получена.</p> : order.can_pay ? <p>Оплатите заказ до окончания этого срока, иначе он будет отменён.</p> : null}
-            </div>
-          )}
-          {order.cancellation_request && <p role="status" className="mb-4">Обращение об отмене передано менеджеру.</p>}
-          {order.refund_task && <p role="status" className="mb-4">{order.refund_task.status === 'completed' ? 'Возврат оплаты подтверждён.' : 'Возврат оплаты обрабатывается. Отмена заказа не означает мгновенного зачисления денег.'}</p>}
-
-          {order.status === 'awaiting_payment' && (
-            <div className="mb-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900">
-              {shouldShowCountdown ? (
-                <p className="font-medium">
-                  Ожидаем оплату. До автоматической отмены: {formatCountdown(secondsLeft)}
-                </p>
-              ) : (
-                <p className="font-medium">
-                  Ожидаем оплату. Оплата не поступила вовремя — сейчас идёт автоматическая отмена и
-                  возврат остатков.
-                </p>
-              )}
-              <p className="text-sm mt-1">
-                Если оплата не будет подтверждена в течение 10 минут, заказ будет переведён в
-                «Отменён», а товары вернутся на склад.
+        {order.status === 'awaiting_payment' && (
+          <div className="mb-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900">
+            {shouldShowCountdown ? (
+              <p className="font-medium">
+                Ожидаем оплату. До автоматической отмены: {formatCountdown(secondsLeft)}
               </p>
-            </div>
-          )}
+            ) : (
+              <p className="font-medium">
+                Ожидаем оплату. Оплата не поступила вовремя — сейчас идёт автоматическая отмена и
+                возврат остатков.
+              </p>
+            )}
+            <p className="text-sm mt-1">
+              Если оплата не будет подтверждена в течение 10 минут, заказ будет переведён в
+              «Отменён», а товары вернутся на склад.
+            </p>
+          </div>
+        )}
 
-          {order.status === 'cancelled' && order.cancelled_due_to_unpaid_timeout && (
-            <div className="mb-6 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-red-800">
-              Заказ аннулирован автоматически из-за неоплаты. Остатки товаров возвращены на склад.
-            </div>
-          )}
+        {order.status === 'cancelled' && order.cancelled_due_to_unpaid_timeout && (
+          <div className="mb-6 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-red-800">
+            Заказ аннулирован автоматически из-за неоплаты. Остатки товаров возвращены на склад.
+          </div>
+        )}
 
-          {/* Tracking */}
-          {order.status_history && order.status_history.length > 0 && (
-            <div className="mb-8">
-              <h2 className="text-2xl font-bold mb-4">Отслеживание заказа</h2>
-              <OrderTracking statusHistory={order.status_history} currentStatus={order.status} />
-            </div>
-          )}
+        {/* Tracking */}
+        {order.presentation?.progress.length ? (
+          <OrderProgress presentation={order.presentation} detail={!pickup ? deliverySchedule : undefined} />
+        ) : order.status_history && order.status_history.length > 0 ? (
+          <div className="mb-8">
+            <h2 className="text-2xl font-bold mb-4">Отслеживание заказа</h2>
+            <OrderTracking statusHistory={order.status_history} currentStatus={order.status} />
+          </div>
+        ) : null}
+      </div>
 
+      <div className="grid items-start gap-6 md:grid-cols-[minmax(0,1fr)_minmax(280px,320px)]">
+        <div className="min-w-0 space-y-6">
           {/* Items */}
           {order.items && order.items.length > 0 && (
-            <div className="mb-8">
-              <h2 className="text-2xl font-bold mb-4">Состав заказа</h2>
+            <section className={panel}>
+              <h2 className="mb-3 text-20 font-semibold">Состав заказа</h2>
               {order.bundle_snapshot && (
                 <div className="mb-4 rounded-xl border border-red-100 bg-red-50 p-4 text-sm">
                   <strong>Комплект × {order.bundle_snapshot.bundle_quantity}</strong>
@@ -405,249 +444,214 @@ export default function OrderDetail() {
                 </div>
               )}
               <OrderItemsList items={order.items} />
-            </div>
+            </section>
           )}
 
-          {/* Order Info */}
-          <div className="mb-8">
-            <h2 className="text-2xl font-bold mb-4">Информация о заказе</h2>
-            <div className="bg-gray-50 rounded-lg p-6 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <section className={panel}>
+            <h2 className="mb-4 text-20 font-semibold">{pickup ? 'Самовывоз' : 'Доставка'}</h2>
+            <dl className="space-y-4">
+              <div className="flex items-start gap-3">
+                <img src={truck} alt="" />
                 <div>
-                  <span className="text-gray-600 block mb-1">Контактное лицо:</span>
-                  <p className="font-medium">{order.contact_name}</p>
+                  <dt className="text-14 text-ink-secondary">{pickup ? 'Пункт самовывоза' : 'Курьером'}</dt>
+                  {pickup && <dd>{order.fulfillment?.name || order.fulfillment?.warehouse_name}</dd>}
+                  {fulfillmentAddress && <dd>{fulfillmentAddress}</dd>}
                 </div>
-                <div>
-                  <span className="text-gray-600 block mb-1">Телефон:</span>
-                  <p className="font-medium">{order.contact_phone}</p>
-                </div>
-                <div>
-                  <span className="text-gray-600 block mb-1">Email:</span>
-                  <p className="font-medium">{order.contact_email}</p>
-                </div>
-                {order.payment_method_label && (
-                  <div>
-                    <span className="text-gray-600 block mb-1">Способ оплаты:</span>
-                    <p className="font-medium">{order.payment_method_label}</p>
-                  </div>
-                )}
-                {order.delivery_type && (
-                  <div>
-                    <span className="text-gray-600 block mb-1">Тип доставки:</span>
-                    <p className="font-medium">
-                      {order.delivery_type === 'delivery' ? 'Доставка' : 'Самовывоз'}
-                    </p>
-                  </div>
-                )}
-                {order.delivery_date && (
-                  <div>
-                    <span className="text-gray-600 block mb-1">Дата доставки:</span>
-                    <p className="font-medium">{formatDate(order.delivery_date)}</p>
-                  </div>
-                )}
-                {order.delivery_time && (
-                  <div>
-                    <span className="text-gray-600 block mb-1">Время доставки:</span>
-                    <p className="font-medium">{order.delivery_time}</p>
-                  </div>
-                )}
               </div>
-
-              {order.address && (
+              <div className="flex items-start gap-3">
+                <img src={person} alt="" />
                 <div>
-                  <span className="text-gray-600 block mb-1">Адрес доставки:</span>
-                  <p className="font-medium">
-                    {order.address.full_address ||
-                      `${order.address.city || ''}, ${order.address.street || ''}, ${order.address.house || ''}`.trim()}
-                    {order.address.apartment && `, кв. ${order.address.apartment}`}
-                    {order.address.entrance && `, подъезд ${order.address.entrance}`}
-                  </p>
+                  <dt className="text-14 text-ink-secondary">Получатель</dt>
+                  <dd>{[order.contact_name, order.contact_phone].filter(Boolean).join(', ')}</dd>
+                  {order.contact_email && <dd className="break-all text-14 text-ink-secondary">{order.contact_email}</dd>}
+                </div>
+              </div>
+              {!pickup && deliverySchedule && (
+                <div className="flex items-start gap-3">
+                  <img src={clock} alt="" />
+                  <div>
+                    <dt className="text-14 text-ink-secondary">Дата доставки</dt>
+                    <dd>{deliverySchedule}</dd>
+                  </div>
                 </div>
               )}
-              {order.delivery_type === 'pickup' && order.fulfillment && (
-                <div><span className="text-gray-600 block mb-1">Пункт самовывоза:</span>
-                  <p className="font-medium">{order.fulfillment.name || order.fulfillment.warehouse_name}</p>
-                  <p>{order.fulfillment.address_directory?.label || order.fulfillment.address}</p>
-                </div>
-              )}
-
-              {order.shipping_location && (
-                <div>
-                  <span className="text-gray-600 block mb-1">Локация доставки:</span>
-                  <p className="font-medium">{order.shipping_location.name}</p>
-                </div>
-              )}
-
-              {order.shipping_method && (
-                <div>
-                  <span className="text-gray-600 block mb-1">Метод доставки:</span>
-                  <p className="font-medium">
-                    {order.shipping_method.carrier?.name &&
-                      `${order.shipping_method.carrier.name} — `}
-                    {order.shipping_method.name}
-                  </p>
-                </div>
-              )}
-
-              {order.delivery_handling_type && (
-                <div>
-                  <span className="text-gray-600 block mb-1">Тип обработки доставки:</span>
-                  <p className="font-medium">{order.delivery_handling_type.name}</p>
-                  {order.delivery_floor && (
-                    <p className="text-sm text-gray-500 mt-1">Этаж: {order.delivery_floor}</p>
-                  )}
-                </div>
-              )}
-
-              {order.shipping_method && (
-                <>
-                  {order.shipping_method.delivery_days_min ||
-                  order.shipping_method.delivery_days_max ? (
+            </dl>
+            {(order.shipping_location || order.shipping_method || order.delivery_handling_type ||
+              order.requires_assembly || !!order.additional_services?.length || order.comment) && (
+              <details className="mt-4">
+                <summary className="cursor-pointer text-14 text-ink-secondary">Дополнительная информация</summary>
+                <div className="mt-3 space-y-4 text-14">
+                  {order.shipping_location && (
                     <div>
-                      <span className="text-gray-600 block mb-1">Срок доставки:</span>
-                      <p className="font-medium">
-                        {order.shipping_method.delivery_days_min &&
-                        order.shipping_method.delivery_days_max
-                          ? `${order.shipping_method.delivery_days_min}-${order.shipping_method.delivery_days_max} дн.`
-                          : order.shipping_method.delivery_days_min
-                            ? `от ${order.shipping_method.delivery_days_min} дн.`
-                            : `до ${order.shipping_method.delivery_days_max} дн.`}
-                      </p>
+                      <span className="text-gray-600 block mb-1">Локация доставки:</span>
+                      <p className="font-medium">{order.shipping_location.name}</p>
                     </div>
-                  ) : null}
-                  {order.shipping_method.free_delivery_threshold && (
+                  )}
+
+                  {order.shipping_method && (
                     <div>
-                      <span className="text-gray-600 block mb-1">Порог бесплатной доставки:</span>
+                      <span className="text-gray-600 block mb-1">Метод доставки:</span>
                       <p className="font-medium">
-                        от {order.shipping_method.free_delivery_threshold.toLocaleString()} ₽
+                        {order.shipping_method.carrier?.name &&
+                          `${order.shipping_method.carrier.name} — `}
+                        {order.shipping_method.name}
                       </p>
                     </div>
                   )}
-                </>
-              )}
 
-              {order.requires_assembly && (
-                <div>
-                  <span className="text-gray-600 block mb-1">Сборка:</span>
-                  <p className="font-medium">Требуется</p>
-                </div>
-              )}
+                  {order.delivery_handling_type && (
+                    <div>
+                      <span className="text-gray-600 block mb-1">Тип обработки доставки:</span>
+                      <p className="font-medium">{order.delivery_handling_type.name}</p>
+                      {order.delivery_floor && (
+                        <p className="text-sm text-gray-500 mt-1">Этаж: {order.delivery_floor}</p>
+                      )}
+                    </div>
+                  )}
 
-              {order.additional_services && order.additional_services.length > 0 && (
-                <div>
-                  <span className="text-gray-600 block mb-2">Дополнительные услуги:</span>
-                  <div className="space-y-2">
-                    {order.additional_services.map((service) => (
-                      <div
-                        key={service.id}
-                        className="flex items-center justify-between bg-white rounded-lg p-3 border border-gray-200"
-                      >
-                        <div className="flex items-center gap-3">
-                          {service.icon && (
-                            <Icon name={service.icon} className="size-[1em] text-xl text-red-600" />
-                          )}
-                          <span className="font-medium">{service.name}</span>
+                  {order.shipping_method && (
+                    <>
+                      {order.shipping_method.delivery_days_min ||
+                      order.shipping_method.delivery_days_max ? (
+                        <div>
+                          <span className="text-gray-600 block mb-1">Срок доставки:</span>
+                          <p className="font-medium">
+                            {order.shipping_method.delivery_days_min &&
+                            order.shipping_method.delivery_days_max
+                              ? `${order.shipping_method.delivery_days_min}-${order.shipping_method.delivery_days_max} дн.`
+                              : order.shipping_method.delivery_days_min
+                                ? `от ${order.shipping_method.delivery_days_min} дн.`
+                                : `до ${order.shipping_method.delivery_days_max} дн.`}
+                          </p>
                         </div>
-                        <span className="font-medium text-gray-700">
-                          {service.price_type === 'from'
-                            ? `от ${service.price?.toLocaleString() || 0} ₽`
-                            : service.price_type === 'custom'
-                              ? 'По договоренности'
-                              : `${service.price?.toLocaleString() || 0} ₽`}
-                        </span>
+                      ) : null}
+                      {order.shipping_method.free_delivery_threshold && (
+                        <div>
+                          <span className="text-gray-600 block mb-1">Порог бесплатной доставки:</span>
+                          <p className="font-medium">
+                            от {order.shipping_method.free_delivery_threshold.toLocaleString('ru-RU')} ₽
+                          </p>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {order.requires_assembly && (
+                    <div>
+                      <span className="text-gray-600 block mb-1">Сборка:</span>
+                      <p className="font-medium">Требуется</p>
+                    </div>
+                  )}
+
+                  {order.additional_services && order.additional_services.length > 0 && (
+                    <div>
+                      <span className="text-gray-600 block mb-2">Дополнительные услуги:</span>
+                      <div className="space-y-2">
+                        {order.additional_services.map((service) => (
+                          <div
+                            key={service.id}
+                            className="flex items-center justify-between bg-white rounded-lg p-3 border border-gray-200"
+                          >
+                            <div className="flex items-center gap-3">
+                              {service.icon && (
+                                <Icon name={service.icon} className="size-[1em] text-xl text-red-600" />
+                              )}
+                              <span className="font-medium">{service.name}</span>
+                            </div>
+                            <span className="font-medium text-gray-700">
+                              {service.price_type === 'from'
+                                ? `от ${service.price?.toLocaleString('ru-RU') || 0} ₽`
+                                : service.price_type === 'custom'
+                                  ? 'По договоренности'
+                                  : `${service.price?.toLocaleString('ru-RU') || 0} ₽`}
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+                    </div>
+                  )}
 
-              {order.comment && (
-                <div>
-                  <span className="text-gray-600 block mb-1">Комментарий:</span>
-                  <p className="font-medium">{order.comment}</p>
+                  {order.comment && (
+                    <div>
+                      <span className="text-gray-600 block mb-1">Комментарий:</span>
+                      <p className="font-medium">{order.comment}</p>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          </div>
-
-          {/* Total */}
-          <div className="mb-8">
-            <h2 className="text-2xl font-bold mb-4">Стоимость заказа</h2>
-            <div className="bg-gray-50 rounded-lg p-6 space-y-2">
-              <div className="flex justify-between">
-                <span className="text-gray-600">Товары:</span>
-                <span className="font-medium">{order.subtotal.toLocaleString()} ₽</span>
-              </div>
-              {order.delivery_cost > 0 && (
-                <div className="flex justify-between">
-                  <span className="text-gray-600">Доставка:</span>
-                  <span className="font-medium">{order.delivery_cost.toLocaleString()} ₽</span>
-                </div>
-              )}
-              {order.assembly_cost > 0 && (
-                <div className="flex justify-between">
-                  <span className="text-gray-600">Сборка:</span>
-                  <span className="font-medium">{order.assembly_cost.toLocaleString()} ₽</span>
-                </div>
-              )}
-              {order.additional_services && order.additional_services.length > 0 && (
-                <>
-                  {order.additional_services.map((service) => {
-                    const servicePrice = service.price || 0;
-                    if (servicePrice === 0 && service.price_type !== 'custom') return null;
-                    return (
-                      <div key={service.id} className="flex justify-between">
-                        <span className="text-gray-600">{service.name}:</span>
-                        <span className="font-medium">
-                          {service.price_type === 'from'
-                            ? `от ${servicePrice.toLocaleString()} ₽`
-                            : service.price_type === 'custom'
-                              ? 'По договоренности'
-                              : `${servicePrice.toLocaleString()} ₽`}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </>
-              )}
-              <div className="flex justify-between pt-4 border-t border-gray-300">
-                <span className="text-xl font-bold">Итого:</span>
-                <span className="text-2xl font-bold text-red-600">
-                  {order.total.toLocaleString()} ₽
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Actions: оплата, повтор, отмена — в один ряд, переносятся при адаптивности */}
-          {paymentError && <p className="text-red-600 text-sm mb-2">{paymentError}</p>}
-          <div className="flex flex-wrap gap-4">
-            {canPayOnline && (
-              <button
-                type="button"
-                onClick={openPaymentPage}
-                disabled={isPaymentLoading}
-                className="px-6 py-3 bg-red-600 text-white rounded-lg font-medium hover:bg-red-700 transition-colors whitespace-nowrap disabled:opacity-50"
-              >
-                {isPaymentLoading ? 'Открываем оплату...' : 'Оплатить заказ'}
-              </button>
+              </details>
             )}
-            {user && <button
-              onClick={handleRepeatOrder}
-              className="px-6 py-3 border border-gray-300 rounded-lg font-medium hover:border-red-600 transition-colors whitespace-nowrap"
-            >
-              Повторить заказ
-            </button>}
-            {(order.can_be_cancelled || (order.can_request_cancellation && !order.cancellation_request)) && (
-              <button
-                onClick={() => setShowCancelModal(true)}
-                className="px-6 py-3 border border-red-600 text-red-600 rounded-lg font-medium hover:bg-red-50 transition-colors whitespace-nowrap"
-              >
-                {order.can_be_cancelled ? 'Отменить заказ' : 'Подать заявку на отмену'}
-              </button>
-            )}
-          </div>
+          </section>
         </div>
+
+        {/* Total */}
+        <section className={panel}>
+          <h2 className="mb-3 text-20 font-semibold">Сумма заказа</h2>
+          <div className="space-y-3 text-14">
+            <div className="flex justify-between">
+              <span className="text-ink-secondary">Товары{itemCount ? `, ${itemCount} шт.` : ''}</span>
+              <span className="font-medium">{order.subtotal.toLocaleString('ru-RU')} ₽</span>
+            </div>
+            {order.delivery_cost > 0 && (
+              <div className="flex justify-between">
+                <span className="text-ink-secondary">Доставка курьером</span>
+                <span className="font-medium">{order.delivery_cost.toLocaleString('ru-RU')} ₽</span>
+              </div>
+            )}
+            {order.assembly_cost > 0 && (
+              <div className="flex justify-between">
+                <span className="text-gray-600">Сборка:</span>
+                <span className="font-medium">{order.assembly_cost.toLocaleString('ru-RU')} ₽</span>
+              </div>
+            )}
+            {order.additional_services && order.additional_services.length > 0 && (
+              <>
+                {order.additional_services.map((service) => {
+                  const servicePrice = service.price || 0;
+                  if (servicePrice === 0 && service.price_type !== 'custom') return null;
+                  return (
+                    <div key={service.id} className="flex justify-between">
+                      <span className="text-gray-600">{service.name}:</span>
+                      <span className="font-medium">
+                        {service.price_type === 'from'
+                          ? `от ${servicePrice.toLocaleString('ru-RU')} ₽`
+                          : service.price_type === 'custom'
+                            ? 'По договоренности'
+                            : `${servicePrice.toLocaleString('ru-RU')} ₽`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </>
+            )}
+            <div className="flex justify-between border-t border-surface-border pt-3">
+              <span className="text-20 font-semibold">Итого</span>
+              <span className="text-20 font-semibold">
+                {order.total.toLocaleString('ru-RU')} ₽
+              </span>
+            </div>
+            <OrderPaymentStatus order={order} />
+          </div>
+
+          {paymentError && <p role="alert" className="mt-3 text-14 text-brand-red">{paymentError}</p>}
+          <div className="mt-3 flex flex-col gap-1">
+            {canPayOnline && (
+              <Button onClick={openPaymentPage} isLoading={isPaymentLoading} shape="rounded" size="lg" fullWidth>
+                {isPaymentLoading ? 'Открываем оплату…' : 'Оплатить заказ'}
+              </Button>
+            )}
+            {managerAction && (
+              <Button href={managerAction.url} shape="rounded" size="lg" fullWidth className="shadow-btn">
+                Связаться с менеджером
+              </Button>
+            )}
+            {user && <Button onClick={handleRepeatOrder} variant="ghost" size="sm">Повторить заказ</Button>}
+            {(order.can_be_cancelled || (order.can_request_cancellation && !order.cancellation_request)) && (
+              <Button onClick={() => setShowCancelModal(true)} variant="outline" shape="rounded" size="sm">
+                {order.can_be_cancelled ? 'Отменить заказ' : 'Подать заявку на отмену'}
+              </Button>
+            )}
+          </div>
+        </section>
       </div>
 
       {/* Sync Profile Modal */}

@@ -34,7 +34,7 @@ const at = (url: string) =>
 
 const signIn = () => {
   fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'a@b.ru' } });
-  fireEvent.change(screen.getByLabelText(/пароль/i), { target: { value: 'secret12' } });
+  fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'secret12' } });
   fireEvent.submit(screen.getByLabelText(/email/i).closest('form')!);
 };
 

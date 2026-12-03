@@ -21,6 +21,7 @@ interface SheetProps {
   /** Прилипает к низу, тело прокручивается над ним */
   footer?: ReactNode;
   className?: string;
+  headerClassName?: string;
   /** Override content gutters when a screen has its own tablet/modal spacing. */
   contentPadding?: number;
   /** Корзина: компактная шапка, отступы 24/16 и шторка не выше 85dvh. */
@@ -57,6 +58,7 @@ function SheetPanel({
   headerDivider = false,
   footer,
   className,
+  headerClassName,
   contentPadding,
   appearance = 'default',
   children,
@@ -187,6 +189,7 @@ function SheetPanel({
                 : isCenter
                   ? 'px-6 pb-4 pt-6'
                   : 'pb-4 pl-8 pr-6 pt-6',
+            headerClassName,
           )}
         >
           <h2

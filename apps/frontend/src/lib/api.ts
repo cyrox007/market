@@ -1285,6 +1285,9 @@ export interface OrderSummary {
 
 export interface Order {
   presentation?: CustomerOrderPresentation;
+  manager_contact?: {
+    primary_action: { type: 'phone' | 'email'; label: string; url: string } | null;
+  } | null;
   paid_at?: string | null;
   fulfillment?: { warehouse_id?: number; store_id?: number | null; name?: string; warehouse_name?: string; address?: string | null; address_directory?: { label?: string | null } | null } | null;
   id: number;
@@ -1360,7 +1363,13 @@ export interface WarehouseQuote { available: boolean; subtotal: number; selected
 export interface OrderItem {
   id: number;
   /** Historical name supplied by the order snapshot, including legacy orders. */
-  display?: { name: string | null };
+  display?: {
+    name: string | null;
+    colors?: ProductColorRow[];
+    materials?: Array<{ name: string; value: string; slug: string }>;
+    configuration?: Array<{ name: string; value: string; slug: string }>;
+  };
+  name?: string | null;
   product_id: number;
   product?: Product | null;
   quantity: number;

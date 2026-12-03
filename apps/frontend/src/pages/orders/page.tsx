@@ -2,7 +2,7 @@
 import { useAuth } from '../../hooks/useAuth';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
-import { useOrderSummary } from '../account/useAccountData';
+import { useOrderSummary } from '../../hooks/useOrderSummary';
 import { AccountDataError } from '../account/AccountDataError';
 import OrderSummaryRow from '../../components/orders/OrderSummaryRow';
 import useSWR from 'swr';

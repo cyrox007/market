@@ -92,18 +92,18 @@ function Contacts() {
     revalidateOnFocus: false,
     dedupingInterval: 300_000,
   });
-  const networks = data?.contact?.social_networks ?? [];
+  const socialUrls = (data?.contact?.social_networks ?? []).map(({ url }) => url?.trim() ?? '');
   const socials = [
     { label: 'ВКонтакте', Icon: VkIcon, hosts: ['vk.com', 'vk.ru'] },
     { label: 'WhatsApp', Icon: WhatsAppIcon, hosts: ['wa.me', 'whatsapp.com'] },
   ].flatMap(({ label, Icon, hosts }) => {
-    const link = networks.find(({ url }) => {
-      const parsed = parseSocialUrl(url?.trim() ?? '');
+    const url = socialUrls.find((value) => {
+      const parsed = parseSocialUrl(value);
       return parsed?.protocol === 'https:'
         && parsed.pathname.length > 1
         && hosts.some((host) => parsed.hostname === host || parsed.hostname.endsWith('.' + host));
     });
-    return link ? [{ label, Icon, url: link.url.trim() }] : [];
+    return url ? [{ label, Icon, url }] : [];
   });
 
   return (

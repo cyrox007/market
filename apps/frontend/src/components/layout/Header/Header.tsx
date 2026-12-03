@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import TopBar from './bars/TopBar';
 import MainBar from './bars/MainBar';
 import CategoryBar from './bars/CategoryBar';
@@ -23,6 +23,7 @@ interface HeaderProps {
   wishlistCount?: number;
   cartCount?: number;
   isAuthenticated?: boolean;
+  profileAction?: ReactNode;
   className?: string;
 }
 
@@ -48,6 +49,7 @@ export default function Header({
   wishlistCount,
   cartCount,
   isAuthenticated,
+  profileAction,
   className,
 }: HeaderProps) {
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
@@ -127,6 +129,7 @@ export default function Header({
         wishlistCount={wishlistCount}
         cartCount={cartCount}
         isAuthenticated={isAuthenticated}
+        profileAction={profileAction}
       />
       <CategoryBar categories={categories} />
 

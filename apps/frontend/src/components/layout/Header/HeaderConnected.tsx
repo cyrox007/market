@@ -8,9 +8,10 @@ import { toMenuSections } from './lib/menu-sections';
 import { useCategoryTree } from '../../../hooks/useCategoryTree';
 import { useRoomTree } from '../../../hooks/useRoomTree';
 import { useCounters } from '../../../hooks/useCounters';
-import { useAuth } from '../../../hooks/useAuth';
+import ProfileMenu from './menu/ProfileMenu';
 import { useRegion } from '../../../hooks/useRegion';
 import type { Category } from '../../../lib/api';
+import type { AuthMode } from '../../auth/AuthSheet';
 
 /**
  * Шапка, подключённая к данным. Сам `Header` остаётся без зависимостей, чтобы
@@ -24,12 +25,11 @@ const toCategoryLink = (category: Category) => ({
   label: category.name,
 });
 
-export default function HeaderConnected() {
+export default function HeaderConnected({ onAuth }: { onAuth: (mode: AuthMode) => void }) {
   const navigate = useNavigate();
   const { categories } = useCategoryTree();
   const { rooms } = useRoomTree();
   const { cartCount, wishlistCount, compareCount } = useCounters();
-  const { isAuthenticated } = useAuth();
   const { region, locality } = useRegion();
   const [isCityModalOpen, setCityModalOpen] = useState(false);
 
@@ -61,7 +61,7 @@ export default function HeaderConnected() {
         compareCount={compareCount}
         wishlistCount={wishlistCount}
         cartCount={cartCount}
-        isAuthenticated={isAuthenticated}
+        profileAction={<ProfileMenu onAuth={onAuth} />}
       />
 
       <LocationModal isOpen={isCityModalOpen} onClose={() => setCityModalOpen(false)} />
