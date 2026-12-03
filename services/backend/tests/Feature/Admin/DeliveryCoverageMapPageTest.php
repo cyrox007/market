@@ -147,6 +147,50 @@ class DeliveryCoverageMapPageTest extends TestCase
         }
     }
 
+    public function test_warehouse_diagnostics_is_embedded_only_for_active_saved_warehouse(): void
+    {
+        Role::findOrCreate('super_admin', 'web');
+        $user = User::factory()->create();
+        $user->assignRole('super_admin');
+        $this->actingAs($user);
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        Http::fake(['*' => Http::response([])]);
+        $first = Warehouse::create(['name' => 'Диагностируемый склад', 'is_active' => true]);
+        $inactive = Warehouse::create(['name' => 'Неактивный склад', 'is_active' => false]);
+        Livewire::test(EditWarehouse::class, ['record' => $first->getRouteKey()])
+            ->assertSee('Проверка условий доставки')->assertSee('Проверяемый склад:');
+        Livewire::test(EditWarehouse::class, ['record' => $inactive->getRouteKey()])
+            ->assertDontSee('Проверка условий доставки');
+        Livewire::test(CreateWarehouse::class)->assertDontSee('Проверка условий доставки');
+        Livewire::test(DeliveryDiagnosticsPage::class)->assertSee('Проверка условий доставки')
+            ->assertSet('warehouseContext', null)->assertDontSee('Проверяемый склад:');
+    }
+
+    public function test_warehouse_diagnostics_context_is_locked(): void
+    {
+        Role::findOrCreate('super_admin', 'web');
+        $user = User::factory()->create();
+        $user->assignRole('super_admin');
+        $this->actingAs($user);
+        $first = Warehouse::create(['name' => 'Первый склад', 'is_active' => true]);
+        $second = Warehouse::create(['name' => 'Второй склад', 'is_active' => true]);
+        $component = Livewire::test(\App\Livewire\Shipping\WarehouseDeliveryDiagnostics::class, ['warehouseId' => $first->id])
+            ->assertSet('warehouseContext', $first->id);
+        $this->expectException(\Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException::class);
+        $component->set('warehouseContext', $second->id);
+    }
+
+    public function test_warehouse_diagnostics_requires_admin_role(): void
+    {
+        Role::findOrCreate('viewer', 'web');
+        $user = User::factory()->create();
+        $user->assignRole('viewer');
+        $this->actingAs($user);
+        $warehouse = Warehouse::create(['name' => 'Склад', 'is_active' => true]);
+        Livewire::test(\App\Livewire\Shipping\WarehouseDeliveryDiagnostics::class, ['warehouseId' => $warehouse->id])
+            ->assertForbidden();
+    }
+
     public function test_map_is_not_accessible_to_unprivileged_user(): void
     {
         Role::findOrCreate('viewer', 'web');
