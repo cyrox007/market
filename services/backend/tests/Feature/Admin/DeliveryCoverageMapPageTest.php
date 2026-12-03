@@ -22,6 +22,30 @@ use Tests\TestCase;
 
 class DeliveryCoverageMapPageTest extends TestCase
 {
+    public function test_coverage_map_exposes_loading_and_recovery_even_without_boundaries(): void
+    {
+        Role::findOrCreate('super_admin', 'web');
+        $user = User::factory()->create();
+        $user->assignRole('super_admin');
+        $this->actingAs($user);
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        Http::fake(['*' => Http::response([])]);
+        $warehouse = Warehouse::create(['name' => 'Склад', 'is_active' => true]);
+
+        foreach ([
+            Livewire::test(DeliveryCoverageMapPage::class),
+            Livewire::test(WarehouseDeliveryCoverage::class, ['warehouseId' => $warehouse->id]),
+        ] as $component) {
+            $component->assertSee('Подготовка карты')
+                ->assertSee('Повторить загрузку карты')
+                ->assertSee('Не удалось загрузить часть подложки OpenStreetMap')
+                ->assertSee('Для региона ещё не загружены сопоставленные границы')
+                ->assertSeeHtml('x-ref="canvas"');
+        }
+
+        $this->assertDatabaseCount('delivery_territory_boundaries', 0);
+    }
+
     public function test_admin_can_render_map_with_no_imported_boundaries(): void
     {
         Role::findOrCreate('super_admin', 'web');
