@@ -33,7 +33,9 @@ return Application::configure(basePath: dirname(__DIR__))
         );
 
         // CORS middleware применяется глобально для всех API запросов
-        $middleware->web(replace: [
+        $middleware->web(append: [
+            \App\Http\Middleware\EnsureAccountEmailSession::class,
+        ], replace: [
             \Illuminate\Session\Middleware\StartSession::class => \App\Http\Middleware\StartBlockingSession::class,
         ]);
 

@@ -29,6 +29,7 @@ use App\Services\Payment\Contracts\PaymentMethodAvailabilityInterface;
 use App\Services\Payment\PaymentMethodAvailabilityService;
 use App\Services\Payment\RaiffeisenEcomClientFactory;
 use App\Services\Payment\RaiffeisenEcomRefundService;
+use App\Session\OperatorCacheSessionHandler;
 use Filament\Forms\Components\BaseFileUpload;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -36,6 +37,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Session;
 use Illuminate\Support\ServiceProvider;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 use Vanilo\Payment\Gateways\NullGateway;
@@ -91,6 +93,15 @@ class AppServiceProvider extends ServiceProvider
             (int) config('session.lifetime'),
             $app,
         ));
+        Session::extend('redis', function ($app) {
+            $handler = new OperatorCacheSessionHandler(
+                clone $app['cache']->store(config('session.store') ?: 'redis'),
+                (int) config('session.lifetime'),
+            );
+            $handler->getCache()->getStore()->setConnection(config('session.connection'));
+
+            return $handler;
+        });
 
         // Delivered only in a successful Livewire response, never on validation failure.
         \Illuminate\Support\Facades\Event::listen(\Filament\Resources\Events\RecordSaved::class, function (\Illuminate\Database\Eloquent\Model $record, array $data, \Filament\Resources\Pages\Page $page): void {

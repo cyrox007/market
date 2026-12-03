@@ -3,8 +3,16 @@
 namespace Tests\Feature\Admin;
 
 use App\Models\User;
+use App\Session\OperatorCacheSessionHandler;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Repository;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Redis;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
+use Throwable;
 
 class AdminSessionRecoveryTest extends TestCase
 {
@@ -100,6 +108,88 @@ class AdminSessionRecoveryTest extends TestCase
         $operator->assignRole('manager');
         $this->travel(10)->hours();
         $this->assertSame('', $handler->read('operator'));
+    }
+
+    public function test_cache_sessions_keep_operators_for_twelve_hours(): void
+    {
+        Role::findOrCreate('manager', 'web');
+        $operator = User::factory()->create();
+        $operator->assignRole('manager');
+        $buyer = User::factory()->create();
+        config(['session.lifetime' => 120, 'session.operator_lifetime' => 720]);
+        $handler = new OperatorCacheSessionHandler(new Repository(new ArrayStore), 120);
+
+        $this->actingAs($operator, 'web');
+        $handler->write('operator', 'operator-session');
+        $this->actingAs($buyer, 'web');
+        $handler->write('buyer', 'buyer-session');
+        Auth::guard('web')->forgetUser();
+        $handler->write('guest', 'guest-session');
+
+        $this->travel(3)->hours();
+        $this->assertSame('operator-session', $handler->read('operator'));
+        $this->assertSame('', $handler->read('buyer'));
+        $this->assertSame('', $handler->read('guest'));
+        $this->travel(10)->hours();
+        $this->assertSame('', $handler->read('operator'));
+    }
+
+    public function test_redis_sessions_of_operators_live_twelve_hours_after_write_and_touch(): void
+    {
+        try {
+            Redis::connection()->ping();
+        } catch (Throwable) {
+            $this->markTestSkipped('Redis недоступен');
+        }
+        Role::findOrCreate('manager', 'web');
+        $operator = User::factory()->create();
+        $operator->assignRole('manager');
+        $buyer = User::factory()->create();
+        config([
+            'session.driver' => 'redis', 'session.lifetime' => 120, 'session.operator_lifetime' => 720,
+            'cache.prefix' => 'test-session-'.Str::random(8).'-',
+        ]);
+        $store = app('session')->driver()->getHandler()->getCache()->getStore();
+        $ttl = fn (string $id) => $store->connection()->ttl($store->getPrefix().$id);
+        $ids = [];
+
+        try {
+            foreach ([[$operator, 720], [$buyer, 120]] as [$user, $minutes]) {
+                Route::middleware('web')->post('/_test/login/'.$user->id, function () use ($user) {
+                    Auth::guard('web')->login($user);
+
+                    return response()->noContent();
+                });
+                $id = $ids[] = $this->post('/_test/login/'.$user->id)->assertNoContent()
+                    ->getCookie(config('session.cookie'))->getValue();
+                $this->assertEqualsWithDelta($minutes * 60, $ttl($id), 5);
+
+                $store->connection()->expire($store->getPrefix().$id, 60);
+                $this->withCredentials()->withCookie(config('session.cookie'), $id)->getJson('/office/session-status');
+                $this->assertEqualsWithDelta($minutes * 60, $ttl($id), 5);
+                Auth::guard('web')->forgetUser();
+            }
+        } finally {
+            foreach ($ids as $id) {
+                $store->forget($id);
+            }
+        }
+    }
+
+    public function test_email_change_logs_operator_out_of_admin(): void
+    {
+        Role::findOrCreate('manager', 'web');
+        $operator = User::factory()->create();
+        $operator->assignRole('manager');
+        $this->actingAs($operator, 'web')->withSession(['auth_email_version' => 0]);
+        $this->getJson('/office/session-status')->assertOk();
+
+        $operator->update(['email' => 'changed-'.$operator->email]);
+
+        $this->get('/office')->assertRedirect('/office/login');
+        $this->assertGuest('web');
+        $this->actingAs($operator->fresh(), 'web')->withSession(['auth_email_version' => 0]);
+        $this->getJson('/office/session-status')->assertUnauthorized();
     }
 
     public function test_workspace_script_and_per_user_encryption_config_render(): void

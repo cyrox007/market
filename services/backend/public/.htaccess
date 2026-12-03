@@ -16,6 +16,12 @@
     RewriteCond %{HTTP_HOST} ^(?:www\.)?svetofor\.local(?::80)?$ [NC]
     RewriteRule ^ https://svetofor.local%{REQUEST_URI} [R=307,L]
 
+    # Боевой сайт: единственный адрес — https без www.
+    RewriteCond %{HTTP_HOST} ^(?:www\.)?svetofor-mebel\.ru(?::\d+)?$ [NC]
+    RewriteCond %{HTTPS} !=on [OR]
+    RewriteCond %{HTTP_HOST} ^www\. [NC]
+    RewriteRule ^ https://svetofor-mebel.ru%{REQUEST_URI} [R=301,L]
+
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
