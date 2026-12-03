@@ -93,6 +93,64 @@ class WarehouseDeliveryQuoteTest extends TestCase
         return app(WarehouseDeliveryQuote::class)->calculate($id, [['product_id' => $this->product->id, 'quantity' => $quantity]]);
     }
 
+    public function test_embedded_diagnostics_calculates_only_current_warehouse_without_reserving(): void
+    {
+        \Spatie\Permission\Models\Role::findOrCreate('super_admin', 'web');
+        $user = User::factory()->create();
+        $user->assignRole('super_admin');
+        $this->actingAs($user);
+        $expensive = $this->warehouse(['base_price' => 2500], 3, ['name' => 'Проверяемый склад']);
+        $cheap = $this->warehouse(['base_price' => 500], 10, ['name' => 'Дешёвый склад']);
+        $orders = Order::count();
+        $holds = \Illuminate\Support\Facades\DB::table('cart_stock_reservations')->count();
+        $stocks = \Illuminate\Support\Facades\DB::table('product_warehouse_stocks')->orderBy('id')->get()->toArray();
+
+        $this->assertSame($cheap->id, $this->quote()['selected']['warehouse_id']);
+        $component = \Livewire\Livewire::test(\App\Livewire\Shipping\WarehouseDeliveryDiagnostics::class, ['warehouseId' => $expensive->id])
+            ->assertSet('warehouseContext', $expensive->id)
+            ->set('productId', (string) $this->product->id)
+            ->set('destinationId', 'house')
+            ->set('quantity', 2)
+            ->call('calculate')->assertHasNoErrors()
+            ->assertSet('result.selected', 'Проверяемый склад')
+            ->assertSet('result.options.0.price', 2500.0)
+            ->assertSet('result.options.0.min', 3)
+            ->assertSet('result.options.0.max', 6)
+            ->assertSee('Проверяемый склад')
+            ->assertDontSee('Дешёвый склад');
+
+        $component->set('quantity', 4)->assertSet('result', [])
+            ->call('calculate')->assertHasNoErrors()
+            ->assertSet('result.selected', null)->assertSet('result.options', [])
+            ->assertSee('Этот склад не обеспечивает');
+        $this->assertSame($cheap->id, $this->quote(quantity: 4)['selected']['warehouse_id']);
+        $this->assertSame($orders, Order::count());
+        $this->assertSame($holds, \Illuminate\Support\Facades\DB::table('cart_stock_reservations')->count());
+        $this->assertEquals($stocks, \Illuminate\Support\Facades\DB::table('product_warehouse_stocks')->orderBy('id')->get()->toArray());
+    }
+
+    public function test_warehouse_diagnostic_respects_exclusions_and_individual_confirmation(): void
+    {
+        $blocked = $this->warehouse(['territory_overrides' => [
+            ['mode' => 'disabled', 'territories' => [['region_id' => 'region48', 'municipality_id' => 'area48']]],
+        ]], 5);
+        $other = $this->warehouse(['base_price' => 500], 10);
+        $service = app(WarehouseDeliveryQuote::class);
+        $lines = [['product_id' => $this->product->id, 'quantity' => 2]];
+        $quote = $service->calculate('district-house', $lines, selection: ['preview' => true, 'allow_multi_warehouse' => true], diagnosticWarehouseId: $blocked->id);
+        $this->assertFalse($quote['available']);
+        $this->assertSame('Доставка с этого склада запрещена настройками.', $quote['reason']);
+        $this->assertSame($other->id, $this->quote('district-house')['selected']['warehouse_id']);
+        $remote = $service->calculate('outside', $lines, selection: ['preview' => true], diagnosticWarehouseId: $blocked->id);
+        $this->assertSame($blocked->id, $remote['selected']['warehouse_id']);
+        $this->assertSame('other_region', $remote['selected']['mode']);
+        $this->assertNull($remote['selected']['total_fulfillment_cost']);
+        $this->assertNull($remote['selected']['delivery_days_min']);
+        $this->assertSame([], $remote['pickup']);
+        $this->expectException(\InvalidArgumentException::class);
+        $service->calculate('house', $lines, diagnosticWarehouseId: $blocked->id);
+    }
+
     public function test_regional_priority_falls_back_to_central_and_ignores_physical_preparation(): void
     {
         $near = $this->warehouse(['base_price' => 4000], 3, ['name' => 'Ближний склад']);
