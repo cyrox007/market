@@ -43,7 +43,7 @@ class ProductClassicForm extends ProductForm
                             self::mainInfoSection(),
                             self::categoriesSection(),
                             self::pricesSection(),
-                            self::statusSection(),
+                            self::statusSection($schema->getOperation() === 'edit'),
                             self::manufacturerSection(),
                             self::stockSection(),
                             self::warehouseStocksSection(),
@@ -142,7 +142,7 @@ class ProductClassicForm extends ProductForm
             ->columns(2);
     }
 
-    protected static function statusSection(): Section
+    protected static function statusSection(bool $editing): Section
     {
         return Section::make('Статус и вариативность')
             ->description('Видимость товара, приоритет и наличие торговых предложений')
@@ -186,12 +186,12 @@ class ProductClassicForm extends ProductForm
                     ->live()
                     ->columnSpanFull(),
 
-                Actions::make([EditProduct::clearOneCCodeAction(), EditProduct::createOfferWithOneCCodeAction()])
+                ...($editing ? [Actions::make([EditProduct::clearOneCCodeAction(), EditProduct::createOfferWithOneCCodeAction()])
                     ->key('oneCConversion')
                     ->visible(fn (Get $get, ?Product $record): bool => $record !== null
                         && ! $record->isVariant() && ! $record->is_sellable_bundle
                         && filled($record->external_id) && ($record->isVariable() || $get->boolean('is_variable')))
-                    ->columnSpanFull(),
+                    ->columnSpanFull()] : []),
 
                 Placeholder::make('variants_info')
                     ->label('Торговые предложения')
