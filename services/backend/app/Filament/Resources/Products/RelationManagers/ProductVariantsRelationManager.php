@@ -96,7 +96,7 @@ class ProductVariantsRelationManager extends RelationManager
 
                     TextInput::make('price')
                         ->label('Цена')
-                        ->numeric()
+                        ->numeric()->type('text')
                         ->prefix('₽')
                         ->required()
                         ->disabled(fn (): bool => (bool) $parentProduct->is_sellable_bundle)
@@ -109,7 +109,7 @@ class ProductVariantsRelationManager extends RelationManager
                     TextInput::make('original_price')
                         ->label('Старая цена')
                         ->default($transferCode ? $parentProduct->original_price : null)
-                        ->numeric()
+                        ->numeric()->type('text')
                         ->prefix('₽')
                         ->visible(fn (): bool => ! $parentProduct->is_sellable_bundle)
                         ->helperText('Цена до скидки'),
@@ -370,10 +370,10 @@ class ProductVariantsRelationManager extends RelationManager
             ->description('Пустое описание наследуется от товара. Здесь задавайте только отличающиеся характеристики; удаление строки возвращает наследование.')
             ->schema([
                 \Filament\Forms\Components\RichEditor::make('description')->label('Своё описание'),
-                TextInput::make('length')->label('Длина (см)')->numeric(),
-                TextInput::make('width')->label('Ширина (см)')->numeric(),
-                TextInput::make('height')->label('Высота (см)')->numeric(),
-                TextInput::make('weight')->label('Вес (кг)')->numeric(),
+                TextInput::make('length')->label('Длина (см)')->numeric()->type('text'),
+                TextInput::make('width')->label('Ширина (см)')->numeric()->type('text'),
+                TextInput::make('height')->label('Высота (см)')->numeric()->type('text'),
+                TextInput::make('weight')->label('Вес (кг)')->numeric()->type('text'),
                 Repeater::make('offer_attributes')->label('Свои характеристики')->defaultItems(0)->schema([
                     Select::make('attribute_id')->label('Характеристика')->required()->searchable()->live()
                         ->options(fn () => ProductAttributeFormLookup::current()->options(

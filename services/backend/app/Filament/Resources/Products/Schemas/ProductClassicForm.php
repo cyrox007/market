@@ -127,7 +127,7 @@ class ProductClassicForm extends ProductForm
             ->schema([
                 TextInput::make('price')
                     ->label(__('filament/admin_sv/product_resource.price'))
-                    ->numeric()
+                    ->numeric()->type('text')
                     ->prefix('₽')
                     // У вариативного цена «от» считается по вариантам
                     ->required(fn ($get): bool => ! $get('is_variable'))
@@ -135,7 +135,7 @@ class ProductClassicForm extends ProductForm
 
                 TextInput::make('original_price')
                     ->label(__('filament/admin_sv/product_resource.original_price'))
-                    ->numeric()
+                    ->numeric()->type('text')
                     ->prefix('₽')
                     ->helperText('Старая цена — отображается зачёркнутой рядом с ценой продажи.'),
             ])

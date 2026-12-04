@@ -179,7 +179,7 @@ class ProductForm
 
                 TextInput::make('price')
                     ->label(__('filament/admin_sv/product_resource.price'))
-                    ->numeric()
+                    ->numeric()->type('text')
                     ->prefix('₽')
                     ->required()
                     ->helperText('Цена продажи')
@@ -187,7 +187,7 @@ class ProductForm
 
                 TextInput::make('original_price')
                     ->label(__('filament/admin_sv/product_resource.original_price'))
-                    ->numeric()
+                    ->numeric()->type('text')
                     ->prefix('₽')
                     ->helperText('Цена до скидки')
                     ->columnSpanFull(),
@@ -374,7 +374,7 @@ class ProductForm
             ->schema([
                 TextInput::make('length')
                     ->label(__('filament/admin_sv/product_resource.length'))
-                    ->numeric()
+                    ->numeric()->type('text')
                     ->suffix('см')
                     ->minValue(0)
                     ->step(0.01)
@@ -382,7 +382,7 @@ class ProductForm
 
                 TextInput::make('width')
                     ->label(__('filament/admin_sv/product_resource.width'))
-                    ->numeric()
+                    ->numeric()->type('text')
                     ->suffix('см')
                     ->minValue(0)
                     ->step(0.01)
@@ -390,7 +390,7 @@ class ProductForm
 
                 TextInput::make('height')
                     ->label(__('filament/admin_sv/product_resource.height'))
-                    ->numeric()
+                    ->numeric()->type('text')
                     ->suffix('см')
                     ->minValue(0)
                     ->step(0.01)
@@ -398,7 +398,7 @@ class ProductForm
 
                 TextInput::make('weight')
                     ->label(__('filament/admin_sv/product_resource.weight'))
-                    ->numeric()
+                    ->numeric()->type('text')
                     ->suffix('кг')
                     ->minValue(0)
                     ->step(0.01)
