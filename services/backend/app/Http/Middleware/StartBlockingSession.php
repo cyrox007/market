@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Session\OperatorSessionLifetime;
 use Closure;
 use Illuminate\Cache\RedisStore;
 use Illuminate\Contracts\Cache\Factory as CacheFactory;
@@ -21,9 +22,8 @@ class StartBlockingSession extends StartSession
 {
     protected function getCookieExpirationDate(): \DateTimeInterface|int
     {
-        if (! config('session.expire_on_close')
-            && request()->user('web')?->hasAnyRole(['super_admin', 'admin', 'manager', 'editor', 'viewer'])) {
-            return now()->addMinutes(max((int) config('session.lifetime'), (int) config('session.operator_lifetime', 720)));
+        if (! config('session.expire_on_close')) {
+            return now()->addMinutes(OperatorSessionLifetime::minutesFor(request()->user('web')));
         }
 
         return parent::getCookieExpirationDate();
@@ -121,7 +121,10 @@ class StartBlockingSession extends StartSession
         if ($handler instanceof CacheBasedSessionHandler && $handler->getCache()->getStore() instanceof RedisStore) {
             $store = $handler->getCache()->getStore();
 
-            return (bool) $store->connection()->expire($store->getPrefix().$id, $this->getSessionLifetimeInSeconds());
+            return (bool) $store->connection()->expire(
+                $store->getPrefix().$id,
+                OperatorSessionLifetime::minutesFor(request()->user('web')) * 60,
+            );
         }
 
         if ($handler instanceof DatabaseSessionHandler) {

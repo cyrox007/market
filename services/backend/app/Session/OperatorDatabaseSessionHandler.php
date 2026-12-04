@@ -19,7 +19,7 @@ class OperatorDatabaseSessionHandler extends DatabaseSessionHandler
             return true;
         }
 
-        return ! User::find($session->user_id)?->hasAnyRole(['super_admin', 'admin', 'manager', 'editor', 'viewer']);
+        return ! User::find($session->user_id)?->hasAnyRole(OperatorSessionLifetime::ROLES);
     }
 
     public function gc($lifetime): int
