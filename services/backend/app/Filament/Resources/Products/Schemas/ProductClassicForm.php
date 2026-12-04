@@ -17,6 +17,7 @@ use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\SpatieMediaLibraryFileUpload;
+use App\Filament\Forms\DecimalProductInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
@@ -125,17 +126,15 @@ class ProductClassicForm extends ProductForm
         return Section::make('Цены')
             ->description('Цена продажи и цена до скидки')
             ->schema([
-                TextInput::make('price')
+                DecimalProductInput::make('price')
                     ->label(__('filament/admin_sv/product_resource.price'))
-                    ->numeric()->type('text')
                     ->prefix('₽')
                     // У вариативного цена «от» считается по вариантам
                     ->required(fn ($get): bool => ! $get('is_variable'))
                     ->helperText('Цена продажи. Показывается на карточке товара и в заказе.'),
 
-                TextInput::make('original_price')
+                DecimalProductInput::make('original_price')
                     ->label(__('filament/admin_sv/product_resource.original_price'))
-                    ->numeric()->type('text')
                     ->prefix('₽')
                     ->helperText('Старая цена — отображается зачёркнутой рядом с ценой продажи.'),
             ])
