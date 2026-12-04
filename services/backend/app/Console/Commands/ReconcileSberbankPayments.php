@@ -8,6 +8,7 @@ use App\Services\Payment\SberbankPaymentAttempts;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Vanilo\Payment\Models\PaymentProxy;
+use Illuminate\Support\Facades\Log;
 
 final class ReconcileSberbankPayments extends Command
 {
@@ -30,6 +31,7 @@ final class ReconcileSberbankPayments extends Command
                 $verified = $attempts->reconcileOrder($order);
             } catch (\Throwable $e) {
                 report($e);
+                Log::channel('payments')->error('Ошибка сверки платежей Сбера: '.$e->getMessage(), ['order_id' => $order->id, 'exception' => $e]);
                 $verified = false;
             }
             // Rotate even unresolved records, so one bad payment cannot starve

@@ -102,6 +102,7 @@ class SberbankAcquiringClient
             'request_id' => $requestId,
             'http_status' => $response->status(),
         ];
+        Log::channel('payments')->info('Ответ Сбера на регистрацию платежа', [...$metaBase, 'response' => $response->json() ?? $response->body()]);
 
         if (!$response->successful()) {
             $this->gatewayLog->log('sberbank_acquiring', 'order_register_failed', 'Сбербанк вернул ошибку HTTP при регистрации платежа', [
@@ -220,9 +221,11 @@ class SberbankAcquiringClient
                 ->timeout(15)
                 ->withOptions($this->httpVerifyOptions($verifySsl))
                 ->post($endpoint, $payload);
+            Log::channel('payments')->info('Ответ Сбера на запрос статуса', ['remote_id' => $orderId, 'order_number' => $orderNumber,
+                'http_status' => $response->status(), 'response' => $response->json() ?? $response->body()]);
 
             if (! $response->successful()) {
-                Log::warning('Sberbank getOrderStatusExtended returned HTTP failure', [
+                Log::channel('payments')->warning('Сбер вернул ошибку HTTP на запрос статуса', [
                     'order_id' => $orderId,
                     'http_status' => $response->status(),
                 ]);
@@ -232,7 +235,7 @@ class SberbankAcquiringClient
             $data = $response->json();
             return is_array($data) ? $data : [];
         } catch (\Throwable $e) {
-            Log::warning('Sberbank getOrderStatusExtended failed: ' . $e->getMessage(), [
+            Log::channel('payments')->warning('Ошибка запроса статуса в Сбере: ' . $e->getMessage(), [
                 'order_id' => $orderId,
                 'order_number' => $orderNumber,
             ]);
@@ -286,17 +289,24 @@ class SberbankAcquiringClient
                 ->withHeaders(['x-idempotencyKey' => $refundId])
                 ->post($endpoint, $payload);
             $json = $response->json();
+            $meta = ['order_id' => $order->id, 'refund_id' => $refundId, 'amount_rub' => $amountRub, 'http_status' => $response->status()];
+            Log::channel('payments')->info('Ответ Сбера на возврат', [...$meta, 'response' => $json ?? $response->body()]);
             if (! $response->successful() || ! is_array($json)) {
                 // A gateway timeout/HTTP failure is ambiguous: it may have
                 // processed the refund. No automatic resend.
+                $this->gatewayLog->log('sberbank_acquiring', 'refund_unconfirmed', 'Ответ банка на возврат не получен', $meta, $order, 'payment', 'error');
                 return ['ok' => false, 'error' => 'bank_unconfirmed'];
             }
             $code = (string) ($json['errorCode'] ?? '');
+            $this->gatewayLog->log('sberbank_acquiring', $code === '0' ? 'refund_accepted' : 'refund_rejected',
+                $code === '0' ? 'Банк принял запрос возврата' : 'Банк отклонил возврат: errorCode='.$code,
+                [...$meta, 'error_code' => $code, 'error_message' => $json['errorMessage'] ?? null], $order, 'payment', $code === '0' ? 'info' : 'error');
             return $code === '0'
                 ? ['ok' => true]
                 : ['ok' => false, 'error' => 'bank_rejected', 'error_code' => $code];
         } catch (\Throwable $error) {
             report($error);
+            Log::channel('payments')->error('Ошибка запроса возврата Сбера: '.$error->getMessage(), ['order_id' => $order->id, 'refund_id' => $refundId, 'exception' => $error]);
             return ['ok' => false, 'error' => 'bank_unconfirmed'];
         }
     }

@@ -176,7 +176,7 @@ class ProcessRaiffeisenCallbackJob implements ShouldQueue
 
         $gateway = $payment->getMethod()->getGateway();
         if (!$gateway instanceof AbstractRaiffeisenGateway) {
-            Log::warning('ProcessRaiffeisenCallbackJob: gateway платежа не относится к Raif Pay', ['payment_id' => $payment->id]);
+            Log::channel('payments')->warning('Уведомление Райффайзена: платёж оплачен не через Raif Pay', ['payment_id' => $payment->id]);
 
             return null;
         }
@@ -328,7 +328,7 @@ class ProcessRaiffeisenCallbackJob implements ShouldQueue
 
     public function failed(\Throwable $e): void
     {
-        Log::error('ProcessRaiffeisenCallbackJob failed: ' . $e->getMessage(), [
+        Log::channel('payments')->error('Обработка уведомления Райффайзена завершилась ошибкой: ' . $e->getMessage(), [
             'payload' => $this->payload,
             'trace' => $e->getTraceAsString(),
         ]);

@@ -16,6 +16,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Schema;
 use Vanilo\Payment\Models\PaymentStatusProxy;
+use Illuminate\Support\Facades\Log;
 
 class EditOrder extends EditRecord
 {
@@ -118,6 +119,8 @@ class EditOrder extends EditRecord
                             );
                         } catch (\RuntimeException $error) {
                             report($error);
+                            Log::channel('payments')->error('Возврат из админки не подтверждён: '.$error->getMessage(), ['order_id' => $this->record->id,
+                                'payment_id' => $latestPayment->id, 'amount' => (float) $data['amount'], 'user_id' => auth()->id(), 'exception' => $error]);
                             Notification::make()->title('Нужно проверить состояние возврата')
                                 ->body('Операция не подтверждена. Проверьте историю оплаты перед повтором; банковский запрос мог быть принят.')->warning()->send();
                             return;

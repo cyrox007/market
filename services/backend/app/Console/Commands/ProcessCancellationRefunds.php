@@ -1,6 +1,8 @@
 <?php
 namespace App\Console\Commands;
 
+use Illuminate\Support\Facades\Log;
+
 class ProcessCancellationRefunds extends \Illuminate\Console\Command
 {
     protected $signature = 'orders:process-cancellation-refunds';
@@ -12,7 +14,10 @@ class ProcessCancellationRefunds extends \Illuminate\Console\Command
             ->each(function ($task) use ($refunds): void {
                 $task->touch();
                 try { $refunds->execute($task->order_id); }
-                catch (\Throwable $error) { report($error); }
+                catch (\Throwable $error) {
+                    report($error);
+                    Log::channel('payments')->error('Ошибка автовозврата после отмены заказа: '.$error->getMessage(), ['order_id' => $task->order_id, 'exception' => $error]);
+                }
             });
         return self::SUCCESS;
     }
