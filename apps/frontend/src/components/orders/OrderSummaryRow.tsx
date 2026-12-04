@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useState } from 'react';
 import { ImageIcon } from 'lucide-react';
 import type { CustomerOrderCard } from '../../lib/api';
@@ -18,6 +18,7 @@ function OrderThumbnail({ src, name }: { src?: string | null; name: string }) {
 }
 
 export default function OrderSummaryRow({ order }: { order: CustomerOrderCard }) {
+  const location = useLocation();
   const items = order.items ?? [];
   const preview = (order.items_preview ?? items).slice(0, order.items_count > 3 ? 2 : 3);
   const remaining = order.items_count - preview.length;
@@ -27,7 +28,7 @@ export default function OrderSummaryRow({ order }: { order: CustomerOrderCard })
   const nameOf = (item: (typeof items)[number]) => item.name || item.product?.name || `Товар #${item.product_id}`;
 
   return (
-    <Link to={`/orders/${order.id}`} aria-label={`Открыть заказ № ${order.number || order.id}`}
+    <Link to={`/orders/${order.id}`} state={location.pathname === '/orders' ? { ordersSearch: location.search } : undefined} aria-label={`Открыть заказ № ${order.number || order.id}`}
       className="flex h-[88px] min-w-0 items-center gap-5 rounded-btn bg-surface py-4 pl-4 pr-5 text-ink outline-none focus-visible:ring-2 focus-visible:ring-brand-green max-md:h-auto max-vsm:flex-col max-vsm:items-start">
       <span className="flex w-[184px] shrink-0 flex-wrap gap-2 max-md:w-[min(184px,30%)] max-vsm:w-full">
         {preview.map((item) => <OrderThumbnail key={item.id} src={item.product?.thumbnail || item.product?.image} name={nameOf(item)} />)}

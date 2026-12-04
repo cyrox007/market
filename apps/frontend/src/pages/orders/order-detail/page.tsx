@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useParams, Link, useSearchParams } from 'react-router-dom';
+import { useParams, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { api, type Order } from '../../../lib/api';
 import { consumeGuestOrderLink } from '../../../lib/guest-order-access';
 import OrderStatusBadge from '../../../components/orders/OrderStatusBadge';
@@ -30,6 +30,8 @@ import { Button } from '../../../components/ui/primitives';
 import { PAGE_CONTAINER } from '../../../lib/layout';
 
 export default function OrderDetail() {
+  const search = useLocation().state?.ordersSearch;
+  const ordersUrl = typeof search === 'string' && search.startsWith('?') ? `/orders${search}` : '/orders';
   const { openCart } = useCartPanel();
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -311,7 +313,7 @@ export default function OrderDetail() {
               {error || 'Заказ не найден'}
             </h1>
             <div className="flex flex-wrap gap-3 max-vsm:flex-col">
-              <Button to="/orders" size="lg" className="max-vsm:w-full">
+              <Button to={ordersUrl} size="lg" className="max-vsm:w-full">
                 Вернуться к заказам
               </Button>
               {error && (
@@ -357,14 +359,14 @@ export default function OrderDetail() {
           <Link to="/account" className="hover:text-brand-green">Профиль</Link>
         </>}
         <img src={chevron} alt="" />
-        <Link to="/orders" className="hover:text-brand-green">Мои заказы</Link>
+        <Link to={ordersUrl} className="hover:text-brand-green">Мои заказы</Link>
         <img src={chevron} alt="" className="max-md:hidden" />
         <span aria-current="page" className="text-ink-secondary max-md:hidden">Заказ № {order.number}</span>
       </nav>
 
       <header className="flex flex-wrap items-center gap-x-3 gap-y-3">
         <div className="flex min-w-0 items-center gap-3 max-vsm:w-full">
-          <Link to="/orders" aria-label="Вернуться к заказам" className="grid size-6 shrink-0 place-items-center rounded-full focus-visible:ring-2 focus-visible:ring-brand-green">
+          <Link to={ordersUrl} aria-label="Вернуться к заказам" className="grid size-6 shrink-0 place-items-center rounded-full focus-visible:ring-2 focus-visible:ring-brand-green">
             <img src={backIcon} alt="" />
           </Link>
           <h1 className="break-words font-display text-36 font-bold tracking-tight max-vsm:text-24">Заказ № {order.number}</h1>
