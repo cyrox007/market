@@ -5,6 +5,7 @@ import WarehouseCheckout from './warehouse-page';
 import { RegionContext } from '../../contexts/region-context';
 import { api } from '../../lib/api';
 import { deferred } from '../../test/deferred';
+import type { User } from '../../lib/api';
 
 function Checkout() {
   return (
@@ -24,7 +25,7 @@ function Checkout() {
 const { navigate, reload, cart, auth } = vi.hoisted(() => ({
   navigate: vi.fn(),
   reload: vi.fn(),
-  auth: { user: null as { id: number; name: string; email: string; phone: string } | null },
+  auth: { user: null as User | null },
   cart: {
     subtotal: 1000,
     items: [
@@ -87,7 +88,7 @@ beforeEach(() => {
   vi.mocked(api.orders.create).mockResolvedValue({ order: { id: 99, can_pay: false } as never });
 });
 it('selects the default saved address and sends address_id without legacy location fields', async () => {
-  auth.user = { id: 1, name: 'Иванов Иван', phone: '+79001234567', email: 'buyer@example.test' };
+  auth.user = { id: 1, name: 'Иванов Иван', first_name: 'Иван', last_name: 'Иванов', phone: '+79001234567', email: 'buyer@example.test' };
   vi.mocked(api.addresses.list).mockResolvedValue({
     data: [
       {
@@ -123,6 +124,30 @@ it('selects the default saved address and sends address_id without legacy locati
   expect(vi.mocked(api.orders.create).mock.calls[0][0]).not.toHaveProperty('directory_external_id');
 });
 afterEach(cleanup);
+
+it('prefills confirmed composite name parts and preserves edited contacts after auth refresh', async () => {
+  auth.user = { id: 1, name: 'Смирнова Петрова Анна Мария Игоревна', first_name: 'Анна Мария', last_name: 'Смирнова Петрова', patronymic: 'Игоревна', email: 'a@example.test' };
+  const { rerender } = render(<MemoryRouter><Checkout /></MemoryRouter>);
+  await waitFor(() => expect(screen.getByRole('radio', { name: 'Наличными при получении' })).toBeChecked());
+  expect(screen.getByLabelText('Фамилия')).toHaveValue('Смирнова Петрова');
+  expect(screen.getByLabelText('Имя')).toHaveValue('Анна Мария');
+  expect(screen.getByLabelText('Отчество')).toHaveValue('Игоревна');
+  fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Другой получатель' } });
+  auth.user = { ...auth.user, first_name: 'Обновлённое имя' };
+  rerender(<MemoryRouter><Checkout /></MemoryRouter>);
+  expect(screen.getByLabelText('Имя')).toHaveValue('Другой получатель');
+});
+
+it('does not guess legacy buyer name parts during checkout', async () => {
+  auth.user = { id: 1, name: 'Анна Мария де ла Крус', email: 'a@example.test' };
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  await waitFor(() => expect(screen.getByRole('radio', { name: 'Наличными при получении' })).toBeChecked());
+  expect(screen.getByLabelText('Имя')).toHaveValue('');
+  expect(screen.getByLabelText('Фамилия')).toHaveValue('');
+  expect(screen.getByLabelText('Отчество')).toHaveValue('');
+  expect(screen.getByText(/Анна Мария де ла Крус/)).toBeInTheDocument();
+  expect(screen.getByLabelText('Почта')).toHaveValue('a@example.test');
+});
 
 it.each([
   { status: 422, data: { available: false, subtotal: 1000, selected: null, options: [], reason: 'Нет подходящего склада' }, hint: 'Для выбранного адреса и товаров нет доступной доставки.' },
@@ -377,8 +402,11 @@ it('prefills the one-click form and sends its comment with the direct item', asy
       <Checkout />
     </MemoryRouter>,
   );
-  expect(screen.getByLabelText('Фамилия')).toHaveValue('Иванов');
-  expect(screen.getByLabelText('Имя')).toHaveValue('Иван');
+  expect(screen.getByLabelText('Фамилия')).toHaveValue('');
+  expect(screen.getByLabelText('Имя')).toHaveValue('');
+  expect(screen.getByText(/Иванов Иван/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Фамилия'), { target: { value: 'Иванов' } });
+  fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Иван' } });
   expect(screen.getByLabelText('Телефон')).toHaveValue('+7 (912) 345-67-89');
   expect(screen.getByLabelText('Комментарий к заказу')).toHaveValue('Позвоните после 18');
   expect(await screen.findByText('Прямой серый материал')).toBeInTheDocument();

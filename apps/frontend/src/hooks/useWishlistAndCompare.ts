@@ -202,9 +202,9 @@ export function useWishlistAndCompare() {
   syncs.counters.bumpWishlistCount = bumpWishlistCount;
   syncs.counters.bumpCompareCount = bumpCompareCount;
 
-  const { data: wishlistData, mutate: mutateWishlist } = useSWR<WishlistData>(
+  const { data: wishlistData, error: wishlistError, mutate: mutateWishlist } = useSWR<WishlistData>(
     WISHLIST_KEY,
-    () => runSessionRead(() => api.wishlist.list()).catch(() => ({ data: [] })),
+    () => runSessionRead(() => api.wishlist.list()),
     {
       revalidateOnFocus: false,
       revalidateIfStale: false,
@@ -212,9 +212,9 @@ export function useWishlistAndCompare() {
     },
   );
 
-  const { data: compareData, mutate: mutateCompare } = useSWR<CompareData>(
+  const { data: compareData, error: compareError, mutate: mutateCompare } = useSWR<CompareData>(
     COMPARE_KEY,
-    () => runSessionRead(() => api.compare.list()).catch(() => ({ products: [] })),
+    () => runSessionRead(() => api.compare.list()),
     {
       revalidateOnFocus: false,
       revalidateIfStale: false,
@@ -258,6 +258,10 @@ export function useWishlistAndCompare() {
 
   return {
     ...data,
+    wishlistData,
+    compareData,
+    wishlistError,
+    compareError,
     isLoading: !wishlistData && !compareData,
     mutateWishlist,
     mutateCompare,

@@ -18,6 +18,8 @@ interface PopoverProps {
   /** Низ окна — например, кнопка «Показать N товаров» */
   footer?: ReactNode;
   className?: string;
+  contentClassName?: string;
+  align?: 'start' | 'end';
   /** При нехватке места снизу открыть над кнопкой. */
   flip?: boolean;
   children: ReactNode;
@@ -52,6 +54,8 @@ function PopoverPanel({
   id,
   footer,
   className,
+  contentClassName,
+  align = 'start',
   children,
   flip = false,
 }: PopoverPanelProps) {
@@ -72,7 +76,8 @@ function PopoverPanel({
           ? Math.max(EDGE, a.top - GAP - height)
           : a.bottom + GAP;
       panel.style.top = `${top}px`;
-      panel.style.left = `${Math.max(EDGE, Math.min(a.left, rightmost))}px`;
+      const left = align === 'end' ? a.right - width : a.left;
+      panel.style.left = `${Math.max(EDGE, Math.min(left, rightmost))}px`;
     };
     place();
     window.addEventListener('resize', place);
@@ -82,7 +87,7 @@ function PopoverPanel({
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-  }, [anchorRef, flip]);
+  }, [align, anchorRef, flip]);
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -127,6 +132,7 @@ function PopoverPanel({
         className={cn(
           'scroll-thin min-h-0 flex-1 overflow-y-auto p-5',
           footer ? 'pb-4' : undefined,
+          contentClassName,
         )}
       >
         {children}

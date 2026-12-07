@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Columns2, Menu, Search, X } from 'lucide-react';
 import { Button, SearchInput } from '../../../ui/primitives';
@@ -19,6 +19,7 @@ interface MainBarProps {
   wishlistCount?: number;
   cartCount?: number;
   isAuthenticated?: boolean;
+  profileAction?: ReactNode;
   className?: string;
 }
 
@@ -45,6 +46,7 @@ export default function MainBar({
   wishlistCount,
   cartCount,
   isAuthenticated,
+  profileAction,
   className,
 }: MainBarProps) {
   const [searchOpen, setSearchOpen] = useState(false);
@@ -117,6 +119,7 @@ export default function MainBar({
           wishlistCount={wishlistCount}
           cartCount={cartCount}
           isAuthenticated={isAuthenticated}
+          profileAction={profileAction}
           className="shrink-0 max-vsm:hidden"
         />
       </div>

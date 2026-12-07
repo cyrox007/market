@@ -41,12 +41,10 @@ it('shows the real addresses and makes a non-default address primary through the
   await waitFor(() => expect(api.addresses.setDefault).toHaveBeenCalledWith(2));
   await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
 });
-it('keeps a saved ID when making the new address primary fails, so retry never creates a duplicate', async () => {
+it('keeps a saved ID when the list refresh fails, so retry never creates a duplicate', async () => {
   const reload = vi.fn().mockResolvedValue(undefined);
   vi.mocked(api.addresses.create).mockResolvedValue({ address: { id: 9 } } as never);
-  vi.mocked(api.addresses.setDefault)
-    .mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValueOnce({ message: 'OK' });
+  reload.mockRejectedValueOnce(new Error('offline'));
   render(<AccountAddresses addresses={[]} isLoading={false} onReload={reload} />);
   fireEvent.click(screen.getByRole('button', { name: 'Добавить новый адрес' }));
   const dialog = await screen.findByRole('dialog', { name: 'Новый адрес' });
@@ -55,9 +53,9 @@ it('keeps a saved ID when making the new address primary fails, so retry never c
   fireEvent.click(within(dialog).getByRole('button', { name: 'Добавить адрес' }));
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('Адрес сохранён');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Повторить' }));
-  await waitFor(() => expect(api.addresses.setDefault).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(reload).toHaveBeenCalledTimes(2));
   expect(api.addresses.create).toHaveBeenCalledTimes(1);
-  expect(api.addresses.setDefault).toHaveBeenLastCalledWith(9);
+  expect(api.addresses.create).toHaveBeenCalledWith(expect.objectContaining({is_default: true}));
 });
 it('requires confirmation, keeps the dialog on deletion failure and retries without hiding the address', async () => {
   const reload = vi.fn().mockResolvedValue(undefined);
@@ -130,4 +128,15 @@ it('does not repeat the entrance already present in the server full address', ()
   expect(screen.getByText('г. Липецк, ул. Советская, д. 64, кв. 17')).toBeInTheDocument();
   expect(screen.getByText('Подъезд 2, этаж 5')).toBeInTheDocument();
   expect(screen.queryByText(/кв. 17, подъезд 2/)).not.toBeInTheDocument();
+});
+it('keeps the editor during its closing transition and starts the next opening with a fresh draft', async () => {
+  render(<AccountAddresses addresses={[]} isLoading={false} onReload={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Добавить новый адрес' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Новый адрес' });
+  fireEvent.change(within(dialog).getByLabelText('Название адреса'), { target: { value: 'Не сохранять' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
+  expect(dialog).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: 'Добавить новый адрес' }));
+  expect(await screen.findByLabelText('Название адреса')).toHaveValue('');
 });

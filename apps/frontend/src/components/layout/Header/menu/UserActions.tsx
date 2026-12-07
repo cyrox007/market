@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import type { ReactNode } from 'react';
 import { ArrowLeftRight, Heart, ShoppingCart, User } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import CounterBadge from './CounterBadge';
@@ -11,6 +12,7 @@ interface UserActionsProps {
   cartCount?: number;
   /** Вошедшему пользователю подпись меняется на «Кабинет» */
   isAuthenticated?: boolean;
+  profileAction?: ReactNode;
   className?: string;
 }
 
@@ -27,6 +29,7 @@ export default function UserActions({
   wishlistCount = 0,
   cartCount = 0,
   isAuthenticated = false,
+  profileAction,
   className,
 }: UserActionsProps) {
   const { openCart } = useCartPanel();
@@ -34,12 +37,14 @@ export default function UserActions({
     { to: '/compare', label: 'Сравнить', icon: ArrowLeftRight, count: compareCount },
     { to: '/favorites', label: 'Избранное', icon: Heart, count: wishlistCount },
     { to: '/cart', label: 'Корзина', icon: ShoppingCart, count: cartCount },
-    {
+  ];
+  if (!profileAction) {
+    items.push({
       to: isAuthenticated ? '/account' : '/login',
       label: isAuthenticated ? 'Кабинет' : 'Войти',
       icon: User,
-    },
-  ];
+    });
+  }
 
   return (
     <nav className={cn('flex items-start gap-5', className)} aria-label="Личные разделы">
@@ -64,6 +69,7 @@ export default function UserActions({
           <span className="whitespace-nowrap max-md:hidden">{label}</span>
         </Link>
       ))}
+      {profileAction}
     </nav>
   );
 }

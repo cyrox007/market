@@ -10,6 +10,7 @@ import {
   type ProductDetail,
   type ProductColorRow,
   type WarehouseQuote,
+  type User,
 } from '../../../lib/api';
 import { useCart } from '../../../hooks/useCart';
 import { useAuth } from '../../../hooks/useAuth';
@@ -35,12 +36,11 @@ type Prepared = {
     total: number;
   }>;
 };
-const contactFrom = (name: string, phone: string, email: string): CheckoutContact => {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+const contactFrom = (user: User | null | undefined, phone: string, email: string): CheckoutContact => {
   return {
-    lastName: parts.length > 1 ? parts[0] : '',
-    firstName: parts.length > 1 ? parts[1] : parts[0] || '',
-    middleName: parts.slice(2).join(' '),
+    lastName: user?.last_name ?? '',
+    firstName: user?.first_name ?? '',
+    middleName: user?.patronymic ?? '',
     phone,
     email,
   };
@@ -115,7 +115,7 @@ export function useWarehouseCheckout() {
   )?.oneClick;
   const [contact, setContact] = useState(() =>
     contactFrom(
-      oneClick?.name || user?.name || '',
+      oneClick?.name ? null : user,
       oneClick?.phone || user?.phone || '',
       user?.email || '',
     ),
@@ -128,7 +128,7 @@ export function useWarehouseCheckout() {
   };
   useEffect(() => {
     if (user && !editedContact.current && !oneClick)
-      setContact(contactFrom(user.name, user.phone || '', user.email || ''));
+      setContact(contactFrom(user, user.phone || '', user.email || ''));
   }, [user, oneClick]);
   const [comment, setComment] = useState(oneClick?.comment || '');
   const [busy, setBusy] = useState(false);
@@ -441,6 +441,7 @@ export function useWarehouseCheckout() {
     additional,
     setAdditional,
     contact,
+    legacyContactName: oneClick?.name || (!user?.first_name && !user?.last_name ? user?.name : undefined),
     contactValidationAttempted,
     setContact: updateContact,
     comment,

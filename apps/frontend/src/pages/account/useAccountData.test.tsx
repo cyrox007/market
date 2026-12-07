@@ -4,9 +4,10 @@ import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { api } from '../../lib/api';
 import { useAccountData } from './useAccountData';
+import { useOrderSummary } from '../../hooks/useOrderSummary';
 
 vi.mock('../../lib/api', () => ({ api: {
-  orders: { list: vi.fn() }, addresses: { list: vi.fn() },
+  orders: { summary: vi.fn() }, addresses: { list: vi.fn() },
   auth: { getNotificationSettings: vi.fn(), updateNotificationSettings: vi.fn() },
 } }));
 
@@ -19,11 +20,30 @@ function wrapper() {
 }
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(api.orders.list).mockResolvedValue({ data: [] });
+  vi.mocked(api.orders.summary).mockResolvedValue({ total: 0, active: 0, completed: 0, cancelled: 0, last_order: null });
   vi.mocked(api.addresses.list).mockResolvedValue({ data: [] });
   vi.mocked(api.auth.getNotificationSettings).mockResolvedValue({ settings });
 });
 afterEach(cleanup);
+
+it('shares order reads between the overview and history without leaking the previous owner', async () => {
+  vi.mocked(api.orders.summary).mockResolvedValueOnce({ last_order: { id: 77 } } as never);
+  let finish!: (value: typeof emptySummary) => void;
+  const { result, rerender } = renderHook(({ id }: { id: number | undefined }) => ({
+    overview: useAccountData(id, 'profile'), history: useOrderSummary(id),
+  }), { wrapper: wrapper(), initialProps: { id: 1 as number | undefined } });
+  await waitFor(() => expect(result.current.history.data?.last_order?.id).toBe(77));
+  expect(result.current.overview.orderSummary?.last_order?.id).toBe(77);
+  expect(api.orders.summary).toHaveBeenCalledTimes(1);
+  vi.mocked(api.orders.summary).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  rerender({ id: 2 });
+  expect(result.current.history.data).toBeUndefined();
+  expect(result.current.overview.orderSummary).toBeUndefined();
+  await waitFor(() => expect(finish).toBeTypeOf('function'));
+  rerender({ id: undefined });
+  await act(async () => finish(emptySummary));
+  expect(result.current.history.data).toBeUndefined();
+});
 
 it('loads overview data without inventing notification defaults and puts the default address first', async () => {
   vi.mocked(api.addresses.list).mockResolvedValue({ data: [
@@ -35,19 +55,19 @@ it('loads overview data without inventing notification defaults and puts the def
   expect(result.current.isLoadingOrders).toBe(true);
   await waitFor(() => expect(result.current.notificationSettings).toEqual(settings));
   expect(result.current.addresses.map((address) => address.id)).toEqual([2, 1]);
-  expect(result.current.orders).toEqual([]);
+  expect(result.current.orderSummary?.total).toBe(0);
   expect(result.current.ordersError).toBeUndefined();
 });
 
 it('distinguishes a failed orders request from an empty history and allows retrying only that request', async () => {
-  vi.mocked(api.orders.list).mockRejectedValueOnce(new Error('offline'));
+  vi.mocked(api.orders.summary).mockRejectedValueOnce(new Error('offline'));
   const { result } = renderHook(() => useAccountData(1, 'profile'), { wrapper: wrapper() });
   await waitFor(() => expect(result.current.ordersError?.message).toBe('offline'));
   expect(result.current.notificationSettings).toEqual(settings);
   expect(result.current.addressesError).toBeUndefined();
   await act(async () => { await result.current.reloadOrders(); });
   await waitFor(() => expect(result.current.ordersError).toBeUndefined());
-  expect(result.current.orders).toEqual([]);
+  expect(result.current.orderSummary?.total).toBe(0);
   expect(api.auth.getNotificationSettings).toHaveBeenCalledTimes(1);
 });
 
@@ -64,7 +84,7 @@ it('does not show one buyer’s addresses after switching accounts or signing ou
   expect(result.current.notificationSettings).toBeUndefined();
   await waitFor(() => expect(api.addresses.list).toHaveBeenCalledTimes(2));
   rerender({ id: undefined });
-  expect(result.current.orders).toEqual([]);
+  expect(result.current.orderSummary).toBeUndefined();
   expect(result.current.addresses).toEqual([]);
   await act(async () => { finishSecondRequest({ data: [] }); });
 });
@@ -104,7 +124,7 @@ it('does not fetch private data for a guest or unrelated resources in the addres
   rerender({ id: 1 });
   await waitFor(() => expect(result.current.isLoadingAddresses).toBe(false));
   expect(api.addresses.list).toHaveBeenCalledTimes(1);
-  expect(api.orders.list).not.toHaveBeenCalled();
+  expect(api.orders.summary).not.toHaveBeenCalled();
   expect(api.auth.getNotificationSettings).not.toHaveBeenCalled();
 });
 
@@ -130,3 +150,5 @@ it('rejects an explicit address refresh failure so a successful mutation can ret
   await act(async () => { await expect(result.current.reloadAddresses()).rejects.toThrow('read failed'); });
   expect(result.current.addresses[0]?.id).toBe(1);
 });
+
+const emptySummary = { total: 0, active: 0, completed: 0, cancelled: 0, last_order: null };

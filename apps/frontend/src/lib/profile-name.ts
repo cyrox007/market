@@ -8,7 +8,7 @@ export interface ProfileFormValues {
   phone: string;
 }
 
-export function initialProfileForm(user: User): ProfileFormValues {
+export function initialProfileForm(user: Pick<User, 'id' | 'email' | 'name' | 'first_name' | 'last_name' | 'patronymic' | 'phone'> | Pick<User, 'name' | 'first_name' | 'last_name' | 'patronymic' | 'phone'>): ProfileFormValues {
   return {
     name: user.name ?? '',
     first_name: user.first_name ?? '',

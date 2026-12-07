@@ -1,6 +1,23 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type AccountEmailStatus } from '../../lib/api';
 import Button from '../../components/ui/primitives/Button';
+import Input from '../../components/ui/primitives/Input';
+import { runSessionRead, runSessionTask } from '../../lib/session-queue';
+
+function EmailChangeDeadline({ expiresAt }: { expiresAt: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  // AccountEmail currently returns the raw SQL timestamp; backend app.timezone is UTC.
+  const timestamp = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(expiresAt)
+    ? `${expiresAt.replace(' ', 'T')}Z` : expiresAt;
+  const deadline = new Date(timestamp);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  if (!Number.isFinite(deadline.getTime())) return null;
+  if (deadline.getTime() <= now) return <p>Срок подтверждения истёк. Запросите смену почты повторно.</p>;
+  return <p>Подтвердите новый адрес до <time dateTime={timestamp}>{deadline.toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })}</time> МСК.</p>;
+}
 
 export default function AccountEmailSettings({ userId, email }: { userId: number; email: string }) {
   const [status, setStatus] = useState<AccountEmailStatus | null>(null);
@@ -8,6 +25,7 @@ export default function AccountEmailSettings({ userId, email }: { userId: number
   const [password, setPassword] = useState('');
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [revision, setRevision] = useState(0);
@@ -15,8 +33,7 @@ export default function AccountEmailSettings({ userId, email }: { userId: number
     let active = true;
     setStatus(null);
     setError('');
-    api.accountEmail
-      .status()
+    runSessionRead(() => api.accountEmail.status())
       .then((data) => {
         if (active) setStatus(data);
       })
@@ -29,17 +46,25 @@ export default function AccountEmailSettings({ userId, email }: { userId: number
   }, [userId, email, revision]);
 
   async function perform(action: () => Promise<{ message: string }>) {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError('');
     setMessage('');
     try {
-      const result = await action();
-      setPassword('');
-      setMessage(result.message);
-      const fresh = await api.accountEmail.status();
-      setStatus(fresh);
-      setEditing(false);
+      await runSessionTask(async () => {
+        const result = await action();
+        setPassword('');
+        setMessage(result.message);
+        setEditing(false);
+        try {
+          // Direct read inside this mutation; waiting on the same queue here would deadlock.
+          setStatus(await api.accountEmail.status());
+        } catch {
+          setStatus(null);
+          setError('Действие выполнено, но не удалось обновить настройки почты. Повторите загрузку.');
+        }
+      });
     } catch (err: unknown) {
       const data = (err as { data?: { message?: string; errors?: Record<string, string[]> } }).data;
       setError(
@@ -49,6 +74,7 @@ export default function AccountEmailSettings({ userId, email }: { userId: number
           'Не удалось выполнить действие. Повторите попытку.',
       );
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -61,7 +87,7 @@ export default function AccountEmailSettings({ userId, email }: { userId: number
   return (
     <section
       aria-labelledby="account-email-heading"
-      className="mb-6 space-y-4 rounded-popover bg-surface-grey p-7 text-ink max-vsm:px-4"
+      className="space-y-4 rounded-popover bg-surface-grey p-7 text-ink max-vsm:px-4"
     >
       <h2 id="account-email-heading" className="text-20 font-semibold">
         Электронная почта
@@ -93,6 +119,7 @@ export default function AccountEmailSettings({ userId, email }: { userId: number
             Ожидает подтверждения: <strong className="break-words">{status.pending_email}</strong>.
             До подтверждения действует прежняя почта.
           </p>
+          {status.pending_expires_at && <EmailChangeDeadline key={status.pending_expires_at} expiresAt={status.pending_expires_at} />}
           <Button
             type="button"
             size="xs"
@@ -134,25 +161,31 @@ export default function AccountEmailSettings({ userId, email }: { userId: number
         <form onSubmit={submit} className="space-y-3">
           <label className="block space-y-1 text-14">
             Новая почта
-            <input
+            <Input
               type="email"
+              inputSize="field"
+              shape="rounded"
+              tone="outline"
+              disabled={busy}
               autoComplete="email"
               required
               maxLength={255}
               value={newEmail}
               onChange={(event) => setNewEmail(event.target.value)}
-              className="block w-full rounded-btn border border-surface-border bg-surface px-4 py-3"
             />
           </label>
           <label className="block space-y-1 text-14">
             Текущий пароль
-            <input
+            <Input
               type="password"
+              inputSize="field"
+              shape="rounded"
+              tone="outline"
+              disabled={busy}
               autoComplete="current-password"
               required
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="block w-full rounded-btn border border-surface-border bg-surface px-4 py-3"
             />
           </label>
           <p className="text-12 text-ink-secondary">

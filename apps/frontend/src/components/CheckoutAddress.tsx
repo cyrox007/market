@@ -1,9 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { api } from '../lib/api';
-import Input from './ui/primitives/Input';
-import type { Address } from '../lib/api';
+import { api, type Address } from '../lib/api';
 import AddressDirectoryFields from './AddressDirectoryFields';
+import Input from './ui/primitives/Input';
 
 export type DirectoryNode = { externalId: string; name: string; label: string };
 export type DirectorySelection = {
@@ -162,7 +161,7 @@ function SearchLevel({
   );
 }
 
-function CheckoutAddressFields({
+function CheckoutDirectoryAddress({
   onChange,
   initialCity,
   onSelection,
@@ -273,12 +272,14 @@ function CheckoutAddressFields({
   );
 }
 
-export default function CheckoutAddress(props: Parameters<typeof CheckoutAddressFields>[0] & {
+interface CheckoutAddressProps {
+  onChange: (id: string | null) => void;
+  initialCity?: DirectoryNode | null;
+  onSelection?: (selection: DirectorySelection | null) => void;
   appearance?: 'account';
   initialAddress?: Address | null;
-}) {
-  if (props.appearance === 'account') {
-    return <AddressDirectoryFields initialAddress={props.initialAddress} onChange={props.onChange} />;
-  }
-  return <CheckoutAddressFields {...props} />;
+}
+export default function CheckoutAddress({ appearance, initialAddress, ...props }: CheckoutAddressProps) {
+  if (appearance === 'account') return <AddressDirectoryFields initialAddress={initialAddress} onChange={props.onChange} />;
+  return <CheckoutDirectoryAddress {...props} />;
 }
