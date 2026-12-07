@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
+use Illuminate\Support\Facades\Log;
 
 class CheckoutIdempotency
 {
@@ -62,6 +63,7 @@ class CheckoutIdempotency
                     else { $data['payment_registration_pending'] = true; }
                 } catch (\Throwable $e) {
                     report($e);
+                    Log::channel('payments')->error('Форма оплаты Сбера недоступна после оформления: '.$e->getMessage(), ['order_id' => $order->id, 'exception' => $e]);
                     $data['payment_registration_pending'] = true;
                 }
             }

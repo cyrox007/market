@@ -1,5 +1,6 @@
 <?php
 
+use App\Logging\PaymentsLogger;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -59,6 +60,13 @@ return [
             'days' => 3,
             'permission' => 0600,
             'locking' => true,
+        ],
+
+        'payments' => [
+            'driver' => 'custom',
+            'via' => PaymentsLogger::class,
+            'path' => storage_path('logs/payments.log'),
+            'days' => 90,
         ],
 
         'stack' => [

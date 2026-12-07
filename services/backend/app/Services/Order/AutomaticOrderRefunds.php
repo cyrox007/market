@@ -9,6 +9,7 @@ use App\Payment\Gateways\SberbankAcquiringGateway;
 use App\Services\Payment\SberbankAcquiringClient;
 use Vanilo\Payment\Models\PaymentStatusProxy;
 use App\Services\Payment\RaiffeisenEcomClientFactory;
+use Illuminate\Support\Facades\Log;
 
 /** Stable bank reference permits reconciliation after a response timeout, without a new refund. */
 class AutomaticOrderRefunds
@@ -36,6 +37,7 @@ class AutomaticOrderRefunds
                     $bankStatus = strtoupper((string) ($state['refundStatus'] ?? $state['status'] ?? ''));
                     if ($bankStatus === 'COMPLETED') { $pending->update(['status' => 'completed']); }
                     elseif (in_array($bankStatus, ['FAILED', 'DECLINED', 'CANCELLED'], true)) { $pending->update(['status' => 'failed']); }
+                    Log::channel('payments')->info('Проверен статус возврата Райффайзена', ['order_id' => $order->id, 'refund_id' => $pending->refund_id, 'bank_status' => $bankStatus]);
                 }
                 if ((clone $existing)->whereIn('status', ['pending', 'in_progress'])->exists()) { continue; }
                 $remaining = round((float) $payment->amount_paid - (float) (clone $existing)->where('status', 'completed')->sum('amount'), 2);
@@ -50,10 +52,12 @@ class AutomaticOrderRefunds
                     catch (\Throwable $error) {
                         $record->update(['meta' => ['reconciliation_required' => true]]);
                         report($error);
+                        Log::channel('payments')->error('Ошибка запроса возврата Райффайзена: '.$error->getMessage(), ['order_id' => $order->id, 'refund_id' => $refundId, 'exception' => $error]);
                         continue;
                     }
                 }
                 $status = strtoupper((string) ($response['refundStatus'] ?? $response['status'] ?? ''));
+                Log::channel('payments')->info('Статус возврата Райффайзена после отмены', ['order_id' => $order->id, 'refund_id' => $refundId, 'amount' => $record->amount, 'bank_status' => $status]);
                 if ($status === 'COMPLETED') { $record->update(['status' => 'completed', 'meta' => ['bank_status' => $status]]); }
                 elseif (in_array($status, ['FAILED', 'DECLINED', 'CANCELLED'], true)) { $record->update(['status' => 'failed', 'meta' => ['bank_status' => $status]]); }
                 // Unknown / pending response is never considered a completed bank refund.
@@ -90,7 +94,10 @@ class AutomaticOrderRefunds
         $status = $status !== false && $status !== null ? $status : -1;
         $errorCode = filter_var($bank['errorCode'] ?? null, FILTER_VALIDATE_INT);
         $bankOk = is_array($bank) && $bank !== [] && $errorCode === 0;
-        if (! $bankOk) { return; }
+        if (! $bankOk) {
+            Log::channel('payments')->warning('Возврат Сбера отложен: статус банка недоступен', ['order_id' => $order->id, 'payment_id' => $payment->id]);
+            return;
+        }
         // orderStatus=4 also occurs after PARTIAL refunds. Verify the actual
         // minor-unit refunded amount before marking the payment as refunded.
         $rawRefunded = data_get($bank, 'paymentAmountInfo.refundedAmount');
@@ -120,6 +127,7 @@ class AutomaticOrderRefunds
                     $lockedPayment->status = PaymentStatusProxy::REFUNDED();
                     $lockedPayment->saveOrFail();
                     app(OrderRefundTasks::class)->ensure($lockedOrder);
+                    Log::channel('payments')->info('Возврат Сбера завершён', ['order_id' => $lockedOrder->id, 'payment_id' => $lockedPayment->id, 'refund_id' => $lockedRefund->refund_id, 'amount' => $lockedRefund->amount]);
                 });
             }
             return;

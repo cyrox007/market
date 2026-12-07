@@ -17,6 +17,7 @@ use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\SpatieMediaLibraryFileUpload;
+use App\Filament\Forms\DecimalProductInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
@@ -43,7 +44,7 @@ class ProductClassicForm extends ProductForm
                             self::mainInfoSection(),
                             self::categoriesSection(),
                             self::pricesSection(),
-                            self::statusSection(),
+                            self::statusSection($schema->getOperation() === 'edit'),
                             self::manufacturerSection(),
                             self::stockSection(),
                             self::warehouseStocksSection(),
@@ -125,24 +126,22 @@ class ProductClassicForm extends ProductForm
         return Section::make('Цены')
             ->description('Цена продажи и цена до скидки')
             ->schema([
-                TextInput::make('price')
+                DecimalProductInput::make('price')
                     ->label(__('filament/admin_sv/product_resource.price'))
-                    ->numeric()
                     ->prefix('₽')
                     // У вариативного цена «от» считается по вариантам
                     ->required(fn ($get): bool => ! $get('is_variable'))
                     ->helperText('Цена продажи. Показывается на карточке товара и в заказе.'),
 
-                TextInput::make('original_price')
+                DecimalProductInput::make('original_price')
                     ->label(__('filament/admin_sv/product_resource.original_price'))
-                    ->numeric()
                     ->prefix('₽')
                     ->helperText('Старая цена — отображается зачёркнутой рядом с ценой продажи.'),
             ])
             ->columns(2);
     }
 
-    protected static function statusSection(): Section
+    protected static function statusSection(bool $editing): Section
     {
         return Section::make('Статус и вариативность')
             ->description('Видимость товара, приоритет и наличие торговых предложений')
@@ -186,12 +185,12 @@ class ProductClassicForm extends ProductForm
                     ->live()
                     ->columnSpanFull(),
 
-                Actions::make([EditProduct::clearOneCCodeAction(), EditProduct::createOfferWithOneCCodeAction()])
+                ...($editing ? [Actions::make([EditProduct::clearOneCCodeAction(), EditProduct::createOfferWithOneCCodeAction()])
                     ->key('oneCConversion')
                     ->visible(fn (Get $get, ?Product $record): bool => $record !== null
                         && ! $record->isVariant() && ! $record->is_sellable_bundle
                         && filled($record->external_id) && ($record->isVariable() || $get->boolean('is_variable')))
-                    ->columnSpanFull(),
+                    ->columnSpanFull()] : []),
 
                 Placeholder::make('variants_info')
                     ->label('Торговые предложения')

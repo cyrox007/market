@@ -10,12 +10,14 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Log;
 
 /** Untrusted bank notifications are triggers only; the job verifies the bank. */
 class SberbankCallbackController extends Controller
 {
     public function __invoke(Request $request): JsonResponse
     {
+        Log::channel('payments')->info('Получено уведомление Сбера', ['method' => $request->method(), 'ip' => $request->ip(), 'body' => $request->all()]);
         // Bound input and normalize aliases before generating the deduplication key.
         $id = $request->input('mdOrder', $request->input('orderId'));
         $number = $request->input('orderNumber', $request->input('order_number'));
@@ -44,6 +46,7 @@ class SberbankCallbackController extends Controller
         } catch (\Throwable $e) {
             Cache::forget($key);
             report($e);
+            Log::channel('payments')->error('Уведомление Сбера не поставлено в очередь: '.$e->getMessage(), [...$payload, 'exception' => $e]);
             return response()->json(['message' => 'Callback queue unavailable'], 503);
         }
         return response()->json(['status' => 'ok'], 200);
