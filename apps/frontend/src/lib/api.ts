@@ -728,6 +728,8 @@ export interface Product extends WarehouseStockInfo {
   first_available_variant_id?: number | null;
   variation_attributes?: VariationAttributeOption[];
   colors?: ColorOption[];
+  manufacturer?: string | null;
+  specification_names?: Record<string, string> | null;
   specifications?: Record<string, any> | null;
   category: {
     id: number;
