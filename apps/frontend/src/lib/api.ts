@@ -728,6 +728,8 @@ export interface Product extends WarehouseStockInfo {
   first_available_variant_id?: number | null;
   variation_attributes?: VariationAttributeOption[];
   colors?: ColorOption[];
+  manufacturer?: string | null;
+  specification_names?: Record<string, string> | null;
   specifications?: Record<string, any> | null;
   category: {
     id: number;
@@ -1262,7 +1264,18 @@ export interface CustomerOrderPresentation {
   progress: Array<{ code: string; label: string; state: 'completed' | 'current' | 'pending' | 'skipped' | 'cancelled'; occurred_at: string | null }>;
   message: string | null;
 }
+export interface OrderCardItem {
+  id: number;
+  product_id: number;
+  name: string;
+  quantity: number;
+  price: number;
+  total: number;
+  product?: { id: number; name: string; image: string | null; thumbnail: string | null } | null;
+}
 export interface CustomerOrderCard {
+  items: OrderCardItem[];
+  items_preview: OrderCardItem[];
   id: number; number: string; status: string; status_label: string; total: number;
   delivery_type: string; created_at: string; items_count: number;
   presentation: CustomerOrderPresentation;
@@ -1274,6 +1287,9 @@ export interface OrderSummary {
 
 export interface Order {
   presentation?: CustomerOrderPresentation;
+  manager_contact?: {
+    primary_action: { type: 'phone' | 'email'; label: string; url: string } | null;
+  } | null;
   paid_at?: string | null;
   fulfillment?: { warehouse_id?: number; store_id?: number | null; name?: string; warehouse_name?: string; address?: string | null; address_directory?: { label?: string | null } | null } | null;
   id: number;
@@ -1348,6 +1364,14 @@ export interface WarehouseQuote { available: boolean; subtotal: number; selected
 
 export interface OrderItem {
   id: number;
+  /** Historical name supplied by the order snapshot, including legacy orders. */
+  display?: {
+    name: string | null;
+    colors?: ProductColorRow[];
+    materials?: Array<{ name: string; value: string; slug: string }>;
+    configuration?: Array<{ name: string; value: string; slug: string }>;
+  };
+  name?: string | null;
   product_id: number;
   product?: Product | null;
   quantity: number;
@@ -1441,6 +1465,7 @@ export interface PaymentMethod {
 }
 
 export interface Address {
+  postal_code?: string | null;
   address_snapshot?: { label?: string | null } | null;
   floor?: string | null;
   room?: string | null;
@@ -1476,7 +1501,7 @@ export interface AddressData {
   house?: string;
   apartment?: string;
   entrance?: string;
-  postal_code?: string;
+  is_default?: boolean;
   shipping_location_id?: number;
 }
 

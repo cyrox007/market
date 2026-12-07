@@ -21,10 +21,11 @@ interface SheetProps {
   /** Прилипает к низу, тело прокручивается над ним */
   footer?: ReactNode;
   className?: string;
-  /** Корзина: компактная шапка, отступы 24/16 и шторка не выше 85dvh. */
-  appearance?: 'default' | 'cart';
+  headerClassName?: string;
   /** Override content gutters when a screen has its own tablet/modal spacing. */
   contentPadding?: number;
+  /** Корзина: компактная шапка, отступы 24/16 и шторка не выше 85dvh. */
+  appearance?: 'default' | 'cart';
   children: ReactNode;
 }
 
@@ -57,8 +58,9 @@ function SheetPanel({
   headerDivider = false,
   footer,
   className,
-  appearance = 'default',
+  headerClassName,
   contentPadding,
+  appearance = 'default',
   children,
 }: SheetPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -187,6 +189,7 @@ function SheetPanel({
                 : isCenter
                   ? 'px-6 pb-4 pt-6'
                   : 'pb-4 pl-8 pr-6 pt-6',
+            headerClassName,
           )}
         >
           <h2

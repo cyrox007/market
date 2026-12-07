@@ -12,7 +12,6 @@ export default function WarehouseCheckout() {
   const checkout = useWarehouseCheckout();
   return (
     <div className={`${PAGE_CONTAINER} py-6 pb-16`}>
-      <h1 className="sr-only">Оформление заказа</h1>
       <nav
         aria-label="Хлебные крошки"
         className="mb-6 flex flex-wrap items-center gap-2 text-14 max-vsm:mb-4"
@@ -25,6 +24,13 @@ export default function WarehouseCheckout() {
           Оформление заказа
         </span>
       </nav>
+      <h1
+        className={
+          checkout.user ? 'sr-only' : 'mb-6 text-24 font-semibold text-ink max-vsm:text-20'
+        }
+      >
+        {checkout.user ? 'Оформление заказа' : 'Оформление без регистрации'}
+      </h1>
       {checkout.error && (
         <p role="alert" className="mb-6 rounded-btn bg-brand-red/10 p-4 text-14 text-brand-red">
           {checkout.error}
@@ -51,6 +57,7 @@ export default function WarehouseCheckout() {
             value={checkout.contact}
             onChange={checkout.setContact}
             showErrors={checkout.contactValidationAttempted}
+            legacyName={checkout.legacyContactName}
           />
           <CheckoutDelivery checkout={checkout} />
           <section className="space-y-4">

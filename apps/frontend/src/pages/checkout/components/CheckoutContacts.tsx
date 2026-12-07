@@ -17,10 +17,12 @@ export function CheckoutContacts({
   value,
   onChange,
   showErrors = false,
+  legacyName,
 }: {
   value: CheckoutContact;
   onChange: (value: CheckoutContact) => void;
   showErrors?: boolean;
+  legacyName?: string;
 }) {
   const id = useId();
   const phoneRef = useRef<HTMLInputElement>(null);
@@ -46,6 +48,11 @@ export function CheckoutContacts({
       <h2 id="checkout-contacts" className="text-20 font-semibold max-vsm:text-16">
         Личные данные
       </h2>
+      {legacyName && (
+        <p className="text-12 text-ink-secondary">
+          Сохранённое полное имя: {legacyName}. Укажите имя и фамилию в отдельных полях.
+        </p>
+      )}
       <div className="space-y-2">
         {fields.map(([key, label, autoComplete, type]) => {
           const error = (showErrors || touched[key]) && errors[key];

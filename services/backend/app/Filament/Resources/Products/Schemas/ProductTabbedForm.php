@@ -9,6 +9,7 @@ use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
+use App\Filament\Forms\DecimalProductInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Group;
@@ -198,17 +199,15 @@ class ProductTabbedForm extends ProductForm
                     ->helperText('Меньше число — выше в списке')
                     ->columnSpanFull(),
 
-                TextInput::make('price')
+                DecimalProductInput::make('price')
                     ->label(__('filament/admin_sv/product_resource.price'))
-                    ->numeric()
                     ->prefix('₽')
                     ->required()
                     ->helperText('Цена продажи')
                     ->columnSpanFull(),
 
-                TextInput::make('original_price')
+                DecimalProductInput::make('original_price')
                     ->label(__('filament/admin_sv/product_resource.original_price'))
-                    ->numeric()
                     ->prefix('₽')
                     ->helperText('Цена до скидки')
                     ->columnSpanFull(),

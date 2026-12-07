@@ -18,7 +18,7 @@ vi.mock('../../hooks/useRegion', () => ({ useRegion: () => ({ locality: null, lo
 vi.mock('./AccountEmailSettings', () => ({ default: () => null }));
 vi.mock('../../lib/api', () => ({ api: {
   addresses: { list: vi.fn().mockResolvedValue({ data: [] }) },
-  orders: { list: vi.fn().mockResolvedValue({ data: [] }) },
+  orders: { summary: vi.fn().mockResolvedValue({ total: 0, active: 0, completed: 0, cancelled: 0, last_order: null }) },
   bonuses: { balance: vi.fn().mockResolvedValue({ balance: 0 }), history: vi.fn().mockResolvedValue({ data: [] }) },
   auth: { getNotificationSettings: vi.fn().mockResolvedValue({ settings: {
     email_promotions: false, email_order_notifications: true, sms_order_notifications: true, push_notifications: false, new_product_notifications: true,
@@ -28,7 +28,7 @@ vi.mock('../../lib/api', () => ({ api: {
 function HistoryControls() {
   const location = useLocation();
   const navigate = useNavigate();
-  return <><output aria-label="Текущий адрес">{location.pathname}{location.search}</output><button onClick={() => navigate(-1)}>Назад</button></>;
+  return <><output aria-label="Текущий адрес">{location.pathname}{location.search}</output><button onClick={() => navigate(-1)}>Назад</button><button onClick={() => navigate('/account?section=bonuses')}>Тестовый раздел бонусов</button></>;
 }
 
 afterEach(cleanup);
@@ -51,8 +51,14 @@ it('opens saved addresses directly and keeps section changes in browser history'
   expect(screen.getByLabelText('Текущий адрес')).toHaveTextContent('section=addresses');
 });
 
+it('redirects the legacy order section to the single order list', async () => {
+  openAccount('/account?section=orders');
+  await waitFor(() => expect(screen.getByLabelText('Текущий адрес')).toHaveTextContent('/orders'));
+  expect(screen.queryByText('История заказов')).not.toBeInTheDocument();
+});
+
 it.each([
-  ['settings', 'Настройки уведомлений'],
+  ['settings', 'Уведомления'],
   ['bonuses', 'История начислений'],
 ])('opens %s directly', async (section, title) => {
   openAccount('/account?section=' + section);
@@ -75,7 +81,7 @@ it('shows a retry instead of an empty address book when the request fails', asyn
 });
 
 it('loads the last order on the profile without opening the orders section first', async () => {
-  vi.mocked(api.orders.list).mockResolvedValueOnce({ data: [{ id: 42, number: 'TEST-42' }] } as never);
+  vi.mocked(api.orders.summary).mockResolvedValueOnce({ last_order: { id: 42, number: 'TEST-42' } } as never);
   openAccount('/account');
   expect(await screen.findByRole('link', { name: 'Открыть заказ № TEST-42' })).toHaveAttribute('href', '/orders/42');
 });
@@ -89,10 +95,10 @@ it('renders a direct address section on the server without browser storage', () 
 });
 
 it('waits for account reads before signing out so session responses cannot race with logout', async () => {
-  let finishOrders!: (value: { data: [] }) => void;
+  let finishOrders!: (value: typeof emptySummary) => void;
   const requestStarted = vi.fn();
   logout.mockClear();
-  vi.mocked(api.orders.list).mockImplementationOnce(() => {
+  vi.mocked(api.orders.summary).mockImplementationOnce(() => {
     requestStarted();
     return new Promise((resolve) => { finishOrders = resolve; });
   });
@@ -100,10 +106,14 @@ it('waits for account reads before signing out so session responses cannot race 
 
   await waitFor(() => expect(requestStarted).toHaveBeenCalled());
   fireEvent.click(screen.getByRole('link', { name: 'Настройки профиля' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Профиль' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Тестовый раздел бонусов' }));
   fireEvent.click(screen.getByRole('button', { name: 'Выйти' }));
   const calledWhileReading = logout.mock.calls.length;
-  await act(async () => { finishOrders({ data: [] }); });
+  await act(async () => { finishOrders(emptySummary); });
   expect(calledWhileReading).toBe(0);
   await screen.findByText('/login');
   expect(logout).toHaveBeenCalledTimes(1);
 });
+
+const emptySummary = { total: 0, active: 0, completed: 0, cancelled: 0, last_order: null };

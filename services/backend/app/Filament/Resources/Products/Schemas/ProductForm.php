@@ -15,6 +15,7 @@ use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\SpatieMediaLibraryFileUpload;
 use Filament\Forms\Components\Textarea;
+use App\Filament\Forms\DecimalProductInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
@@ -177,17 +178,15 @@ class ProductForm
                     ->helperText('Меньше число — выше в списке')
                     ->columnSpanFull(),
 
-                TextInput::make('price')
+                DecimalProductInput::make('price')
                     ->label(__('filament/admin_sv/product_resource.price'))
-                    ->numeric()
                     ->prefix('₽')
                     ->required()
                     ->helperText('Цена продажи')
                     ->columnSpanFull(),
 
-                TextInput::make('original_price')
+                DecimalProductInput::make('original_price')
                     ->label(__('filament/admin_sv/product_resource.original_price'))
-                    ->numeric()
                     ->prefix('₽')
                     ->helperText('Цена до скидки')
                     ->columnSpanFull(),
@@ -372,33 +371,29 @@ class ProductForm
         return Section::make('Габариты и вес для доставки')
             ->description('Физические параметры упаковки/товара для расчёта доставки. Это не коммерческий размер вариации.')
             ->schema([
-                TextInput::make('length')
+                DecimalProductInput::make('length')
                     ->label(__('filament/admin_sv/product_resource.length'))
-                    ->numeric()
                     ->suffix('см')
                     ->minValue(0)
                     ->step(0.01)
                     ->helperText('Длина в сантиметрах'),
 
-                TextInput::make('width')
+                DecimalProductInput::make('width')
                     ->label(__('filament/admin_sv/product_resource.width'))
-                    ->numeric()
                     ->suffix('см')
                     ->minValue(0)
                     ->step(0.01)
                     ->helperText('Ширина в сантиметрах'),
 
-                TextInput::make('height')
+                DecimalProductInput::make('height')
                     ->label(__('filament/admin_sv/product_resource.height'))
-                    ->numeric()
                     ->suffix('см')
                     ->minValue(0)
                     ->step(0.01)
                     ->helperText('Высота в сантиметрах'),
 
-                TextInput::make('weight')
+                DecimalProductInput::make('weight')
                     ->label(__('filament/admin_sv/product_resource.weight'))
-                    ->numeric()
                     ->suffix('кг')
                     ->minValue(0)
                     ->step(0.01)

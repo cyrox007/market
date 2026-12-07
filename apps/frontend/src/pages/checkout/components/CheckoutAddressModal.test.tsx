@@ -23,7 +23,7 @@ beforeEach(() => {
           : [],
   }));
   vi.mocked(api.addresses.create).mockResolvedValue({
-    address: { id: 8, is_default: false, directory_external_id: 'house-id' },
+    address: { id: 8, is_default: true, directory_external_id: 'house-id' },
   });
   vi.mocked(api.addresses.setDefault).mockResolvedValue({ message: 'OK' });
 });
@@ -50,12 +50,12 @@ it('saves an authenticated address only from a directory building, then makes it
     expect(saved).toHaveBeenCalledWith(expect.objectContaining({ id: 8, is_default: true })),
   );
   expect(api.addresses.create).toHaveBeenCalledWith(
-    expect.objectContaining({ directory_external_id: 'house-id', apartment: '17' }),
+    expect.objectContaining({ directory_external_id: 'house-id', apartment: '17', is_default: true }),
   );
   expect(api.addresses.create).not.toHaveBeenCalledWith(
     expect.objectContaining({ city: expect.anything() }),
   );
-  expect(api.addresses.setDefault).toHaveBeenCalledWith(8);
+  expect(api.addresses.setDefault).not.toHaveBeenCalled();
 });
 
 it('keeps a guest address local, supports a building without a street and invalidates an edited house', async () => {
@@ -101,11 +101,9 @@ it('keeps a guest address local, supports a building without a street and invali
   expect(parentSubmit).not.toHaveBeenCalled();
 });
 
-it('retries setting the default after create succeeded without creating the address twice', async () => {
+it('retries refreshing the list after create succeeded without creating the address twice', async () => {
   const saved = vi.fn();
-  vi.mocked(api.addresses.setDefault)
-    .mockRejectedValueOnce(new Error('Попробуйте ещё раз'))
-    .mockResolvedValueOnce({ message: 'OK' });
+  saved.mockRejectedValueOnce(new Error('Попробуйте ещё раз'));
   render(
     <CheckoutAddressModal
       open
@@ -120,11 +118,11 @@ it('retries setting the default after create succeeded without creating the addr
   fireEvent.click(screen.getByRole('checkbox', { name: 'Сделать основным адресом' }));
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить адрес' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Адрес сохранён. Попробуйте ещё раз');
-  expect(saved).not.toHaveBeenCalled();
+  expect(saved).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить адрес' }));
   await waitFor(() =>
     expect(saved).toHaveBeenCalledWith(expect.objectContaining({ id: 8, is_default: true })),
   );
   expect(api.addresses.create).toHaveBeenCalledTimes(1);
-  expect(api.addresses.setDefault).toHaveBeenCalledTimes(2);
+  expect(saved).toHaveBeenCalledTimes(2);
 });

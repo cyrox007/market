@@ -17,7 +17,7 @@ vi.mock('../../hooks/useCounters', () => ({ useCounters: () => ({ refreshWishlis
 vi.mock('../../hooks/usePageSeo', () => ({ usePageSeo: vi.fn() }));
 vi.mock('./AccountEmailSettings', () => ({ default: () => null }));
 vi.mock('../../lib/api', () => ({ api: {
-  orders: { list: vi.fn() }, addresses: { list: vi.fn() },
+  orders: { summary: vi.fn() }, addresses: { list: vi.fn() },
   auth: { getNotificationSettings: vi.fn() },
 } }));
 
@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   region.locality = { name: 'Воронеж' };
   region.locationReady = true;
-  vi.mocked(api.orders.list).mockResolvedValue({ data: [] });
+  vi.mocked(api.orders.summary).mockResolvedValue({ total: 0, active: 0, completed: 0, cancelled: 0, last_order: null });
   vi.mocked(api.addresses.list).mockResolvedValue({ data: [] });
   vi.mocked(api.auth.getNotificationSettings).mockResolvedValue({ settings: {
     email_promotions: true, email_order_notifications: true, sms_order_notifications: true, push_notifications: false, new_product_notifications: true,
@@ -106,6 +106,17 @@ it('renders the profile card during SSR without claiming a fallback city before 
   expect(markup).not.toContain('Воронеж');
 });
 
+it('connects overview tiles to shared counters and opens settings through the new navigation', async () => {
+  openProfile();
+  const nav = screen.getByRole('navigation', { name: 'Разделы кабинета' });
+  expect(within(nav).getByText('4 товара')).toBeInTheDocument();
+  expect(within(nav).getByText('2 товара')).toBeInTheDocument();
+  expect(await within(nav).findByText('0 адресов')).toBeInTheDocument();
+  fireEvent.click(within(nav).getByRole('link', { name: 'Настройки профиля' }));
+  expect(await screen.findByRole('heading', { name: 'Уведомления' })).toBeInTheDocument();
+  expect(screen.queryByRole('navigation', { name: 'Разделы кабинета' })).not.toBeInTheDocument();
+});
+
 it('saves separate name fields through the new profile card editor', async () => {
   openProfile();
   fireEvent.click(screen.getByRole('button', { name: 'Изменить профиль' }));
@@ -117,18 +128,6 @@ it('saves separate name fields through the new profile card editor', async () =>
     first_name: 'Анна', last_name: 'Смирнова', patronymic: 'Игоревна', phone: '+79103561842',
   }));
 });
-
-it('connects overview tiles to shared counters and opens settings through the new navigation', async () => {
-  openProfile();
-  const nav = screen.getByRole('navigation', { name: 'Разделы кабинета' });
-  expect(within(nav).getByText('4 товара')).toBeInTheDocument();
-  expect(within(nav).getByText('2 товара')).toBeInTheDocument();
-  expect(await within(nav).findByText('0 адресов')).toBeInTheDocument();
-  fireEvent.click(within(nav).getByRole('link', { name: 'Настройки профиля' }));
-  expect(await screen.findByRole('heading', { name: 'Настройки уведомлений' })).toBeInTheDocument();
-  expect(screen.queryByRole('navigation', { name: 'Разделы кабинета' })).not.toBeInTheDocument();
-});
-
 it('shows working email controls and hides unsupported channels', async () => {
   openProfile();
   fireEvent.click(screen.getByRole('link', { name: 'Настройки профиля' }));

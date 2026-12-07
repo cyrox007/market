@@ -135,7 +135,7 @@ class ProcessSberbankCallbackJob implements ShouldQueue
 
         $gateway = $payment->getMethod()->getGateway();
         if (!$gateway instanceof SberbankAcquiringGateway) {
-            Log::warning('ProcessSberbankCallbackJob: invalid gateway for payment', ['payment_id' => $payment->id]);
+            Log::channel('payments')->warning('Уведомление Сбера: платёж оплачен не через Сбер', ['payment_id' => $payment->id]);
 
             return true;
         }
@@ -214,9 +214,10 @@ class ProcessSberbankCallbackJob implements ShouldQueue
         }
         // A pending/authorized transaction must not overwrite a terminal local
         // status. Authorization or active authentication is not safe to cancel.
-        if ($bankOrderStatus === 0) { return true; }
-        if (in_array($bankOrderStatus, [1, 5], true)) { return false; }
-        if (! in_array($bankOrderStatus, [2, 3, 6], true)) { return false; }
+        if (! in_array($bankOrderStatus, [2, 3, 6], true)) {
+            Log::channel('payments')->info('Платёж Сбера ещё не завершён', ['order_id' => $order->id, 'payment_id' => $payment->id, 'bank_order_status' => $bankOrderStatus]);
+            return $bankOrderStatus === 0;
+        }
         $failed = in_array($bankOrderStatus, [3, 6], true);
         $trustedPayload = [
             'operation' => $paid ? 'deposited' : ($failed ? 'declined' : 'pending'),
@@ -329,7 +330,7 @@ class ProcessSberbankCallbackJob implements ShouldQueue
 
     public function failed(\Throwable $e): void
     {
-        Log::error('ProcessSberbankCallbackJob failed: ' . $e->getMessage(), [
+        Log::channel('payments')->error('Обработка уведомления Сбера завершилась ошибкой: ' . $e->getMessage(), [
             'payload' => $this->payload,
             'trace' => $e->getTraceAsString(),
         ]);

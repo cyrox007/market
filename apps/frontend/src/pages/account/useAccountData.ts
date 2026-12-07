@@ -1,6 +1,7 @@
 import useSWR from 'swr';
 import { api, type NotificationSettings } from '../../lib/api';
 import { runSessionRead, runSessionTask } from '../../lib/session-queue';
+import { useOrderSummary } from '../../hooks/useOrderSummary';
 import type { AccountSection } from './useAccountSection';
 
 const options = { keepPreviousData: false, shouldRetryOnError: false };
@@ -12,10 +13,7 @@ const readAddresses = () => runSessionRead(async () => {
 /** Shared account reads. Keys include the owner; data never carries over to another user. */
 export function useAccountData(userId: number | undefined, section: AccountSection) {
   const overview = section === 'profile';
-  const orders = useSWR(
-    userId && (overview || section === 'orders') ? ['account', userId, 'orders'] : null,
-    () => runSessionRead(async () => (await api.orders.list()).data), options,
-  );
+  const orders = useOrderSummary(userId, overview);
   const addresses = useSWR(
     userId && (overview || section === 'addresses') ? ['account', userId, 'addresses'] : null,
     readAddresses, options,
@@ -44,7 +42,7 @@ export function useAccountData(userId: number | undefined, section: AccountSecti
   };
 
   return {
-    orders: orders.data ?? [],
+    orderSummary: orders.data,
     hasOrders: orders.data !== undefined,
     isLoadingOrders: orders.isLoading,
     ordersError: orders.error,

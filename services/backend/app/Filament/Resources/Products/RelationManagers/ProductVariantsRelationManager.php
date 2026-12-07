@@ -24,6 +24,7 @@ use Filament\Forms\Components\Field;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\SpatieMediaLibraryFileUpload;
+use App\Filament\Forms\DecimalProductInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
@@ -94,9 +95,8 @@ class ProductVariantsRelationManager extends RelationManager
                         ->maxLength(255)
                         ->helperText('Уникальный артикул вариации'),
 
-                    TextInput::make('price')
+                    DecimalProductInput::make('price')
                         ->label('Цена')
-                        ->numeric()
                         ->prefix('₽')
                         ->required()
                         ->disabled(fn (): bool => (bool) $parentProduct->is_sellable_bundle)
@@ -106,10 +106,9 @@ class ProductVariantsRelationManager extends RelationManager
                             ? 'Цена комплекта формируется суммой цен конкретных SKU в модальном редакторе «Состав комплекта».'
                             : 'Цена вариации'),
 
-                    TextInput::make('original_price')
+                    DecimalProductInput::make('original_price')
                         ->label('Старая цена')
                         ->default($transferCode ? $parentProduct->original_price : null)
-                        ->numeric()
                         ->prefix('₽')
                         ->visible(fn (): bool => ! $parentProduct->is_sellable_bundle)
                         ->helperText('Цена до скидки'),
@@ -370,10 +369,10 @@ class ProductVariantsRelationManager extends RelationManager
             ->description('Пустое описание наследуется от товара. Здесь задавайте только отличающиеся характеристики; удаление строки возвращает наследование.')
             ->schema([
                 \Filament\Forms\Components\RichEditor::make('description')->label('Своё описание'),
-                TextInput::make('length')->label('Длина (см)')->numeric(),
-                TextInput::make('width')->label('Ширина (см)')->numeric(),
-                TextInput::make('height')->label('Высота (см)')->numeric(),
-                TextInput::make('weight')->label('Вес (кг)')->numeric(),
+                DecimalProductInput::make('length')->label('Длина (см)'),
+                DecimalProductInput::make('width')->label('Ширина (см)'),
+                DecimalProductInput::make('height')->label('Высота (см)'),
+                DecimalProductInput::make('weight')->label('Вес (кг)'),
                 Repeater::make('offer_attributes')->label('Свои характеристики')->defaultItems(0)->schema([
                     Select::make('attribute_id')->label('Характеристика')->required()->searchable()->live()
                         ->options(fn () => ProductAttributeFormLookup::current()->options(

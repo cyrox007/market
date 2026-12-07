@@ -17,14 +17,14 @@ class ProductClassicFormSmokeTest extends TestCase
 {
     public function test_classic_product_editor_schema_can_be_built(): void
     {
-        $schema = ProductClassicForm::configure(Schema::make());
+        $schema = ProductClassicForm::configure(Schema::make()->operation('edit'));
 
         $this->assertInstanceOf(Schema::class, $schema);
     }
 
     public function test_product_resource_uses_classic_schema(): void
     {
-        $schema = ProductResource::form(Schema::make());
+        $schema = ProductResource::form(Schema::make()->operation('create'));
 
         $this->assertInstanceOf(Schema::class, $schema);
     }

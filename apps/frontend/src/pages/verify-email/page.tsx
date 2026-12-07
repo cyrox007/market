@@ -3,15 +3,18 @@ import { api } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
 import Button from '../../components/ui/primitives/Button';
 import { PAGE_CONTAINER } from '../../lib/layout';
+import { runSessionTask } from '../../lib/session-queue';
 
 export default function VerifyEmail() {
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [requiresLogin, setRequiresLogin] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const { refreshUser } = useAuth();
   const consumed = useRef(false);
+  const confirming = useRef(false);
   useEffect(() => {
     if (consumed.current) return;
     consumed.current = true;
@@ -28,14 +31,19 @@ export default function VerifyEmail() {
   }, []);
 
   async function confirm() {
-    if (busy || done || !token) return;
+    if (confirming.current || done || !token) return;
+    confirming.current = true;
     setBusy(true);
     setError('');
     try {
-      const result = await api.accountEmail.confirm(token);
+      const result = await runSessionTask(async () => {
+        const confirmed = await api.accountEmail.confirm(token);
+        await refreshUser(true);
+        return confirmed;
+      });
       setDone(true);
+      setRequiresLogin(result.requires_login);
       setMessage(result.message);
-      await refreshUser(true);
     } catch (err: unknown) {
       const data = (err as { data?: { message?: string; errors?: Record<string, string[]> } }).data;
       setError(
@@ -45,6 +53,7 @@ export default function VerifyEmail() {
           'Не удалось подтвердить почту. Повторите попытку.',
       );
     } finally {
+      confirming.current = false;
       setBusy(false);
     }
   }
@@ -59,15 +68,16 @@ export default function VerifyEmail() {
           </p>
         )}
         {message && <p role="status">{message}</p>}
+        {requiresLogin && <p>Войдите заново с новым адресом электронной почты.</p>}
         {!done && token && (
           <Button type="button" disabled={busy} onClick={() => void confirm()}>
             {busy ? 'Подтверждаем…' : 'Подтвердить почту'}
           </Button>
         )}
         <div className="flex flex-wrap gap-3">
-          <Button to="/account" variant="outline">
+          {!requiresLogin && <Button to="/account" variant="outline">
             Личный кабинет
-          </Button>
+          </Button>}
           <Button to="/login" variant="outline">
             Войти
           </Button>

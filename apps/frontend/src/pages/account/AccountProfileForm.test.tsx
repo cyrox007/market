@@ -4,6 +4,32 @@ import AccountProfileForm from './AccountProfileForm';
 import { renderToString } from 'react-dom/server';
 afterEach(cleanup);
 const user = { name: 'Анна Смирнова', email: 'anna@example.test', phone: '+79103561842' };
+it('keeps structured names when saving and never sends legacy name', async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  render(<AccountProfileForm user={{ ...user, first_name: 'Анна', last_name: 'Смирнова', patronymic: 'Игоревна' }} onSave={save} />);
+  expect(screen.queryByLabelText('Сохранённое полное имя')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Имя')).toHaveValue('Анна');
+  expect(screen.getByLabelText('Фамилия')).toHaveValue('Смирнова');
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ first_name: 'Анна', last_name: 'Смирнова', patronymic: 'Игоревна', phone: '+79103561842' }));
+});
+it('does not split legacy names and requires both parts before migration', async () => {
+  const save = vi.fn().mockRejectedValueOnce({ data: { errors: { last_name: ['Проверьте фамилию'] } } }).mockResolvedValueOnce(undefined);
+  render(<AccountProfileForm user={user} onSave={save} />);
+  expect(screen.getByLabelText('Имя')).toHaveValue('');
+  expect(screen.getByLabelText('Фамилия')).toHaveValue('');
+  fireEvent.change(screen.getByLabelText('Имя'), { target: { value: '  Анна-Мария  ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+  expect(screen.getByLabelText('Фамилия')).toHaveAttribute('aria-invalid', 'true');
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Фамилия'), { target: { value: '  Смирнова Петрова  ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+  expect(await screen.findByText('Проверьте фамилию')).toBeInTheDocument();
+  expect(screen.getByLabelText('Фамилия')).toHaveFocus();
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('Изменения сохранены');
+  expect(save).toHaveBeenLastCalledWith({ first_name: 'Анна-Мария', last_name: 'Смирнова Петрова', patronymic: null, phone: '+79103561842' });
+});
 it('saves one profile with a whole name and read-only email, blocking repeated submits', async () => {
   let finish!: () => void;
   const save = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));

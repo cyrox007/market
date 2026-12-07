@@ -12,42 +12,80 @@ export default function OrderItemsList({ items }: OrderItemsListProps) {
   }
 
   return (
-    <div className="space-y-4">
+    <ul className="space-y-3">
       {items.map((item) => {
         const productImage = item.product?.image || item.product?.thumbnail;
-        const productName = item.product?.name || `Товар #${item.product_id}`;
+        const productName =
+          item.display?.name || item.name || item.product?.name || `Товар #${item.product_id}`;
         const productSlug = item.product?.slug;
 
         return (
-          <div key={item.id} className="flex items-center gap-4 p-4 bg-gray-50 rounded-lg">
+          <li
+            key={item.id}
+            className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-4 rounded-popover bg-surface p-3 max-vsm:grid-cols-[auto_minmax(0,1fr)] max-vsm:gap-x-3"
+          >
             {productImage ? (
               <img
                 src={productImage}
-                alt={productName}
-                className="w-20 h-16 object-cover object-top rounded-lg"
+                alt=""
+                className="size-[92px] rounded-swatch object-cover max-vsm:row-span-2 max-vsm:size-[78px]"
               />
             ) : (
-              <div className="w-20 h-16 flex items-center justify-center rounded-lg">
-                <ImageIcon className="size-[1em] text-3xl text-gray-400" />
+              <div className="grid size-[92px] place-items-center rounded-swatch bg-surface-grey max-vsm:row-span-2 max-vsm:size-[78px]">
+                <ImageIcon aria-hidden="true" className="size-6 text-ink-secondary" />
               </div>
             )}
-            <div className="flex-1">
+            <div className="min-w-0 space-y-1 break-words max-vsm:text-14">
               {productSlug ? (
-                <Link
-                  to={`/product/${productSlug}`}
-                  className="font-semibold mb-1 hover:text-red-600 transition-colors"
-                >
+                <Link to={`/product/${productSlug}`} className="font-medium hover:text-brand-green">
                   {productName}
                 </Link>
               ) : (
-                <h4 className="font-semibold mb-1">{productName}</h4>
+                <p className="font-medium">{productName}</p>
               )}
-              <p className="text-sm text-gray-600">Количество: {item.quantity}</p>
+              {item.display?.colors?.map(({ element, solution }) => (
+                <p
+                  key={`${element?.id}:${solution.id}`}
+                  className="flex items-center gap-2 text-14 text-ink-secondary max-vsm:text-12"
+                >
+                  {solution.icon_url ? (
+                    <img
+                      src={solution.icon_url}
+                      alt=""
+                      className="size-[18px] shrink-0 rounded-swatch object-cover"
+                    />
+                  ) : (
+                    solution.base_colors?.[0]?.hex && (
+                      <span
+                        aria-hidden="true"
+                        className="size-[18px] shrink-0 rounded-swatch"
+                        style={{ backgroundColor: solution.base_colors[0].hex }}
+                      />
+                    )
+                  )}
+                  {[element?.name, solution.name].filter(Boolean).join(' ')}
+                </p>
+              ))}
+              {[...(item.display?.materials ?? []), ...(item.display?.configuration ?? [])].map(
+                (spec) => (
+                  <p
+                    key={`${spec.slug}:${spec.value}`}
+                    className="text-14 text-ink-secondary max-vsm:text-12"
+                  >
+                    {spec.name}: {spec.value}
+                  </p>
+                ),
+              )}
+              <p className="text-14 text-ink-secondary max-vsm:text-12">
+                {item.quantity} шт. × {item.price.toLocaleString('ru-RU')} ₽
+              </p>
             </div>
-            <p className="font-bold text-red-600">{item.total.toLocaleString()} ₽</p>
-          </div>
+            <p className="text-right font-semibold max-vsm:col-start-2 max-vsm:text-14">
+              {item.total.toLocaleString('ru-RU')} ₽
+            </p>
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }
