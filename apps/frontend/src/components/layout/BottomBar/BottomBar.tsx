@@ -11,6 +11,7 @@ interface BottomBarProps {
   isAuthenticated?: boolean;
   onGuestProfileClick?: () => void;
   profileLoading?: boolean;
+  showProfile?: boolean;
 }
 
 interface TabItem {
@@ -30,6 +31,7 @@ export default function BottomBar({
   isAuthenticated = false,
   onGuestProfileClick,
   profileLoading = false,
+  showProfile = true,
 }: BottomBarProps) {
   const { openCart } = useCartPanel();
   const tabs: TabItem[] = [
@@ -37,8 +39,9 @@ export default function BottomBar({
     { to: '/compare', label: 'Сравнить', icon: ArrowLeftRight, count: compareCount },
     { to: '/cart', label: 'Корзина', icon: ShoppingCart, count: cartCount },
     { to: '/favorites', label: 'Избранное', icon: Heart, count: wishlistCount },
-    { to: isAuthenticated ? '/account' : '/login', label: 'Профиль', icon: User },
   ];
+  if (showProfile)
+    tabs.push({ to: isAuthenticated ? '/account' : '/login', label: 'Профиль', icon: User });
 
   return (
     <nav

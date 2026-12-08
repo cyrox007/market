@@ -8,6 +8,8 @@ import { useMediaQuery } from '../../../../hooks/useMediaQuery';
 import { useOrderSummary } from '../../../../hooks/useOrderSummary';
 import { runSessionTask } from '../../../../lib/session-queue';
 
+import { usePublicAuthSettings } from '../../../../hooks/usePublicAuthSettings';
+
 const accountLinks = [
   { to: '/account', label: 'Профиль' },
   { to: '/orders', label: 'Мои заказы' },
@@ -27,7 +29,8 @@ export default function ProfileMenu({ onAuth }: { onAuth: (mode: AuthMode) => vo
   const navigate = useNavigate();
   const isPhone = useMediaQuery('(max-width: 549.98px)');
   const { data: summary } = useOrderSummary(user?.id, open && !isPhone);
-  const label = user ? 'Кабинет' : 'Войти';
+  const { loginEnabled, registrationEnabled } = usePublicAuthSettings();
+  const label = user ? 'Кабинет' : loginEnabled ? 'Войти' : 'Регистрация';
   const close = () => setOpen(false);
   const openAuth = (mode: AuthMode) => {
     anchorRef.current?.focus({ preventScroll: true });
@@ -43,11 +46,13 @@ export default function ProfileMenu({ onAuth }: { onAuth: (mode: AuthMode) => vo
     try {
       await runSessionTask(logout);
       close();
-      navigate('/login', { replace: true });
+      navigate(loginEnabled ? '/login' : '/', { replace: true });
     } finally {
       setIsLoggingOut(false);
     }
   };
+
+  if (!user && !loginEnabled && !registrationEnabled) return null;
 
   return (
     <>
@@ -89,29 +94,35 @@ export default function ProfileMenu({ onAuth }: { onAuth: (mode: AuthMode) => vo
           {!user && (
             <div className="space-y-4">
               <div>
-                <h2 className="text-16 font-semibold">Войдите в кабинет</h2>
+                <h2 className="text-16 font-semibold">
+                  {loginEnabled ? 'Войдите в кабинет' : 'Создайте аккаунт'}
+                </h2>
                 <p className="mt-1.5 text-14 text-ink-secondary">
                   Чтобы следить за заказами
                   <br />и не вводить адрес каждый раз
                 </p>
               </div>
               <div className="flex flex-col items-center gap-3">
-                <Button
-                  onClick={() => openAuth('login')}
-                  size="lg"
-                  shape="rounded"
-                  fullWidth
-                  className="shadow-card"
-                >
-                  Войти
-                </Button>
-                <button
-                  type="button"
-                  onClick={() => openAuth('register')}
-                  className="rounded-field text-16 font-medium text-ink-secondary outline-none hover:text-brand-green focus-visible:ring-2 focus-visible:ring-brand-green"
-                >
-                  Зарегистрироваться
-                </button>
+                {loginEnabled && (
+                  <Button
+                    onClick={() => openAuth('login')}
+                    size="lg"
+                    shape="rounded"
+                    fullWidth
+                    className="shadow-card"
+                  >
+                    Войти
+                  </Button>
+                )}
+                {registrationEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => openAuth('register')}
+                    className="rounded-field text-16 font-medium text-ink-secondary outline-none hover:text-brand-green focus-visible:ring-2 focus-visible:ring-brand-green"
+                  >
+                    Зарегистрироваться
+                  </button>
+                )}
               </div>
             </div>
           )}
