@@ -23,6 +23,7 @@ class RegistrationDraftsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->freezeTime();
 
         // Replace only the named Redis store with an in-memory implementation.
         // The default remains database to detect accidental use of the default.
