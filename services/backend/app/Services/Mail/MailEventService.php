@@ -67,10 +67,7 @@ class MailEventService
 
             // Отправляем письмо
             try {
-                Mail::send(['html' => 'mail.template-html', 'text' => 'mail.template-text'], ['customBody' => $body], function ($message) use ($recipientEmail, $subject) {
-                    $message->to($recipientEmail)
-                        ->subject($subject);
-                });
+                $this->sendRendered($recipientEmail, $subject, $body);
 
                 // Помечаем как отправленное
                 $log->markAsSent();
@@ -179,6 +176,55 @@ class MailEventService
             ]);
             return false;
         }
+    }
+
+    /**
+     * A registration challenge is confidential and pre-account. Reuse the
+     * existing template and transport, but never persist recipient, body,
+     * variables or transport diagnostics in the event log.
+     */
+    public function sendRegistrationCode(
+        #[\SensitiveParameter] string $recipientEmail,
+        #[\SensitiveParameter] string $code,
+    ): bool {
+        if (preg_match('/\A[0-9]{4}\z/', $code) !== 1
+            || $this->usesLogTransport((string) config('mail.default'))) {
+            return false;
+        }
+
+        $event = MailEvent::findByCode('user.registration_code');
+        if (! $event || $event->category !== 'transactional') {
+            return false;
+        }
+
+        $template = $event->getActiveTemplate();
+        if (! $template) {
+            return false;
+        }
+
+        // Append the secret after template rendering; it is deliberately not
+        // a template variable, so it cannot be substituted into links/subject.
+        $rendered = $template->replaceVariables([], html: true);
+        $body = $rendered['body'].'<p>Код подтверждения почты: <strong>'.e($code).'</strong></p>';
+
+        try {
+            $this->sendRendered($recipientEmail, $rendered['subject'], $body);
+        } catch (\Throwable) {
+            // Do not preserve the original exception or message content.
+            throw new MailDeliveryException('Registration code transport failed.');
+        }
+
+        return true;
+    }
+
+    private function sendRendered(
+        #[\SensitiveParameter] string $recipientEmail,
+        string $subject,
+        #[\SensitiveParameter] string $body,
+    ): void {
+        Mail::send(['html' => 'mail.template-html', 'text' => 'mail.template-text'], ['customBody' => $body], function ($message) use ($recipientEmail, $subject) {
+            $message->to($recipientEmail)->subject($subject);
+        });
     }
 
     private function usesLogTransport(string $mailer, array $visited = []): bool

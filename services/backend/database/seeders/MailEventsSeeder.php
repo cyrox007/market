@@ -83,6 +83,29 @@ HTML,
             ]);
         }
 
+        // Confidential pre-account message: code is appended by MailEventService,
+        // not an editable placeholder, and must never enter mail_event_logs.
+        $registrationCode = MailEvent::firstOrCreate(
+            ['code' => 'user.registration_code'],
+            [
+                'name' => 'Код подтверждения регистрации',
+                'description' => 'Код добавляется автоматически; письмо не записывается в журнал содержимого.',
+                'category' => 'transactional',
+                'is_active' => true,
+            ]
+        );
+
+        if (! $registrationCode->templates()->exists()) {
+            $registrationCode->templates()->create([
+                'name' => 'Код регистрации',
+                'subject' => 'Код регистрации',
+                'body' => '<p>Здравствуйте!</p><p>Введите код ниже в форме регистрации. Никому его не сообщайте.</p><p>Если вы не начинали регистрацию, проигнорируйте это письмо.</p>',
+                'variables' => [],
+                'is_active' => true,
+                'is_default' => true,
+            ]);
+        }
+
         // Событие регистрации пользователя
         $userRegistered = MailEvent::firstOrCreate(
             ['code' => 'user.registered'],

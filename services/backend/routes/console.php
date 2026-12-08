@@ -4,6 +4,11 @@ use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 
+if (config('registration.enabled')) {
+    Schedule::command('queue:work', ['redis', '--queue=registration-mail', '--sleep=1', '--tries=3', '--max-time=50', '--timeout=25', '--memory=128'])
+        ->everyMinute()->withoutOverlapping(2)->runInBackground();
+}
+
 // The local bank sandbox advances orders, but never schedules real integrations or bank refunds.
 if (config('local_sber.enabled')) {
     app(\App\Services\Payment\LocalSberSimulator::class)->assertEnabled();

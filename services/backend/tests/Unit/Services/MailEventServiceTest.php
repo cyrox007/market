@@ -22,6 +22,52 @@ class MailEventServiceTest extends TestCase
         $this->service = new MailEventService();
     }
 
+    public function test_registration_mail_uses_existing_template_and_does_not_create_event_log(): void
+    {
+        config(['mail.default' => 'array']);
+        $event = MailEvent::factory()->create([
+            'code' => 'user.registration_code',
+            'category' => 'transactional',
+            'is_active' => true,
+        ]);
+        MailEventTemplate::factory()->create([
+            'mail_event_id' => $event->id,
+            'subject' => 'Custom subject',
+            'body' => 'Custom body',
+            'is_active' => true,
+            'is_default' => true,
+        ]);
+        Mail::shouldReceive('send')->once()->withArgs(function ($views, $data, $callback): bool {
+            return $views === ['html' => 'mail.template-html', 'text' => 'mail.template-text']
+                && str_contains($data['customBody'], 'Custom body')
+                && str_contains($data['customBody'], '<strong>0123</strong>')
+                && is_callable($callback);
+        });
+        $this->assertTrue($this->service->sendRegistrationCode('test@example.com', '0123'));
+        $this->assertSame(0, MailEventLog::count());
+    }
+
+    public function test_registration_mail_rejects_log_transport_and_inactive_event(): void
+    {
+        $event = MailEvent::factory()->create([
+            'code' => 'user.registration_code',
+            'category' => 'transactional',
+            'is_active' => true,
+        ]);
+        MailEventTemplate::factory()->create([
+            'mail_event_id' => $event->id,
+            'is_active' => true,
+            'is_default' => true,
+        ]);
+        Mail::shouldReceive('send')->never();
+        config(['mail.default' => 'log']);
+        $this->assertFalse($this->service->sendRegistrationCode('test@example.com', '0123'));
+        config(['mail.default' => 'array']);
+        $event->update(['is_active' => false]);
+        $this->assertFalse($this->service->sendRegistrationCode('test@example.com', '0123'));
+        $this->assertSame(0, MailEventLog::count());
+    }
+
     public function test_send_creates_log_and_sends_mail(): void
     {
         Mail::fake();
