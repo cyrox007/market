@@ -6,12 +6,11 @@ namespace App\Services\Account;
 
 use App\Jobs\SendRegistrationCode;
 use App\Models\Settings\PublicAuthSettings;
-use App\Notifications\RegistrationCode;
+use App\Services\Mail\MailEventService;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Notification;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
@@ -22,7 +21,7 @@ use SensitiveParameter;
 /**
  * Internal storage only. Never return read() to a public endpoint.
  * The caller must validate input and resolve document versions on the server.
- * Public endpoints, verification and attempt-independent limits belong to later steps.
+ * Public endpoints and attempt-independent limits belong to later steps.
  */
 final class RegistrationDrafts
 {
@@ -117,6 +116,8 @@ final class RegistrationDrafts
                 $this->invalidDraft();
             }
 
+            $this->assertAttemptsAvailable($draft);
+
             $now = now()->getTimestamp();
             $cooldown = (int) config('registration.resend_cooldown_seconds');
             $ttl = (int) config('registration.pending_ttl_seconds');
@@ -184,6 +185,7 @@ final class RegistrationDrafts
                 || ($draft['code_version'] ?? null) !== $version
                 || ! isset($draft['code_hash'])
                 || ! hash_equals($draft['code_hash'], $this->codeDigest($id, $code))
+                || ($draft['code_attempts'] ?? 0) >= $this->maxCodeAttempts()
                 || isset($draft['code_sent_at'])
                 || ! PublicAuthSettings::current()->registration_enabled) {
                 return;
@@ -191,13 +193,76 @@ final class RegistrationDrafts
 
             // Serialize sending and replacement. The job timeout must be shorter
             // than the lock lease; SMTP transport must also have a bounded timeout.
-            Notification::route('mail', $draft['email'])->notifyNow(new RegistrationCode($code));
+            if (! app(MailEventService::class)->sendRegistrationCode($draft['email'], $code)) {
+                throw new RuntimeException('Registration mail is unavailable.');
+            }
 
             if (now()->getTimestamp() < min($draft['expires_at'], $draft['deadline_at'])) {
                 $draft['code_sent_at'] = now()->getTimestamp();
                 $this->save($id, $draft);
             }
         });
+    }
+
+    /** Verify the current challenge once; never create a user here. */
+    public function verifyCode(
+        #[SensitiveParameter] string $id,
+        #[SensitiveParameter] string $code,
+    ): array {
+        $this->assertValidId($id);
+        if (preg_match('/\A[0-9]{4}\z/', $code) !== 1) {
+            throw ValidationException::withMessages(['code' => 'Введите четырёхзначный код.']);
+        }
+
+        return $this->locked($id, function () use ($id, $code): array {
+            if (! PublicAuthSettings::current()->registration_enabled) {
+                throw new HttpException(403, 'Регистрация временно отключена.');
+            }
+
+            $draft = $this->read($id);
+            if ($draft === null || $draft['state'] !== 'pending' || ! isset($draft['code_hash'], $draft['code_version'])) {
+                $this->invalidDraft();
+            }
+            $this->assertAttemptsAvailable($draft);
+
+            if (! hash_equals($draft['code_hash'], $this->codeDigest($id, $code))) {
+                $draft['code_attempts'] = (int) ($draft['code_attempts'] ?? 0) + 1;
+                // Keep the original deadline: wrong guesses never renew TTL.
+                $this->save($id, $draft);
+                $this->assertAttemptsAvailable($draft);
+                throw ValidationException::withMessages(['code' => 'Неверный код подтверждения.']);
+            }
+
+            $ttl = (int) config('registration.verified_ttl_seconds');
+            if ($ttl <= 0) {
+                throw new RuntimeException('Invalid verified registration lifetime.');
+            }
+            $now = now()->getTimestamp();
+            $draft['state'] = 'verified';
+            $draft['verified_at'] = $now;
+            $draft['expires_at'] = min($now + $ttl, $draft['deadline_at']);
+            unset($draft['code_hash'], $draft['issued_code_hashes'], $draft['code_version'], $draft['code_issued_at'], $draft['code_sent_at']);
+            $this->save($id, $draft);
+
+            return ['verified' => true, 'expires_in' => max(0, $draft['expires_at'] - now()->getTimestamp())];
+        });
+    }
+
+    private function maxCodeAttempts(): int
+    {
+        $limit = (int) config('registration.max_code_attempts');
+        if ($limit <= 0) {
+            throw new RuntimeException('Invalid registration attempt limit.');
+        }
+
+        return $limit;
+    }
+
+    private function assertAttemptsAvailable(#[SensitiveParameter] array $draft): void
+    {
+        if ((int) ($draft['code_attempts'] ?? 0) >= $this->maxCodeAttempts()) {
+            throw new HttpException(429, 'Лимит попыток исчерпан. Начните регистрацию заново.');
+        }
     }
 
     private function codeDigest(#[SensitiveParameter] string $id, #[SensitiveParameter] string $code): string
