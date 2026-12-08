@@ -5,14 +5,13 @@ namespace Tests\Feature\Api;
 use App\Jobs\SendRegistrationCode;
 use App\Models\Settings\PublicAuthSettings;
 use App\Models\User;
-use App\Notifications\RegistrationCode;
 use App\Services\Account\RegistrationDrafts;
+use App\Services\Mail\MailEventService;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Notification;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -32,6 +31,8 @@ class RegistrationDraftsTest extends TestCase
             'cache.stores.redis' => ['driver' => 'array', 'serialize' => false],
             'registration.pending_ttl_seconds' => 600,
             'registration.resend_cooldown_seconds' => 60,
+            'registration.verified_ttl_seconds' => 1200,
+            'registration.max_code_attempts' => 5,
             'queue.default' => 'database',
             'registration.max_lifetime_seconds' => 3600,
         ]);
@@ -183,7 +184,6 @@ class RegistrationDraftsTest extends TestCase
     public function test_worker_skips_stale_expired_cancelled_and_already_sent_challenges(): void
     {
         Bus::fake([SendRegistrationCode::class]);
-        Notification::fake();
         $service = app(RegistrationDrafts::class);
         $id = $service->create('buyer@example.com', 'password123', 'p1', 't1')['registration_id'];
         $service->issueCode($id);
@@ -192,18 +192,15 @@ class RegistrationDraftsTest extends TestCase
         $service->issueCode($id);
         $second = $this->queuedCode(1);
 
-        $first->handle($service);
-        Notification::assertNothingSent();
-
         $payload = $this->jobPayload($second);
-        $second->handle($service);
-        $second->handle($service);
-        Notification::assertSentOnDemand(RegistrationCode::class, function ($notification, $channels, $notifiable) use ($payload): bool {
-            return $notifiable->routeNotificationFor('mail') === 'buyer@example.com'
-                && in_array('mail', $channels, true)
-                && in_array('Код подтверждения почты: '.$payload['code'], $notification->toMail($notifiable)->introLines, true);
+        $this->mock(MailEventService::class, function ($mock) use ($payload): void {
+            $mock->shouldReceive('sendRegistrationCode')->once()
+                ->with('buyer@example.com', $payload['code'])->andReturn(true);
         });
-        Notification::assertCount(1);
+        $first->handle($service);
+        $second->handle($service);
+        $second->handle($service);
+        $this->assertNotNull($service->read($id)['code_sent_at']);
 
         $this->travel(60)->seconds();
         $service->issueCode($id);
@@ -215,20 +212,18 @@ class RegistrationDraftsTest extends TestCase
         $fourth = $this->queuedCode(3);
         $this->travel(600)->seconds();
         $fourth->handle($service);
-        Notification::assertCount(1);
         $this->travelBack();
     }
 
     public function test_disabled_registration_prevents_queued_mail_and_new_challenges(): void
     {
         Bus::fake([SendRegistrationCode::class]);
-        Notification::fake();
         $service = app(RegistrationDrafts::class);
         $id = $service->create('buyer@example.com', 'password123', 'p1', 't1')['registration_id'];
         $service->issueCode($id);
         PublicAuthSettings::query()->updateOrCreate(['id' => 1], ['registration_enabled' => false]);
+        $this->mock(MailEventService::class, fn ($mock) => $mock->shouldNotReceive('sendRegistrationCode'));
         $this->queuedCode(0)->handle($service);
-        Notification::assertNothingSent();
 
         try {
             $service->issueCode($id);
@@ -270,8 +265,12 @@ class RegistrationDraftsTest extends TestCase
         $service = app(RegistrationDrafts::class);
         $id = $service->create('buyer@example.com', 'password123', 'p1', 't1')['registration_id'];
         $service->issueCode($id);
-        Notification::shouldReceive('route')->once()->with('mail', 'buyer@example.com')
-            ->andThrow(new RuntimeException('SMTP diagnostic with private data'));
+        $payload = $this->jobPayload($this->queuedCode(0));
+        $this->mock(MailEventService::class, function ($mock) use ($payload): void {
+            $mock->shouldReceive('sendRegistrationCode')->once()
+                ->with('buyer@example.com', $payload['code'])
+                ->andThrow(new RuntimeException('SMTP diagnostic with private data'));
+        });
 
         try {
             $this->queuedCode(0)->handle($service);
@@ -281,6 +280,136 @@ class RegistrationDraftsTest extends TestCase
             $this->assertNull($error->getPrevious());
         }
         $this->assertNull($service->read($id)['code_sent_at']);
+    }
+
+    public function test_correct_code_verifies_once_clears_challenge_and_never_creates_user(): void
+    {
+        Bus::fake([SendRegistrationCode::class]);
+        $service = app(RegistrationDrafts::class);
+        $id = $service->create('buyer@example.com', 'password123', 'p1', 't1')['registration_id'];
+        $service->issueCode($id);
+        $code = $this->jobPayload($this->queuedCode(0))['code'];
+        $users = User::count();
+        $requests = DB::table('account_email_requests')->count();
+        $this->assertSame(['verified' => true, 'expires_in' => 1200], $service->verifyCode($id, $code));
+        $draft = $service->read($id);
+        $this->assertSame('verified', $draft['state']);
+        $this->assertSame(now()->getTimestamp(), $draft['verified_at']);
+        $this->assertSame(1200, $draft['expires_at'] - $draft['verified_at']);
+        foreach (['code_hash', 'issued_code_hashes', 'code_version', 'code_issued_at', 'code_sent_at'] as $field) {
+            $this->assertArrayNotHasKey($field, $draft);
+        }
+        $this->travel(60)->seconds();
+        foreach ([fn () => $service->verifyCode($id, $code), fn () => $service->issueCode($id)] as $action) {
+            try {
+                $action();
+                $this->fail('Verified draft must not reuse or replace its challenge.');
+            } catch (ValidationException $error) {
+                $this->assertArrayHasKey('registration_id', $error->errors());
+            }
+        }
+        $this->assertSame($draft['expires_at'], $service->read($id)['expires_at']);
+        $this->mock(MailEventService::class, fn ($mock) => $mock->shouldNotReceive('sendRegistrationCode'));
+        $this->queuedCode(0)->handle($service);
+        $this->assertSame($users, User::count());
+        $this->assertSame($requests, DB::table('account_email_requests')->count());
+        $this->travel(1140)->seconds();
+        $this->assertNull($service->read($id));
+        $this->travelBack();
+    }
+
+    public function test_wrong_codes_exhaust_budget_across_resend_without_renewing_ttl(): void
+    {
+        Bus::fake([SendRegistrationCode::class]);
+        $service = app(RegistrationDrafts::class);
+        $id = $service->create('buyer@example.com', 'password123', 'p1', 't1')['registration_id'];
+        $service->issueCode($id);
+        $first = $this->jobPayload($this->queuedCode(0))['code'];
+        $wrong = $first === '0000' ? '0001' : '0000';
+        $expires = $service->read($id)['expires_at'];
+        for ($i = 1; $i <= 3; $i++) {
+            try {
+                $service->verifyCode($id, $wrong);
+                $this->fail('Wrong code accepted.');
+            } catch (ValidationException $error) {
+                $this->assertArrayHasKey('code', $error->errors());
+            }
+            $this->assertSame($i, $service->read($id)['code_attempts']);
+            $this->assertSame($expires, $service->read($id)['expires_at']);
+        }
+        $this->travel(60)->seconds();
+        $service->issueCode($id);
+        $current = $this->jobPayload($this->queuedCode(1))['code'];
+        $this->assertNotSame($first, $current);
+        try {
+            $service->verifyCode($id, $first);
+            $this->fail('Replaced code accepted.');
+        } catch (ValidationException $error) {
+            $this->assertArrayHasKey('code', $error->errors());
+        }
+        $this->assertSame(4, $service->read($id)['code_attempts']);
+        foreach ([fn () => $service->verifyCode($id, $first), fn () => $service->verifyCode($id, $current), fn () => $service->issueCode($id)] as $action) {
+            try {
+                $action();
+                $this->fail('Exhausted challenge accepted.');
+            } catch (HttpException $error) {
+                $this->assertSame(429, $error->getStatusCode());
+            }
+        }
+        $this->assertSame(5, $service->read($id)['code_attempts']);
+        $this->assertSame('pending', $service->read($id)['state']);
+        Bus::assertDispatchedTimes(SendRegistrationCode::class, 2);
+        $this->mock(MailEventService::class, fn ($mock) => $mock->shouldNotReceive('sendRegistrationCode'));
+        $this->queuedCode(1)->handle($service);
+        $this->travelBack();
+    }
+
+    public function test_verified_lifetime_cannot_exceed_absolute_deadline(): void
+    {
+        Bus::fake([SendRegistrationCode::class]);
+        config(['registration.max_lifetime_seconds' => 660]);
+        $service = app(RegistrationDrafts::class);
+        $id = $service->create('buyer@example.com', 'password123', 'p1', 't1')['registration_id'];
+        $service->issueCode($id);
+        $code = $this->jobPayload($this->queuedCode(0))['code'];
+        $this->travel(599)->seconds();
+        $this->assertSame(['verified' => true, 'expires_in' => 61], $service->verifyCode($id, $code));
+        $this->travel(61)->seconds();
+        $this->assertNull($service->read($id));
+        $this->travelBack();
+    }
+
+    public function test_verification_rejects_missing_expired_malformed_and_disabled_challenges(): void
+    {
+        Bus::fake([SendRegistrationCode::class]);
+        $service = app(RegistrationDrafts::class);
+        $id = $service->create('buyer@example.com', 'password123', 'p1', 't1')['registration_id'];
+        try {
+            $service->verifyCode($id, '0000');
+            $this->fail('Unissued challenge accepted.');
+        } catch (ValidationException $error) {
+            $this->assertArrayHasKey('registration_id', $error->errors());
+        }
+        $service->issueCode($id);
+        $code = $this->jobPayload($this->queuedCode(0))['code'];
+        try {
+            $service->verifyCode($id, '12');
+            $this->fail('Malformed code accepted.');
+        } catch (ValidationException $error) {
+            $this->assertArrayHasKey('code', $error->errors());
+        }
+        $this->assertSame(0, $service->read($id)['code_attempts']);
+        PublicAuthSettings::query()->updateOrCreate(['id' => 1], ['registration_enabled' => false]);
+        try {
+            $service->verifyCode($id, $code);
+            $this->fail('Disabled registration verified.');
+        } catch (HttpException $error) {
+            $this->assertSame(403, $error->getStatusCode());
+        }
+        PublicAuthSettings::query()->whereKey(1)->update(['registration_enabled' => true]);
+        $this->travel(600)->seconds();
+        $this->expectException(ValidationException::class);
+        $service->verifyCode($id, $code);
     }
 
     private function queuedCode(int $index): SendRegistrationCode
