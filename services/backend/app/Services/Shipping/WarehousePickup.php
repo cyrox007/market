@@ -5,7 +5,6 @@ namespace App\Services\Shipping;
 use App\Models\Inventory\Warehouse;
 use App\Models\Page\Store;
 use App\Services\Address\AddressDirectoryClient;
-use App\Services\Address\AddressHierarchy;
 use App\Services\Address\BuildingCoordinates;
 
 class WarehousePickup
@@ -15,16 +14,7 @@ class WarehousePickup
     {
         $snapshot = app(AddressDirectoryClient::class)->hierarchy($directoryExternalId);
 
-        return app(BuildingCoordinates::class)->find($snapshot) ?? $this->localityPoint($snapshot);
-    }
-
-    public function localityPoint(array $snapshot): ?array
-    {
-        $target = $snapshot['target'] ?? [];
-        $locality = AddressHierarchy::isLocality($target) ? $target : AddressHierarchy::locality($snapshot);
-        $centre = $locality ? app(BuildingCoordinates::class)->centre($locality) : null;
-
-        return $centre ? ['latitude' => $centre[0], 'longitude' => $centre[1]] : null;
+        return app(BuildingCoordinates::class)->locate($snapshot);
     }
 
     public function select(int $warehouseId, ?int $storeId, array $lines, ?array $point): array

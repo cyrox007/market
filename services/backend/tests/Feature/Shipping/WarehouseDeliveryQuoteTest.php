@@ -160,7 +160,7 @@ class WarehouseDeliveryQuoteTest extends TestCase
 
     public function test_fixed_territory_tariff_works_without_coordinates_but_radius_does_not(): void
     {
-        $this->mock(\App\Services\Address\BuildingCoordinates::class)->shouldReceive('find', 'centre')->andReturnNull();
+        $this->partialMock(\App\Services\Address\BuildingCoordinates::class)->shouldReceive('find', 'centre')->andReturnNull();
         $warehouse = $this->warehouse();
         $this->assertTrue($this->quote()['available']);
         $this->assertNull($this->quote()['reason_code']);

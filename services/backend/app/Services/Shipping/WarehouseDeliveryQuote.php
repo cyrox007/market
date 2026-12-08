@@ -39,11 +39,7 @@ class WarehouseDeliveryQuote
             $address = app(DeliveryAddressResolver::class)->resolve($buildingId);
         }
         $snapshot = $address['address_snapshot'];
-        $point = app(BuildingCoordinates::class)->find($snapshot);
-        if ($preview && ($snapshot['target']['kind'] ?? null) === 'locality'
-            && isset($snapshot['target']['latitude'], $snapshot['target']['longitude'])) {
-            $point = ['latitude' => (float) $snapshot['target']['latitude'], 'longitude' => (float) $snapshot['target']['longitude']];
-        }
+        $point = app(BuildingCoordinates::class)->locate($snapshot);
         $destination = app(WarehouseCoverage::class)->destination(null, $snapshot, $point);
         $lines = app(FulfillmentLines::class)->resolve($lines);
         $quantities = [];
@@ -188,7 +184,6 @@ class WarehouseDeliveryQuote
             }
         }
 
-        $pickup = app(WarehousePickup::class);
         $pointUnknown = ! $options && $point === null && ($snapshot['target']['kind'] ?? null) === 'building'
             && $warehouses->contains(fn (Warehouse $warehouse) => $warehouse->deliveryProfiles
                 ->contains(fn ($profile) => app(WarehouseCoverage::class)->needsPoint($profile)));
@@ -197,11 +192,11 @@ class WarehouseDeliveryQuote
             'available' => count($options) > 0, 'currency' => 'RUB', 'subtotal' => round($amount, 2),
             'address' => $address, 'selected' => $selected, 'options' => $options,
             'estimate' => ($snapshot['target']['kind'] ?? null) !== 'building',
-            'pickup' => $pickup->options($lines, $point ?? $pickup->localityPoint($snapshot)),
+            'pickup' => app(WarehousePickup::class)->options($lines, $point),
             'reason' => match (true) {
                 (bool) $options => null,
                 $pointUnknown => 'Не удалось найти адрес на карте. Уточните адрес.',
-                default => 'Нет подходящего склада или допустимого распределения компонентов между складами с доставкой по этому адресу.',
+                default => 'Доставка по этому адресу недоступна.',
             },
             'reason_code' => $pointUnknown ? 'address_point_unknown' : null,
         ];
