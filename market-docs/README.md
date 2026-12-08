@@ -24,7 +24,7 @@
 | Склады и самовывоз | [складская доставка](warehouse-only-fulfillment.md), [несколько складов](bundle-multi-warehouse-stock.md), [тарифы услуг](warehouse-service-store-cleanup.md) | `WarehouseDeliveryQuote`, `WarehouseServices` |
 | Адреса и ГАР | [интеграция адресов](address-directory-frontend-launch.md) | `AddressDirectoryClient`, `DeliveryAddressResolver` |
 | Публичные документы | [Страница «Документы»](documents-page.md) | `DocumentsController`, `DocumentsPage`, `DocumentCategory`, `SiteDocument` |
-| Пошаговая регистрация | [План разработки](registration-roadmap.md) |
+| Пошаговая регистрация | [План разработки](registration-roadmap.md) | `RegistrationDrafts` (внутренний сервис; API ещё не переключён) |
 | Операторы | [заказы в админке](admin-orders-workspace.md), [ролевой дашборд](admin-role-dashboard-20261123.md) | Filament-ресурсы заказов, виджеты и права |
 
 Основной API: `/api/v1`; фактический перечень определяется `services/backend/routes/api.php`. В этом PR [OpenAPI](../services/backend/public/api-docs/openapi.json) согласована с **93 операциями**; дальнейшую сверку на каждом релизе выполняет [CI-проверка маршрутов](../scripts/check-openapi-routes.mjs).
