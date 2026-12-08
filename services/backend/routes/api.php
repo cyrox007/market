@@ -58,6 +58,9 @@ Route::prefix('v1')->group(function () {
         Route::post('/email/confirm', [\App\Http\Controllers\Api\AccountEmailController::class, 'confirm'])->middleware('throttle:10,1');
         Route::get('/settings', \App\Http\Controllers\Api\PublicAuthSettingsController::class)->middleware('throttle:auth-settings');
         Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:auth');
+        Route::post('/register/start', [AuthController::class, 'startRegistration'])->middleware('throttle:auth');
+        Route::post('/register/resend', [AuthController::class, 'resendRegistrationCode'])->middleware('throttle:auth');
+        Route::post('/register/verify', [AuthController::class, 'verifyRegistration'])->middleware('throttle:auth');
         Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:auth-strict');
         Route::post('/password/forgot', [AuthController::class, 'forgotPassword'])->middleware('throttle:auth-strict');
         Route::post('/password/reset', [AuthController::class, 'resetPassword'])->middleware('throttle:auth-strict');

@@ -10,6 +10,7 @@ use App\Services\Mail\MailEventService;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -245,6 +246,24 @@ final class RegistrationDrafts
             $this->save($id, $draft);
 
             return ['verified' => true, 'expires_in' => max(0, $draft['expires_at'] - now()->getTimestamp())];
+        });
+    }
+
+    /** Сохраняет результат в MySQL до удаления подтверждённого черновика. */
+    public function complete(#[SensitiveParameter] string $id, \Closure $createUser): \App\Models\User
+    {
+        $this->assertValidId($id);
+
+        return $this->locked($id, function () use ($id, $createUser): \App\Models\User {
+            $draft = $this->read($id);
+            if ($draft === null || $draft['state'] !== 'verified') {
+                $this->invalidDraft();
+            }
+
+            $user = DB::transaction(fn () => $createUser($draft));
+            Cache::store('redis')->forget($this->key($id));
+
+            return $user;
         });
     }
 

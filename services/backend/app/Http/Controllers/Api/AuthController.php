@@ -25,53 +25,75 @@ use Illuminate\Validation\ValidationException;
  */
 class AuthController extends Controller
 {
-    /**
-     * @OA\Post(
-     *     path="/api/v1/auth/register",
-     *     operationId="register",
-     *     summary="Регистрация нового пользователя",
-     *     description="Создает нового пользователя и автоматически авторизует его через сессию",
-     *     tags={"Auth"},
-     *     @OA\RequestBody(
-     *         required=true,
-     *         @OA\JsonContent(
-     *             required={"email", "password", "password_confirmation"},
-     *             @OA\Property(property="name", type="string", example="Иван Иванов", description="Старый формат полного имени; альтернатива полям first_name и last_name"),
-     *             @OA\Property(property="first_name", type="string", example="Иван"),
-     *             @OA\Property(property="last_name", type="string", example="Петров"),
-     *             @OA\Property(property="patronymic", type="string", nullable=true, example="Иванович"),
-     *             @OA\Property(property="email", type="string", format="email", example="user@example.com"),
-     *             @OA\Property(property="password", type="string", format="password", example="password123", minLength=8),
-     *             @OA\Property(property="password_confirmation", type="string", format="password", example="password123"),
-     *             @OA\Property(property="phone", type="string", nullable=true, example="+7 (999) 123-45-67")
-     *         )
-     *     ),
-     *     @OA\Response(
-     *         response=201,
-     *         description="Пользователь успешно зарегистрирован",
-     *         @OA\JsonContent(
-     *             @OA\Property(property="user", type="object",
-     *                 @OA\Property(property="id", type="integer", example=1),
-     *                 @OA\Property(property="name", type="string", example="Иван Иванов"),
-     *                 @OA\Property(property="first_name", type="string", nullable=true, example="Иван"),
-     *                 @OA\Property(property="last_name", type="string", nullable=true, example="Петров"),
-     *                 @OA\Property(property="patronymic", type="string", nullable=true, example="Иванович"),
-     *                 @OA\Property(property="email", type="string", example="user@example.com"),
-     *                 @OA\Property(property="phone", type="string", nullable=true, example="+7 (999) 123-45-67")
-     *             )
-     *         )
-     *     ),
-     *     @OA\Response(
-     *         response=422,
-     *         description="Ошибка валидации",
-     *         @OA\JsonContent(
-     *             @OA\Property(property="message", type="string", example="The given data was invalid."),
-     *             @OA\Property(property="errors", type="object")
-     *         )
-     *     )
-     * )
-     */
-    public function register(Request $request): JsonResponse
+    public function startRegistration(Request $request, \App\Services\Account\RegistrationDrafts $drafts): JsonResponse
+    {
+        return $this->registrationStep(function () use ($request, $drafts): array {
+            $data = $request->validate([
+                'email' => ['required', 'email', 'max:255'],
+                'password' => ['required', 'string', 'min:8', 'max:72', 'confirmed'],
+                'accept_privacy' => ['required', 'accepted'],
+                'accept_terms' => ['required', 'accepted'],
+            ]);
+            $privacy = (string) config('registration.privacy_version');
+            $terms = (string) config('registration.terms_version');
+            abort_if($privacy === '' || $terms === '', 503, 'Документы регистрации временно недоступны.');
+            $email = \App\Services\Account\AccountEmail::normalize($data['email']);
+            $this->limitRegistrationMail($email);
+
+            $draft = $drafts->create($email, $data['password'], $privacy, $terms);
+
+            return [...$draft, ...$drafts->issueCode($draft['registration_id'])];
+        });
+    }
+
+    public function resendRegistrationCode(Request $request, \App\Services\Account\RegistrationDrafts $drafts): JsonResponse
+    {
+        return $this->registrationStep(function () use ($request, $drafts): array {
+            $id = $request->validate(['registration_id' => ['required', 'string', 'size:64']])['registration_id'];
+            $draft = $drafts->read($id);
+            if ($draft !== null && $draft['state'] === 'pending') {
+                $this->limitRegistrationMail($draft['email']);
+            }
+
+            return $drafts->issueCode($id);
+        });
+    }
+
+    private function limitRegistrationMail(string $email): void
+    {
+        $key = 'registration:mail:'.hash_hmac('sha256', $email, (string) config('app.key'));
+        $limiter = new \Illuminate\Cache\RateLimiter(\Illuminate\Support\Facades\Cache::store('redis'));
+        if ($limiter->tooManyAttempts($key, 5) || $limiter->increment($key, 3600) > 5) {
+            abort(429, 'Слишком много запросов кода. Попробуйте позже.', [
+                'Retry-After' => (string) $limiter->availableIn($key),
+            ]);
+        }
+    }
+
+    public function verifyRegistration(Request $request, \App\Services\Account\RegistrationDrafts $drafts): JsonResponse
+    {
+        return $this->registrationStep(function () use ($request, $drafts): array {
+            $data = $request->validate([
+                'registration_id' => ['required', 'string', 'size:64'],
+                'code' => ['required', 'string', 'regex:/\A[0-9]{4}\z/'],
+            ]);
+
+            return $drafts->verifyCode($data['registration_id'], $data['code']);
+        });
+    }
+
+    private function registrationStep(\Closure $step): JsonResponse
+    {
+        abort_unless(config('registration.enabled'), 404);
+
+        if (! PublicAuthSettings::current()->registration_enabled) {
+            return response()->json(['message' => 'Регистрация временно отключена.', 'code' => 'public_registration_disabled'], 403);
+        }
+
+        return response()->json($step());
+    }
+
+    private function registerSingleStep(Request $request): JsonResponse
     {
         $access = PublicAuthSettings::current();
         if (! $access->registration_enabled) {
@@ -115,6 +137,105 @@ class AuthController extends Controller
         }
 
         app(\App\Services\Account\AccountEmail::class)->issue($user);
+
+        return response()->json([
+            'authenticated' => $access->login_enabled,
+            'user' => $this->userPayload($user),
+        ], 201);
+    }
+
+    /**
+     * @OA\Post(
+     *     path="/api/v1/auth/register",
+     *     operationId="register",
+     *     summary="Регистрация нового пользователя",
+     *     description="Завершает регистрацию после подтверждения почты и открывает сессию, если вход разрешён",
+     *     tags={"Auth"},
+     *     @OA\RequestBody(
+     *         required=true,
+     *         @OA\JsonContent(
+     *             required={"registration_id", "first_name", "last_name", "phone"},
+     *             @OA\Property(property="registration_id", type="string", description="Идентификатор подтверждённой попытки регистрации"),
+     *             @OA\Property(property="first_name", type="string", example="Иван"),
+     *             @OA\Property(property="last_name", type="string", example="Петров"),
+     *             @OA\Property(property="patronymic", type="string", nullable=true, example="Иванович"),
+     *             @OA\Property(property="phone", type="string", example="+7 (999) 123-45-67")
+     *         )
+     *     ),
+     *     @OA\Response(
+     *         response=201,
+     *         description="Пользователь успешно зарегистрирован",
+     *         @OA\JsonContent(
+     *             @OA\Property(property="authenticated", type="boolean"),
+     *             @OA\Property(property="user", type="object",
+     *                 @OA\Property(property="id", type="integer", example=1),
+     *                 @OA\Property(property="name", type="string", example="Иван Иванов"),
+     *                 @OA\Property(property="first_name", type="string", nullable=true, example="Иван"),
+     *                 @OA\Property(property="last_name", type="string", nullable=true, example="Петров"),
+     *                 @OA\Property(property="patronymic", type="string", nullable=true, example="Иванович"),
+     *                 @OA\Property(property="email", type="string", example="user@example.com"),
+     *                 @OA\Property(property="phone", type="string", nullable=true, example="+7 (999) 123-45-67")
+     *             )
+     *         )
+     *     ),
+     *     @OA\Response(
+     *         response=422,
+     *         description="Ошибка валидации",
+     *         @OA\JsonContent(
+     *             @OA\Property(property="message", type="string", example="The given data was invalid."),
+     *             @OA\Property(property="errors", type="object")
+     *         )
+     *     )
+     * )
+     */
+    public function register(Request $request): JsonResponse
+    {
+        if (! config('registration.enabled')) {
+            return $this->registerSingleStep($request);
+        }
+
+        $access = PublicAuthSettings::current();
+        if (! $access->registration_enabled) {
+            return response()->json(['message' => 'Регистрация временно отключена.', 'code' => 'public_registration_disabled'], 403);
+        }
+        $validated = $request->merge([
+            'phone' => PhoneNumber::normalize($request->input('phone')),
+        ])->validate([
+            'registration_id' => ['required', 'string', 'regex:/\A[0-9a-f]{64}\z/'],
+            'first_name' => ['required', 'string', 'max:255'],
+            'last_name' => ['required', 'string', 'max:255'],
+            'patronymic' => ['nullable', 'string', 'max:255'],
+            'phone' => ['required', new PhoneNumberRule],
+        ]);
+
+        $parts = $this->normalizeNameParts($validated);
+        $name = $this->validatedFullName($parts);
+        $user = app(\App\Services\Account\RegistrationDrafts::class)->complete(
+            $validated['registration_id'],
+            function (array $draft) use ($validated, $parts, $name): User {
+                $identity = validator([
+                    'email' => $draft['email'],
+                    'phone' => $validated['phone'],
+                ], [
+                    'email' => ['unique:users,email'],
+                    'phone' => ['unique:users,phone'],
+                ])->validate();
+
+                $user = new User([...$parts, ...$identity, 'name' => $name]);
+                $user->forceFill([
+                    'password' => $draft['password_hash'],
+                    'email_verified_at' => \Illuminate\Support\Carbon::createFromTimestamp($draft['verified_at'], 'UTC'),
+                    'registration_consents' => $draft['consents'],
+                ])->save();
+
+                return $user;
+            },
+        );
+
+        // Используем session-based аутентификацию для cookie-based auth
+        if ($access->login_enabled) {
+            Auth::guard('web')->login($user);
+        }
 
         return response()->json([
             'authenticated' => $access->login_enabled,
