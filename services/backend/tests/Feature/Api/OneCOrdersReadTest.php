@@ -279,6 +279,7 @@ class OneCOrdersReadTest extends TestCase
             'name' => 'Главный склад', 'source_type' => 'physical',
             'stock_mode' => 'quantity', 'physical_site_id' => $site->id,
             'is_active' => true, 'pickup_enabled' => true, 'external_id' => 'WH-LIP',
+            'latitude' => 52.6, 'longitude' => 39.6,
         ]);
         $store = Store::create([
             'name' => 'Пункт самовывоза', 'slug' => 'lip-pickup-test',
@@ -291,7 +292,7 @@ class OneCOrdersReadTest extends TestCase
         $warehouse->productStocks()->create(['product_id' => $product->id, 'quantity' => 5]);
         $quote = app(WarehousePickup::class)->select($warehouse->id, $store->id, [
             ['product_id' => $product->id, 'quantity' => 2],
-        ]);
+        ], ['latitude' => 52.6, 'longitude' => 39.6]);
         $order = $this->createReleased([
             'delivery_type' => 'pickup',
             'fulfillment_snapshot' => $quote,
@@ -325,13 +326,13 @@ class OneCOrdersReadTest extends TestCase
             'address' => 'Воронеж, Проезд Заводской, 8',
             'external_id' => 'WH-VRN',
             'source_type' => 'physical', 'stock_mode' => 'quantity',
-            'is_active' => true, 'pickup_enabled' => true,
+            'is_active' => true, 'pickup_enabled' => true, 'latitude' => 51.66, 'longitude' => 39.2,
         ]);
         $product = Product::factory()->create(['backorder' => false]);
         $warehouse->productStocks()->create(['product_id' => $product->id, 'quantity' => 5]);
         $quote = app(WarehousePickup::class)->select($warehouse->id, null, [
             ['product_id' => $product->id, 'quantity' => 1],
-        ]);
+        ], ['latitude' => 51.66, 'longitude' => 39.2]);
         $order = $this->createReleased([
             'delivery_type' => 'pickup',
             'fulfillment_snapshot' => $quote,

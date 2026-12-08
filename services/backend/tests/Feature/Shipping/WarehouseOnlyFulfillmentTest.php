@@ -24,13 +24,19 @@ class WarehouseOnlyFulfillmentTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Http::fake(fn () => Http::response([
-            'target' => ['kind' => 'building', 'source' => 'gar', 'externalId' => 'house', 'name' => '10'],
-            'path' => [['kind' => 'region', 'externalId' => 'region48', 'name' => 'Липецкая область'], ['kind' => 'locality', 'externalId' => 'city48', 'name' => 'Липецк']],
-            'label' => 'Липецк, д. 10',
-        ]));
+        Http::fake(function ($request) {
+            $id = rawurldecode(basename(parse_url($request->url(), PHP_URL_PATH)));
+            $latitude = ['house' => 52.6, 'near' => 54.9, 'far' => 55.4][$id] ?? null;
+
+            return Http::response([
+                'target' => ['kind' => 'building', 'source' => 'gar', 'externalId' => $id, 'name' => '10',
+                    ...($latitude ? ['latitude' => $latitude, 'longitude' => 39.6, 'coordinatePrecision' => 'building'] : [])],
+                'path' => [['kind' => 'region', 'externalId' => 'region48', 'name' => 'Липецкая область'], ['kind' => 'locality', 'externalId' => 'city48', 'name' => 'Липецк']],
+                'label' => 'Липецк, д. 10',
+            ]);
+        });
         $this->sku = Product::factory()->create(['price' => 1000, 'stock' => 999, 'backorder' => false]);
-        $this->warehouse = Warehouse::create(['address_snapshot' => ['path' => [['kind' => 'region', 'externalId' => 'region48']]], 'name' => 'Warehouse', 'address' => 'Confirmed address', 'source_type' => 'physical', 'stock_mode' => 'quantity', 'is_active' => true, 'pickup_enabled' => true]);
+        $this->warehouse = Warehouse::create(['address_snapshot' => ['path' => [['kind' => 'region', 'externalId' => 'region48']]], 'name' => 'Warehouse', 'address' => 'Confirmed address', 'latitude' => 52.6, 'longitude' => 39.6, 'source_type' => 'physical', 'stock_mode' => 'quantity', 'is_active' => true, 'pickup_enabled' => true]);
         $this->warehouse->productStocks()->create(['product_id' => $this->sku->id, 'quantity' => 5]);
         $this->warehouse->deliveryProfiles()->create(['name' => 'Radius', 'coverage_type' => 'radius', 'radius_km' => 10, 'base_price' => 500, 'service_tariffs' => []]);
         PaymentMethod::create(['name' => 'Cash', 'code' => 'cash', 'gateway' => 'manual', 'is_active' => true, 'is_enabled' => true]);
@@ -44,7 +50,7 @@ class WarehouseOnlyFulfillmentTest extends TestCase
     private function orderData(): array
     {
         return ['contact_name' => 'Test', 'contact_phone' => '+79001234567', 'contact_email' => 'test@example.test', 'payment_method' => 'cash',
-            'delivery_type' => 'pickup', 'pickup_region_external_id' => 'region48', 'warehouse_id' => $this->warehouse->id, 'items' => $this->items(), 'accept_offer' => true, 'accept_personal_data' => true];
+            'delivery_type' => 'pickup', 'pickup_directory_external_id' => 'house', 'warehouse_id' => $this->warehouse->id, 'items' => $this->items(), 'accept_offer' => true, 'accept_personal_data' => true];
     }
 
     public function test_all_legacy_shipping_routes_are_absent(): void
@@ -70,22 +76,28 @@ class WarehouseOnlyFulfillmentTest extends TestCase
 
     public function test_pickup_options_do_not_require_a_delivery_address(): void
     {
-        $this->postJson('/api/v1/shipping/pickup-options', ['pickup_region_external_id' => 'region48', 'items' => $this->items()])->assertOk()
+        $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'house', 'items' => $this->items()])->assertOk()
             ->assertJsonPath('pickup.0.warehouse_id', $this->warehouse->id)->assertJsonPath('pickup.0.items.0.available_quantity', 5);
-        $this->postJson('/api/v1/shipping/pickup-options', ['pickup_region_external_id' => 'region48', 'items' => $this->items(6)])->assertOk()->assertJsonCount(0, 'pickup');
+        $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'house', 'items' => $this->items(6)])->assertOk()->assertJsonCount(0, 'pickup');
     }
 
-    public function test_pickup_list_and_order_are_scoped_to_the_selected_region(): void
+    public function test_pickup_requires_a_point_within_radius_and_lists_nearest_points(): void
     {
-        $foreignRegion = 'region23';
-        $this->postJson('/api/v1/shipping/pickup-options', [
-            'pickup_region_external_id' => $foreignRegion,
-            'items' => $this->items(),
-        ])->assertOk()->assertJsonCount(0, 'pickup');
-        $this->postJson('/api/v1/orders', [
-            ...$this->orderData(),
-            'pickup_region_external_id' => $foreignRegion,
-        ])->assertUnprocessable()->assertJsonValidationErrors('warehouse_id');
+        $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'far', 'items' => $this->items()])->assertOk()->assertJsonCount(0, 'pickup');
+        $this->postJson('/api/v1/orders', [...$this->orderData(), 'pickup_directory_external_id' => 'far'])
+            ->assertUnprocessable()->assertJsonValidationErrors('warehouse_id');
+        $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'unknown', 'items' => $this->items()])->assertOk()->assertJsonCount(0, 'pickup');
+
+        $near = Warehouse::create(['name' => 'Near', 'address' => 'Near address', 'latitude' => 55.0, 'longitude' => 39.6,
+            'source_type' => 'physical', 'stock_mode' => 'quantity', 'is_active' => true, 'pickup_enabled' => true]);
+        $near->productStocks()->create(['product_id' => $this->sku->id, 'quantity' => 5]);
+        $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'near', 'items' => $this->items()])->assertOk()
+            ->assertJsonCount(2, 'pickup')->assertJsonPath('pickup.0.warehouse_id', $near->id)->assertJsonPath('pickup.1.warehouse_id', $this->warehouse->id);
+        $this->postJson('/api/v1/orders', [...$this->orderData(), 'pickup_directory_external_id' => 'near'])->assertCreated();
+
+        config(['shipping.pickup.limit' => 1]);
+        $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'near', 'items' => $this->items()])->assertOk()
+            ->assertJsonCount(1, 'pickup')->assertJsonPath('pickup.0.warehouse_id', $near->id);
     }
 
     public function test_pickup_order_reserves_exact_stock_and_release_is_idempotent(): void
@@ -124,10 +136,11 @@ class WarehouseOnlyFulfillmentTest extends TestCase
     {
         $location = ShippingLocation::factory()->create(['delivery_price' => 1]);
         $this->warehouse->shippingLocations()->attach($location);
+        $this->warehouse->deliveryProfiles()->update(['is_active' => false]);
         $data = [...$this->orderData(), 'delivery_type' => 'delivery', 'directory_external_id' => 'house'];
-        $this->postJson('/api/v1/orders', $data)->assertCreated();
-        $this->assertSame(0.0, (float) Order::firstOrFail()->delivery_cost);
-        $this->assertSame('other_region', Order::firstOrFail()->fulfillment_snapshot['mode']);
+        $this->postJson('/api/v1/orders', $data)->assertUnprocessable();
+        $this->assertSame(0, Order::count());
+        $this->assertSame(5.0, (float) $this->warehouse->productStocks()->first()->quantity);
     }
 
     public function test_old_global_stock_and_first_warehouse_switch_cannot_restore_legacy_mode(): void
@@ -146,7 +159,7 @@ class WarehouseOnlyFulfillmentTest extends TestCase
         $this->warehouse->update(['physical_site_id' => $site->id]);
         Store::create(['name' => 'Shop', 'slug' => 'shop', 'phone' => '123', 'address' => '', 'city' => 'City',
             'warehouse_id' => $this->warehouse->id, 'physical_site_id' => $site->id, 'is_active' => true, 'pickup_enabled' => true]);
-        $this->postJson('/api/v1/shipping/pickup-options', ['pickup_region_external_id' => 'region48', 'items' => $this->items()])->assertOk()->assertJsonCount(0, 'pickup');
+        $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'house', 'items' => $this->items()])->assertOk()->assertJsonCount(0, 'pickup');
         $this->getJson('/api/v1/stores')->assertOk()->assertJsonPath('data.0.pickup_enabled', false);
     }
 
@@ -154,7 +167,7 @@ class WarehouseOnlyFulfillmentTest extends TestCase
     {
         $parent = Product::factory()->create(['state' => 'inactive', 'is_variable' => true]);
         $this->sku->update(['parent_product_id' => $parent->id]);
-        $this->postJson('/api/v1/shipping/pickup-options', ['pickup_region_external_id' => 'region48', 'items' => $this->items()])->assertUnprocessable();
+        $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'house', 'items' => $this->items()])->assertUnprocessable();
     }
 
     public function test_deleted_store_is_not_replaced_by_warehouse_pickup(): void
@@ -163,7 +176,7 @@ class WarehouseOnlyFulfillmentTest extends TestCase
         $this->warehouse->update(['physical_site_id' => $site->id]);
         $store = Store::create(['name' => 'Shop', 'slug' => 'shop', 'phone' => '123', 'address' => 'Confirmed address', 'city' => 'City',
             'warehouse_id' => $this->warehouse->id, 'physical_site_id' => $site->id, 'is_active' => true, 'pickup_enabled' => true]);
-        $quote = app(\App\Services\Shipping\WarehousePickup::class)->select($this->warehouse->id, $store->id, $this->items());
+        $quote = app(\App\Services\Shipping\WarehousePickup::class)->select($this->warehouse->id, $store->id, $this->items(), ['latitude' => 52.6, 'longitude' => 39.6]);
         $order = Order::factory()->create(['fulfillment_snapshot' => $quote]);
         $store->delete();
         $this->expectException(\Illuminate\Validation\ValidationException::class);
@@ -176,7 +189,7 @@ class WarehouseOnlyFulfillmentTest extends TestCase
         $this->warehouse->update(['physical_site_id' => $site->id]);
         $store = Store::create(['name' => 'Shop', 'slug' => 'shop', 'phone' => '123', 'address' => 'Confirmed address', 'city' => 'City',
             'warehouse_id' => $this->warehouse->id, 'physical_site_id' => $site->id, 'is_active' => true, 'pickup_enabled' => true]);
-        $quote = app(\App\Services\Shipping\WarehousePickup::class)->select($this->warehouse->id, $store->id, $this->items());
+        $quote = app(\App\Services\Shipping\WarehousePickup::class)->select($this->warehouse->id, $store->id, $this->items(), ['latitude' => 52.6, 'longitude' => 39.6]);
         $order = Order::factory()->create(['fulfillment_snapshot' => $quote]);
         $store->update(['hours' => 'Closed']);
         $this->expectException(\Illuminate\Validation\ValidationException::class);
@@ -196,7 +209,7 @@ class WarehouseOnlyFulfillmentTest extends TestCase
         $this->warehouse->productStocks()->first()->update(['quantity' => 1]);
         $other = Warehouse::create(['name' => 'Other', 'address' => 'Other address', 'is_active' => true, 'pickup_enabled' => true]);
         $other->productStocks()->create(['product_id' => $this->sku->id, 'quantity' => 1]);
-        $this->postJson('/api/v1/shipping/pickup-options', ['pickup_region_external_id' => 'region48', 'items' => $this->items(2)])->assertOk()->assertJsonCount(0, 'pickup');
+        $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'house', 'items' => $this->items(2)])->assertOk()->assertJsonCount(0, 'pickup');
         $this->postJson('/api/v1/orders', $this->orderData())->assertUnprocessable();
         $this->assertSame(0, Order::count());
     }
@@ -204,7 +217,7 @@ class WarehouseOnlyFulfillmentTest extends TestCase
     public function test_inactive_warehouse_is_never_offered_for_pickup(): void
     {
         $this->warehouse->update(['is_active' => false]);
-        $this->postJson('/api/v1/shipping/pickup-options', ['pickup_region_external_id' => 'region48', 'items' => $this->items()])->assertOk()->assertJsonCount(0, 'pickup');
+        $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'house', 'items' => $this->items()])->assertOk()->assertJsonCount(0, 'pickup');
         $this->postJson('/api/v1/orders', $this->orderData())->assertUnprocessable();
     }
 }

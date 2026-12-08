@@ -65,7 +65,7 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $this->assertSame(3, $quote['selected']['delivery_days_min']);
         $this->assertSame(6, $quote['selected']['delivery_days_max']);
         $this->assertSame(2000.0, $quote['subtotal']);
-        $this->assertSame('other_region', $this->quote('outside')['selected']['mode']);
+        $this->assertFalse($this->quote('outside')['available']);
     }
 
     public function test_quote_is_only_delivery_estimate_and_does_not_offer_bookable_slots(): void
@@ -104,13 +104,13 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $warehouse = $this->warehouse(['coverage_type' => 'hybrid', 'radius_km' => 10, 'price_per_km' => 50]);
         $this->assertSame(1500.0, $this->quote()['selected']['delivery_cost']);
         $warehouse->update(['latitude' => 53.6]);
-        $this->assertSame('other_region', $this->quote()['selected']['mode']);
+        $this->assertFalse($this->quote()['available']);
         $warehouse->update(['latitude' => 52.61]);
         $this->assertGreaterThan(1500, $this->quote()['selected']['delivery_cost']);
         $warehouse->deliveryProfiles()->first()->update(['free_delivery_threshold' => 2000]);
         $this->assertSame(0.0, $this->quote()['selected']['delivery_cost']);
         $warehouse->update(['latitude' => null, 'longitude' => null]);
-        $this->assertSame('other_region', $this->quote()['selected']['mode']);
+        $this->assertFalse($this->quote()['available']);
     }
 
     public function test_no_silent_split_of_a_cart_between_warehouses(): void
@@ -151,63 +151,6 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $this->assertSame(5.0, $warehouse->productStocks()->first()->quantity);
     }
 
-    public function test_other_region_warehouse_is_offered_only_without_regional_stock(): void
-    {
-        $local = $this->warehouse();
-        $this->assertNull($this->quote()['selected']['mode'] ?? null);
-        $this->getJson('/api/v1/products?directory_external_id=house')->assertJsonPath('data.0.available_to_order', false);
-        $local->productStocks()->update(['quantity' => 0]);
-        foreach (['Дальний' => 56.0, 'Ближний' => 53.0, 'Без остатка' => 52.7] as $name => $latitude) {
-            Warehouse::create(['name' => $name, 'stock_mode' => 'quantity', 'latitude' => $latitude, 'longitude' => 39.6])
-                ->productStocks()->create(['product_id' => $this->product->id, 'quantity' => $name === 'Без остатка' ? 1 : 5]);
-        }
-        $selected = $this->quote()['selected'];
-        $this->assertSame(['other_region', 'Ближний', null, null], [$selected['mode'], $selected['warehouse_name'], $selected['delivery_cost'], $selected['delivery_days_min']]);
-        $this->assertSame('Срок поставки уточняется', $selected['delivery']['label']);
-        $this->getJson('/api/v1/products?directory_external_id=house')
-            ->assertJsonPath('data.0.in_stock', false)->assertJsonPath('data.0.available_to_order', true);
-    }
-
-    public function test_other_region_order_cannot_be_paid_online(): void
-    {
-        $warehouse = $this->warehouse(['is_active' => false]);
-        PaymentMethod::create(['code' => 'online', 'name' => 'Онлайн', 'is_active' => true, 'is_enabled' => true, 'gateway' => 'raiffeisen_ecom']);
-        $this->postJson('/api/v1/cart', ['product_id' => $this->product->id, 'quantity' => 2])->assertCreated();
-        $this->postJson('/api/v1/orders', [
-            'contact_name' => 'Покупатель', 'contact_phone' => '+79991234567', 'contact_email' => 'buyer@example.test',
-            'payment_method' => 'online', 'delivery_type' => 'delivery', 'directory_external_id' => 'house',
-        ])->assertUnprocessable()->assertJsonPath('message', 'Онлайн-оплата будет доступна после согласования.');
-        $this->assertSame(0, Order::count());
-        $this->assertSame(0.0, (float) $warehouse->productStocks()->first()->reserved_quantity);
-    }
-
-    public function test_order_is_split_with_outside_warehouse_only_when_multi_warehouse_is_enabled(): void
-    {
-        $local = $this->warehouse();
-        $other = Product::factory()->create(['price' => 500, 'stock' => 20]);
-        $remote = Warehouse::create(['name' => 'Чужой', 'stock_mode' => 'quantity', 'latitude' => 53.0, 'longitude' => 39.6]);
-        $remote->productStocks()->create(['product_id' => $other->id, 'quantity' => 5]);
-        $lines = [['product_id' => $this->product->id, 'quantity' => 1], ['product_id' => $other->id, 'quantity' => 1]];
-        $this->assertFalse(app(WarehouseDeliveryQuote::class)->calculate('house', $lines)['available']);
-
-        config(['bundles.multi_warehouse_enabled' => true]);
-        $selected = app(WarehouseDeliveryQuote::class)->calculate('house', $lines)['selected'];
-        $this->assertSame(['other_region', 'multi', null], [$selected['mode'], $selected['stock_mode'], $selected['total_fulfillment_cost']]);
-        $this->assertSame([$local->id, $remote->id], array_column($selected['warehouse_allocations'], 'warehouse_id'));
-
-        PaymentMethod::create(['code' => 'online', 'name' => 'Онлайн', 'is_active' => true, 'is_enabled' => true, 'gateway' => 'raiffeisen_ecom']);
-        PaymentMethod::create(['code' => 'cash', 'name' => 'Наличные', 'is_active' => true, 'is_enabled' => true, 'gateway' => 'manual']);
-        foreach ($lines as $line) {
-            $this->postJson('/api/v1/cart', $line)->assertCreated();
-        }
-        $order = ['contact_name' => 'Покупатель', 'contact_phone' => '+79991234567', 'contact_email' => 'buyer@example.test',
-            'payment_method' => 'online', 'delivery_type' => 'delivery', 'directory_external_id' => 'house'];
-        $this->postJson('/api/v1/orders', $order)->assertUnprocessable();
-        $this->postJson('/api/v1/orders', [...$order, 'payment_method' => 'cash'])->assertCreated();
-        $this->assertSame(0.0, (float) Order::firstOrFail()->delivery_cost);
-        $this->assertSame([1.0, 1.0], [(float) $local->productStocks()->first()->reserved_quantity, (float) $remote->productStocks()->first()->reserved_quantity]);
-    }
-
     public function test_quote_does_not_allow_another_users_address(): void
     {
         $owner = User::factory()->create();
@@ -217,11 +160,49 @@ class WarehouseDeliveryQuoteTest extends TestCase
 
     public function test_fixed_territory_tariff_works_without_coordinates_but_radius_does_not(): void
     {
-        $this->mock(\App\Services\Address\BuildingCoordinates::class)->shouldReceive('find')->andReturnNull();
+        $this->mock(\App\Services\Address\BuildingCoordinates::class)->shouldReceive('find', 'centre')->andReturnNull();
         $warehouse = $this->warehouse();
         $this->assertTrue($this->quote()['available']);
+        $this->assertNull($this->quote()['reason_code']);
         $warehouse->deliveryProfiles()->first()->update(['coverage_type' => 'radius', 'radius_km' => 100]);
-        $this->assertSame('other_region', $this->quote()['selected']['mode']);
+        $quote = $this->quote();
+        $this->assertFalse($quote['available']);
+        $this->assertSame('address_point_unknown', $quote['reason_code']);
+    }
+
+    public function test_zone_profile_covers_only_points_inside_the_selected_zone(): void
+    {
+        $zone = ['name' => 'Липецк', 'polygons' => [[
+            [[39.5, 52.5], [39.7, 52.5], [39.7, 52.7], [39.5, 52.7], [39.5, 52.5]],
+            [[39.58, 52.58], [39.62, 52.58], [39.62, 52.62], [39.58, 52.62], [39.58, 52.58]],
+        ]]];
+        $warehouse = $this->warehouse(['coverage_type' => 'zone', 'map_zones' => [$zone], 'directory_territories' => null]);
+        $this->assertFalse($this->quote()['available']);
+        $zone['polygons'][0] = [$zone['polygons'][0][0]];
+        $warehouse->deliveryProfiles()->first()->update(['map_zones' => [$zone]]);
+        $this->assertSame(1500.0, $this->quote()['selected']['delivery_cost']);
+        $warehouse->update(['latitude' => 53.0]);
+        $warehouse->deliveryProfiles()->first()->update(['map_zones' => [['name' => 'Тула', 'polygons' => [[[[37.5, 54.1], [37.7, 54.1], [37.7, 54.3], [37.5, 54.1]]]]]]]);
+        $this->assertFalse($this->quote()['available']);
+    }
+
+    public function test_zone_profile_requires_a_closed_contour(): void
+    {
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $this->warehouse(['coverage_type' => 'zone', 'map_zones' => [['name' => 'Открытая', 'polygons' => [[[[39.5, 52.5], [39.7, 52.5], [39.7, 52.7], [39.5, 52.7]]]]]]]);
+    }
+
+    public function test_options_are_ordered_by_priority_then_stock_then_price(): void
+    {
+        $cheap = $this->warehouse(['base_price' => 300], attributes: ['name' => 'Дешёвый']);
+        $expensive = $this->warehouse(['base_price' => 900], attributes: ['name' => 'Дорогой']);
+        $this->assertSame([$cheap->id, $expensive->id], array_column($this->quote()['options'], 'warehouse_id'));
+        $expensive->deliveryProfiles()->first()->update(['priority' => 10]);
+        $this->assertSame([$expensive->id, $cheap->id], array_column($this->quote()['options'], 'warehouse_id'));
+        $this->product->update(['backorder' => true]);
+        $expensive->productStocks()->update(['quantity' => 0]);
+        $cheap->deliveryProfiles()->first()->update(['priority' => 10]);
+        $this->assertSame([$cheap->id, $expensive->id], array_column($this->quote()['options'], 'warehouse_id'));
     }
 
     public function test_locality_tariff_priority_and_factory_preparation(): void
@@ -245,7 +226,7 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $this->assertFalse($this->quote()['available']);
         $warehouse->update(['is_active' => true]);
         $warehouse->deliveryProfiles()->first()->update(['is_active' => false]);
-        $this->assertSame('other_region', $this->quote()['selected']['mode']);
+        $this->assertFalse($this->quote()['available']);
     }
 
     public function test_changed_stock_cannot_be_reserved_and_transaction_rolls_back(): void

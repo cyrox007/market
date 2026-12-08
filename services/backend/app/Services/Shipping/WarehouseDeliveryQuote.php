@@ -131,7 +131,7 @@ class WarehouseDeliveryQuote
                 $options[] = [
                     'warehouse_id' => $warehouse->id, 'warehouse_name' => $warehouse->name,
                     'warehouse_external_id' => $warehouse->external_id,
-                    'stock_mode' => $warehouse->stock_mode, 'profile_id' => $profile->id, 'profile_name' => $profile->name,
+                    'stock_mode' => $warehouse->stock_mode, 'profile_id' => $profile->id, 'profile_name' => $profile->name, 'priority' => (int) $profile->priority,
                     'profile_fingerprint' => hash('sha256', json_encode($profile->getAttributes())),
                     'warehouse_fingerprint' => hash('sha256', json_encode([$warehouse->getAttributes(), $warehouse->physicalSite?->getAttributes()])),
                     'delivery_cost' => round($price + $services['handling_cost'], 2), 'transport_cost' => $price,
@@ -165,9 +165,6 @@ class WarehouseDeliveryQuote
                 $warehouses, $quantities, $destination, $point, $unitPrices, $selection
             ));
         }
-        if (! $options && ! isset($serviceErrors) && $otherRegion = app(OtherRegionDelivery::class)->option($warehouses, $quantities, $destination, $point)) {
-            $options[] = $otherRegion;
-        }
         foreach ($options as &$option) {
             $preorderItems = ! empty($option['warehouse_allocations'])
                 ? collect($option['warehouse_allocations'])->flatMap(fn ($a) => $a['items']) : collect($option['items']);
@@ -179,7 +176,7 @@ class WarehouseDeliveryQuote
             }
         }
         unset($option);
-        $options = collect($options)->sortBy([['has_preorders', 'asc'], ['total_fulfillment_cost', 'asc'], ['delivery_days_max', 'asc'], ['warehouse_id', 'asc']])->values()->all();
+        $options = collect($options)->sortBy([['priority', 'asc'], ['has_preorders', 'asc'], ['total_fulfillment_cost', 'asc'], ['delivery_days_max', 'asc'], ['warehouse_id', 'asc']])->values()->all();
         if (! $options && isset($serviceErrors)) {
             throw $serviceErrors;
         }
@@ -192,14 +189,21 @@ class WarehouseDeliveryQuote
         }
 
         $pickup = app(WarehousePickup::class);
-        $pickupRegion = $pickup->regionFromAddress($snapshot);
+        $pointUnknown = ! $options && $point === null && ($snapshot['target']['kind'] ?? null) === 'building'
+            && $warehouses->contains(fn (Warehouse $warehouse) => $warehouse->deliveryProfiles
+                ->contains(fn ($profile) => app(WarehouseCoverage::class)->needsPoint($profile)));
 
         return [
             'available' => count($options) > 0, 'currency' => 'RUB', 'subtotal' => round($amount, 2),
             'address' => $address, 'selected' => $selected, 'options' => $options,
             'estimate' => ($snapshot['target']['kind'] ?? null) !== 'building',
-            'pickup' => $pickupRegion === null ? [] : $pickup->options($lines, $point, $pickupRegion),
-            'reason' => $options ? null : 'Нет подходящего склада или допустимого распределения компонентов между складами с доставкой по этому адресу.',
+            'pickup' => $pickup->options($lines, $point ?? $pickup->localityPoint($snapshot)),
+            'reason' => match (true) {
+                (bool) $options => null,
+                $pointUnknown => 'Не удалось найти адрес на карте. Уточните адрес.',
+                default => 'Нет подходящего склада или допустимого распределения компонентов между складами с доставкой по этому адресу.',
+            },
+            'reason_code' => $pointUnknown ? 'address_point_unknown' : null,
         ];
     }
 }

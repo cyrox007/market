@@ -39,8 +39,14 @@ class WarehouseCoverage
             'locations' => $territory,
             'radius' => $radius,
             'hybrid' => $territory && $radius,
+            'zone' => $point !== null && app(DeliveryZoneMap::class)->contains($profile->map_zones ?? [], $point['latitude'], $point['longitude']),
             default => false,
         };
+    }
+
+    public function needsPoint(WarehouseDeliveryProfile $profile): bool
+    {
+        return in_array($profile->coverage_type, ['radius', 'hybrid', 'zone'], true);
     }
 
     public function firstProfile(Warehouse $warehouse, array $destination): ?WarehouseDeliveryProfile
