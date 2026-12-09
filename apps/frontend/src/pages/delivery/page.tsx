@@ -1,3 +1,4 @@
+import InfoPage from '../../components/layout/InfoPage';
 import { Link } from 'react-router-dom';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
@@ -25,19 +26,11 @@ export default function Delivery() {
   });
 
   return (
-    <div className="min-h-screen bg-white">
-      {/* Hero */}
-      <div className="bg-gradient-to-r from-red-600 to-yellow-500 text-white py-20">
-        <div className="max-w-7xl mx-auto px-4 text-center">
-          <h1 className="text-5xl font-bold mb-4">Доставка и сборка</h1>
-          <p className="text-xl opacity-90">Быстрая доставка и профессиональная сборка мебели</p>
-        </div>
-      </div>
-
-      <div className="max-w-7xl mx-auto px-4 py-16">
+    <InfoPage title="Доставка и сборка" description="Быстрая доставка и профессиональная сборка мебели">
+      <div>
         {/* Breadcrumbs */}
         <div className="flex items-center gap-2 text-xs sm:text-sm mb-6">
-          <Link to="/" className="text-gray-600 hover:text-red-600">
+          <Link to="/" className="text-ink-secondary hover:text-red-600">
             Главная
           </Link>
           <ChevronRight className="size-[1em] text-gray-400" />
@@ -46,14 +39,14 @@ export default function Delivery() {
 
         {/* Delivery Options */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mb-16">
-          <div className="bg-white border-2 border-red-600 rounded-2xl p-8 text-center">
+          <div className="bg-white border-2 border-red-600 rounded-card p-8 text-center">
             <div className="w-20 h-20 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-6">
               <Truck className="size-[1em] text-4xl text-red-600" />
             </div>
             <h3 className="text-2xl font-bold mb-4">Стандартная доставка</h3>
             <p className="text-4xl font-bold text-red-600 mb-4">Бесплатно</p>
-            <p className="text-gray-600 mb-6">При заказе от 30 000 ₽</p>
-            <ul className="text-left space-y-2 text-gray-700">
+            <p className="text-ink-secondary mb-6">При заказе от 30 000 ₽</p>
+            <ul className="text-left space-y-2 text-ink">
               <li className="flex items-center gap-2">
                 <Check className="size-[1em] text-green-600" />
                 Доставка 1-3 дня
@@ -69,14 +62,14 @@ export default function Delivery() {
             </ul>
           </div>
 
-          <div className="bg-white border-2 border-yellow-600 rounded-2xl p-8 text-center">
+          <div className="bg-white border-2 border-yellow-600 rounded-card p-8 text-center">
             <div className="w-20 h-20 bg-yellow-100 rounded-full flex items-center justify-center mx-auto mb-6">
               <Zap className="size-[1em] text-4xl text-yellow-600" />
             </div>
             <h3 className="text-2xl font-bold mb-4">Экспресс-доставка</h3>
             <p className="text-4xl font-bold text-yellow-600 mb-4">1 500 ₽</p>
-            <p className="text-gray-600 mb-6">Доставка в день заказа</p>
-            <ul className="text-left space-y-2 text-gray-700">
+            <p className="text-ink-secondary mb-6">Доставка в день заказа</p>
+            <ul className="text-left space-y-2 text-ink">
               <li className="flex items-center gap-2">
                 <Check className="size-[1em] text-green-600" />
                 Доставка в течение 4 часов
@@ -92,14 +85,14 @@ export default function Delivery() {
             </ul>
           </div>
 
-          <div className="bg-white border-2 border-green-600 rounded-2xl p-8 text-center">
+          <div className="bg-white border-2 border-green-600 rounded-card p-8 text-center">
             <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-6">
               <MapPin className="size-[1em] text-4xl text-green-600" />
             </div>
             <h3 className="text-2xl font-bold mb-4">Доставка в регионы</h3>
             <p className="text-4xl font-bold text-green-600 mb-4">От 2 000 ₽</p>
-            <p className="text-gray-600 mb-6">По всей России</p>
-            <ul className="text-left space-y-2 text-gray-700">
+            <p className="text-ink-secondary mb-6">По всей России</p>
+            <ul className="text-left space-y-2 text-ink">
               <li className="flex items-center gap-2">
                 <Check className="size-[1em] text-green-600" />
                 Доставка 3-7 дней
@@ -117,7 +110,7 @@ export default function Delivery() {
         </div>
 
         {/* Assembly Services */}
-        <div className="bg-gray-50 rounded-2xl p-12 mb-16">
+        <div className="bg-gray-50 rounded-card p-12 mb-16">
           <h2 className="text-3xl font-bold mb-8 text-center">Услуги сборки</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
             <div className="bg-white rounded-xl p-6">
@@ -128,10 +121,10 @@ export default function Delivery() {
                 <div>
                   <h3 className="text-xl font-bold mb-2">Стандартная сборка</h3>
                   <p className="text-2xl font-bold text-red-600 mb-2">Бесплатно</p>
-                  <p className="text-gray-600">При покупке от 30 000 ₽</p>
+                  <p className="text-ink-secondary">При покупке от 30 000 ₽</p>
                 </div>
               </div>
-              <ul className="space-y-2 text-gray-700">
+              <ul className="space-y-2 text-ink">
                 <li className="flex items-center gap-2">
                   <Check className="size-[1em] text-green-600" />
                   Сборка в день доставки
@@ -159,10 +152,10 @@ export default function Delivery() {
                 <div>
                   <h3 className="text-xl font-bold mb-2">Премиум сборка</h3>
                   <p className="text-2xl font-bold text-yellow-600 mb-2">От 2 000 ₽</p>
-                  <p className="text-gray-600">Расширенный сервис</p>
+                  <p className="text-ink-secondary">Расширенный сервис</p>
                 </div>
               </div>
-              <ul className="space-y-2 text-gray-700">
+              <ul className="space-y-2 text-ink">
                 <li className="flex items-center gap-2">
                   <Check className="size-[1em] text-green-600" />
                   Все услуги стандартной сборки
@@ -226,14 +219,14 @@ export default function Delivery() {
                 </div>
                 <div className={`text-4xl font-bold text-${item.color}-600 mb-2`}>{item.step}</div>
                 <h3 className="text-xl font-bold mb-2">{item.title}</h3>
-                <p className="text-gray-600">{item.description}</p>
+                <p className="text-ink-secondary">{item.description}</p>
               </div>
             ))}
           </div>
         </div>
 
         {/* FAQ */}
-        <div className="bg-white border border-gray-200 rounded-2xl p-12">
+        <div className="bg-white border border-surface-border rounded-card p-12">
           <h2 className="text-3xl font-bold mb-8 text-center">Часто задаваемые вопросы</h2>
           <div className="space-y-6">
             {[
@@ -265,12 +258,12 @@ export default function Delivery() {
             ].map((item, idx) => (
               <div key={idx} className="border-b border-gray-200 pb-6 last:border-0">
                 <h3 className="text-lg font-bold mb-2">{item.question}</h3>
-                <p className="text-gray-700">{item.answer}</p>
+                <p className="text-ink">{item.answer}</p>
               </div>
             ))}
           </div>
         </div>
       </div>
-    </div>
+    </InfoPage>
   );
 }

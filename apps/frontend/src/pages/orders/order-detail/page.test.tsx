@@ -1,16 +1,36 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { api, type Order } from '../../../lib/api';
 import OrderDetail from './page';
 
-vi.mock('../../../lib/api', () => ({ api: { orders: { get: vi.fn() } } }));
-vi.mock('../../../hooks/useAuth', () => ({ useAuth: () => ({ user: null }) }));
+const session = vi.hoisted(() => ({
+  user: null as { name: string; phone: string } | null,
+  updateProfile: vi.fn(),
+  openCart: vi.fn(),
+}));
+vi.mock('../../../lib/api', () => ({
+  api: { orders: { get: vi.fn(), requestCancellation: vi.fn(), cancel: vi.fn(), repeat: vi.fn() } },
+}));
+vi.mock('../../../hooks/useAuth', () => ({ useAuth: () => session }));
 vi.mock('../../../contexts/cart-panel-context', () => ({
-  useCartPanel: () => ({ openCart: vi.fn() }),
+  useCartPanel: () => ({ openCart: session.openCart }),
 }));
 
-afterEach(cleanup);
+beforeEach(() => {
+  vi.resetAllMocks();
+  session.user = null;
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    matches: media === '(prefers-reduced-motion: reduce)',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const order: Order = {
   id: 1,
@@ -129,4 +149,73 @@ it('hides the manager contact when there is no primary action', async () => {
   openOrder(response);
   await screen.findByRole('heading', { name: 'Заказ № TEST-1' });
   expect(screen.queryByRole('link', { name: 'Связаться с менеджером' })).not.toBeInTheDocument();
+});
+
+it('validates a cancellation request, preserves the reason on failure and submits only once while pending', async () => {
+  openOrder({ ...order, can_request_cancellation: true });
+  const trigger = await screen.findByRole('button', { name: 'Подать заявку на отмену' });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const dialog = within(screen.getByRole('dialog', { name: 'Обращение об отмене' }));
+  const submit = dialog.getByRole('button', { name: 'Отправить обращение' });
+  const reason = dialog.getByRole('textbox', { name: 'Причина' });
+  fireEvent.click(submit);
+  expect(dialog.getByText('Укажите причину обращения — не менее 3 символов.')).toBeVisible();
+  expect(api.orders.requestCancellation).not.toHaveBeenCalled();
+
+  let reject!: (error: unknown) => void;
+  vi.mocked(api.orders.requestCancellation).mockImplementationOnce(
+    () => new Promise((_, fail) => { reject = fail; }),
+  );
+  fireEvent.change(reason, { target: { value: 'Изменились планы' } });
+  fireEvent.click(submit);
+  fireEvent.click(submit);
+  expect(api.orders.requestCancellation).toHaveBeenCalledExactlyOnceWith(1, 'Изменились планы');
+  reject({ data: { message: 'Попробуйте ещё раз' } });
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Попробуйте ещё раз');
+  expect(reason).toHaveValue('Изменились планы');
+
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it('calls direct cancellation and reloads the updated order', async () => {
+  const initial = { ...order, can_be_cancelled: true };
+  const cancelled = { ...order, status: 'cancelled', status_label: 'Заказ отменён' };
+  vi.mocked(api.orders.get).mockResolvedValueOnce({ order: initial });
+  vi.mocked(api.orders.cancel).mockResolvedValue({ order: cancelled, message: '' });
+  openOrder(cancelled);
+  fireEvent.click(await screen.findByRole('button', { name: 'Отменить заказ' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Отменить заказ?' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Отменить заказ' }));
+  await waitFor(() => expect(api.orders.get).toHaveBeenCalledTimes(2));
+  expect((await screen.findAllByText('Отменен'))[0]).toBeVisible();
+  expect(api.orders.cancel).toHaveBeenCalledExactlyOnceWith(1, undefined);
+  expect(api.orders.requestCancellation).not.toHaveBeenCalled();
+});
+
+it('opens the cart with a warning when repeat skips unavailable items', async () => {
+  session.user = { name: order.contact_name, phone: order.contact_phone };
+  vi.mocked(api.orders.repeat).mockResolvedValue({
+    message: '', added_items: [], skipped_items: [], errors: [], added_count: 1, skipped_count: 1,
+  });
+  openOrder(order);
+  const repeat = await screen.findByRole('button', { name: 'Повторить заказ' });
+  fireEvent.click(repeat);
+  fireEvent.click(repeat);
+  await waitFor(() => expect(session.openCart).toHaveBeenCalledWith({ notice: expect.stringContaining('пропущены') }));
+  expect(api.orders.repeat).toHaveBeenCalledExactlyOnceWith(1);
+});
+
+it('shows a profile save error inside the dialog and lets the buyer retry', async () => {
+  session.user = { name: 'Другое имя', phone: '' };
+  session.updateProfile.mockRejectedValueOnce({ data: { message: 'Не удалось сохранить имя' } });
+  openOrder(order);
+  fireEvent.click(await screen.findByRole('button', { name: 'Сохранить данные в профиль' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Сохранить данные в профиль?' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Сохранить' }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Не удалось сохранить имя');
+  fireEvent.click(dialog.getByRole('button', { name: 'Сохранить' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(session.updateProfile).toHaveBeenCalledTimes(2);
 });

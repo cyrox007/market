@@ -1,13 +1,14 @@
-import { useMemo } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import useSWR from 'swr';
-import ProductCardConnected from '../../components/ui/ProductCardConnected';
+import EmptyState from '../../components/catalog/EmptyState';
+import ProductGrid from '../../components/catalog/ProductGrid';
+import Button from '../../components/ui/primitives/Button';
 import { api } from '../../lib/api';
+import { PAGE_CONTAINER } from '../../lib/layout';
 import { useRegion } from '../../hooks/useRegion';
-import type { Product } from '../../lib/api';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
-import { ChevronRight } from 'lucide-react';
+import CatalogHeader from '../catalog-category/listing/CatalogHeader';
 
 const COLLECTION_TITLE_FALLBACK: Record<string, string> = {
   new: 'Новинки',
@@ -17,124 +18,53 @@ const COLLECTION_TITLE_FALLBACK: Record<string, string> = {
 };
 
 export default function CollectionPage() {
-  const { slug } = useParams<{ slug: string }>();
+  const { slug = '' } = useParams<{ slug: string }>();
   const { region, getRegionId } = useRegion();
   const regionId = getRegionId();
 
-  const swrKey = slug ? `/api/products/collections/${slug}?region=${regionId ?? ''}` : null;
-
-  const { data, error, isLoading } = useSWR(
-    swrKey,
-    () => api.products.collection(slug!, regionId ? { region_id: regionId } : undefined),
-    { revalidateOnFocus: false },
+  const { data, error, isLoading, isValidating, mutate } = useSWR(
+    slug ? [`/api/products/collections/${slug}`, regionId] : null,
+    () => api.products.collection(slug, regionId ? { region_id: regionId } : undefined),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
   );
 
+  const title = data?.collection?.name ?? COLLECTION_TITLE_FALLBACK[slug] ?? 'Подборка';
+  const notFound = !slug || error?.status === 404;
+  const products = (data?.data ?? []).filter((product) => product.is_visible_in_region !== false);
+
   usePageSeo({
-    title: buildTitle('Коллекции'),
-    description: 'Коллекции мебели в интернет-магазине Светофор-Мебель.',
+    title: buildTitle(notFound ? 'Подборка не найдена' : title),
+    description: 'Подборки мебели в интернет-магазине Светофор-Мебель.',
     image: '/logo.png',
-    robots: 'index, follow',
-    open_graph_title: buildTitle('Коллекции'),
+    robots: notFound ? 'noindex, follow' : 'index, follow',
+    open_graph_title: buildTitle(title),
     locale: 'ru_RU',
   });
 
-  const products = useMemo(
-    () => (data?.data ?? []).filter((p: Product) => p.is_visible_in_region !== false),
-    [data?.data],
-  );
-
-  const title =
-    data?.collection?.name ?? (slug ? COLLECTION_TITLE_FALLBACK[slug] : undefined) ?? 'Подборка';
-
-  const notFound = Boolean(
-    slug && !isLoading && (error as { status?: number } | undefined)?.status === 404,
-  );
-
-  if (!slug) {
-    return (
-      <div className="min-h-screen bg-white">
-        <div className="max-w-7xl mx-auto px-4 py-12">
-          <h1 className="text-2xl font-bold">Подборка не найдена</h1>
-        </div>
-      </div>
-    );
-  }
-
-  if (notFound) {
-    return (
-      <div className="min-h-screen bg-white">
-        <div className="max-w-7xl mx-auto px-4 py-12">
-          <div className="flex items-center gap-2 text-sm mb-4">
-            <Link to="/" className="text-gray-600 hover:text-red-600">
-              Главная
-            </Link>
-            <ChevronRight className="size-[1em] text-gray-400" />
-            <Link to="/catalog" className="text-gray-600 hover:text-red-600">
-              Каталог
-            </Link>
-          </div>
-          <h1 className="text-2xl font-bold mb-4">Подборка не найдена</h1>
-          <Link to="/catalog" className="text-red-600 hover:text-red-700 font-medium">
-            Перейти в каталог
-          </Link>
-        </div>
-      </div>
-    );
-  }
+  const catalogLink = <Button to="/catalog" shape="rounded">Перейти в каталог</Button>;
 
   return (
-    <div className="min-h-screen bg-white">
-      <div className="max-w-7xl mx-auto px-4 py-6 md:py-12">
-        <div className="flex items-center gap-2 text-xs md:text-sm mb-4">
-          <Link to="/" className="text-gray-600 hover:text-red-600">
-            Главная
-          </Link>
-          <ChevronRight className="size-[1em] text-gray-400" />
-          <Link to="/catalog" className="text-gray-600 hover:text-red-600">
-            Каталог
-          </Link>
-          <ChevronRight className="size-[1em] text-gray-400" />
-          <span className="text-gray-900">{title}</span>
-        </div>
-
-        <h1 className="text-2xl md:text-4xl font-bold mb-2">{title}</h1>
-        {!isLoading && (
-          <p className="text-gray-600 text-sm md:text-base mb-6 md:mb-8">
-            {products.length}{' '}
-            {products.length === 1
-              ? 'товар'
-              : products.length > 1 && products.length < 5
-                ? 'товара'
-                : 'товаров'}
-            {region?.name ? ` · ${region.name}` : ''}
-          </p>
-        )}
-
-        {isLoading ? (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-6">
-            {[...Array(8)].map((_, i) => (
-              <div key={i} className="bg-gray-200 rounded-2xl h-96 animate-pulse" />
-            ))}
-          </div>
-        ) : products.length === 0 ? (
-          <div className="text-center py-16">
-            <p className="text-gray-500 text-lg mb-6">В этой подборке пока нет товаров</p>
-            <Link
-              to="/catalog"
-              className="inline-block bg-red-600 text-white px-8 py-3 rounded-lg font-medium hover:bg-red-700 transition-colors"
-            >
-              Перейти в каталог
-            </Link>
-          </div>
+    <div className={`${PAGE_CONTAINER} pb-16 pt-6 max-md:pb-12 max-vsm:pb-10 max-vsm:pt-4`}>
+      <CatalogHeader category={null} title={title} total={data && !error ? products.length : null} showMobileTitle />
+      <div className="mt-6">
+        {notFound ? (
+          <EmptyState title="Подборка не найдена" action={catalogLink} />
+        ) : error ? (
+          <EmptyState
+            title="Не удалось загрузить подборку"
+            action={
+              <Button shape="rounded" isLoading={isValidating} onClick={() => void mutate()}>
+                Попробовать снова
+              </Button>
+            }
+          />
+        ) : isLoading || !data || products.length ? (
+          <>
+            {data && region?.name && <p className="mb-4 text-14 text-ink-secondary">{region.name}</p>}
+            <ProductGrid products={products} isLoading={!data} isLoadingMore={false} isRefreshing={isValidating && !!data} />
+          </>
         ) : (
-          <div
-            className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-6"
-            data-product-shop
-          >
-            {products.map((product, index) => (
-              <ProductCardConnected key={product.id} product={product} priority={index < 8} />
-            ))}
-          </div>
+          <EmptyState title="В этой подборке пока нет товаров" action={catalogLink} />
         )}
       </div>
     </div>

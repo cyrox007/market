@@ -103,6 +103,13 @@ async function createServer() {
     try {
       const parsed = new URL(url, 'http://ssr.local');
       if (
+        (parsed.pathname === '/account' || parsed.pathname === '/account/') &&
+        parsed.searchParams.get('section') === 'favorites'
+      ) {
+        res.redirect(302, `${base.replace(/\/$/, '')}/favorites`);
+        return;
+      }
+      if (
         (parsed.pathname === '/catalog' || parsed.pathname === '/catalog/') &&
         parsed.searchParams.has('filter')
       ) {
@@ -418,7 +425,8 @@ async function createServer() {
         if (new URL(url, 'http://ssr.local').pathname.replace(/\/$/, '') === '/documents') {
           try {
             ssrContext.documents = await ssrApi.documents.get();
-            ssrContext.seo = { ...ssrContext.documents.page.seo, canonical_url: ssrContext.documents.page.seo.canonical_url ?? null };
+            const seo = ssrContext.documents.page?.seo;
+            if (seo) ssrContext.seo = { ...seo, canonical_url: seo.canonical_url ?? null };
           } catch (error) {
             console.error('SSR documents data loading error:', error);
           }
@@ -511,11 +519,13 @@ async function createServer() {
 
       // Рендерим React приложение
       let html: string;
+      let unknownRoute = false;
       if (!isProduction && vite) {
         // В dev режиме используем Vite для загрузки модулей
         try {
           const entryServer = await vite.ssrLoadModule('/src/entry-server.tsx');
-          html = await entryServer.render(url, ssrContext);
+          unknownRoute = entryServer.isUnknownRoute(req.originalUrl);
+          html = await entryServer.render(req.originalUrl, ssrContext);
         } catch (loadError: any) {
           console.error('Error loading entry-server:', loadError);
           throw loadError;
@@ -523,8 +533,9 @@ async function createServer() {
       } else {
         // В production используем собранный модуль
         // Путь относительно текущего файла (server/index.ts)
-        const { render: renderApp } = await import('../dist/server/entry-server.js');
-        html = await renderApp(url, ssrContext);
+        const { render: renderApp, isUnknownRoute } = await import('../dist/server/entry-server.js');
+        unknownRoute = isUnknownRoute(req.originalUrl);
+        html = await renderApp(req.originalUrl, ssrContext);
       }
 
       // Читаем index.html
@@ -566,7 +577,7 @@ async function createServer() {
         .replace('</head>', `<script>window.__INITIAL_STATE__ = ${initialState}</script></head>`);
 
       res
-        .status(ssrContext.category?.notFoundSlug ? 404 : 200)
+        .status(unknownRoute || ssrContext.category?.notFoundSlug ? 404 : 200)
         .set({
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'private, no-cache, no-store, must-revalidate',

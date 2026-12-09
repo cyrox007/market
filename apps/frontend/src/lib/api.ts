@@ -278,7 +278,7 @@ export const api = {
         headers: guestOrderHeaders(id),
         body: data ? JSON.stringify({ reason: data.comment }) : undefined,
       }),
-    requestCancellation: (id: number, reason: string) => fetchAPI(`/order-access/${id}/cancellation-request`, {
+    requestCancellation: (id: number, reason: string) => fetchAPI<{ request: NonNullable<Order['cancellation_request']> }>(`/order-access/${id}/cancellation-request`, {
       method: 'POST', headers: guestOrderHeaders(id), body: JSON.stringify({ reason }),
     }),
     repeat: (id: number) =>
@@ -572,7 +572,28 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       }),
-    register: (data: RegistrationData) =>
+    startRegistration: (data: {
+      email: string;
+      password: string;
+      password_confirmation: string;
+      accept_privacy: boolean;
+      accept_terms: boolean;
+    }) =>
+      fetchAPI<{ registration_id: string; expires_in: number; resend_after: number }>('/auth/register/start', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+    resendRegistrationCode: (registration_id: string) =>
+      fetchAPI<{ expires_in: number; resend_after: number }>('/auth/register/resend', {
+        method: 'POST',
+        body: JSON.stringify({ registration_id }),
+      }),
+    verifyRegistration: (registration_id: string, code: string) =>
+      fetchAPI<{ verified: boolean; expires_in: number }>('/auth/register/verify', {
+        method: 'POST',
+        body: JSON.stringify({ registration_id, code }),
+      }),
+    register: (data: RegistrationData | VerifiedRegistrationData) =>
       fetchAPI<{ user: User; authenticated?: boolean }>('/auth/register', {
         method: 'POST',
         body: JSON.stringify(data),
@@ -1235,6 +1256,14 @@ export type RegistrationData = {
   | { name: string; first_name?: never; last_name?: never; patronymic?: never }
   | { name?: never; first_name: string; last_name: string; patronymic?: string | null }
 );
+
+export interface VerifiedRegistrationData {
+  registration_id: string;
+  first_name: string;
+  last_name: string;
+  patronymic?: string | null;
+  phone: string;
+}
 
 export interface ProfileUpdateData {
   name?: string;

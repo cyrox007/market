@@ -16,12 +16,12 @@ import { cartPanelTotals, cartPanelSavings, cartQuantityLabel } from './cartPane
 import { isSheetHistoryEntry } from '../ui/primitives/sheetHistory';
 
 export default function CartPanel() {
-  const { isOpen, closeCart } = useCartPanel();
+  const { isOpen, closeCart, notice } = useCartPanel();
   // Sheet сохраняет содержимое на время анимации закрытия.
-  return <CartPanelContent open={isOpen} onClose={closeCart} />;
+  return <CartPanelContent open={isOpen} onClose={closeCart} notice={notice} />;
 }
 
-function CartPanelContent({ open, onClose }: { open: boolean; onClose: () => void }) {
+function CartPanelContent({ open, onClose, notice }: { open: boolean; onClose: () => void; notice?: string }) {
   const { cart, isLoading, error, setCartLineQuantity, clearCart, reloadCart } = useCart();
   const { wishlistProductIds, toggleWishlist } = useWishlistAndCompare();
   const { showCartToast } = useCartToast();
@@ -147,6 +147,7 @@ function CartPanelContent({ open, onClose }: { open: boolean; onClose: () => voi
         </div>
       }
     >
+      {notice && <p role="status" className="mb-4 rounded-btn bg-surface-grey p-3 text-14 text-ink">{notice}</p>}
       {(error || actionError) && (
         <div role="alert" className="mb-4 rounded-btn bg-brand-red/10 p-3 text-14 text-brand-red">
           {actionError || error}

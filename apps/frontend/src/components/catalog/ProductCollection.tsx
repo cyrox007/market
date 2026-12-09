@@ -6,7 +6,7 @@ import { plural } from '../../lib/plural';
 import { PAGE_CONTAINER } from '../../lib/layout';
 import { buildTitle } from '../../constants/seo';
 import { usePageSeo } from '../../hooks/usePageSeo';
-import Button from '../ui/primitives/Button';
+import CollectionEmptyState from './CollectionEmptyState';
 
 const collections = {
   favorites: {
@@ -70,20 +70,12 @@ export default function ProductCollection({
         {action && <div className="ml-auto">{action}</div>}
       </div>
       {empty ? (
-        <section className="flex flex-col items-center gap-4 rounded-popover bg-surface-grey px-6 py-16 text-center max-vsm:px-4 max-vsm:py-10">
-          <span className="grid size-[60px] place-items-center rounded-full bg-surface">
-            <Icon aria-hidden="true" className="size-8 text-ink-secondary" strokeWidth={1.6} />
-          </span>
-          <h2 className="text-24 font-bold max-vsm:text-20">{heading}</h2>
-          <p
-            className={`text-14 text-ink-secondary ${kind === 'favorites' ? 'max-w-[470px]' : 'max-w-[520px]'}`}
-          >
-            {description}
-          </p>
-          <Button to="/catalog" size="lg" shape="rounded" className="min-w-[200px] shadow-card">
-            Перейти в каталог
-          </Button>
-        </section>
+        <CollectionEmptyState
+          narrow={kind === 'favorites'}
+          title={heading}
+          description={description}
+          icon={<Icon className="size-8" strokeWidth={1.6} />}
+        />
       ) : (
         children
       )}

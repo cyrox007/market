@@ -2,17 +2,11 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { useCounters } from '../../hooks/useCounters';
-import {
-  api,
-  type BonusTransaction,
-  type WishlistItem,
-} from '../../lib/api';
-import { runSessionRead, runSessionTask } from '../../lib/session-queue';
+import { runSessionTask } from '../../lib/session-queue';
 
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
 import Icon from '../../components/ui/icons/Icon';
-import { canOrder } from '../../lib/availability';
 
 import { useAccountSection, type AccountSection } from './useAccountSection';
 import { useAccountData } from './useAccountData';
@@ -25,16 +19,12 @@ import AccountAddresses from './AccountAddresses';
 import addressChevron from './assets/address-chevron.svg';
 import {
   ChevronRight,
-  Gift,
   Heart,
-  ImageIcon,
   LogOut,
   MapPin,
   Settings,
   ShoppingBag,
-  Star,
   User,
-  UserPlus,
 } from 'lucide-react';
 
 const menuItems = [
@@ -42,20 +32,15 @@ const menuItems = [
   { id: 'orders', label: 'Заказы', icon: ShoppingBag },
   { id: 'favorites', label: 'Избранное', icon: Heart },
   { id: 'addresses', label: 'Адреса доставки', icon: MapPin },
-  { id: 'bonuses', label: 'Бонусы', icon: Gift },
   { id: 'settings', label: 'Настройки', icon: Settings },
 ];
 
-function formatDate(dateString: string): string {
-  const date = new Date(dateString);
-  return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
-}
 
 export default function Account() {
 
   const navigate = useNavigate();
   const { user, logout, updateProfile } = useAuth();
-  const { refreshWishlistCount, wishlistCount, compareCount, isLoading: isLoadingCounters, error: countersError, hasLoaded: hasCounters, refreshAllCounts } = useCounters();
+  const { wishlistCount, compareCount, isLoading: isLoadingCounters, error: countersError, hasLoaded: hasCounters, refreshAllCounts } = useCounters();
   const { section: activeSection, selectSection: setActiveSection } = useAccountSection();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const authenticatedUserId = user?.id;
@@ -69,15 +54,6 @@ export default function Account() {
     saveNotifications,
   } = useAccountData(user?.id, activeSection);
 
-  // Состояния для данных
-  const [favorites, setFavorites] = useState<WishlistItem[]>([]);
-  const [bonusBalance, setBonusBalance] = useState(0);
-  const [bonusHistory, setBonusHistory] = useState<BonusTransaction[]>([]);
-
-  // Состояния для загрузки
-  const [isLoadingFavorites, setIsLoadingFavorites] = useState(false);
-  const [isLoadingBonuses, setIsLoadingBonuses] = useState(false);
-
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   usePageSeo({
@@ -88,43 +64,6 @@ export default function Account() {
     open_graph_title: buildTitle('Личный кабинет'),
     locale: 'ru_RU',
   });
-
-  // Загрузка данных при смене секции
-  useEffect(() => {
-    if (activeSection === 'favorites' && favorites.length === 0) {
-      loadFavorites();
-    } else if (activeSection === 'bonuses') {
-      loadBonuses();
-    }
-  }, [activeSection]);
-
-  const loadFavorites = async () => {
-    setIsLoadingFavorites(true);
-    try {
-      const response = await runSessionRead(() => api.wishlist.list());
-      setFavorites(response.data || []);
-    } catch (error) {
-      console.error('Failed to load favorites:', error);
-    } finally {
-      setIsLoadingFavorites(false);
-    }
-  };
-
-  const loadBonuses = async () => {
-    setIsLoadingBonuses(true);
-    try {
-      const [balanceResponse, historyResponse] = await Promise.all([
-        api.bonuses.balance(),
-        api.bonuses.history(),
-      ]);
-      setBonusBalance(balanceResponse.balance || 0);
-      setBonusHistory(historyResponse.data || []);
-    } catch (error) {
-      console.error('Failed to load bonuses:', error);
-    } finally {
-      setIsLoadingBonuses(false);
-    }
-  };
 
   const handleLogout = async () => {
     if (isLoggingOut) return;
@@ -143,22 +82,11 @@ export default function Account() {
     }
   };
 
-  const handleRemoveFavorite = async (productId: number) => {
-    try {
-      await runSessionTask(() => api.wishlist.remove(productId));
-      setFavorites(favorites.filter((item) => item.product_id !== productId));
-      // Небольшая задержка, чтобы дать время API обновиться
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      await refreshWishlistCount();
-    } catch (error) {
-      console.error('Failed to remove favorite:', error);
-    }
-  };
-
   if (!user) {
     return null;
   }
 
+  if (activeSection === 'favorites') return <Navigate to="/favorites" replace />;
   if (activeSection === 'orders') return <Navigate to="/orders" replace />;
 
   const userInitial = user.name.charAt(0).toUpperCase();
@@ -239,7 +167,7 @@ export default function Account() {
                 {menuItems.map((item) => (
                   <button
                     key={item.id}
-                    onClick={() => setActiveSection(item.id as AccountSection)}
+                    onClick={() => item.id === 'favorites' ? navigate('/favorites') : setActiveSection(item.id as AccountSection)}
                     className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg font-medium transition-colors cursor-pointer whitespace-nowrap ${
                       activeSection === item.id
                         ? 'bg-red-50 text-red-600'
@@ -274,184 +202,13 @@ export default function Account() {
 
           {/* Content */}
           <div className={fullWidth ? 'min-w-0' : 'lg:col-span-3'}>
-            {/* Favorites */}
-            {activeSection === 'favorites' && (
-              <div>
-                <h2 className="text-2xl font-bold mb-6">Избранное</h2>
-                {isLoadingFavorites ? (
-                  <div className="text-center py-12">
-                    <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-red-600"></div>
-                    <p className="mt-4 text-gray-600">Загрузка избранного...</p>
-                  </div>
-                ) : favorites.length === 0 ? (
-                  <div className="bg-white border border-gray-200 rounded-2xl p-8 text-center">
-                    <p className="text-gray-600">У вас пока нет избранных товаров</p>
-                  </div>
-                ) : (
-                  <div
-                    className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
-                    data-product-shop
-                  >
-                    {favorites.map((item) => {
-                      const product = item.product;
-                      return (
-                        <div
-                          key={item.id}
-                          className="bg-white border border-gray-200 rounded-2xl overflow-hidden hover:shadow-lg transition-shadow"
-                        >
-                          <div className="relative h-48">
-                            {product.image ? (
-                              <img
-                                src={product.image}
-                                alt={product.name}
-                                className="w-full h-full object-cover object-top"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center">
-                                <ImageIcon className="size-[1em] text-3xl text-gray-400" />
-                              </div>
-                            )}
-                            <button
-                              onClick={() => handleRemoveFavorite(product.id)}
-                              className="absolute top-4 right-4 w-10 h-10 bg-red-600 rounded-full flex items-center justify-center shadow-md hover:bg-red-700 cursor-pointer"
-                            >
-                              <Heart
-                                className="size-[1em] text-xl text-white"
-                                fill="currentColor"
-                              />
-                            </button>
-                            {!canOrder(product) && (
-                              <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
-                                <span className="bg-white px-4 py-2 rounded-lg font-medium">
-                                  Нет в наличии
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                          <div className="p-4">
-                            <h3 className="font-semibold mb-3">{product.name}</h3>
-                            <div className="flex items-center gap-2 mb-4">
-                              <span className="text-xl font-bold text-red-600">
-                                {product.price.toLocaleString()} ₽
-                              </span>
-                              {product.old_price && (
-                                <span className="text-sm text-gray-400 line-through">
-                                  {product.old_price.toLocaleString()} ₽
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex gap-2">
-                              <Link
-                                to={`/product/${product.slug}`}
-                                className="flex-1 bg-red-600 text-white py-3 rounded-lg font-medium hover:bg-red-700 transition-colors disabled:bg-gray-300 whitespace-nowrap text-center"
-                              >
-                                {canOrder(product) ? 'В корзину' : 'Недоступно'}
-                              </Link>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
             {activeSection === 'addresses' && <AccountAddresses addresses={addresses} isLoading={isLoadingAddresses} error={addressesError} onReload={loadAddresses} />}
 
-            {/* Bonuses */}
             {activeSection === 'bonuses' && (
-              <div>
-                <h2 className="text-2xl font-bold mb-6">Бонусная программа</h2>
-                {isLoadingBonuses ? (
-                  <div className="text-center py-12">
-                    <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-red-600"></div>
-                    <p className="mt-4 text-gray-600">Загрузка бонусов...</p>
-                  </div>
-                ) : (
-                  <>
-                    <div className="bg-gradient-to-r from-red-600 to-yellow-500 text-white rounded-2xl p-8 mb-8">
-                      <div className="flex items-center justify-between mb-6">
-                        <div>
-                          <p className="text-lg opacity-90 mb-2">Ваш баланс</p>
-                          <p className="text-5xl font-bold">{bonusBalance.toLocaleString()} ₽</p>
-                        </div>
-                        <div className="w-20 h-20 bg-white/20 rounded-full flex items-center justify-center">
-                          <Gift className="size-[1em] text-4xl" />
-                        </div>
-                      </div>
-                      <p className="opacity-90">1 бонус = 1 рубль при оплате заказа</p>
-                    </div>
-
-                    <div className="bg-white border border-gray-200 rounded-2xl p-8 mb-8">
-                      <h3 className="text-xl font-bold mb-4">Как получить бонусы</h3>
-                      <div className="space-y-4">
-                        <div className="flex items-start gap-4">
-                          <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center flex-shrink-0">
-                            <ShoppingBag className="size-[1em] text-red-600 text-xl" />
-                          </div>
-                          <div>
-                            <h4 className="font-bold mb-1">За покупки</h4>
-                            <p className="text-gray-600">Получайте 5% от суммы каждого заказа</p>
-                          </div>
-                        </div>
-                        <div className="flex items-start gap-4">
-                          <div className="w-12 h-12 bg-yellow-100 rounded-full flex items-center justify-center flex-shrink-0">
-                            <Star className="size-[1em] text-yellow-600 text-xl" />
-                          </div>
-                          <div>
-                            <h4 className="font-bold mb-1">За отзывы</h4>
-                            <p className="text-gray-600">100 бонусов за каждый отзыв с фото</p>
-                          </div>
-                        </div>
-                        <div className="flex items-start gap-4">
-                          <div className="w-12 h-12 bg-green-100 rounded-full flex items-center justify-center flex-shrink-0">
-                            <UserPlus className="size-[1em] text-green-600 text-xl" />
-                          </div>
-                          <div>
-                            <h4 className="font-bold mb-1">За друзей</h4>
-                            <p className="text-gray-600">
-                              500 бонусов за каждого приведенного друга
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="bg-white border border-gray-200 rounded-2xl p-8">
-                      <h3 className="text-xl font-bold mb-4">История начислений</h3>
-                      {bonusHistory.length === 0 ? (
-                        <p className="text-gray-600">История пуста</p>
-                      ) : (
-                        <div className="space-y-4">
-                          {bonusHistory.map((item) => {
-                            const isPositive = item.amount > 0;
-                            const color = isPositive ? 'green' : 'red';
-                            const sign = isPositive ? '+' : '';
-                            return (
-                              <div
-                                key={item.id}
-                                className="flex items-center justify-between py-3 border-b border-gray-200 last:border-0"
-                              >
-                                <div>
-                                  <p className="font-medium">{item.description}</p>
-                                  <p className="text-sm text-gray-500">
-                                    {formatDate(item.created_at)}
-                                  </p>
-                                </div>
-                                <span className={`font-bold text-${color}-600`}>
-                                  {sign}
-                                  {item.amount.toLocaleString()} ₽
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
+              <section className="space-y-3 rounded-card bg-surface-grey p-6">
+                <h2 className="text-24 font-bold">Бонусная программа</h2>
+                <p className="text-14 text-ink-secondary">Бонусная программа сейчас не действует.</p>
+              </section>
             )}
 
             {activeSection === 'settings' && <AccountSettings key={user.id} user={user} onSaveProfile={data=>runSessionTask(()=>updateProfile(data))} notifications={notificationSettings} isLoadingNotifications={isLoadingNotifications} notificationsError={notificationsError} onRetryNotifications={reloadNotifications} onSaveNotifications={saveNotifications} />}

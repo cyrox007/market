@@ -48,7 +48,7 @@ function Harness() {
   const { openCart } = useCartPanel();
   return (
     <>
-      <button onClick={openCart}>Открыть корзину</button>
+      <button onClick={() => openCart()}>Открыть корзину</button>
       <output>{useLocation().pathname}</output>
       <CartPanel />
     </>

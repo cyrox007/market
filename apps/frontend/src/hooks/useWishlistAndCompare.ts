@@ -7,6 +7,8 @@ import { useCallback, useMemo } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
 import type { Cache, ScopedMutator } from 'swr';
 import { api } from '../lib/api';
+import { apiErrorMessage } from '../lib/api-error';
+import { useCartToast } from '../contexts/cart-toast-context';
 import { createIntentSync } from '../lib/intent-sync';
 import { onIdle, runSessionRead } from '../lib/session-queue';
 import type { Product } from '../lib/api';
@@ -68,6 +70,7 @@ interface Syncs {
   wishlist: ListSync;
   compare: ListSync;
   counters: Counters;
+  showError: (message: string) => void;
   /** Какие списки менялись — их сверить с сервером, когда очередь опустеет */
   dirty: { wishlist: boolean; compare: boolean };
 }
@@ -112,6 +115,7 @@ function getSyncs(cache: Cache, mutate: ScopedMutator): Syncs {
   const syncs: Syncs = {
     counters: { bumpWishlistCount: () => {}, bumpCompareCount: () => {} },
     dirty: { wishlist: false, compare: false },
+    showError: () => {},
     wishlist: createIntentSync<boolean>({
       send: async (id, on) => {
         syncs.dirty.wishlist = true;
@@ -143,9 +147,7 @@ function getSyncs(cache: Cache, mutate: ScopedMutator): Syncs {
         syncs.counters.bumpCompareCount(on ? 1 : -1);
       },
       onError: (_id, error) => {
-        const e = error as ApiError;
-        if (e.status === 422) alert(e.data?.message || 'Не удалось добавить товар в сравнение.');
-        else console.error('Failed to update compare:', error);
+        syncs.showError(apiErrorMessage(error, 'Не удалось обновить сравнение. Попробуйте ещё раз.'));
       },
     }),
   };
@@ -199,6 +201,8 @@ export function useWishlistAndCompare() {
   const { bumpWishlistCount, bumpCompareCount } = useCounters();
   const { cache, mutate } = useSWRConfig();
   const syncs = getSyncs(cache, mutate);
+  const { showCartToast } = useCartToast();
+  syncs.showError = (message) => showCartToast(message, 'error');
   syncs.counters.bumpWishlistCount = bumpWishlistCount;
   syncs.counters.bumpCompareCount = bumpCompareCount;
 
@@ -248,7 +252,7 @@ export function useWishlistAndCompare() {
     async (productId: number) => {
       const on = !data.compareProductIds.includes(productId);
       if (on && data.compareProductIds.length >= COMPARE_LIMIT) {
-        alert(COMPARE_LIMIT_MESSAGE);
+        syncs.showError(COMPARE_LIMIT_MESSAGE);
         return;
       }
       syncs.compare.set(productId, on, !on);

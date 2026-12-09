@@ -1,8 +1,13 @@
 import { renderToPipeableStream } from 'react-dom/server';
 import { Writable } from 'stream';
-import { StaticRouter } from 'react-router';
+import { matchRoutes, StaticRouter } from 'react-router';
 import App from './App.tsx';
+import routes from './router/config';
 import type { SSRContext } from './types/ssr';
+
+export function isUnknownRoute(url: string) {
+  return matchRoutes(routes, url, __BASE_PATH__)?.at(-1)?.route.id === 'not-found';
+}
 
 /**
  * Рендер с поддержкой Suspense (lazy-роутов).

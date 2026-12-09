@@ -40,7 +40,7 @@ export default function Toast({
         className={`${bgColor} ${textColor} border-2 rounded-lg px-4 py-3 shadow-lg flex flex-wrap items-center gap-3 min-w-[min(300px,calc(100vw-32px))] max-w-[500px]`}
       >
         <Icon name={icon} className="size-[1em] text-2xl flex-shrink-0" />
-        <p className="flex-1 text-sm font-medium">{message}</p>
+        <p role={type === 'error' ? 'alert' : 'status'} className="flex-1 text-sm font-medium">{message}</p>
         {action && (
           <button
             type="button"
@@ -51,6 +51,8 @@ export default function Toast({
           </button>
         )}
         <button
+          type="button"
+          aria-label="Закрыть уведомление"
           onClick={onClose}
           className={`${textColor} hover:opacity-70 transition-opacity flex-shrink-0`}
         >

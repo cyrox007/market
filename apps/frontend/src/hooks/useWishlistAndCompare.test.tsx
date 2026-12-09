@@ -6,6 +6,9 @@ import { useWishlistAndCompare } from './useWishlistAndCompare';
 import { resetSessionQueue } from '../lib/session-queue';
 import { deferred } from '../test/deferred';
 
+const showCartToast = vi.hoisted(() => vi.fn());
+vi.mock('../contexts/cart-toast-context', () => ({ useCartToast: () => ({ showCartToast }) }));
+
 const bumpWishlistCount = vi.fn();
 const bumpCompareCount = vi.fn();
 
@@ -149,7 +152,6 @@ describe('useWishlistAndCompare', () => {
   });
 
   it('keeps compare items the server already had and rolls back on the limit error', async () => {
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
     server({ compare: [[5], [3]] });
     api.compare.add.mockImplementation(async (id: number) => {
       if (id === 3) throw { status: 422, data: { message: 'Товар уже в списке сравнения' } };
@@ -164,13 +166,12 @@ describe('useWishlistAndCompare', () => {
       void result.current.toggleCompare(5);
     });
 
-    await waitFor(() => expect(alert).toHaveBeenCalledWith('Максимум 5 товаров для сравнения'));
-    expect(alert).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(showCartToast).toHaveBeenCalledWith('Максимум 5 товаров для сравнения', 'error'));
+    expect(showCartToast).toHaveBeenCalledTimes(1);
     expect(result.current.compareProductIds).toEqual([3]);
   });
 
   it('does not add a sixth product to compare', async () => {
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
     api.compare.list.mockResolvedValue({ products: [1, 2, 3, 4, 5].map((id) => ({ id })) });
     const { result } = await renderLoaded();
 
@@ -178,7 +179,7 @@ describe('useWishlistAndCompare', () => {
       void result.current.toggleCompare(6);
     });
 
-    expect(alert).toHaveBeenCalledWith('Максимум 5 товаров для сравнения');
+    expect(showCartToast).toHaveBeenCalledWith('Максимум 5 товаров для сравнения', 'error');
     expect(result.current.compareProductIds).toEqual([1, 2, 3, 4, 5]);
     expect(api.compare.add).not.toHaveBeenCalled();
     expect(bumpCompareCount).not.toHaveBeenCalled();

@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import OrderDetail from './page';
 import { api } from '../../../lib/api';
 
+vi.mock('../../../hooks/useMediaQuery', () => ({ useMediaMatch: () => false }));
 vi.mock('../../../lib/api', () => ({ api: { orders: { get: vi.fn() } } }));
 vi.mock('../../../hooks/useAuth', () => ({ useAuth: () => ({ user: null, updateProfile: vi.fn() }) }));
 vi.mock('../../../contexts/cart-panel-context', () => ({ useCartPanel: () => ({ openCart: vi.fn() }) }));

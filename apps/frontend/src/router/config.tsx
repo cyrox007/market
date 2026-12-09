@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 import type { RouteObject } from 'react-router';
 import RootLayout from '../components/layout/RootLayout';
 import ProtectedRoute from '../components/auth/ProtectedRoute';
@@ -55,6 +55,17 @@ if (import.meta.env.DEV) {
   devRoutes.push({ path: '__checkout-preview', element: <CheckoutPreview /> });
 }
 
+function AccountRoute() {
+  const [params] = useSearchParams();
+  if (params.get('section') === 'favorites') return <Navigate to="/favorites" replace />;
+  return <ProtectedRoute><Account /></ProtectedRoute>;
+}
+
+function OrderDetailRoute() {
+  const { id } = useParams();
+  return <OrderDetail key={id} />;
+}
+
 const routes: RouteObject[] = [
   { path: 'offer/:token', element: <PrivateOfferRedirect /> },
   ...devRoutes,
@@ -91,11 +102,7 @@ const routes: RouteObject[] = [
       { path: 'verify-email', element: <VerifyEmail /> },
       {
         path: 'account',
-        element: (
-          <ProtectedRoute>
-            <Account />
-          </ProtectedRoute>
-        ),
+        element: <AccountRoute />,
       },
       { path: 'favorites', element: <Favorites /> },
       { path: 'compare', element: <Compare /> },
@@ -109,10 +116,10 @@ const routes: RouteObject[] = [
       },
       {
         path: 'orders/:id',
-        element: <OrderDetail />,
+        element: <OrderDetailRoute />,
       },
       { path: 'search', element: <Search /> },
-      { path: '*', element: <NotFound /> },
+      { id: 'not-found', path: '*', element: <NotFound /> },
     ],
   },
 ];
