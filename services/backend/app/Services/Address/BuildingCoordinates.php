@@ -6,6 +6,21 @@ use PDO;
 
 class BuildingCoordinates
 {
+    /** Точка адреса: дом, если он найден, иначе центр населённого пункта. */
+    public function locate(array $snapshot): ?array
+    {
+        return $this->find($snapshot) ?? $this->localityPoint($snapshot);
+    }
+
+    public function localityPoint(array $snapshot): ?array
+    {
+        $target = $snapshot['target'] ?? [];
+        $locality = AddressHierarchy::isLocality($target) ? $target : AddressHierarchy::locality($snapshot);
+        $centre = $locality ? $this->centre($locality) : null;
+
+        return $centre ? ['latitude' => $centre[0], 'longitude' => $centre[1]] : null;
+    }
+
     public function find(array $snapshot): ?array
     {
         $target = $snapshot['target'] ?? [];

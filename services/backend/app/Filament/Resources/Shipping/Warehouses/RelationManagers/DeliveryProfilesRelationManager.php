@@ -5,15 +5,22 @@ namespace App\Filament\Resources\Shipping\Warehouses\RelationManagers;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Forms\Components\ViewField;
+use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use App\Services\Shipping\DeliveryZoneMap;
+use Illuminate\Validation\ValidationException;
 
 class DeliveryProfilesRelationManager extends RelationManager
 {
@@ -31,12 +38,41 @@ class DeliveryProfilesRelationManager extends RelationManager
                     'locations' => 'Выбранные регионы и населённые пункты',
                     'radius' => 'Радиус от склада',
                     'hybrid' => 'Территории и радиус одновременно',
+                    'zone' => 'Зона на карте',
                 ])->default('locations')->live()->required()->columnSpanFull()
-                    ->helperText('Обязательно. Территории — по справочнику; радиус — по координатам; совместный режим требует выполнения обоих условий.'),
+                    ->helperText('Обязательно. Территории — по справочнику; радиус — по координатам; совместный режим требует выполнения обоих условий; зона — по контуру из файла карты.'),
                 TextInput::make('radius_km')->label('Радиус по прямой')->numeric()->minValue(0.01)->suffix('км')
                     ->helperText('Обязательно для радиуса и совместного режима. Максимальное расстояние по прямой от склада; без координат склада и покупателя такой профиль не применяется.')
                     ->required(fn ($get) => in_array($get('coverage_type'), ['radius', 'hybrid'], true))
                     ->visible(fn ($get) => in_array($get('coverage_type'), ['radius', 'hybrid'], true)),
+                FileUpload::make('map_file')->label('Файл карты')->storeFiles(false)->dehydrated(false)->live()->columnSpanFull()
+                    ->helperText('GeoJSON или KML из редактора карт. Если в файле несколько зон, отметьте нужные для этого профиля.')
+                    ->visible(fn ($get) => $get('coverage_type') === 'zone')
+                    ->afterStateUpdated(function ($state, $set): void {
+                        $file = is_array($state) ? collect($state)->first() : $state;
+                        if (! $file) {
+                            return;
+                        }
+                        try {
+                            $zones = app(DeliveryZoneMap::class)->parse($file->get());
+                        } catch (ValidationException $error) {
+                            Notification::make()->danger()->title(collect($error->errors())->flatten()->first())->send();
+
+                            return;
+                        }
+                        $set('map_candidates', $zones);
+                        $set('map_selected', count($zones) === 1 ? ['0'] : []);
+                    }),
+                Hidden::make('map_candidates')
+                    ->afterStateHydrated(fn ($component, $record) => $component->state($record?->map_zones ?? [])),
+                CheckboxList::make('map_selected')->label('Зоны профиля')->columnSpanFull()
+                    ->options(fn ($get): array => collect($get('map_candidates') ?? [])->pluck('name')->map(fn ($name) => (string) $name)->all())
+                    ->afterStateHydrated(fn ($component, $record) => $component->state(array_map('strval', array_keys($record?->map_zones ?? []))))
+                    ->required(fn ($get) => $get('coverage_type') === 'zone')
+                    ->visible(fn ($get) => $get('coverage_type') === 'zone' && filled($get('map_candidates'))),
+                ViewField::make('_zones_map')->view('filament.forms.delivery-zones-map')->dehydrated(false)->columnSpanFull()
+                    ->viewData(['warehousePoint' => $this->getOwnerRecord()->dispatchCoordinates()])
+                    ->visible(fn ($get) => $get('coverage_type') === 'zone' && filled($get('map_candidates'))),
                 \Filament\Forms\Components\Repeater::make('directory_territories')->label('Покрытие по ГАР / КЛАДР')
                     ->required(fn ($get) => in_array($get('coverage_type'), ['locations', 'hybrid'], true))
                     ->minItems(1)
@@ -74,7 +110,7 @@ class DeliveryProfilesRelationManager extends RelationManager
                 TextInput::make('free_delivery_threshold')->label('Бесплатно от суммы')->numeric()->minValue(0)->prefix('₽')
                     ->helperText('Необязательно. Пусто — без порога. При достижении суммы товаров обнуляется перевозка, но не подъём, сборка и другие услуги.'),
                 TextInput::make('priority')->label('Приоритет')->numeric()->minValue(0)->default(100)->required()
-                    ->helperText('Обязательно, по умолчанию 100. Меньшее число проверяется первым: у одного склада выбирается первый подходящий профиль.'),
+                    ->helperText('Обязательно, по умолчанию 100. Меньшее число — выше приоритет: у склада выбирается первый подходящий профиль, из вариантов разных складов первым предлагается вариант с меньшим числом.'),
             ])->columns(['default' => 1, 'md' => 3])->columnSpanFull(),
             Section::make('Услуги этого профиля')
                 ->description('Новые тарифы заменяют прежние целиком: проверьте все услуги перед сохранением.')->schema([
@@ -118,7 +154,11 @@ class DeliveryProfilesRelationManager extends RelationManager
         return $table->columns([
             TextColumn::make('name')->label('Направление')->searchable(),
             TextColumn::make('coverage_summary')->label('Территории ГАР / КЛАДР')
-                ->state(fn ($record): string => $record->coverage_type === 'radius' ? "Радиус {$record->radius_km} км" : collect($record->directory_territories ?? [])->pluck('label')->implode('; ')),
+                ->state(fn ($record): string => match ($record->coverage_type) {
+                    'radius' => "Радиус {$record->radius_km} км",
+                    'zone' => 'Зона: '.collect($record->map_zones ?? [])->pluck('name')->implode('; '),
+                    default => collect($record->directory_territories ?? [])->pluck('label')->implode('; '),
+                }),
             TextColumn::make('base_price')->label('Цена')->money('RUB'),
             TextColumn::make('delivery_days_min')->label('Срок')->formatStateUsing(fn ($state, $record) => "{$state}–{$record->delivery_days_max} дн."),
             IconColumn::make('is_active')->label('Активен')->boolean(),
@@ -138,6 +178,10 @@ class DeliveryProfilesRelationManager extends RelationManager
     public function tariffData(array $data): array
     {
         unset($data['use_profile_tariffs']);
+        $selected = array_flip(array_map('intval', $data['map_selected'] ?? []));
+        $data['map_zones'] = ($data['coverage_type'] ?? null) === 'zone'
+            ? array_values(array_intersect_key($data['map_candidates'] ?? [], $selected)) : null;
+        unset($data['map_candidates'], $data['map_selected']);
         $data['service_tariffs'] = $data['service_tariffs'] ?? [];
 
         return $data;

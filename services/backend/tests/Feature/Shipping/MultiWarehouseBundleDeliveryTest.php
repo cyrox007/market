@@ -244,13 +244,14 @@ class MultiWarehouseBundleDeliveryTest extends TestCase
     {
         [$root, $offer, $sku, $top] = $this->kit();
         $central = $this->warehouse($sku, 2, 100, 'Central');
-        $central->update(['pickup_enabled' => true, 'address' => 'Test pickup address']);
+        $central->update(['pickup_enabled' => true, 'address' => 'Test pickup address', 'latitude' => 52.6, 'longitude' => 39.6]);
+        $this->partialMock(\App\Services\Shipping\WarehousePickup::class)->shouldReceive('customerPoint')->andReturn(['latitude' => 52.6, 'longitude' => 39.6]);
         $central->productStocks()->create(['product_id' => $top->id, 'quantity' => 0]);
         $top->update(['backorder' => true]);
         $body = $this->paymentAndContact();
         unset($body['directory_external_id']);
         $response = $this->postJson('/api/v1/orders', array_replace($body, [
-            'delivery_type' => 'pickup', 'pickup_region_external_id' => 'region48', 'warehouse_id' => $central->id,
+            'delivery_type' => 'pickup', 'pickup_directory_external_id' => 'region48', 'warehouse_id' => $central->id,
             'bundle_id' => $root->id, 'primary_sku_id' => $offer->id, 'bundle_quantity' => 1,
             'items' => app(SellableBundle::class)->composition($root->id, $offer->id)['items'],
             'expected_subtotal' => 1500,
@@ -701,9 +702,9 @@ class MultiWarehouseBundleDeliveryTest extends TestCase
     public function test_pickup_does_not_promise_unconfigured_inter_warehouse_transfer(): void
     {
         [$root, $offer, $wardrobe, $top] = $this->kit();
-        $this->warehouse($wardrobe, 2, 100, 'Шкафы');
-        $this->warehouse($top, 2, 200, 'Антресоли');
+        $this->warehouse($wardrobe, 2, 100, 'Шкафы')->update(['pickup_enabled' => true, 'address' => 'Шкафы', 'latitude' => 52.6, 'longitude' => 39.6]);
+        $this->warehouse($top, 2, 200, 'Антресоли')->update(['pickup_enabled' => true, 'address' => 'Антресоли', 'latitude' => 52.6, 'longitude' => 39.6]);
         $composition = app(SellableBundle::class)->composition($root->id, $offer->id);
-        $this->assertSame([], app(\App\Services\Shipping\WarehousePickup::class)->options($composition['items']));
+        $this->assertSame([], app(\App\Services\Shipping\WarehousePickup::class)->options($composition['items'], ['latitude' => 52.6, 'longitude' => 39.6]));
     }
 }

@@ -4,6 +4,7 @@ namespace Tests\Concerns;
 
 use App\Models\Inventory\Warehouse;
 use App\Models\Product\Product;
+use App\Services\Shipping\WarehousePickup;
 
 /** Explicit warehouse inventory for tests of cart/auth/pricing, not a production fallback. */
 trait WarehouseInventoryFixtures
@@ -12,7 +13,8 @@ trait WarehouseInventoryFixtures
 
     protected function configureWarehouseInventoryFixtures(): void
     {
-        $this->inventoryWarehouse = Warehouse::create(['address_snapshot' => ['path' => [['kind' => 'region', 'externalId' => 'region48']]], 'name' => 'Test inventory', 'address' => 'Test pickup address', 'source_type' => 'physical', 'stock_mode' => 'quantity', 'is_active' => true, 'pickup_enabled' => true]);
+        $this->inventoryWarehouse = Warehouse::create(['address_snapshot' => ['path' => [['kind' => 'region', 'externalId' => 'region48']]], 'name' => 'Test inventory', 'address' => 'Test pickup address', 'latitude' => 52.6, 'longitude' => 39.6, 'source_type' => 'physical', 'stock_mode' => 'quantity', 'is_active' => true, 'pickup_enabled' => true]);
+        $this->partialMock(WarehousePickup::class)->shouldReceive('customerPoint')->andReturn(['latitude' => 52.6, 'longitude' => 39.6]);
         Product::created(function (Product $product): void {
             $quantity = $product->getAttributes()['stock'] ?? 100;
             $this->inventoryWarehouse->productStocks()->create(['product_id' => $product->id, 'quantity' => $quantity]);

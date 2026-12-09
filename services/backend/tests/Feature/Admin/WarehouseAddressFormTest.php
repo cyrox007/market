@@ -129,4 +129,34 @@ class WarehouseAddressFormTest extends TestCase
         Http::assertSent(fn ($request): bool => str_contains($request->url(), '/address/localities')
             && $request['parentExternalId'] === 'region48');
     }
+
+    public function test_operator_uploads_a_map_and_picks_zones_for_the_profile(): void
+    {
+        $square = fn (float $shift) => [[[39.5 + $shift, 52.5], [39.7 + $shift, 52.5], [39.7 + $shift, 52.7], [39.5 + $shift, 52.7], [39.5 + $shift, 52.5]]];
+        $map = json_encode(['type' => 'FeatureCollection', 'features' => [
+            ['type' => 'Feature', 'properties' => ['description' => 'Город'], 'geometry' => ['type' => 'Polygon', 'coordinates' => $square(0)]],
+            ['type' => 'Feature', 'properties' => ['description' => 'Пригород'], 'geometry' => ['type' => 'Polygon', 'coordinates' => $square(1)]],
+        ]]);
+        $warehouse = Warehouse::create(['name' => 'Склад', 'latitude' => 52.6, 'longitude' => 39.6]);
+        $manager = Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
+            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
+        ]);
+        $manager->mountTableAction('create')
+            ->setTableActionData(['coverage_type' => 'zone'])
+            ->setTableActionData(['map_file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('zones.geojson', $map)])
+            ->setTableActionData(['name' => 'Пригород', 'map_selected' => ['1'], 'base_price' => 900,
+                'delivery_days_min' => 1, 'delivery_days_max' => 2, 'priority' => 100, 'is_active' => true, 'price_per_km' => 0])
+            ->callMountedTableAction()->assertHasNoTableActionErrors();
+        $profile = $warehouse->deliveryProfiles()->firstOrFail();
+        $this->assertSame('zone', $profile->coverage_type);
+        $this->assertSame(['Пригород'], array_column($profile->map_zones, 'name'));
+        $manager->callTableAction('edit', $profile, data: ['name' => 'Ближний пригород'])->assertHasNoTableActionErrors();
+        $this->assertSame(['Пригород'], array_column($profile->fresh()->map_zones, 'name'));
+
+        $html = view('filament.forms.delivery-zones-map', [
+            'getStatePath' => fn () => 'mountedActions.0.data._zones_map', 'warehousePoint' => ['latitude' => 52.6, 'longitude' => 39.6],
+        ])->render();
+        $this->assertStringContainsString("entangle('mountedActions.0.data.map_candidates')", $html);
+        $this->assertStringContainsString("entangle('mountedActions.0.data.map_selected')", $html);
+    }
 }

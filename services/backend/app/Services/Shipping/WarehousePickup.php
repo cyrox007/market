@@ -4,29 +4,23 @@ namespace App\Services\Shipping;
 
 use App\Models\Inventory\Warehouse;
 use App\Models\Page\Store;
+use App\Services\Address\AddressDirectoryClient;
+use App\Services\Address\BuildingCoordinates;
 
 class WarehousePickup
 {
-    public function regionFromAddress(?array $address): ?array
+    /** Точка покупателя по объекту справочника: дом или центр населённого пункта. */
+    public function customerPoint(string $directoryExternalId): ?array
     {
-        $target = $address['target'] ?? [];
-        $region = ($target['kind'] ?? null) === 'region'
-            ? $target
-            : collect($address['path'] ?? [])->firstWhere('kind', 'region');
+        $snapshot = app(AddressDirectoryClient::class)->hierarchy($directoryExternalId);
 
-        if (! $region) {
-            return null;
-        }
-
-        $region['kladrCode'] ??= ctype_digit((string) ($region['externalId'] ?? '')) ? $region['externalId'] : null;
-
-        return $region;
+        return app(BuildingCoordinates::class)->locate($snapshot);
     }
 
-    public function select(int $warehouseId, ?int $storeId, array $lines, ?array $region = null): array
+    public function select(int $warehouseId, ?int $storeId, array $lines, ?array $point): array
     {
         $lines = app(FulfillmentLines::class)->resolve($lines);
-        $option = collect($this->options($lines, region: $region))->first(fn ($row) => $row['warehouse_id'] === $warehouseId && $row['store_id'] === $storeId);
+        $option = collect($this->options($lines, $point))->first(fn ($row) => $row['warehouse_id'] === $warehouseId && $row['store_id'] === $storeId);
         if (! $option) {
             throw \Illuminate\Validation\ValidationException::withMessages(['warehouse_id' => 'Точка самовывоза недоступна или недостаточно остатков.']);
         }
@@ -40,10 +34,11 @@ class WarehousePickup
             ])->values()->all()];
     }
 
-    public function options(array $lines, ?array $point = null, ?array $region = null): array
+    /** Ближайшие пункты выдачи, если хотя бы один из них в пределах радиуса самовывоза. */
+    public function options(array $lines, ?array $point): array
     {
         $lines = app(FulfillmentLines::class)->resolve($lines);
-        if (! $lines) {
+        if (! $lines || ! $point) {
             return [];
         }
         $quantities = collect($lines)->groupBy('product_id')->map(fn ($rows) => $rows->sum('quantity'));
@@ -69,9 +64,8 @@ class WarehousePickup
                     continue;
                 }
                 $site = $warehouse->physicalSite;
-                if ($region !== null && ! app(DirectoryCoverage::class)->matches([$region], [
-                    'path' => [$this->regionFromAddress($site?->address_snapshot ?? $warehouse->address_snapshot) ?? []],
-                ])) {
+                $distance = app(WarehouseDistance::class)->kilometres($warehouse, $point['latitude'], $point['longitude']);
+                if ($distance === null) {
                     continue;
                 }
                 $options[] = ['warehouse_id' => $warehouse->id, 'store_id' => $store?->id,
@@ -82,7 +76,7 @@ class WarehousePickup
                     'name' => $store?->name ?? $warehouse->name, 'address' => $warehouse->physicalSite?->address ?? $warehouse->address,
                     'hours' => $store?->hours, 'opening_hours' => $store?->opening_hours,
                     'timezone' => $store?->timezone ?? 'Europe/Moscow',
-                    'distance_km' => $point ? app(WarehouseDistance::class)->kilometres($warehouse, $point['latitude'], $point['longitude']) : null,
+                    'distance_km' => $distance,
                     'pickup_cost' => 0.0, 'has_preorders' => $hasPreorders,
                     'ready' => $hasPreorders ? ['days_min' => null, 'days_max' => null, 'date_min' => null, 'date_max' => null,
                         'day_type' => 'calendar', 'timezone' => 'Europe/Moscow', 'label' => 'Срок поставки уточняется', 'requires_confirmation' => true]
@@ -91,7 +85,12 @@ class WarehousePickup
             }
         }
 
-        return collect($options)->sort(fn ($a, $b) => [$a['distance_km'] === null, $a['distance_km'] ?? INF, $a['warehouse_id'], $a['store_id'] ?? 0]
-            <=> [$b['distance_km'] === null, $b['distance_km'] ?? INF, $b['warehouse_id'], $b['store_id'] ?? 0])->values()->all();
+        $options = collect($options)->sort(fn ($a, $b) => [$a['distance_km'], $a['warehouse_id'], $a['store_id'] ?? 0]
+            <=> [$b['distance_km'], $b['warehouse_id'], $b['store_id'] ?? 0]);
+        if ($options->isEmpty() || $options->first()['distance_km'] > config('shipping.pickup.radius_km')) {
+            return [];
+        }
+
+        return $options->take(config('shipping.pickup.limit'))->values()->all();
     }
 }

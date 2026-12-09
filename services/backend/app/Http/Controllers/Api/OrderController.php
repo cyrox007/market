@@ -15,6 +15,7 @@ use App\Models\Payment\PaymentMethod;
 use App\Models\Shipping\DeliveryHandlingType;
 use App\Models\Shipping\ShippingLocation;
 use App\Services\Product\ProductRegionRuleService;
+use App\Services\Shipping\WarehousePickup;
 use App\Services\Payment\Contracts\PaymentMethodAvailabilityInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -192,7 +193,7 @@ class OrderController extends Controller
                     },
                 ],
                 'delivery_type' => 'required|in:delivery,pickup',
-                'pickup_region_external_id' => 'required_if:delivery_type,pickup|nullable|string|max:255',
+                'pickup_directory_external_id' => 'required_if:delivery_type,pickup|nullable|string|max:128',
 
                 // Поля для новой системы доставки (сохраняем даже для pickup для информации)
                 'shipping_location_id' => 'prohibited',
@@ -274,13 +275,18 @@ class OrderController extends Controller
                 if (! empty($validated['additional_services']) || ! empty($validated['requires_assembly']) || ! empty($validated['delivery_handling_type_id'])) {
                     throw \Illuminate\Validation\ValidationException::withMessages(['services' => 'Услуги доставки недоступны в расчёте самовывоза.']);
                 }
-                $pickupRegion = $validated['pickup_region_external_id'];
-                $warehouseQuote = ['selected' => app(\App\Services\Shipping\WarehousePickup::class)->select(
+                $pickup = app(WarehousePickup::class);
+                try {
+                    $pickupPoint = $pickup->customerPoint($validated['pickup_directory_external_id']);
+                } catch (\RuntimeException $error) {
+                    report($error);
+                    return response()->json(['message' => 'Адресный справочник временно недоступен.'], 503);
+                }
+                $warehouseQuote = ['selected' => $pickup->select(
                     (int) $validated['warehouse_id'],
                     isset($validated['store_id']) ? (int) $validated['store_id'] : null,
                     app(\App\Services\Shipping\WarehouseDeliveryQuote::class)->cartLines($cartItems),
-                    ['kind' => 'region', 'externalId' => $pickupRegion,
-                        'kladrCode' => ctype_digit($pickupRegion) ? $pickupRegion : null],
+                    $pickupPoint,
                 )];
             }
             if ($bundleComposition === null) {
@@ -393,7 +399,7 @@ class OrderController extends Controller
                     $deliveryHandlingType = DeliveryHandlingType::find($validated['delivery_handling_type_id']);
                 }
                 $selected = $warehouseQuote['selected'];
-                $deliveryCost = $selected['delivery_cost'] ?? 0;
+                $deliveryCost = $selected['delivery_cost'];
                 $assemblyCost = $selected['assembly_cost'];
                 $deliveryDaysMin = $selected['delivery_days_min'];
                 $deliveryDaysMax = $selected['delivery_days_max'];
@@ -424,9 +430,6 @@ class OrderController extends Controller
             // Онлайн-оплата → ожидание оплаты; самовывоз/другие способы → сразу принят
             $isOnlinePayment = in_array((string) $paymentMethodModel->gateway, ['raiffeisen_acquiring', 'raiffeisen_ecom', 'sberbank_acquiring'], true);
             $initialStatus = OrderStatus::MANAGER_PROCESSING;
-            if ($isOnlinePayment && $directoryDelivery && ($warehouseQuote['selected']['mode'] ?? null) === 'other_region') {
-                return response()->json(['message' => 'Онлайн-оплата будет доступна после согласования.'], 422);
-            }
 
             $gatewayClientConfig = null;
             $guestToken = bin2hex(random_bytes(32));

@@ -176,7 +176,7 @@ class FulfillmentFrontContractTest extends TestCase
         \App\Models\Payment\PaymentMethod::create(['code' => 'card', 'name' => 'Карта', 'is_active' => true, 'is_enabled' => true, 'gateway' => 'manual']);
         $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 2])->assertCreated();
         $response = $this->postJson('/api/v1/orders', ['contact_name' => 'Покупатель', 'contact_phone' => '+79991234567', 'contact_email' => 'pickup@example.test',
-            'payment_method' => 'card', 'delivery_type' => 'pickup', 'pickup_region_external_id' => 'region48', 'warehouse_id' => $warehouse->id])->assertCreated()
+            'payment_method' => 'card', 'delivery_type' => 'pickup', 'pickup_directory_external_id' => 'house', 'warehouse_id' => $warehouse->id])->assertCreated()
             ->assertJsonPath('order.fulfillment.mode', 'pickup')->assertJsonPath('order.fulfillment.warehouse_id', $warehouse->id)->assertJsonPath('order.assembly_cost', 0);
         $this->assertSame(5.0, $warehouse->productStocks()->first()->quantity);
         $this->assertSame(2.0, (float) $warehouse->productStocks()->first()->reserved_quantity);
@@ -204,7 +204,7 @@ class FulfillmentFrontContractTest extends TestCase
             'items' => [['product_id' => $sku->id, 'quantity' => 2]],
             'accept_offer' => true, 'accept_personal_data' => true,
             'contact_name' => 'Покупатель', 'contact_phone' => '+79991234567', 'contact_email' => 'direct@example.test',
-            'payment_method' => 'card', 'delivery_type' => 'pickup', 'pickup_region_external_id' => 'region48', 'warehouse_id' => $warehouse->id,
+            'payment_method' => 'card', 'delivery_type' => 'pickup', 'pickup_directory_external_id' => 'house', 'warehouse_id' => $warehouse->id,
         ])->assertCreated();
         $order = \App\Models\Order\Order::findOrFail($response->json('order.id'));
         $this->assertCount(1, $order->items);
