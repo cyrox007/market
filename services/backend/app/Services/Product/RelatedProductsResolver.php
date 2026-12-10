@@ -34,6 +34,7 @@ class RelatedProductsResolver
             $manual = $root->relatedProducts()
                 ->whereNull('parent_product_id')
                 ->active()
+                ->soldSeparately()
                 ->with($eagerLoad)
                 ->limit(self::MAX_VISIBLE)
                 ->get();
@@ -73,6 +74,7 @@ class RelatedProductsResolver
                 ->whereNull('parent_product_id')
                 ->whereHas('taxons', fn ($query) => $query->whereIn('taxons.id', $categoryIds))
                 ->active()
+                ->soldSeparately()
                 ->with($eagerLoad)
                 ->limit(4)
                 ->get();
@@ -86,6 +88,7 @@ class RelatedProductsResolver
         return Product::whereNotIn('id', $excludedIds)
             ->whereNull('parent_product_id')
             ->active()
+            ->soldSeparately()
             ->with($eagerLoad)
             ->limit(4)
             ->get()

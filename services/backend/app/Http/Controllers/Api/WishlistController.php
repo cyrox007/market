@@ -25,6 +25,7 @@ class WishlistController extends Controller
 
         $products = Product::whereIn('id', $productIds)
             ->active()
+            ->soldSeparately()
             ->get()
             ->keyBy('id');
 

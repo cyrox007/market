@@ -296,6 +296,9 @@ class OrderController extends Controller
                         && ! isset(($line->configuration ?? [])['bundle_composition'])) {
                         throw \Illuminate\Validation\ValidationException::withMessages(['items' => 'Комплект необходимо оформить целиком.']);
                     }
+                    if ($sku->isSoldOnlyInBundle() && ! isset(($line->configuration ?? [])['bundle_composition'])) {
+                        throw \Illuminate\Validation\ValidationException::withMessages(['items' => 'Товар «'.$sku->name.'» продаётся только в составе комплекта.']);
+                    }
                 }
             }
             $subtotal = 0;
@@ -934,6 +937,13 @@ class OrderController extends Controller
                 $skippedItems[] = [
                     'product_id' => $item->product_id,
                     'reason' => 'Товар не найден',
+                ];
+                continue;
+            }
+            if ($product->isSoldOnlyInBundle()) {
+                $skippedItems[] = [
+                    'product_id' => $item->product_id,
+                    'reason' => 'Продаётся только в составе комплекта',
                 ];
                 continue;
             }

@@ -406,6 +406,12 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         return !is_null($this->attributes['parent_product_id'] ?? $this->parent_product_id ?? null);
     }
 
+    /** Галочка «Не продаётся отдельно» ставится на карточку и действует на её предложения. */
+    public function isSoldOnlyInBundle(): bool
+    {
+        return (bool) $this->sold_only_in_bundle || (bool) $this->parentProduct?->sold_only_in_bundle;
+    }
+
     public function siteUrl(): string
     {
         return url('/product/'.$this->slug);
@@ -1033,6 +1039,13 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
                 $offer->whereNotNull('parent_product_id')->whereHas('parentProduct', fn (Builder $parent) => $parent->active()->whereNull('parent_product_id'));
             });
         });
+    }
+
+    /** Товары, которые продаются по отдельности. */
+    public function scopeSoldSeparately(Builder $query): Builder
+    {
+        return $query->where($query->qualifyColumn('sold_only_in_bundle'), false)
+            ->whereDoesntHave('parentProduct', fn (Builder $parent) => $parent->where('sold_only_in_bundle', true));
     }
 
     /** Filter by own or inherited category, including descendant categories. */

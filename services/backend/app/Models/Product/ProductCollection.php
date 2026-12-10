@@ -98,7 +98,7 @@ class ProductCollection extends Model
             return;
         }
 
-        $query = Product::query()->catalogItems();
+        $query = Product::query()->catalogItems()->soldSeparately();
 
         // Применяем соответствующий скоуп
         switch ($this->scope_type) {
@@ -140,7 +140,8 @@ class ProductCollection extends Model
                     'manufacturer',
                     'media',
                 ])
-                ->catalogItems();
+                ->catalogItems()
+                ->soldSeparately();
 
             switch ($this->scope_type) {
                 case 'featured':
@@ -162,7 +163,7 @@ class ProductCollection extends Model
             if ($ids === []) {
                 return collect();
             }
-            $query = Product::query()->catalogItems()
+            $query = Product::query()->catalogItems()->soldSeparately()
                 ->where(fn ($scope) => $scope->whereIn('products.id', $ids)->orWhereIn('products.parent_product_id', $ids))
                 ->with([
                     'taxons',
