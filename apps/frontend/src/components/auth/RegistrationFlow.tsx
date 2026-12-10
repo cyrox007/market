@@ -36,6 +36,7 @@ export default function RegistrationFlow({ onSuccess, onSwitch, switchTo, loginE
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [complete, setComplete] = useState(false);
+  const [loginDisabledAtCompletion, setLoginDisabledAtCompletion] = useState(false);
   const pending = useRef(false);
   const step = draft ? (draft.verified ? 'profile' : 'code') : 'email';
   const heading = useRef<HTMLHeadingElement>(null);
@@ -144,7 +145,10 @@ export default function RegistrationFlow({ onSuccess, onSwitch, switchTo, loginE
         patronymic: fieldValue(fields, 'patronymic') || null,
         phone: `+7${phone.slice(1)}`,
       });
-      if (authenticated === false || !loginEnabled) setComplete(true);
+      if (authenticated === false || !loginEnabled) {
+        setLoginDisabledAtCompletion(true);
+        setComplete(true);
+      }
       else onSuccess();
     });
   }

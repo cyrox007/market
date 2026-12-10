@@ -74,7 +74,9 @@ export function AuthProvider({
   const register = useCallback(
     async (data: RegistrationData | VerifiedRegistrationData) => {
       const response = await api.auth.register(data);
-      setUser(response.authenticated === false ? null : response.user);
+      const authenticated = response.authenticated !== false;
+      setUser(authenticated ? response.user : null);
+      return authenticated;
     },
     [],
   );
