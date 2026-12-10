@@ -5,6 +5,7 @@ import { usePublicAuthSettings } from '../../hooks/usePublicAuthSettings';
 import PhoneInput from '../ui/PhoneInput';
 import { Button } from '../ui/primitives';
 import PublicAuthNotice from './PublicAuthNotice';
+import RegistrationFlow from './RegistrationFlow';
 
 export default function RegisterForm({
   onSuccess,
@@ -73,8 +74,8 @@ export default function RegisterForm({
         phone: formData.phone,
       };
 
-      await register(registerData);
-      if (access.loginEnabled) onSuccess();
+      const authenticated = await register(registerData);
+      if (authenticated !== false && access.loginEnabled) onSuccess();
       else setRegistrationComplete(true);
     } catch (err: any) {
       const errorMessage =
@@ -111,6 +112,10 @@ export default function RegisterForm({
     return (
       <PublicAuthNotice embedded={Boolean(onSwitch)} title="Регистрация временно отключена." />
     );
+
+  if (import.meta.env.VITE_REGISTRATION_FLOW_ENABLED === 'true') {
+    return <RegistrationFlow onSuccess={onSuccess} onSwitch={onSwitch} switchTo={switchTo} loginEnabled={access.loginEnabled} />;
+  }
 
   return (
     <>

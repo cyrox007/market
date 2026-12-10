@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useId } from 'react';
 import { useParams, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { api, type Order } from '../../../lib/api';
 import { consumeGuestOrderLink } from '../../../lib/guest-order-access';
@@ -20,19 +20,33 @@ import {
   type GatewayClientConfig,
 } from '../../../utils/paymentUtils';
 import Icon from '../../../components/ui/icons/Icon';
-import { Info, TriangleAlert } from 'lucide-react';
+import { useSWRConfig } from 'swr';
+import { apiErrorMessage } from '../../../lib/api-error';
+import { runSessionTask } from '../../../lib/session-queue';
 import backIcon from '../../../components/orders/assets/FiChevronLeft.svg';
 import chevron from '../../../components/orders/assets/FiChevronRight.svg';
 import truck from '../../../components/orders/assets/FiTruck.svg';
 import person from '../../../components/orders/assets/FiUser.svg';
 import clock from '../../../components/orders/assets/FiClock.svg';
-import { Button } from '../../../components/ui/primitives';
+import { Button, Modal } from '../../../components/ui/primitives';
 import { PAGE_CONTAINER } from '../../../lib/layout';
 
 export default function OrderDetail() {
   const search = useLocation().state?.ordersSearch;
   const ordersUrl = typeof search === 'string' && search.startsWith('?') ? `/orders${search}` : '/orders';
   const { openCart } = useCartPanel();
+  const { mutate } = useSWRConfig();
+  const reasonId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const cancelPending = useRef(false);
+  const repeatPending = useRef(false);
+  const profilePending = useRef(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [isRepeating, setIsRepeating] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+  const [reasonError, setReasonError] = useState('');
+  const [profileError, setProfileError] = useState('');
+  const [repeatError, setRepeatError] = useState('');
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user, updateProfile } = useAuth();
@@ -42,11 +56,7 @@ export default function OrderDetail() {
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancellationReason, setCancellationReason] = useState('');
   const [showSyncModal, setShowSyncModal] = useState(false);
-  const [syncData, setSyncData] = useState<{
-    profileNeedsUpdate: boolean;
-    addressData: any;
-    shippingLocationId: number | null;
-  } | null>(null);
+  const [savedProfile, setSavedProfile] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isPaymentLoading, setIsPaymentLoading] = useState(false);
   const [isPaymentChecking, setIsPaymentChecking] = useState(false);
@@ -123,7 +133,7 @@ export default function OrderDetail() {
 
     // Редкий heartbeat, чтобы не дёргать API слишком часто.
     const pollTimer = window.setInterval(() => {
-      loadOrder(order.id);
+      loadOrder(order.id, true);
     }, 30000);
 
     return () => window.clearInterval(pollTimer);
@@ -139,7 +149,7 @@ export default function OrderDetail() {
     const delayMs = Math.max(0, deadlineMs - nowMs + 2000);
 
     const timeoutId = window.setTimeout(() => {
-      loadOrder(order.id);
+      loadOrder(order.id, true);
     }, delayMs);
 
     return () => window.clearTimeout(timeoutId);
@@ -153,11 +163,6 @@ export default function OrderDetail() {
         const data = JSON.parse(syncDataStr);
         // Проверяем, что это данные для текущего заказа
         if (data.orderId === order.id) {
-          setSyncData({
-            profileNeedsUpdate: data.profileNeedsUpdate,
-            addressData: data.addressData,
-            shippingLocationId: data.shippingLocationId,
-          });
           setShowSyncModal(true);
           // Удаляем данные из sessionStorage
           sessionStorage.removeItem('checkout_sync_data');
@@ -168,9 +173,11 @@ export default function OrderDetail() {
     }
   }, [order, user]);
 
-  const loadOrder = async (orderId: number) => {
-    setIsLoading(true);
-    setError(null);
+  const loadOrder = async (orderId: number, background = false) => {
+    if (!background) {
+      setIsLoading(true);
+      setError(null);
+    }
     try {
       const response = await api.orders.get(orderId);
       const serverTimeMs = Date.parse(response.order.server_time ?? '');
@@ -178,9 +185,9 @@ export default function OrderDetail() {
       setOrder(response.order);
     } catch (err: any) {
       console.error('Failed to load order:', err);
-      setError('Не удалось загрузить заказ');
+      if (!background) setError('Не удалось загрузить заказ');
     } finally {
-      setIsLoading(false);
+      if (!background) setIsLoading(false);
     }
   };
 
@@ -246,85 +253,109 @@ export default function OrderDetail() {
   }, [order, searchParams, setSearchParams, openPaymentPage]);
 
   const handleCancelOrder = async () => {
-    if (!order) return;
-
+    if (!order || cancelPending.current) return;
+    const reason = cancellationReason.trim();
+    const request = !order.can_be_cancelled;
+    if (request && reason.length < 3) {
+      setReasonError('Укажите причину обращения — не менее 3 символов.');
+      document.getElementById(reasonId)?.focus();
+      return;
+    }
+    cancelPending.current = true;
+    setIsCancelling(true);
+    setCancelError('');
     try {
-      if (order.can_request_cancellation && !order.can_be_cancelled) {
-        if (cancellationReason.trim().length < 3) { alert('Укажите причину обращения — не менее 3 символов.'); return; }
-        await api.orders.requestCancellation(order.id, cancellationReason.trim());
-      } else await api.orders.cancel(order.id, cancellationReason ? { comment: cancellationReason } : undefined);
+      if (request) {
+        const response = await api.orders.requestCancellation(order.id, reason);
+        setOrder({ ...order, cancellation_request: response.request });
+      } else {
+        const response = await api.orders.cancel(order.id, reason ? { comment: reason } : undefined);
+        setOrder({ ...order, ...response.order });
+      }
       setShowCancelModal(false);
-      await loadOrder(order.id);
-    } catch (err: any) {
-      console.error('Failed to cancel order:', err);
-      const errorMessage = err?.data?.message || err?.message || 'Ошибка отмены заказа';
-      alert(errorMessage);
+      setCancellationReason('');
+      headingRef.current?.focus();
+      await loadOrder(order.id, true);
+    } catch (problem) {
+      const field = (problem as { data?: { errors?: { reason?: string[] } } })?.data?.errors?.reason?.[0];
+      if (field) {
+        setReasonError(field);
+        document.getElementById(reasonId)?.focus();
+      } else {
+        setCancelError(apiErrorMessage(problem, 'Не удалось отменить заказ. Попробуйте ещё раз.'));
+      }
+    } finally {
+      cancelPending.current = false;
+      setIsCancelling(false);
     }
   };
 
   const handleRepeatOrder = async () => {
-    if (!order) return;
-
+    if (!order || repeatPending.current) return;
+    repeatPending.current = true;
+    setIsRepeating(true);
+    setRepeatError('');
     try {
-      const response = await api.orders.repeat(order.id);
-      const message = response?.message || 'Товары добавлены в корзину';
-
-      // Показываем информативное сообщение
-      if (response?.skipped_count && response.skipped_count > 0) {
-        alert(
-          `${message}\n\nОбратите внимание: некоторые товары не были добавлены, так как они недоступны.`,
-        );
-      } else {
-        alert(message);
-      }
-
-      openCart();
-    } catch (err: any) {
-      console.error('Failed to repeat order:', err);
-      const errorMessage = err?.data?.message || err?.message || 'Ошибка повторения заказа';
-      alert(errorMessage);
+      const response = await runSessionTask(() => api.orders.repeat(order.id));
+      void mutate((key) => key === '/api/cart' || (typeof key === 'string' && key.startsWith('/api/cart?')));
+      openCart(response.skipped_count > 0
+        ? { notice: 'Некоторые товары из заказа пропущены, потому что они недоступны.' }
+        : undefined);
+    } catch (problem) {
+      setRepeatError(apiErrorMessage(problem, 'Не удалось повторить заказ. Попробуйте ещё раз.'));
+    } finally {
+      repeatPending.current = false;
+      setIsRepeating(false);
     }
   };
 
+  const profileAddress = order?.address;
+  const profileNeedsUpdate = !!(user && order && (
+    (order.contact_name && user.name !== order.contact_name) ||
+    (order.contact_phone && user.phone !== order.contact_phone)
+  ));
+  const canSaveProfile = user && !savedProfile && (profileNeedsUpdate || profileAddress?.directory_external_id);
   const handleUpdateProfile = async () => {
-    if (!order || !user) return;
-
+    if (!order || !user || profilePending.current) return;
+    profilePending.current = true;
     setIsUpdating(true);
+    setProfileError('');
     try {
-      // Обновляем профиль данными из заказа
-      await updateProfile({
-        name: order.contact_name,
-        phone: order.contact_phone,
-      });
-
-      // Если нужно сохранить адрес
-      if (syncData?.addressData && order.address?.directory_external_id) {
-        try {
+      if (profileNeedsUpdate) {
+        await updateProfile({
+          ...(order.contact_name ? { name: order.contact_name } : {}),
+          ...(order.contact_phone ? { phone: order.contact_phone } : {}),
+        });
+      }
+      const directoryId = profileAddress?.directory_external_id;
+      if (profileAddress && directoryId) {
+        const address = profileAddress;
+        const { data: saved } = await api.addresses.list();
+        const alreadySaved = saved.some((entry) =>
+          entry.id === address.id || (
+            entry.directory_external_id === address.directory_external_id &&
+            (entry.apartment ?? '') === (address.apartment ?? '') &&
+            (entry.entrance ?? '') === (address.entrance ?? '')
+          ),
+        );
+        if (!alreadySaved) {
           await api.addresses.create({
             title: 'Адрес доставки',
-            directory_external_id: order.address.directory_external_id,
-            apartment: syncData.addressData.apartment || undefined,
-            entrance: syncData.addressData.entrance || undefined,
+            directory_external_id: directoryId,
+            apartment: address.apartment || undefined,
+            entrance: address.entrance || undefined,
           });
-        } catch (err) {
-          console.error('Failed to save address:', err);
-          // Не показываем ошибку пользователю, так как профиль уже обновлен
         }
       }
-
       setShowSyncModal(false);
-      setSyncData(null);
-    } catch (err: any) {
-      console.error('Failed to update profile:', err);
-      alert('Ошибка обновления профиля');
+      setSavedProfile(true);
+      headingRef.current?.focus();
+    } catch (problem) {
+      setProfileError(apiErrorMessage(problem, 'Не удалось сохранить данные в профиль. Попробуйте ещё раз.'));
     } finally {
+      profilePending.current = false;
       setIsUpdating(false);
     }
-  };
-
-  const handleSkipSync = () => {
-    setShowSyncModal(false);
-    setSyncData(null);
   };
 
   if (isLoading) {
@@ -404,7 +435,7 @@ export default function OrderDetail() {
           <Link to={ordersUrl} aria-label="Вернуться к заказам" className="grid size-6 shrink-0 place-items-center rounded-full focus-visible:ring-2 focus-visible:ring-brand-green">
             <img src={backIcon} alt="" />
           </Link>
-          <h1 className="break-words font-display text-36 font-bold tracking-tight max-vsm:text-24">Заказ № {order.number}</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="break-words font-display text-36 font-bold tracking-tight max-vsm:text-24">Заказ № {order.number}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-3 md:mr-auto vsm:max-md:ml-auto">
           {order.presentation ? (
@@ -681,9 +712,15 @@ export default function OrderDetail() {
                 Связаться с менеджером
               </Button>
             )}
-            {user && <Button onClick={handleRepeatOrder} variant="ghost" size="sm">Повторить заказ</Button>}
+            {repeatError && <p role="alert" className="text-14 text-brand-red">{repeatError}</p>}
+            {user && <Button onClick={handleRepeatOrder} isLoading={isRepeating} variant="ghost" size="sm">Повторить заказ</Button>}
+            {canSaveProfile && (
+              <Button onClick={() => { setProfileError(''); setShowSyncModal(true); }} variant="ghost" size="sm">
+                Сохранить данные в профиль
+              </Button>
+            )}
             {(order.can_be_cancelled || (order.can_request_cancellation && !order.cancellation_request)) && (
-              <Button onClick={() => setShowCancelModal(true)} variant="outline" shape="rounded" size="sm">
+              <Button onClick={() => { setCancelError(''); setReasonError(''); setShowCancelModal(true); }} variant="outline" shape="rounded" size="sm">
                 {order.can_be_cancelled ? 'Отменить заказ' : 'Подать заявку на отмену'}
               </Button>
             )}
@@ -691,87 +728,71 @@ export default function OrderDetail() {
         </section>
       </div>
 
-      {/* Sync Profile Modal */}
-      {showSyncModal && syncData && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl p-8 max-w-md w-full">
-            <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4">
-              <Info className="size-[1em] text-3xl text-blue-600" />
-            </div>
-            <h3 className="text-2xl font-bold text-center mb-2">Обновить профиль?</h3>
-            <p className="text-gray-600 text-center mb-6">
-              {syncData.profileNeedsUpdate && syncData.addressData
-                ? 'Данные в заказе отличаются от данных в вашем профиле. Хотите обновить профиль и сохранить адрес доставки?'
-                : syncData.profileNeedsUpdate
-                  ? 'Данные в заказе отличаются от данных в вашем профиле. Хотите обновить профиль?'
-                  : 'Хотите сохранить адрес доставки в ваш профиль?'}
-            </p>
-            {syncData.profileNeedsUpdate && (
-              <div className="bg-gray-50 rounded-lg p-4 mb-4 text-sm">
-                <p className="font-medium mb-2">Изменения:</p>
-                {user?.name !== order.contact_name && (
-                  <p className="text-gray-600">
-                    Имя: {user?.name} → {order.contact_name}
-                  </p>
-                )}
-                {user?.phone !== order.contact_phone && (
-                  <p className="text-gray-600">
-                    Телефон: {user?.phone || 'не указан'} → {order.contact_phone}
-                  </p>
-                )}
-              </div>
-            )}
-            <div className="flex gap-3">
-              <button
-                onClick={handleSkipSync}
-                disabled={isUpdating}
-                className="flex-1 px-6 py-3 border border-gray-300 rounded-lg font-medium hover:bg-gray-50 transition-colors whitespace-nowrap disabled:opacity-50"
-              >
-                Пропустить
-              </button>
-              <button
-                onClick={handleUpdateProfile}
-                disabled={isUpdating}
-                className="flex-1 px-6 py-3 bg-red-600 text-white rounded-lg font-medium hover:bg-red-700 transition-colors whitespace-nowrap disabled:opacity-50"
-              >
-                {isUpdating ? 'Обновление...' : 'Обновить'}
-              </button>
-            </div>
+      <Modal
+        open={showSyncModal}
+        onClose={() => { if (!profilePending.current) setShowSyncModal(false); }}
+        title="Сохранить данные в профиль?"
+        footer={
+          <div className="flex flex-wrap justify-end gap-3">
+            <Button shape="rounded" variant="outline" disabled={isUpdating} onClick={() => setShowSyncModal(false)}>Назад</Button>
+            <Button shape="rounded" isLoading={isUpdating} onClick={handleUpdateProfile}>Сохранить</Button>
           </div>
+        }
+      >
+        <div className="space-y-4 text-14 text-ink-secondary">
+          {profileNeedsUpdate && (
+            <div className="space-y-2 rounded-btn bg-surface-grey p-4">
+              <p>Контактные данные из заказа появятся в вашем профиле.</p>
+              {order.contact_name && user?.name !== order.contact_name && <p>Имя: {order.contact_name}</p>}
+              {order.contact_phone && user?.phone !== order.contact_phone && <p>Телефон: {order.contact_phone}</p>}
+            </div>
+          )}
+          {profileAddress?.directory_external_id && <p>Адрес доставки из заказа будет доступен при следующих покупках.</p>}
+          {profileError && <p role="alert" className="text-brand-red">{profileError}</p>}
         </div>
-      )}
+      </Modal>
 
-      {/* Cancel Order Modal */}
-      {showCancelModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl p-8 max-w-md w-full">
-            <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-              <TriangleAlert className="size-[1em] text-3xl text-red-600" />
-            </div>
-            <h3 className="text-2xl font-bold text-center mb-2">{order.can_be_cancelled ? 'Отменить заказ?' : 'Обращение об отмене'}</h3>
-            <p className="text-gray-600 text-center mb-6">
-              {order.can_be_cancelled ? `Вы уверены, что хотите отменить заказ №${order.number}?` : 'Период самостоятельной отмены завершён. Менеджер рассмотрит вашу заявку; заказ пока остаётся в работе.'}
-            </p>
-            <label className="block mb-4">Причина
-              <textarea value={cancellationReason} onChange={(event) => setCancellationReason(event.target.value)} maxLength={1000} className="block w-full border rounded p-2" />
-            </label>
-            <div className="flex gap-3">
-              <button
-                onClick={() => setShowCancelModal(false)}
-                className="flex-1 px-6 py-3 border border-gray-300 rounded-lg font-medium hover:bg-gray-50 transition-colors whitespace-nowrap"
-              >
-                Назад
-              </button>
-              <button
-                onClick={handleCancelOrder}
-                className="flex-1 px-6 py-3 bg-red-600 text-white rounded-lg font-medium hover:bg-red-700 transition-colors whitespace-nowrap"
-              >
-                {order.can_be_cancelled ? 'Отменить заказ' : 'Отправить обращение'}
-              </button>
-            </div>
+      <Modal
+        open={showCancelModal}
+        onClose={() => { if (!cancelPending.current) setShowCancelModal(false); }}
+        title={order.can_be_cancelled ? 'Отменить заказ?' : 'Обращение об отмене'}
+        footer={
+          <div className="flex flex-wrap justify-end gap-3">
+            <Button shape="rounded" variant="outline" disabled={isCancelling} onClick={() => setShowCancelModal(false)}>Назад</Button>
+            <Button shape="rounded" isLoading={isCancelling} onClick={handleCancelOrder}>
+              {order.can_be_cancelled ? 'Отменить заказ' : 'Отправить обращение'}
+            </Button>
           </div>
+        }
+      >
+        <div className="space-y-4 text-14">
+          <p className="text-ink-secondary">
+            {order.can_be_cancelled
+              ? `Вы уверены, что хотите отменить заказ №${order.number}?`
+              : 'Период самостоятельной отмены завершился. Менеджер рассмотрит вашу заявку, пока заказ остаётся в работе.'}
+          </p>
+          <div>
+            <label htmlFor={reasonId} className="mb-2 block font-medium">Причина</label>
+            <textarea
+              id={reasonId}
+              aria-required={!order.can_be_cancelled}
+              aria-invalid={!!reasonError}
+              aria-describedby={reasonError ? `${reasonId}-error` : undefined}
+              value={cancellationReason}
+              onChange={(event) => {
+                setCancellationReason(event.target.value);
+                setReasonError('');
+              }}
+              disabled={isCancelling}
+              maxLength={1000}
+              rows={3}
+              className="block w-full rounded-btn border border-surface-border p-3 focus-visible:outline-brand-green"
+            />
+            {reasonError && <p id={`${reasonId}-error`} role="alert" className="mt-1 text-brand-red">{reasonError}</p>}
+          </div>
+          {cancelError && <p role="alert" className="text-brand-red">{cancelError}</p>}
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

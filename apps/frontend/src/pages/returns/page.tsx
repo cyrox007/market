@@ -1,3 +1,4 @@
+import InfoPage from '../../components/layout/InfoPage';
 import { Link } from 'react-router-dom';
 import { FOOTER_CONTACTS } from '../../components/layout/Footer/lib/links';
 import { usePageSeo } from '../../hooks/usePageSeo';
@@ -18,11 +19,8 @@ export default function Returns() {
   const { phone, email } = FOOTER_CONTACTS;
 
   return (
-    <main className="mx-auto max-w-4xl px-4 py-10 md:py-16">
-      <Link to="/" className={linkClass}>Главная</Link>
-      <h1 className="mt-5 text-3xl font-bold md:text-5xl">Возврат товара</h1>
-
-      <div className="mt-8 space-y-8 text-ink">
+    <InfoPage title="Возврат товара">
+      <div className="max-w-3xl space-y-8 text-ink">
         <section>
           <h2 className="mb-3 text-2xl font-semibold">Если заказ ещё не получен</h2>
           <p>
@@ -83,6 +81,6 @@ export default function Returns() {
           </p>
         </section>
       </div>
-    </main>
+    </InfoPage>
   );
 }

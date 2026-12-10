@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 
 export interface CartPanelState {
   isOpen: boolean;
-  openCart: () => void;
+  openCart: (options?: { notice: string }) => void;
+  notice?: string;
   closeCart: () => void;
 }
 export const CartPanelContext = createContext<CartPanelState | null>(null);

@@ -3,13 +3,24 @@ import { PAGE_CONTAINER } from '../../../lib/layout';
 
 export function ProductPageSkeleton() {
   return (
-    <div className="min-h-screen bg-white">
-      <div className="max-w-[1280px] mx-auto px-4 py-12">
-        <div className="animate-pulse">
-          <div className="h-8 bg-gray-200 rounded w-64 mb-6" />
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_280px] gap-6">
-            <div className="h-[600px] bg-gray-200 rounded-2xl" />
-            <div className="h-96 bg-gray-200 rounded-2xl" />
+    <div aria-busy="true" className="mx-auto max-w-[1280px] px-4 py-6">
+      <p className="sr-only" role="status">Загрузка товара…</p>
+      <div aria-hidden className="motion-safe:animate-pulse">
+        <div className="mb-6 h-4 w-56 max-w-full rounded-badge bg-surface-grey" />
+        <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_441.5px]">
+          <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,146.5fr)_minmax(0,616fr)]">
+            <div className="hidden space-y-3 md:block">
+              {[1, 2, 3].map((image) => (
+                <div key={image} className="aspect-square rounded-btn bg-surface-grey" />
+              ))}
+            </div>
+            <div className="aspect-square rounded-btn bg-surface-grey" />
+          </div>
+          <div className="space-y-5 rounded-card border border-surface-border p-6 max-vsm:p-4">
+            <div className="h-7 w-4/5 rounded-badge bg-surface-grey" />
+            <div className="h-4 w-2/5 rounded-badge bg-surface-grey" />
+            <div className="h-8 w-28 rounded-badge bg-surface-grey" />
+            <div className="h-[52px] rounded-btn bg-surface-grey" />
           </div>
         </div>
       </div>

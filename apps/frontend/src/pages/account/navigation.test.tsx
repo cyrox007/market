@@ -59,7 +59,7 @@ it('redirects the legacy order section to the single order list', async () => {
 
 it.each([
   ['settings', 'Уведомления'],
-  ['bonuses', 'История начислений'],
+  ['bonuses', 'Бонусная программа'],
 ])('opens %s directly', async (section, title) => {
   openAccount('/account?section=' + section);
   expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();

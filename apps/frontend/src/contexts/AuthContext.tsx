@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
-import { api, type User, type RegistrationData, type ProfileUpdateData } from '../lib/api';
+import { api, type User, type RegistrationData, type VerifiedRegistrationData, type ProfileUpdateData } from '../lib/api';
 import { AuthContext, type AuthContextType } from './auth-context';
 
 interface AuthProviderProps {
@@ -72,9 +72,11 @@ export function AuthProvider({
   }, []);
 
   const register = useCallback(
-    async (data: RegistrationData) => {
+    async (data: RegistrationData | VerifiedRegistrationData) => {
       const response = await api.auth.register(data);
-      setUser(response.authenticated === false ? null : response.user);
+      const authenticated = response.authenticated !== false;
+      setUser(authenticated ? response.user : null);
+      return authenticated;
     },
     [],
   );

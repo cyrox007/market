@@ -28,8 +28,8 @@ export function usePublicAuthSettings() {
   });
   return {
     ready: Boolean(data),
-    registrationEnabled: data?.registration_enabled === true,
-    loginEnabled: data?.login_enabled === true,
+    registrationEnabled: !error && data?.registration_enabled === true,
+    loginEnabled: !error && data?.login_enabled === true,
     error,
     reload: () => mutate(),
   };

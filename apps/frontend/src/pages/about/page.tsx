@@ -1,62 +1,28 @@
-import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import useSWR from 'swr';
+import InfoPage from '../../components/layout/InfoPage';
+import EmptyState from '../../components/catalog/EmptyState';
+import { Button } from '../../components/ui/primitives';
 import { usePageSeo } from '../../hooks/usePageSeo';
-import { api, type AboutPage } from '../../lib/api';
+import { api } from '../../lib/api';
 import Icon from '../../components/ui/icons/Icon';
-import { ChevronRight, Star, User } from 'lucide-react';
+import { Star, User } from 'lucide-react';
 
 export default function About() {
-  const [aboutData, setAboutData] = useState<AboutPage | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
+  const { data, error, isValidating, mutate } = useSWR('/api/about', api.about.get, { shouldRetryOnError: false });
+  const aboutData = data?.about;
   usePageSeo(aboutData?.seo ?? null);
-
-  useEffect(() => {
-    const loadData = async () => {
-      try {
-        setIsLoading(true);
-        setError(null);
-        const response = await api.about.get();
-        setAboutData(response.about);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Ошибка загрузки данных');
-        console.error('Failed to load about page:', err);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    loadData();
-  }, []);
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-white">
-        <div className="max-w-7xl mx-auto px-4 py-12">
-          <div className="flex items-center justify-center py-16">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-red-600"></div>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   if (error || !aboutData) {
     return (
-      <div className="min-h-screen bg-white">
-        <div className="max-w-7xl mx-auto px-4 py-12">
-          <div className="text-center py-16">
-            <p className="text-red-600 mb-4">{error || 'Данные не найдены'}</p>
-            <button
-              onClick={() => window.location.reload()}
-              className="bg-red-600 text-white px-6 py-3 rounded-lg hover:bg-red-700"
-            >
-              Обновить страницу
-            </button>
-          </div>
-        </div>
-      </div>
+      <InfoPage title="О нас">
+        {error ? (
+          <EmptyState title="Не удалось загрузить информацию о компании"
+            action={<Button shape="rounded" isLoading={isValidating} onClick={() => void mutate()}>Попробовать снова</Button>}
+          />
+        ) : data ? (
+          <EmptyState title="Информация о компании пока не опубликована" />
+        ) : <p role="status" className="text-14 text-ink-secondary">Загрузка информации о компании…</p>}
+      </InfoPage>
     );
   }
 
@@ -69,40 +35,15 @@ export default function About() {
   };
 
   return (
-    <div className="min-h-screen bg-white">
-      {/* Hero */}
-      <div className="relative h-[500px] overflow-hidden">
-        {aboutData.hero_image ? (
+    <InfoPage title={aboutData.hero_title || 'О компании Светофор Мебели'} label="О нас" description={aboutData.hero_description}>
+      <div>
+        {aboutData.hero_image && (
           <img
             src={aboutData.hero_image_fullhd || aboutData.hero_image_hd || aboutData.hero_image}
-            alt={aboutData.hero_title || 'О нас'}
-            className="w-full h-full object-cover object-top"
+            alt=""
+            className="mb-10 aspect-[3/1] w-full rounded-card object-cover max-vsm:aspect-video"
           />
-        ) : (
-          <div className="w-full h-full bg-gradient-to-r from-red-600 to-yellow-500"></div>
         )}
-        <div className="absolute inset-0 bg-gradient-to-r from-red-600/90 to-yellow-500/90 flex items-center">
-          <div className="max-w-7xl mx-auto px-4 text-white">
-            <h1 className="text-5xl font-bold mb-4">
-              {aboutData.hero_title || 'О компании Светофор Мебели'}
-            </h1>
-            {aboutData.hero_description && (
-              <p className="text-xl opacity-90 max-w-2xl">{aboutData.hero_description}</p>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="max-w-7xl mx-auto px-4 py-16">
-        {/* Breadcrumbs */}
-        <div className="flex items-center gap-2 text-xs sm:text-sm mb-6">
-          <Link to="/" className="text-gray-600 hover:text-red-600">
-            Главная
-          </Link>
-          <ChevronRight className="size-[1em] text-gray-400" />
-          <span className="text-gray-900">О нас</span>
-        </div>
-
         {/* Our Story */}
         {aboutData.story_title && (
           <div className="mb-16">
@@ -124,7 +65,7 @@ export default function About() {
                       key={idx}
                       src={img.fullhd || img.hd || img.url}
                       alt={`История ${idx + 1}`}
-                      className={`w-full h-64 object-cover object-top rounded-2xl ${idx === 1 ? 'mt-8' : ''}`}
+                      className={`w-full h-64 object-cover object-top rounded-card ${idx === 1 ? 'mt-8' : ''}`}
                     />
                   ))}
                 </div>
@@ -137,7 +78,7 @@ export default function About() {
         {(statistics.years || statistics.stores || statistics.clients || statistics.products) && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mb-16">
             {statistics.years && (
-              <div className="bg-red-50 rounded-2xl p-8 text-center">
+              <div className="bg-red-50 rounded-card p-8 text-center">
                 <div className="text-4xl font-bold text-red-600 mb-2">
                   {formatNumber(statistics.years)}
                 </div>
@@ -145,7 +86,7 @@ export default function About() {
               </div>
             )}
             {statistics.stores && (
-              <div className="bg-yellow-50 rounded-2xl p-8 text-center">
+              <div className="bg-yellow-50 rounded-card p-8 text-center">
                 <div className="text-4xl font-bold text-yellow-600 mb-2">
                   {formatNumber(statistics.stores)}
                 </div>
@@ -153,7 +94,7 @@ export default function About() {
               </div>
             )}
             {statistics.clients && (
-              <div className="bg-green-50 rounded-2xl p-8 text-center">
+              <div className="bg-green-50 rounded-card p-8 text-center">
                 <div className="text-4xl font-bold text-green-600 mb-2">
                   {formatNumber(statistics.clients)}
                 </div>
@@ -161,7 +102,7 @@ export default function About() {
               </div>
             )}
             {statistics.products && (
-              <div className="bg-red-50 rounded-2xl p-8 text-center">
+              <div className="bg-red-50 rounded-card p-8 text-center">
                 <div className="text-4xl font-bold text-red-600 mb-2">
                   {formatNumber(statistics.products)}
                 </div>
@@ -199,7 +140,7 @@ export default function About() {
                 return (
                   <div
                     key={advantage.id}
-                    className={`bg-white border-2 ${colors.border} rounded-2xl p-8`}
+                    className={`bg-white border-2 ${colors.border} rounded-card p-8`}
                   >
                     <div
                       className={`w-16 h-16 ${colors.bg} rounded-full flex items-center justify-center mb-6`}
@@ -242,7 +183,7 @@ export default function About() {
                     )}
                   </div>
                   <h3 className="font-bold text-lg mb-1">{member.name}</h3>
-                  <p className="text-gray-600">{member.position}</p>
+                  <p className="text-ink-secondary">{member.position}</p>
                 </div>
               ))}
             </div>
@@ -250,27 +191,17 @@ export default function About() {
         )}
 
         {/* CTA */}
-        <div className="bg-gradient-to-r from-red-600 to-yellow-500 text-white rounded-2xl p-12 text-center">
+        <div className="rounded-card bg-surface-grey p-8 text-center max-vsm:p-4">
           <h2 className="text-3xl font-bold mb-4">Станьте частью нашей истории</h2>
           <p className="text-xl mb-8 opacity-90">
             Посетите наши салоны и убедитесь в качестве нашей мебели
           </p>
           <div className="flex flex-wrap justify-center gap-4">
-            <Link
-              to="/stores"
-              className="bg-white text-red-600 px-8 py-4 rounded-lg font-medium text-lg hover:bg-gray-100 transition-colors whitespace-nowrap"
-            >
-              Наши магазины
-            </Link>
-            <Link
-              to="/catalog"
-              className="bg-transparent border-2 border-white text-white px-8 py-4 rounded-lg font-medium text-lg hover:bg-white/10 transition-colors whitespace-nowrap"
-            >
-              Каталог товаров
-            </Link>
+            <Button to="/stores" shape="rounded">Наши магазины</Button>
+            <Button to="/catalog" shape="rounded">Каталог товаров</Button>
           </div>
         </div>
       </div>
-    </div>
+    </InfoPage>
   );
 }

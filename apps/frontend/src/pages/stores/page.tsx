@@ -1,11 +1,13 @@
-import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { useState } from 'react';
+import useSWR from 'swr';
+import InfoPage from '../../components/layout/InfoPage';
+import EmptyState from '../../components/catalog/EmptyState';
+import { Button } from '../../components/ui/primitives';
 import { api } from '../../lib/api';
 import type { Store } from '../../lib/api';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
 import {
-  ChevronRight,
   Clock,
   Eye,
   Gift,
@@ -17,37 +19,15 @@ import {
 } from 'lucide-react';
 
 export default function Stores() {
-  const [selectedCity, setSelectedCity] = useState('Все города');
-  const [stores, setStores] = useState<Store[]>([]);
-  const [cities, setCities] = useState<string[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const loadData = async () => {
-      try {
-        setIsLoading(true);
-        setError(null);
-
-        // Загружаем список городов
-        const citiesData = await api.stores.cities();
-        setCities(['Все города', ...citiesData.cities]);
-
-        // Загружаем магазины
-        const storesData = await api.stores.list({
-          city: selectedCity === 'Все города' ? undefined : selectedCity || undefined,
-        });
-        setStores(storesData.data);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Ошибка загрузки данных');
-        console.error('Failed to load stores:', err);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    loadData();
-  }, [selectedCity]);
+  const [selectedCity, setSelectedCity] = useState('');
+  const [shareMessage, setShareMessage] = useState('');
+  const cities = useSWR('/api/stores/cities', api.stores.cities, { shouldRetryOnError: false });
+  const stores = useSWR(
+    ['/api/stores', selectedCity],
+    () => api.stores.list({ city: selectedCity || undefined }),
+    { shouldRetryOnError: false },
+  );
+  const filteredStores = stores.data?.data ?? [];
 
   usePageSeo({
     title: buildTitle('Магазины'),
@@ -58,42 +38,6 @@ export default function Stores() {
     locale: 'ru_RU',
   });
 
-  const handleCityChange = (city: string) => {
-    setSelectedCity(city);
-  };
-
-  const filteredStores = stores;
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-white">
-        <div className="max-w-7xl mx-auto px-4 py-12">
-          <div className="flex items-center justify-center py-16">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-red-600"></div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="min-h-screen bg-white">
-        <div className="max-w-7xl mx-auto px-4 py-12">
-          <div className="text-center py-16">
-            <p className="text-red-600 mb-4">{error}</p>
-            <button
-              onClick={() => window.location.reload()}
-              className="bg-red-600 text-white px-6 py-3 rounded-lg hover:bg-red-700"
-            >
-              Обновить страницу
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   // Получаем код для Яндекс карты или формируем URL для Google Maps
   const getMapContent = () => {
     if (filteredStores.length === 0) return null;
@@ -103,15 +47,8 @@ export default function Stores() {
     if (firstStore.yandex_map) {
       // Если это iframe код, извлекаем src
       const iframeMatch = firstStore.yandex_map.match(/src=["']([^"']+)["']/);
-      if (iframeMatch) {
-        return { type: 'yandex', src: iframeMatch[1] };
-      }
-      // Если это прямая ссылка
-      if (firstStore.yandex_map.startsWith('http')) {
-        return { type: 'yandex', src: firstStore.yandex_map };
-      }
-      // Если это полный HTML код iframe
-      return { type: 'yandex', html: firstStore.yandex_map };
+      const src = iframeMatch?.[1] ?? firstStore.yandex_map;
+      if (/^https?:\/\//i.test(src)) return { src };
     }
 
     // Иначе используем Google Maps
@@ -136,44 +73,38 @@ export default function Stores() {
   };
 
   return (
-    <div className="min-h-screen bg-white">
-      {/* Hero */}
-      <div className="bg-gradient-to-r from-red-600 to-yellow-500 text-white py-20">
-        <div className="max-w-7xl mx-auto px-4 text-center">
-          <h1 className="text-5xl font-bold mb-4">Наши магазины</h1>
-          <p className="text-xl opacity-90">Посетите наши салоны и выберите мебель вживую</p>
-        </div>
-      </div>
-
-      <div className="max-w-7xl mx-auto px-4 py-12">
-        {/* Breadcrumbs */}
-        <div className="flex items-center gap-2 text-xs sm:text-sm mb-6">
-          <Link to="/" className="text-gray-600 hover:text-red-600">
-            Главная
-          </Link>
-          <ChevronRight className="size-[1em] text-gray-400" />
-          <span className="text-gray-900">Магазины</span>
-        </div>
-
+    <InfoPage title="Наши магазины" label="Магазины" description="Посетите наши салоны и выберите мебель вживую">
+      <div>
         {/* Filter */}
         <div className="flex items-center justify-between mb-8 flex-wrap gap-4">
-          <h2 className="text-2xl font-bold">Найдено магазинов: {filteredStores.length}</h2>
-          <div className="flex items-center gap-4">
-            <span className="text-gray-600">Город:</span>
-            <select
-              value={selectedCity}
-              onChange={(e) => handleCityChange(e.target.value)}
-              className="px-4 py-2 border border-gray-300 rounded-lg pr-8"
+          {stores.data && <p className="text-14 text-ink-secondary">Найдено магазинов: {filteredStores.length}</p>}
+          <div className="flex items-center gap-3">
+            <label htmlFor="store-city" className="text-14 text-ink-secondary">Город</label>
+            <select id="store-city" value={selectedCity}
+              onChange={(event) => setSelectedCity(event.target.value)}
+              className="max-w-full rounded-btn border border-surface-border bg-surface px-4 py-2"
             >
-              {cities.map((city) => (
-                <option key={city} value={city}>
-                  {city}
-                </option>
-              ))}
+              <option value="">Все города</option>
+              {cities.data?.cities.map((city) => <option key={city} value={city}>{city}</option>)}
             </select>
           </div>
         </div>
 
+        {(stores.error || cities.error) && (
+          <EmptyState title={stores.error ? 'Не удалось загрузить магазины' : 'Не удалось загрузить города'}
+            action={
+              <Button shape="rounded" isLoading={stores.isValidating || cities.isValidating}
+                onClick={() => {
+                  if (stores.error) void stores.mutate();
+                  if (cities.error) void cities.mutate();
+                }}>
+                Попробовать снова
+              </Button>
+            }
+          />
+        )}
+        {!stores.error && !stores.data && <p role="status" className="text-14 text-ink-secondary">Загрузка магазинов…</p>}
+        {shareMessage && <p role="status" className="mb-4 text-14 text-ink-secondary">{shareMessage}</p>}
         {/* Map */}
         {filteredStores.length > 0 &&
           (() => {
@@ -181,40 +112,26 @@ export default function Stores() {
             if (!mapContent) return null;
 
             return (
-              <div className="bg-gray-100 rounded-2xl overflow-hidden mb-12 h-96">
-                {mapContent.type === 'yandex' && mapContent.html ? (
-                  <div dangerouslySetInnerHTML={{ __html: mapContent.html }} />
-                ) : (
-                  <iframe
-                    src={mapContent.src}
-                    width="100%"
-                    height="100%"
-                    style={{ border: 0 }}
-                    allowFullScreen
-                    loading="lazy"
-                  ></iframe>
-                )}
+              <div className="bg-surface-grey rounded-2xl overflow-hidden mb-12 h-96 max-vsm:h-64">
+                <iframe title="Магазины на карте" src={mapContent.src} width="100%" height="100%"
+                  style={{ border: 0 }} allowFullScreen loading="lazy"
+                />
               </div>
             );
           })()}
 
         {/* Stores Grid */}
-        {filteredStores.length === 0 ? (
-          <div className="text-center py-16">
-            <div className="w-32 h-32 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-6">
-              <StoreIcon className="size-[1em] text-6xl text-gray-400" />
-            </div>
-            <h2 className="text-2xl font-bold mb-4">Магазины не найдены</h2>
-            <p className="text-gray-600">В выбранном городе пока нет магазинов</p>
-          </div>
-        ) : (
+        {!stores.error && stores.data && filteredStores.length === 0 && (
+          <EmptyState title="Магазины не найдены" hint="В выбранном городе пока нет магазинов" />
+        )}
+        {filteredStores.length > 0 && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
             {filteredStores.map((store) => (
               <div
                 key={store.id}
-                className="bg-white border border-gray-200 rounded-2xl overflow-hidden hover:shadow-lg transition-shadow"
+                className="bg-white border border-surface-border rounded-card overflow-hidden hover:shadow-lg transition-shadow"
               >
-                <div className="h-48 overflow-hidden bg-gray-100">
+                <div className="h-48 overflow-hidden bg-surface-grey">
                   {store.image ? (
                     <img
                       src={store.image}
@@ -229,22 +146,22 @@ export default function Stores() {
                 </div>
                 <div className="p-6">
                   <h3 className="text-xl font-bold mb-2">{store.name}</h3>
-                  <p className="text-gray-600 mb-4">{store.city}</p>
+                  <p className="text-ink-secondary mb-4">{store.city}</p>
 
                   <div className="space-y-3 mb-6">
                     <div className="flex items-start gap-3">
                       <div className="w-6 h-6 flex items-center justify-center flex-shrink-0">
-                        <MapPin className="size-[1em] text-red-600" />
+                        <MapPin className="size-[1em] text-brand-green" />
                       </div>
-                      <p className="text-gray-700">{store.address}</p>
+                      <p className="text-ink">{store.address}</p>
                     </div>
                     <div className="flex items-start gap-3">
                       <div className="w-6 h-6 flex items-center justify-center flex-shrink-0">
-                        <Phone className="size-[1em] text-red-600" />
+                        <Phone className="size-[1em] text-brand-green" />
                       </div>
                       <a
-                        href={`tel:${store.phone.replace(/\s/g, '')}`}
-                        className="text-gray-700 hover:text-red-600"
+                        href={`tel:${store.phone.replace(/[^+\d]/g, '')}`}
+                        className="text-ink hover:text-brand-green"
                       >
                         {store.phone}
                       </a>
@@ -252,32 +169,30 @@ export default function Stores() {
                     {store.hours && (
                       <div className="flex items-start gap-3">
                         <div className="w-6 h-6 flex items-center justify-center flex-shrink-0">
-                          <Clock className="size-[1em] text-red-600" />
+                          <Clock className="size-[1em] text-brand-green" />
                         </div>
-                        <p className="text-gray-700">{store.hours}</p>
+                        <p className="text-ink">{store.hours}</p>
                       </div>
                     )}
                   </div>
 
                   <div className="flex gap-3">
-                    <a
-                      href={getRouteUrl(store)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex-1 bg-red-600 text-white py-3 rounded-lg font-medium hover:bg-red-700 transition-colors whitespace-nowrap text-center"
-                    >
+                    <Button href={getRouteUrl(store)} target="_blank" rel="noopener noreferrer"
+                      size="sm" shape="rounded" className="flex-1">
                       Построить маршрут
-                    </a>
-                    <button
-                      onClick={() => {
-                        const url = window.location.href;
-                        navigator.clipboard.writeText(url);
-                        alert('Ссылка скопирована!');
-                      }}
-                      className="w-12 h-12 flex items-center justify-center border border-gray-300 rounded-lg hover:border-red-600 cursor-pointer"
-                    >
-                      <Share2 className="size-[1em] text-xl" />
-                    </button>
+                    </Button>
+                    <Button variant="outline" size="sm" shape="rounded" className="!px-3"
+                      aria-label={`Скопировать ссылку: ${store.name}`}
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(window.location.href);
+                          setShareMessage('Ссылка скопирована.');
+                        } catch {
+                          setShareMessage('Не удалось скопировать ссылку.');
+                        }
+                      }}>
+                      <Share2 className="size-5" aria-hidden />
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -292,7 +207,7 @@ export default function Stores() {
               <Eye className="size-[1em] text-3xl text-white" />
             </div>
             <h3 className="text-xl font-bold mb-2">Посмотрите вживую</h3>
-            <p className="text-gray-600">
+            <p className="text-ink-secondary">
               Оцените качество материалов и удобство мебели в наших салонах
             </p>
           </div>
@@ -301,7 +216,7 @@ export default function Stores() {
               <Smile className="size-[1em] text-3xl text-white" />
             </div>
             <h3 className="text-xl font-bold mb-2">Консультация</h3>
-            <p className="text-gray-600">
+            <p className="text-ink-secondary">
               Наши специалисты помогут подобрать идеальную мебель для вас
             </p>
           </div>
@@ -310,10 +225,10 @@ export default function Stores() {
               <Gift className="size-[1em] text-3xl text-white" />
             </div>
             <h3 className="text-xl font-bold mb-2">Специальные предложения</h3>
-            <p className="text-gray-600">Эксклюзивные скидки для посетителей салонов</p>
+            <p className="text-ink-secondary">Эксклюзивные скидки для посетителей салонов</p>
           </div>
         </div>
       </div>
-    </div>
+    </InfoPage>
   );
 }
