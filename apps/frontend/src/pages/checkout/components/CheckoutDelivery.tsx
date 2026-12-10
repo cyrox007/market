@@ -7,11 +7,14 @@ import CheckoutAddresses from './CheckoutAddresses';
 import type { CheckoutState } from '../hooks/useWarehouseCheckout';
 import CheckoutPickupNotice from './CheckoutPickupNotice';
 import { MapPin } from 'lucide-react';
+import { useState } from 'react';
+import LocationModal from '../../../components/LocationModal';
 
 const radioClass =
   '!flex-row-reverse !justify-end !gap-3 !rounded-none !bg-transparent !p-0 !text-14 !font-medium';
 export default function CheckoutDelivery({ checkout: c }: { checkout: CheckoutState }) {
   const { services } = c;
+  const [isCityModalOpen, setCityModalOpen] = useState(false);
   return (
     <section className="space-y-4" aria-labelledby="checkout-delivery">
       <div className="flex min-h-9 items-center justify-between gap-3">
@@ -119,7 +122,7 @@ export default function CheckoutDelivery({ checkout: c }: { checkout: CheckoutSt
         {services && <CheckoutServices {...c} services={services} />}
       </div>
       <div hidden={c.mode !== 'pickup'} className={c.mode === 'pickup' ? 'space-y-4' : 'hidden'}>
-        <CheckoutSelect
+        {c.pickup.length > 0 && <CheckoutSelect
           label="Точка самовывоза"
           value={c.point}
           onChange={c.setPoint}
@@ -128,15 +131,35 @@ export default function CheckoutDelivery({ checkout: c }: { checkout: CheckoutSt
             value: `${point.warehouse_id}:${point.store_id || ''}`,
             label: `${point.name} — ${point.address || ''}`,
           }))}
-        />
-        {!c.pickup.length && (
-          <p className="text-14 text-ink-secondary">
-            {c.pickupFrom
-              ? 'Рядом нет доступных точек самовывоза для этих товаров.'
-              : 'Выберите город в шапке сайта, чтобы увидеть точки самовывоза.'}
-          </p>
+        />}
+        {c.pickupLoading && (
+          <p role="status" className="text-14 text-ink-secondary">Проверяем точки самовывоза…</p>
+        )}
+        {!c.pickupLoading && !c.pickup.length && (
+          <div className="space-y-2 text-14 text-ink-secondary">
+            <p role="status">
+              {!c.pickupFrom
+                ? 'Укажите город, чтобы увидеть точки самовывоза.'
+                : c.pickupFailed
+                  ? 'Не удалось загрузить точки самовывоза.'
+                  : 'Для этой корзины нет доступных точек самовывоза.'}
+            </p>
+            {!c.pickupFrom && (
+              <button type="button" className="underline" onClick={() => setCityModalOpen(true)}>
+                Выбрать город
+              </button>
+            )}
+            {c.pickupFrom && c.items.length > 0 && (
+              <button type="button" className="underline" onClick={c.retryPickup}>
+                Проверить ещё раз
+              </button>
+            )}
+          </div>
         )}
         {c.pickupPoint && <CheckoutPickupNotice point={c.pickupPoint} />}
+        {isCityModalOpen && (
+          <LocationModal isOpen onClose={() => setCityModalOpen(false)} />
+        )}
       </div>
     </section>
   );

@@ -10,12 +10,15 @@ class TransferAssets
 {
     public function step(int $runId): int
     {
-        if (! app()->environment(['local', 'testing'])) {
-            throw new \DomainException('Перенос разрешён только локально.');
-        }
         $row = DB::table('catalog_transfer_rows')->where('run_id', $runId)->whereNotNull('table_applied_at')->where('assets_done', false)->orderBy('id')->first();
         if (! $row) {
             return -1;
+        }
+        if (! app()->environment(['local', 'testing']) && (
+            ! OzonTransfer::canWriteCatalog()
+            || DB::table('catalog_transfer_files')->where('id', $row->file_id)->value('path') !== OzonTransfer::SOURCE
+        )) {
+            throw new \DomainException('Обработка галерей для этого источника выключена.');
         }
         $state = json_decode($row->assets_result ?? '{}', true);
         $product = Product::find($row->applied_product_id);
@@ -25,6 +28,12 @@ class TransferAssets
             return 0;
         }
         $source = json_decode($row->source ?? '{}', true);
+        $ozon = isset($source['ozon_product_id']);
+        if ($ozon && app(OzonTransfer::class)->protected($product)) {
+            $this->save($row, ['warnings' => ['Карточка активна; фотографии пропущены.']], true);
+
+            return 0;
+        }
         $grouped = isset($source['variant_group']) && $source['variant_group'] !== '';
         if ($grouped && $product->parent_product_id) {
             $product = Product::findOrFail($product->parent_product_id);
@@ -93,12 +102,33 @@ class TransferAssets
                 }
                 try {
                     if (! $product->media()->where('custom_properties->catalog_transfer_source', $url)->exists()) {
-                        $image = $client->image($url);
+                        $image = $ozon ? $client->image($url, true) : $client->image($url);
                         $contentHash = hash('sha256', $image['bytes']);
                         if (! $product->media()->where('custom_properties->catalog_transfer_hash', $contentHash)->exists()) {
-                            $collection = $product->getFirstMedia('images') === null ? 'images' : 'gallery';
-                            $product->addMediaFromString($image['bytes'])->usingFileName(hash('sha256', $url).'.'.$image['extension'])
-                                ->withCustomProperties(['catalog_transfer_source' => $url, 'catalog_transfer_hash' => $contentHash])->toMediaCollection($collection);
+                            $store = function (Product $target) use ($image, $url, $contentHash): void {
+                                $collection = $target->getFirstMedia('images') === null ? 'images' : 'gallery';
+                                $target->addMediaFromString($image['bytes'])->usingFileName(hash('sha256', $url).'.'.$image['extension'])
+                                    ->withCustomProperties(['catalog_transfer_source' => $url, 'catalog_transfer_hash' => $contentHash])->toMediaCollection($collection);
+                            };
+                            if ($ozon) {
+                                $written = DB::transaction(function () use ($product, $store): bool {
+                                    $target = Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
+                                    if (app(OzonTransfer::class)->protected($target, lock: true)) {
+                                        return false;
+                                    }
+                                    $store($target);
+
+                                    return true;
+                                });
+                                if (! $written) {
+                                    $state['warnings'][] = 'Карточка активна; оставшиеся фотографии пропущены.';
+                                    $this->save($row, $state, true);
+
+                                    return 0;
+                                }
+                            } else {
+                                $store($product);
+                            }
                         }
                     }
                 } catch (TransferRetry $exception) {
@@ -113,8 +143,17 @@ class TransferAssets
 
                 return 1;
             }
-            $product->flushCache();
-            $this->save($row, $state, true);
+            DB::transaction(function () use ($row, $state, $source, $product): void {
+                if (! empty($source['publish_after_assets'])) {
+                    $target = Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
+                    if (! app(OzonTransfer::class)->protected($target, lock: true)) {
+                        $target->state = Product::ACTIVE;
+                        $target->save();
+                    }
+                }
+                $product->flushCache();
+                $this->save($row, $state, true);
+            });
             app(CatalogTransfer::class)->log($runId, 'Изображения и категории проверены. Предупреждений: '.count($state['warnings']).'.', $row->code,
                 $state['warnings'] === [] ? 'info' : 'warning');
 

@@ -49,18 +49,53 @@ export default function OrderDetail() {
   } | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isPaymentLoading, setIsPaymentLoading] = useState(false);
+  const [isPaymentChecking, setIsPaymentChecking] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const openedPaymentRef = useRef(false);
+  const paymentReturn = searchParams.get('payment') === 'success';
   const serverTimeOffsetRef = useRef(0);
 
   useEffect(() => {
     if (id) {
       const cleanUrl = consumeGuestOrderLink(Number(id), window.location.href);
       if (cleanUrl) window.history.replaceState(window.history.state, '', cleanUrl);
-      loadOrder(parseInt(id));
+      if (!paymentReturn) void loadOrder(parseInt(id));
     }
   }, [id]);
+
+  useEffect(() => {
+    if (!id || !paymentReturn) return;
+    let active = true;
+    let retry: number | undefined;
+
+    const check = async (attempt: number) => {
+      try {
+        const { order: verified } = await api.orders.refreshPaymentStatus(Number(id));
+        if (!active) return;
+        const serverTimeMs = Date.parse(verified.server_time ?? '');
+        serverTimeOffsetRef.current = Number.isFinite(serverTimeMs) ? serverTimeMs - Date.now() : 0;
+        setError(null);
+        setOrder(verified);
+        setIsLoading(false);
+        if (verified.can_pay && attempt < 2) {
+          retry = window.setTimeout(() => void check(attempt + 1), 11000);
+          return;
+        }
+      } catch {
+        if (active) void loadOrder(Number(id));
+      }
+      if (active) setIsPaymentChecking(false);
+    };
+
+    setIsPaymentChecking(true);
+    void check(0);
+    return () => {
+      active = false;
+      window.clearTimeout(retry);
+      setIsPaymentChecking(false);
+    };
+  }, [id, paymentReturn]);
 
   useEffect(() => {
     if (!order || !(order.cooling_until || order.payment_deadline_at)) {
@@ -84,7 +119,7 @@ export default function OrderDetail() {
   }, [order?.status, order?.id, order?.payment_deadline_at, order?.cooling_until]);
 
   useEffect(() => {
-    if (!order || !['awaiting_payment', 'manager_processing', 'assembling'].includes(order.status)) return;
+    if (isPaymentChecking || !order || !['awaiting_payment', 'manager_processing', 'assembling'].includes(order.status)) return;
 
     // Редкий heartbeat, чтобы не дёргать API слишком часто.
     const pollTimer = window.setInterval(() => {
@@ -92,7 +127,7 @@ export default function OrderDetail() {
     }, 30000);
 
     return () => window.clearInterval(pollTimer);
-  }, [order?.status, order?.id]);
+  }, [order?.status, order?.id, isPaymentChecking]);
 
   useEffect(() => {
     if (!order || !(order.cooling_until || order.payment_deadline_at)) return;
@@ -177,8 +212,8 @@ export default function OrderDetail() {
     }
   }, [order?.id]);
 
-  const canPayOnline =
-    order?.can_pay ?? (isOnlineCardPaymentMethod(order?.payment_method) && order?.status === 'awaiting_payment');
+  const canPayOnline = !isPaymentChecking &&
+    (order?.can_pay ?? (isOnlineCardPaymentMethod(order?.payment_method) && order?.status === 'awaiting_payment'));
 
   const formatCountdown = (seconds: number | null) => {
     if (seconds === null) return '—';
@@ -388,7 +423,7 @@ export default function OrderDetail() {
           <div className="mb-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900">
             <p>В обработке у менеджера. Период охлаждения: {formatCountdown(secondsLeft)}.</p>
             <p>До {new Date(order.cooling_until).toLocaleTimeString('ru-RU')} заказ можно отменить самостоятельно. Затем — через обращение в поддержку.</p>
-            {order.payment_status === 'paid' ? <p>Оплата получена.</p> : order.can_pay ? <p>Оплатите заказ до окончания этого срока, иначе он будет отменён.</p> : null}
+            {order.payment_status === 'paid' ? <p>Оплата получена.</p> : isPaymentChecking ? <p role="status">Проверяем оплату в банке…</p> : order.can_pay ? <p>Оплатите заказ до окончания этого срока, иначе он будет отменён.</p> : null}
           </div>
         )}
         {order.cancellation_request && <p role="status" className="mb-4">Обращение об отмене передано менеджеру.</p>}

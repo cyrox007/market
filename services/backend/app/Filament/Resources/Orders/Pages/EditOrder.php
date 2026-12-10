@@ -8,6 +8,7 @@ use App\Filament\Resources\Orders\OrderResource;
 use App\Filament\Resources\Orders\Schemas\OrderInfolist;
 use App\Filament\Resources\Pages\EditRecord;
 use App\Models\Order\OrderStatus;
+use App\Services\Order\AutomaticOrderRefunds;
 use App\Services\Payment\RaiffeisenEcomRefundService;
 use App\Support\Integration\OrderOneCSyncDispatcher;
 use Filament\Actions\Action;
@@ -37,6 +38,9 @@ class EditOrder extends EditRecord
 
         $refundService = app(RaiffeisenEcomRefundService::class);
         $canRefund = $latestPayment && $refundService->canRefund($latestPayment);
+        $sberRefunds = app(AutomaticOrderRefunds::class);
+        $canRefundSber = fn (): bool => OrderResource::canEdit($order)
+            && $sberRefunds->canManuallyRefundSberbank($order, $latestPayment);
 
         return [
             Action::make('activity_audit')->label('Журнал действий')
@@ -66,6 +70,31 @@ class EditOrder extends EditRecord
                     Notification::make()->title('Решение по обращению сохранено')->success()->send();
                 }),
             ActionGroup::make([
+                Action::make('refund_sberbank')
+                    ->label('Вернуть оплату через Сбер')
+                    ->icon('heroicon-o-arrow-uturn-left')
+                    ->color('warning')
+                    ->visible($canRefundSber)
+                    ->requiresConfirmation()
+                    ->modalHeading('Подтвердите полный возврат')
+                    ->modalDescription(fn () => 'Сумма возврата '.number_format((float) $latestPayment?->amount_paid, 2, ',', ' ').' ₽. Деньги вернутся на исходный способ оплаты.')
+                    ->form([TextInput::make('comment')->label('Причина возврата')->required()->maxLength(255)])
+                    ->action(function (array $data) use ($order, $latestPayment, $sberRefunds): void {
+                        abort_unless(OrderResource::canEdit($order) && $latestPayment && auth()->id(), 403);
+                        $refund = $sberRefunds->manuallyRefundSberbank(
+                            $order->id, $latestPayment->id, $data['comment'], (int) auth()->id(),
+                        );
+                        $this->record->refresh();
+                        $notice = Notification::make();
+                        if ($refund?->isCompleted()) {
+                            $notice->success()->title('Сбер подтвердил возврат');
+                        } elseif ($refund) {
+                            $notice->warning()->title('Ожидается подтверждение возврата от Сбера');
+                        } else {
+                            $notice->warning()->title('Сбер не подтвердил возможность возврата')->body('Проверьте статус платежа в банке.');
+                        }
+                        $notice->send();
+                    }),
                 Action::make('mark_paid')
                     ->label('Подтвердить оплату при получении')
                     ->icon('heroicon-o-banknotes')
@@ -135,7 +164,7 @@ class EditOrder extends EditRecord
                 ->label('Оплата')
                 ->icon('heroicon-o-banknotes')
                 ->color('success')
-                ->visible($hasPaymentActions || $canRefund)
+                ->visible(fn (): bool => $hasPaymentActions || $canRefund || $canRefundSber())
                 ->button()
                 ->dropdownPlacement('bottom-end'),
             ActionGroup::make([

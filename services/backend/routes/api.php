@@ -201,6 +201,7 @@ Route::prefix('v1')->group(function () {
     // Protected routes (require authentication)
     Route::middleware(['api-session', 'throttle:orders'])->prefix('order-access')->group(function () {
         Route::get('/{id}', [\App\Http\Controllers\Api\OrderAccessController::class, 'show'])->whereNumber('id');
+        Route::post('/{id}/payment-status', [\App\Http\Controllers\Api\OrderAccessController::class, 'refreshPaymentStatus'])->whereNumber('id');
         Route::post('/{id}/cancel', [\App\Http\Controllers\Api\OrderAccessController::class, 'cancel'])->whereNumber('id');
         Route::post('/{id}/cancellation-request', [\App\Http\Controllers\Api\OrderAccessController::class, 'requestCancellation'])->whereNumber('id');
     });

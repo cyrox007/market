@@ -30,7 +30,7 @@ export default function HeaderConnected({ onAuth }: { onAuth: (mode: AuthMode) =
   const { categories } = useCategoryTree();
   const { rooms } = useRoomTree();
   const { cartCount, wishlistCount, compareCount } = useCounters();
-  const { region, locality } = useRegion();
+  const { locality } = useRegion();
   const [isCityModalOpen, setCityModalOpen] = useState(false);
 
   const categoryBar = useMemo<HeaderCategory[]>(
@@ -49,7 +49,7 @@ export default function HeaderConnected({ onAuth }: { onAuth: (mode: AuthMode) =
   return (
     <>
       <Header
-        city={locality?.name ?? region?.name}
+        city={locality?.name ?? 'Выберите город'}
         onCityClick={() => setCityModalOpen(true)}
         categories={categoryBar}
         catalogSections={catalogSections}

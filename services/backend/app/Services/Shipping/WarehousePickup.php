@@ -80,7 +80,7 @@ class WarehousePickup
                     'pickup_cost' => 0.0, 'has_preorders' => $hasPreorders,
                     'ready' => $hasPreorders ? ['days_min' => null, 'days_max' => null, 'date_min' => null, 'date_max' => null,
                         'day_type' => 'calendar', 'timezone' => 'Europe/Moscow', 'label' => 'Срок поставки уточняется', 'requires_confirmation' => true]
-                        : app(FulfillmentDates::class)->range((int) $warehouse->processing_days_min, max((int) $warehouse->processing_days_min, (int) $warehouse->processing_days_max)),
+                        : app(FulfillmentDates::class)->range(0, 0),
                     'items' => $quantities->map(fn ($quantity, $id) => ['product_id' => (int) $id, 'requested_quantity' => $quantity, 'available_quantity' => (float) $stocks[$id]->quantity])->values()->all()];
             }
         }

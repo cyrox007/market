@@ -70,8 +70,8 @@ class FulfillmentSourceResolver
                     'base_price' => (float) $profile->base_price,
                     'delivery_days_min' => (int) $profile->delivery_days_min,
                     'delivery_days_max' => (int) $profile->delivery_days_max,
-                    'processing_days_min' => (int) ($availability?->processing_days_min ?? $warehouse->processing_days_min),
-                    'processing_days_max' => (int) ($availability?->processing_days_max ?? $warehouse->processing_days_max),
+                    'processing_days_min' => (int) ($availability?->processing_days_min ?? 0),
+                    'processing_days_max' => (int) ($availability?->processing_days_max ?? 0),
                 ];
             })
             ->filter()

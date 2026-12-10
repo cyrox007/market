@@ -82,8 +82,8 @@ class WarehouseDeliveryQuote
                 $stock->quantity = app(\App\Services\Inventory\CartStockReservations::class)->available($warehouse->id, $stock->product_id, (float) $stock->quantity);
             }
             $availability = $warehouse->productAvailabilities->keyBy('product_id');
-            $preparationMin = (int) $warehouse->processing_days_min;
-            $preparationMax = (int) $warehouse->processing_days_max;
+            $preparationMin = 0;
+            $preparationMax = 0;
             $backordered = [];
             foreach ($quantities as $id => $quantity) {
                 if ($warehouse->stock_mode === 'availability') {

@@ -332,6 +332,18 @@ it('submits the building and selected warehouse, without legacy shipping fields 
   expect(body).not.toHaveProperty('items');
   await waitFor(() => expect(navigate).toHaveBeenCalledWith('/orders/99'));
 });
+it('distinguishes loading from a pickup failure and lets the customer retry', async () => {
+  const pending = deferred<Awaited<ReturnType<typeof api.shipping.pickupOptions>>>();
+  vi.mocked(api.shipping.pickupOptions).mockReturnValueOnce(pending.promise);
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('radio', { name: 'Самовывоз' }));
+  expect(screen.getByText('Проверяем точки самовывоза…')).toBeInTheDocument();
+  expect(screen.queryByText('Нет доступных вариантов')).not.toBeInTheDocument();
+  await act(async () => pending.reject(new Error('unavailable')));
+  fireEvent.click(await screen.findByRole('button', { name: 'Проверить ещё раз' }));
+  expect(await screen.findByRole('combobox', { name: 'Точка самовывоза' })).toBeInTheDocument();
+});
+
 it('submits pickup store and warehouse without a customer delivery address', async () => {
   render(
     <MemoryRouter>

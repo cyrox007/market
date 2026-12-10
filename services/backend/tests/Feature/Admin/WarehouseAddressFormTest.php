@@ -47,15 +47,13 @@ class WarehouseAddressFormTest extends TestCase
             'name' => 'Воронежский склад', 'source_type' => 'physical', 'stock_mode' => 'quantity',
             'directory_locality' => 'city', 'address_external_id' => '123::10',
             'latitude' => 51.66, 'longitude' => 39.2,
-            'processing_days_min' => 1, 'processing_days_max' => 3,
         ])->assertSee('Основное')->assertSee('Адрес')->assertSee('Доставка')
+            ->assertDontSee('Подготовка заказа')
             ->call('create')->assertHasNoFormErrors();
         $warehouse = Warehouse::where('name', 'Воронежский склад')->firstOrFail();
         $this->assertSame('123', $warehouse->address_external_id);
         $this->assertSame('Воронеж, ДОМ 10', $warehouse->address);
         $this->assertSame('warehouse_point', $warehouse->coordinate_precision);
-        $this->assertSame(1, $warehouse->processing_days_min);
-        $this->assertSame(3, $warehouse->processing_days_max);
     }
 
     public function test_saved_address_hydrates_without_hierarchy_request(): void

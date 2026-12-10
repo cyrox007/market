@@ -2,6 +2,17 @@
     <div wire:poll.120s>
     <x-filament::section heading="Карточки требуют внимания"
         description="Конкретные причины с учётом типа товара и наследования данных. Проверка выполняется в фоне.">
+        @if ($importCount)
+            <div class="mb-4 space-y-2">
+                <p class="font-semibold">Импорт Ozon · требуют внимания {{ $importCount }}</p>
+                @foreach ($importItems as $item)
+                    <p class="text-sm">
+                        <a class="underline" href="{{ $item['url'] }}">{{ $item['name'] }} · {{ $item['code'] }}</a>
+                        <span>{{ implode(', ', $item['issues']) }}</span>
+                    </p>
+                @endforeach
+            </div>
+        @endif
         @if ($lastAttempt && $lastAttempt->status === 'failed')
             <p class="mb-3 rounded-lg border border-amber-200 p-3 text-sm text-amber-700 dark:border-amber-800 dark:text-amber-400">
                 Последняя фоновая проверка завершилась ошибкой. Ниже показан последний успешно завершённый результат, если он есть.

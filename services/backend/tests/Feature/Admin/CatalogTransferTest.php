@@ -63,6 +63,107 @@ class CatalogTransferTest extends TestCase
         }
     }
 
+    public function test_ozon_transfer_uses_one_c_price_and_skips_active_products(): void
+    {
+        config([
+            'catalog_transfer.ozon_client_id' => '123',
+            'catalog_transfer.ozon_api_key' => 'test-key',
+            'catalog_import.config.svetofor_1c.base_url' => 'https://api.svetofor-mebel.ru',
+        ]);
+        $active = Product::factory()->create(['external_id' => '00124', 'state' => 'active']);
+        Http::fake([
+            'api-seller.ozon.ru/v3/product/list' => Http::response(['result' => ['last_id' => '', 'items' => [
+                ['offer_id' => '00123', 'product_id' => 101],
+                ['offer_id' => '00124', 'product_id' => 102],
+                ['offer_id' => '00125', 'product_id' => 103],
+            ]]]),
+            'api-seller.ozon.ru/v3/product/info/list' => fn ($request) => Http::response(['items' => [
+                (int) $request['product_id'][0] === 103
+                    ? ['id' => 103, 'offer_id' => '00125', 'name' => 'Позиция без цены', 'description_category_id' => 22, 'type_id' => 31]
+                    : ['id' => 101, 'offer_id' => '00123', 'name' => 'Название Ozon', 'price' => '200', 'description_category_id' => 21, 'type_id' => 31],
+            ]]),
+            'api-seller.ozon.ru/v1/product/info/description' => Http::response(['result' => ['description' => 'Описание Ozon']]),
+            'api-seller.ozon.ru/v4/product/info/attributes' => fn ($request) => Http::response(['result' => [
+                ['id' => (int) $request['filter']['product_id'][0], 'attributes' => [['id' => 450, 'values' => [['value' => 'ЛДСП']]]]],
+            ]]),
+            'api-seller.ozon.ru/v1/description-category/attribute' => fn ($request) => (int) $request['description_category_id'] === 22 ? Http::response([], 403) : Http::response(['result' => [
+                ['id' => 450, 'name' => 'Материал корпуса'],
+            ]]),
+            'api.svetofor-mebel.ru/*/products/00123/stocks' => Http::response([]),
+            'api.svetofor-mebel.ru/*/products/00123' => Http::response(['externalId' => '00123', 'price' => 100]),
+            'api.svetofor-mebel.ru/*/products/00125' => Http::response([], 404),
+        ]);
+        $run = DB::table('catalog_transfer_runs')->insertGetId([
+            'status' => 'running', 'apply_enabled' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('catalog_transfer_files')->insert([
+            'run_id' => $run, 'name' => 'Ozon и 1С', 'path' => \App\Services\Catalog\Transfer\OzonTransfer::SOURCE,
+            'mapping' => '{}', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $transfer = app(CatalogTransfer::class);
+        for ($step = 0; $step < 20 && $transfer->step($run) >= 0; $step++) {
+            $this->travel(2)->seconds();
+        }
+
+        $product = Product::where('external_id', '00123')->firstOrFail();
+        $this->assertSame('active', (string) $product->state);
+        $this->assertSame('Название Ozon', $product->name);
+        $this->assertSame('Описание Ozon', $product->description);
+        $this->assertSame(100.0, (float) $product->price);
+        $this->assertTrue($product->attributes()->where('name', 'Материал корпуса')->exists());
+        $this->assertSame($active->name, $active->fresh()->name);
+        $this->assertDatabaseHas('catalog_transfer_rows', ['run_id' => $run, 'code' => '00124', 'status' => 'skipped']);
+        $incomplete = Product::where('external_id', '00125')->firstOrFail();
+        $this->assertSame('active', (string) $incomplete->state);
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        \App\Services\Catalog\Transfer\OzonTransfer::requirePriceForPurchase($incomplete);
+    }
+
+    public function test_complete_ozon_group_keeps_sku_ids_and_incomplete_group_is_published_separately(): void
+    {
+        $run = DB::table('catalog_transfer_runs')->insertGetId(['status' => 'running', 'apply_enabled' => true]);
+        $file = DB::table('catalog_transfer_files')->insertGetId([
+            'run_id' => $run, 'name' => 'Ozon и 1С', 'path' => \App\Services\Catalog\Transfer\OzonTransfer::SOURCE,
+            'mapping' => '{}', 'status' => 'done',
+        ]);
+        $products = [];
+        foreach (['00123' => '101', '00124' => '101', '00125' => '102'] as $code => $model) {
+            $products[$code] = Product::factory()->create(['external_id' => $code, 'state' => 'draft']);
+            DB::table('catalog_transfer_rows')->insert([
+                'run_id' => $run, 'file_id' => $file, 'row_number' => count($products), 'code' => $code,
+                'status' => 'applied', 'applied_product_id' => $products[$code]->id,
+                'source' => json_encode(['ozon_model_id' => $model, 'ozon_model_count' => 2]),
+                'result' => json_encode(['ozon_category' => '21:31', 'issues' => []]),
+            ]);
+        }
+        $groups = app(\App\Services\Catalog\Transfer\OzonVariantGroups::class);
+        $this->assertTrue($groups->step($run));
+        $this->assertTrue($groups->step($run));
+        $this->assertFalse($groups->step($run));
+
+        $first = $products['00123']->fresh();
+        $second = $products['00124']->fresh();
+        $third = $products['00125']->fresh();
+        $this->assertNotNull($first->parent_product_id);
+        $this->assertSame($first->parent_product_id, $second->parent_product_id);
+        $this->assertSame('00123', $first->external_id);
+        $this->assertSame('00124', $second->external_id);
+        $this->assertSame('active', (string) $first->state);
+        $this->assertSame('active', (string) $third->state);
+        $this->assertNull($third->parent_product_id);
+
+        $mapped = \App\Models\Product\Category::factory()->create();
+        $manual = \App\Models\Product\Category::factory()->create();
+        $third->taxons()->attach($manual->id);
+        $mapping = app(\App\Services\Catalog\Transfer\OzonCategoryMapping::class);
+
+        $this->assertSame(1, $mapping->saveAndApply('21:31', $mapped));
+        $this->assertSame($mapped->id, $mapping->categoryId('21:31'));
+        $this->assertTrue(Product::findOrFail($first->parent_product_id)->taxons()->whereKey($mapped->id)->exists());
+        $this->assertSame([$manual->id], $third->taxons()->pluck('taxons.id')->all());
+        $this->assertSame(0, $mapping->saveAndApply('21:31', $mapped));
+    }
+
     public function test_conflicting_prices_are_not_applied_and_unmatched_rows_do_not_create_products(): void
     {
         $product = Product::factory()->create(['external_id' => '00123', 'price' => 500]);
@@ -139,13 +240,34 @@ class CatalogTransferTest extends TestCase
         $this->actingAs($user);
         Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
         $id = $this->runWithFile();
-        Livewire::test(CatalogTransferPage::class)->assertSuccessful()->assertSee('Таблица — источник истины')
+        Livewire::test(CatalogTransferPage::class)->assertSuccessful()->assertSee('Перенос каталога из Ozon и 1С')
             ->call('pause')->assertHasNoErrors();
         $this->assertDatabaseHas('catalog_transfer_runs', ['id' => $id, 'status' => 'paused']);
         \Illuminate\Support\Facades\Queue::fake();
         Livewire::test(CatalogTransferPage::class)->call('start')->assertHasNoErrors();
         \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\AnalyzeCatalogTransfer::class);
         $this->assertFalse(method_exists(CatalogTransferPage::class, 'apply'));
+    }
+
+    public function test_admin_can_start_ozon_import_without_preview(): void
+    {
+        config(['catalog_transfer.ozon_client_id' => '123', 'catalog_transfer.ozon_api_key' => 'test-key']);
+        Role::findOrCreate('super_admin', 'web');
+        $user = User::factory()->create();
+        $user->assignRole('super_admin');
+        $this->actingAs($user);
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        \Illuminate\Support\Facades\Queue::fake();
+
+        Livewire::test(CatalogTransferPage::class)->assertSee('Запустить перенос товаров')
+            ->call('createOzonRun', true)->assertHasNoErrors();
+
+        $run = DB::table('catalog_transfer_runs')->latest('id')->first();
+        $file = DB::table('catalog_transfer_files')->where('run_id', $run->id)->first();
+        $this->assertSame('running', $run->status);
+        $this->assertTrue((bool) $run->apply_enabled);
+        $this->assertTrue(json_decode($file->mapping, true)['direct_apply']);
+        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\AnalyzeCatalogTransfer::class);
     }
 
     public function test_guest_cannot_access_page(): void
@@ -172,7 +294,7 @@ class CatalogTransferTest extends TestCase
         }
         $template = file_get_contents(resource_path('views/filament/pages/catalog-transfer.blade.php'));
         $this->assertStringNotContainsString('wire:poll', $template);
-        $this->assertStringContainsString('wire:target="uploads,createRun"', $template);
+        $this->assertStringContainsString('wire:target="createOzonRun"', $template);
     }
 
     public function test_admin_uploads_file_and_repeated_start_does_not_duplicate_jobs(): void

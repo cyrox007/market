@@ -10,23 +10,28 @@ use App\Services\Payment\SberbankAcquiringClient;
 use Vanilo\Payment\Models\PaymentStatusProxy;
 use App\Services\Payment\RaiffeisenEcomClientFactory;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\ValidationException;
 
 /** Stable bank reference permits reconciliation after a response timeout, without a new refund. */
 class AutomaticOrderRefunds
 {
     public function execute(int $orderId): void
     {
-        if (! config('orders.automatic_cancel_refunds')) { return; }
         \Illuminate\Support\Facades\Cache::lock('order-refund:'.$orderId, 180)->block(1, function () use ($orderId): void {
             $order = Order::findOrFail($orderId);
             if ($order->status !== 'cancelled') { return; }
             foreach ($order->payments()->get() as $payment) {
                 if ((float) $payment->amount_paid <= 0) { continue; }
                 if ($payment->getMethod()?->getGateway() instanceof SberbankAcquiringGateway) {
-                    $this->processSberbankRefund($order, $payment);
+                    if (config('orders.sberbank_auto_refunds') || PaymentRefund::where('payment_id', $payment->id)
+                        ->where('refund_id', 'CANCEL-SBER-'.$payment->id)->where('status', PaymentRefund::STATUS_IN_PROGRESS)->exists()) {
+                        $this->processSberbankRefund($order, $payment);
+                    }
                     continue;
                 }
-                if (! ($payment->getMethod()?->getGateway() instanceof RaiffeisenEcomGateway)) { continue; }
+                if (! config('orders.automatic_cancel_refunds')
+                    || ! ($payment->getMethod()?->getGateway() instanceof RaiffeisenEcomGateway)) { continue; }
                 $refundId = 'CANCEL-'.$payment->id;
                 $record = PaymentRefund::where('payment_id', $payment->id)->where('refund_id', $refundId)->first();
                 if ($record?->isCompleted() || $record?->isFailed()) { continue; }
@@ -66,14 +71,43 @@ class AutomaticOrderRefunds
         });
     }
 
+    public function canManuallyRefundSberbank(Order $order, $payment): bool
+    {
+        return $order->status === 'cancelled'
+            && $order->cooling_until && now()->gte($order->cooling_until)
+            && $payment && (int) $payment->payable_id === (int) $order->id
+            && $payment->getRawOriginal('status') === 'paid'
+            && (float) $payment->amount_paid > 0 && filled($payment->remote_id)
+            && $payment->getMethod()?->getGateway() instanceof SberbankAcquiringGateway
+            && ! PaymentRefund::where('payment_id', $payment->id)->exists();
+    }
+
+    public function manuallyRefundSberbank(int $orderId, int $paymentId, ?string $comment, int $userId): ?PaymentRefund
+    {
+        return Cache::lock('order-refund:'.$orderId, 180)->block(5, function () use ($orderId, $paymentId, $comment, $userId): ?PaymentRefund {
+            $order = Order::findOrFail($orderId);
+            $payment = $order->payments()->whereKey($paymentId)->firstOrFail();
+            if (! $this->canManuallyRefundSberbank($order, $payment)) {
+                throw ValidationException::withMessages(['comment' => 'Возврат недоступен. Проверьте отмену заказа, срок охлаждения и историю платежа.']);
+            }
+            $this->processSberbankRefund($order, $payment, $userId, $comment);
+            $record = PaymentRefund::where('payment_id', $paymentId)->where('refund_id', 'CANCEL-SBER-'.$paymentId)->first();
+            if ($record) {
+                app(OrderRefundTasks::class)->ensure($order);
+                $this->processSberbankRefund($order, $payment);
+            }
+
+            return $record?->fresh();
+        });
+    }
+
     /**
      * Sberbank refunds are opt-in. Persist the one-shot intent BEFORE network
      * I/O, and reconcile exclusively via the bank status API. Never issue a
      * second POST on timeout, worker restart or an ambiguous response.
      */
-    private function processSberbankRefund(Order $order, $payment): void
+    private function processSberbankRefund(Order $order, $payment, ?int $userId = null, ?string $comment = null): void
     {
-        if (! config('orders.sberbank_auto_refunds', false)) { return; }
         $remoteId = (string) ($payment->remote_id ?? '');
         $paid = round((float) $payment->amount_paid, 2);
         if ($remoteId === '' || $paid <= 0 || ! preg_match('/^[0-9a-fA-F-]{36}$/', $remoteId)) {
@@ -87,6 +121,8 @@ class AutomaticOrderRefunds
             ->where('refund_id', $refundId)->first();
         if ($record?->isCompleted() || $record?->isFailed()) { return; }
         if (! $record && PaymentRefund::where('payment_id', $payment->id)->exists()) { return; }
+        // Check the recorded cancellation time, even if the worker starts after the deadline.
+        if (! $record && $userId === null && ! Order::whereKey($order->id)->cancelledDuringCooling()->exists()) { return; }
 
         $client = app(SberbankAcquiringClient::class);
         $bank = $client->getOrderStatusExtended($remoteId);
@@ -145,7 +181,8 @@ class AutomaticOrderRefunds
             'amount' => $paid,
             'status' => PaymentRefund::STATUS_IN_PROGRESS,
             'gateway' => 'sberbank_acquiring',
-            'comment' => 'Возврат после отмены заказа — однократная отправка',
+            'comment' => filled($comment) ? $comment : 'Возврат после отмены заказа',
+            'created_by' => $userId,
             'meta' => ['submitted_at' => now()->toISOString(), 'reconciliation_required' => true],
         ]);
 
