@@ -22,15 +22,25 @@ class AnalyzeCatalogTransfer implements ShouldQueue
 
     public function handle(CatalogTransfer $transfer): void
     {
+        if (! DB::table('catalog_transfer_runs')->where('id', $this->runId)->where('status', 'running')->exists()) {
+            return;
+        }
         // One local worker across all runs, shared file lock is independent of cache driver.
         $lock = Cache::store('file')->lock('catalog-transfer:worker', 180);
         if (! $lock->get()) {
-            $this->release(5);
+            // Waiting for another worker (or an expired lease) is not a failed attempt.
+            $transfer->enqueue($this->runId, 15);
 
             return;
         }
         try {
-            $delay = $transfer->step($this->runId);
+            try {
+                $delay = $transfer->step($this->runId);
+            } catch (\App\Services\Catalog\Transfer\TransferRetry $exception) {
+                $this->release($exception->delay);
+
+                return;
+            }
             if ($delay >= 0) {
                 $transfer->enqueue($this->runId, $delay);
             }

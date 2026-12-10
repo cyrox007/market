@@ -30,22 +30,35 @@ class CatalogTransfer
         if (! $run || $run->status !== 'running') {
             return -1;
         }
+        $ozon = DB::table('catalog_transfer_files')->where('run_id', $runId)->where('path', OzonTransfer::SOURCE)->exists();
+        if ($run->apply_enabled && $ozon && ! OzonTransfer::canWriteCatalog()) {
+            $this->log($runId, 'Запись импорта Ozon выключена в настройках окружения.', level: 'warning');
+            DB::table('catalog_transfer_runs')->where('id', $runId)->update(['status' => 'paused', 'updated_at' => now()]);
+
+            return -1;
+        }
         DB::table('catalog_transfer_runs')->where('id', $runId)->update(['heartbeat_at' => now(), 'updated_at' => now()]);
         $file = DB::table('catalog_transfer_files')->where('run_id', $runId)->where('status', 'pending')->orderBy('id')->first();
         if ($file) {
             try {
-                $this->readChunk($file);
+                if ($file->path === OzonTransfer::SOURCE) {
+                    app(OzonTransfer::class)->readPage($file);
+                } else {
+                    $this->readChunk($file);
+                }
+            } catch (TransferRetry $exception) {
+                throw $exception;
             } catch (\Throwable $exception) {
                 report($exception);
                 DB::table('catalog_transfer_files')->where('id', $file->id)->update([
-                    'status' => 'error', 'message' => 'Не удалось прочитать файл. Проверьте лист и колонки.', 'updated_at' => now(),
+                    'status' => 'error', 'message' => $file->path === OzonTransfer::SOURCE ? $exception->getMessage() : 'Не удалось прочитать файл. Проверьте лист и колонки.', 'updated_at' => now(),
                 ]);
                 $this->log($runId, $file->name.': ошибка чтения файла.', level: 'error');
             }
 
             return 1;
         }
-        if ($run->apply_enabled) {
+        if ($run->apply_enabled && ! $ozon) {
             $tableRow = DB::table('catalog_transfer_rows')->where('run_id', $runId)->where('status', 'pending')->whereNull('table_applied_at')->orderBy('id')->first();
             if ($tableRow) {
                 try {
@@ -67,12 +80,16 @@ class CatalogTransfer
                 if ($assetsDelay >= 0) {
                     return $assetsDelay;
                 }
+                if ($ozon && app(OzonVariantGroups::class)->step($runId)) {
+                    return 0;
+                }
             }
             $hasErrors = DB::table('catalog_transfer_files')->where('run_id', $runId)->where('status', 'error')->exists()
                 || DB::table('catalog_transfer_rows')->where('run_id', $runId)->whereIn('status', ['error', 'conflict', 'applied_waiting'])->exists()
-                || DB::table('catalog_transfer_rows')->where('run_id', $runId)->whereJsonLength('assets_result->warnings', '>', 0)->exists();
+                || DB::table('catalog_transfer_rows')->where('run_id', $runId)->whereJsonLength('assets_result->warnings', '>', 0)->exists()
+                || ($ozon && DB::table('catalog_transfer_rows')->where('run_id', $runId)->whereJsonLength('result->issues', '>', 0)->exists());
             DB::table('catalog_transfer_runs')->where('id', $runId)->where('status', 'running')->update([
-                'status' => $hasErrors ? 'review_errors' : 'review', 'message' => $run->apply_enabled ? 'Данные таблиц применены. Проверьте ожидающие дополнения и конфликты.' : 'Анализ завершён. Товары не изменены.', 'updated_at' => now(),
+                'status' => $hasErrors ? 'review_errors' : 'review', 'message' => $run->apply_enabled ? 'Перенос завершён. Проверьте журнал.' : 'Анализ завершён. Товары не изменены.', 'updated_at' => now(),
             ]);
 
             return -1;
@@ -80,6 +97,16 @@ class CatalogTransfer
         try {
             $sources = app(TransferSources::class);
             TransferSources::track($runId, $row->code);
+            if ($ozon) {
+                try {
+                    [$status, $message, $result] = app(OzonTransfer::class)->process($row, (bool) $run->apply_enabled);
+                    $this->finish($row->id, $status, $message, $result);
+                } catch (\DomainException $exception) {
+                    $this->finish($row->id, 'conflict', $exception->getMessage());
+                }
+
+                return 1;
+            }
             DB::table('catalog_transfer_runs')->where('id', $runId)->update(['message' => ($run->apply_enabled ? 'Получение остатков и характеристик из API: ' : 'Проверка источников для кода 1С: ').$row->code]);
             if ($run->apply_enabled) {
                 $data = $sources->enrichment($row->code);
@@ -169,7 +196,7 @@ class CatalogTransfer
             ]);
             $this->log($runId, 'Ожидание источника: '.$exception->delay.' сек., попытка '.$attempts.'/5.', $row->code, 'warning');
             if ($attempts >= 5) {
-                $this->finish($row->id, $run->apply_enabled ? 'applied_waiting' : 'error', $run->apply_enabled ? 'Товар сохранён. Дополнение ожидает повтора после 5 неудачных попыток.' : 'Источник не ответил после 5 попыток.');
+                $this->finish($row->id, $run->apply_enabled && ! $ozon ? 'applied_waiting' : 'error', 'Источник не ответил после 5 попыток.');
 
                 return 1;
             }
@@ -178,7 +205,7 @@ class CatalogTransfer
         } catch (\Throwable $exception) {
             report($exception);
             $http = preg_match('/HTTP (\d{3})/', $exception->getMessage(), $match) ? ' HTTP '.$match[1].($match[1] === '401' ? ': API на хостинге требует авторизацию; локальное снятие проверки ещё не развёрнуто.' : '.') : '';
-            $this->finish($row->id, $run->apply_enabled ? 'applied_waiting' : 'error', ($run->apply_enabled ? 'Товар сохранён из таблицы. Ошибка API; дополнение можно повторить.' : 'Ошибка получения данных источника. Подробности в серверном журнале.').$http);
+            $this->finish($row->id, $run->apply_enabled && ! $ozon ? 'applied_waiting' : 'error', ($run->apply_enabled && ! $ozon ? 'Товар сохранён из таблицы. Ошибка API; дополнение можно повторить.' : 'Ошибка получения или применения данных. Подробности в серверном журнале.').$http);
         } finally {
             TransferSources::track(null, null);
         }

@@ -10636,6 +10636,50 @@
         }
       }
     },
+    "/api/v1/order-access/{id}/payment-status": {
+      "post": {
+        "tags": [
+          "OrderAccess"
+        ],
+        "operationId": "refreshOrderPaymentStatus",
+        "summary": "Сверить оплату заказа со Сбером",
+        "description": "Доступно владельцу заказа или гостю с X-Order-Token. Для ожидающего платежа Сбера сервер запрашивает статус у банка и возвращает актуальный снимок заказа. Повторные запросы ограничены.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID заказа",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "X-Order-Token",
+            "in": "header",
+            "required": false,
+            "description": "Гостевой токен доступа, если не авторизован владелец",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Актуальный снимок заказа"
+          },
+          "403": {
+            "description": "Нет доступа к заказу"
+          },
+          "404": {
+            "description": "Заказ не найден"
+          },
+          "429": {
+            "description": "Слишком много запросов"
+          }
+        }
+      }
+    },
     "/api/v1/order-access/{id}/cancel": {
       "post": {
         "tags": [

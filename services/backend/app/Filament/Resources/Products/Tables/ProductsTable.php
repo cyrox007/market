@@ -44,16 +44,25 @@ class ProductsTable
     {
         return $table
             ->recordUrl(fn($record) => ProductResource::getUrl('edit', ['record' => $record]))
-            ->modifyQueryUsing(function ($query) {
+            ->modifyQueryUsing(function ($query, $livewire) {
+                $search = trim((string) $livewire->getTableSearch());
                 $query
-                    ->whereNull('parent_product_id')
+                    ->where(function ($records) use ($search): void {
+                        $records->whereNull('parent_product_id');
+                        if ($search !== '') {
+                            $records->orWhere(fn ($codes) => $codes->whereNotNull('parent_product_id')
+                                ->where(fn ($code) => $code->where('sku', 'like', '%'.$search.'%')
+                                    ->orWhere('external_id', 'like', '%'.$search.'%')));
+                        }
+                    })
                     ->with([
+                        'parentProduct:id,name',
                         'taxons',
                         'media',
                         'manufacturer',
                         'manufacturerAttributes.values',
                         'variantManufacturerAttributes.values',
-                        'warehouseStocks',
+                        'warehouseStocks.warehouse',
                         'variants' => fn($q) => $q->where('state', ProductState::ACTIVE),
                         'variants.warehouseStocks',
                         'variants.media',
@@ -85,6 +94,9 @@ class ProductsTable
 
                 TextColumn::make('name')
                     ->label(__('filament/admin_sv/product_resource.name'))
+                    ->description(fn (Product $record): ?string => $record->parent_product_id
+                        ? ($record->parentProduct ? 'ТП товара «'.$record->parentProduct->name.'»' : 'Торговое предложение без родительской карточки')
+                        : null)
                     ->searchable()
                     ->sortable()
                     ->weight('bold')
@@ -98,9 +110,12 @@ class ProductsTable
                     ->searchable(query: fn ($query, string $search) => $query->where(fn ($codes) => $codes
                         ->where('sku', 'like', '%' . $search . '%')
                         ->orWhere('external_id', 'like', '%' . $search . '%')
-                        ->orWhereHas('variants', fn ($variant) => $variant->where(fn ($codes) => $codes
-                            ->where('sku', 'like', '%' . $search . '%')
-                            ->orWhere('external_id', 'like', '%' . $search . '%')))))
+                        ->orWhereIn('products.id', Product::query()
+                            ->select('parent_product_id')
+                            ->whereNotNull('parent_product_id')
+                            ->where(fn ($variant) => $variant
+                                ->where('sku', 'like', '%' . $search . '%')
+                                ->orWhere('external_id', 'like', '%' . $search . '%')))))
                     ->sortable(),
 
                 TextColumn::make('taxons_list')
@@ -558,7 +573,15 @@ class ProductsTable
                                     ->send();
                             }
                         }),
-                    DeleteBulkAction::make(),
+                    DeleteBulkAction::make()
+                        ->before(function (DeleteBulkAction $action): void {
+                            if ($action->getSelectedRecordsQuery()->whereHas('variants')->exists()) {
+                                \Filament\Notifications\Notification::make()->danger()
+                                    ->title('В выборке есть товары с торговыми предложениями')
+                                    ->body('Исключите эти товары или сначала перенесите либо удалите их предложения.')->send();
+                                $action->halt();
+                            }
+                        }),
                 ])->dropdownWidth(Width::Small),
             ]);
     }

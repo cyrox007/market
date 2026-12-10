@@ -247,7 +247,7 @@ class TransferProductWriter
         return $result;
     }
 
-    private function characteristic(Product $product, string $name, string $value): void
+    public function characteristic(Product $product, string $name, string $value): void
     {
         $slug = Attribute::canonicalSlugForName($name);
         if ($slug === Attribute::SLUG_MANUFACTURER) {

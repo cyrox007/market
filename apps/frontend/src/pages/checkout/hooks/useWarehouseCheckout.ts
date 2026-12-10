@@ -87,10 +87,14 @@ export function useWarehouseCheckout() {
   const [mode, setMode] = useState<'delivery' | 'pickup'>('delivery');
   const [building, setBuilding] = useState<string | null>(null);
   const [addressId, setAddressId] = useState<number | null>(null);
-  const [points, setPoints] = useState<{ key: string; data: PickupOption[] } | null>(null);
-  const pickupFrom = building || locality?.externalId || null;
-  const pickupKey = JSON.stringify([pickupFrom, itemsKey]);
-  const pickup = points?.key === pickupKey ? points.data : [];
+  const [points, setPoints] = useState<{ key: string; data: PickupOption[] | null } | null>(null);
+  const [pickupAttempt, setPickupAttempt] = useState(0);
+  const pickupFrom = locality?.externalId || building || null;
+  const pickupKey = JSON.stringify([pickupFrom, itemsKey, pickupAttempt]);
+  const pickupResult = points?.key === pickupKey ? points : null;
+  const pickup = pickupResult?.data ?? [];
+  const pickupLoading = !!pickupFrom && items.length > 0 && !pickupResult;
+  const pickupFailed = pickupResult?.data === null;
   const [point, setPoint] = useState('');
   const pickupPoint = pickup.find((p) => `${p.warehouse_id}:${p.store_id || ''}` === point);
   const [warehouse, setWarehouse] = useState<number | null>(null);
@@ -216,7 +220,7 @@ export function useWarehouseCheckout() {
           if (active) setPoints({ key: pickupKey, data: response.pickup });
         })
         .catch(() => {
-          if (active) setError('Не удалось проверить точки самовывоза.');
+          if (active) setPoints({ key: pickupKey, data: null });
         });
     return () => {
       active = false;
@@ -409,6 +413,9 @@ export function useWarehouseCheckout() {
     selectAddress,
     pickup,
     pickupFrom,
+    pickupLoading,
+    pickupFailed,
+    retryPickup: () => setPickupAttempt((attempt) => attempt + 1),
     pickupPoint,
     point,
     setPoint,

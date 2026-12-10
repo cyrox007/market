@@ -133,6 +133,12 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         // Каскадная очистка хотспотов для совместимости со старыми данными
         // (в таблице hotspots нет FK on delete cascade).
         static::deleting(function (self $product) {
+            if ($product->variants()->exists()) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'product' => 'Сначала перенесите или удалите торговые предложения товара.',
+                ]);
+            }
+
             if (Schema::hasTable('interior_idea_hotspots')) {
                 InteriorIdeaHotspot::query()->where('product_id', $product->getKey())->delete();
             }

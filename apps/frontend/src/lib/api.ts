@@ -252,6 +252,11 @@ export const api = {
       return fetchAPI<{ data: CustomerOrderCard[]; meta: { current_page: number; last_page: number; per_page: number; total: number }; links: { first: string; last: string; prev: string | null; next: string | null } }>(`/orders?${query}`);
     },
     get: (id: number) => fetchAPI<{ order: Order }>(`/order-access/${id}`, { headers: guestOrderHeaders(id) }),
+    refreshPaymentStatus: (id: number) =>
+      fetchAPI<{ order: Order }>(`/order-access/${id}/payment-status`, {
+        method: 'POST',
+        headers: guestOrderHeaders(id),
+      }),
     create: async (data: any) => {
       const body = JSON.stringify(data);
       const response = await fetchAPI<{ order?: Order; guest_order_token?: string }>('/orders', {

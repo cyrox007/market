@@ -6,21 +6,33 @@
 <x-filament-panels::page>
 <div class="ct-wrap">
 <section class="ct-card">
-<h2>1. Загрузить и перенести товары</h2>
-<p>Таблица — источник истины. Строки с заполненным sku создают или обновляют товар; API дополняет складские остатки и характеристики; старый сайт — категории и всю галерею.</p>
-<form wire:submit="createRun">
-<div class="ct-line"><input type="file" multiple accept=".xls,.xlsx" wire:model="uploads" aria-label="Таблицы XLS и XLSX"></div>
-<p wire:loading wire:target="uploads">Читаем заголовки файлов…</p>
-@foreach($uploads as $index=>$upload)
-<div wire:key="upload-{{ $index }}"><strong>{{ $upload->getClientOriginalName() }}</strong>
-<p class="ct-note">Лист {{ $mappings[$index]['sheet']??'—' }}; sku: {{ $mappings[$index]['code']??'не найден' }}; ID: {{ $mappings[$index]['old_id']??'—' }}; цена: {{ $mappings[$index]['price']??'—' }}</p>
-<details><summary>Исправить распознавание колонок</summary><div class="ct-line">
-@foreach(['sheet'=>'Лист','header'=>'Строка заголовка','code'=>'Колонка sku','old_id'=>'ID OpenCart','price'=>'Цена','image'=>'Изображение','categories'=>'Категории'] as $field=>$label)<label>{{ $label }}<input class="ct-input" wire:model="mappings.{{ $index }}.{{ $field }}"></label>@endforeach
-</div></details></div>
-@endforeach
-@foreach($errors->all() as $error)<p role="alert">{{ $error }}</p>@endforeach
-<div class="ct-line"><x-filament::button type="submit" wire:loading.attr="disabled" wire:target="uploads,createRun">{{ $analysisOnly ? 'Запустить проверку' : 'Запустить перенос товаров' }}</x-filament::button><label><input type="checkbox" wire:model.live="analysisOnly"> Только проверить, без изменений</label></div>
+<h2>Перенос каталога из Ozon и 1С</h2>
+<p>Артикул Ozon связывает карточку с кодом 1С. Цена и остатки берутся из 1С. Активные карточки пропускаются.</p>
+@can('update products')
+@php($ozonConnection = $this->ozonConnectionStatus())
+<div class="ct-line" role="status">
+@if($ozonConnection['client_id'] !== '' && $ozonConnection['has_api_key'])
+<x-filament::badge color="success">Ozon настроен</x-filament::badge>
+<span>Client ID: <strong>{{ $ozonConnection['client_id'] }}</strong> · API-ключ сохранён</span>
+@else
+<x-filament::badge color="warning">Ozon не настроен</x-filament::badge>
+<span>Введите Client ID и API-ключ, затем сохраните доступ.</span>
+@endif
+</div>
+<form wire:submit="saveOzonCredentials" class="ct-line">
+<label>Client ID Ozon <input class="ct-input" inputmode="numeric" wire:model="ozonClientId"></label>
+<label>API-ключ Ozon <input type="password" class="ct-input" autocomplete="new-password" wire:model="ozonApiKey"></label>
+<x-filament::button type="submit" color="gray">Сохранить доступ</x-filament::button>
 </form>
+@error('ozonClientId')<p role="alert">{{ $message }}</p>@enderror
+@error('ozonApiKey')<p role="alert">{{ $message }}</p>@enderror
+@endcan
+<div class="ct-line">
+@if($this->canApply(ozon: true))
+<x-filament::button wire:click="createOzonRun(true)" wire:loading.attr="disabled" wire:target="createOzonRun" wire:confirm="Запустить импорт в текущий каталог? Новые и обновлённые позиции будут опубликованы. Активные карточки будут пропущены.">Запустить перенос товаров</x-filament::button>
+@endif
+<x-filament::button color="gray" wire:click="createOzonRun" wire:loading.attr="disabled" wire:target="createOzonRun">Только проверить</x-filament::button>
+</div>
 </section>
 <section class="ct-card">
 <h2>Доступ к API остатков</h2>
@@ -33,16 +45,31 @@
 <div class="ct-wrap">
 <section class="ct-card">
 <h2>3. Товары и замечания</h2>
-<div class="ct-line"><input class="ct-input" wire:model.live.debounce.500ms="searchCode" placeholder="Поиск по коду 1С"><select class="ct-input" wire:model.live="statusFilter" aria-label="Статус результата"><option value="work">Товары с кодом sku</option><option value="">Все строки</option>@foreach(['pending'=>'В работе','applied'=>'Сохранено и дополнено','applied_waiting'=>'Сохранено, ожидает API','conflict'=>'Конфликты','error'=>'Ошибки','skipped'=>'Пропущено без sku'] as $key=>$label)<option value="{{ $key }}">{{ $label }}</option>@endforeach</select></div>
-<div class="ct-table-scroll"><table class="ct-table"><thead><tr><th>Код 1С</th><th>Товар на новом сайте</th><th>Цена таблицы</th><th>Состояние</th></tr></thead><tbody>
+<div class="ct-line"><input class="ct-input" wire:model.live.debounce.500ms="searchCode" placeholder="Поиск по коду 1С"><select class="ct-input" wire:model.live="statusFilter" aria-label="Статус результата"><option value="work">Товары с кодом sku</option><option value="">Все строки</option>@foreach(['pending'=>'В работе','applied'=>'Сохранено и дополнено','applied_waiting'=>'Сохранено, ожидает API','conflict'=>'Конфликты','error'=>'Ошибки','skipped'=>'Пропущено'] as $key=>$label)<option value="{{ $key }}">{{ $label }}</option>@endforeach</select></div>
+<div class="ct-table-scroll"><table class="ct-table"><thead><tr><th>Код 1С</th><th>Товар на новом сайте</th><th>Цена</th><th>Состояние</th></tr></thead><tbody>
 @forelse($rows as $row)
 @php($product=$productsById->get($row->applied_product_id))
+@php($report=json_decode($row->result??'{}',true))
 <tr wire:key="row-{{ $row->id }}"><td>{{ $row->code?:'—' }}<div class="ct-note">Строка {{ $row->row_number }}</div></td><td>
-@if($product)<a href="{{ \App\Filament\Resources\Products\ProductResource::getUrl('edit',['record'=>$product->id]) }}">{{ $product->name }}</a><div class="ct-note">ID {{ $product->id }} · {{ $row->product_created?'Создан':'Обновлён' }}</div>@else{{ json_decode($row->source??'{}',true)['product_data']['name']??'Не сохранён' }}@endif
-</td><td>{{ $row->price!==null?number_format((float)$row->price,0,',',' ').' ₽':'—' }}</td><td>{{ $row->message }}
+@if($product)<a href="{{ \App\Filament\Resources\Products\ProductResource::getUrl('edit',['record'=>$product->id]) }}">{{ $product->name }}</a><div class="ct-note">ID {{ $product->id }} · {{ $row->product_created?'Создан':'Обновлён' }}</div>@else{{ $report['ozon_name']??json_decode($row->source??'{}',true)['product_data']['name']??'Не сохранён' }}@endif
+</td><td>{{ isset($report['proposed_price']) || $row->price!==null ? number_format((float) ($report['proposed_price']??$row->price),2,',',' ').' ₽' : '—' }}</td><td>{{ $row->message }}
 @if($row->assets_result)@php($asset=json_decode($row->assets_result,true))<details><summary>Галерея: обработано {{ count($asset['completed']??[]) }} / {{ count($asset['images']??[]) }} файлов; замечаний {{ count($asset['warnings']??[]) }}</summary><p>{{ $row->assets_done ? 'Обработка завершена' : 'Обработка ещё идёт' }}. Завершение с замечаниями не означает, что все изображения загружены.</p>@foreach($asset['warnings']??[] as $warning)<p>{{ $warning }}</p>@endforeach</details>@endif
 <details><summary>Источник и подробности</summary><p>{{ $row->file_name }}, строка {{ $row->row_number }}</p><pre>{{ json_encode(json_decode($row->source??'{}'),JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES) }}</pre></details>
-@php($api=json_decode($row->result??'{}',true)['api']??null)
+@if($row->file_name === 'Ozon и 1С')
+@if(isset($report['ozon_model_id']))
+@php($members=$ozonGroups->get($report['ozon_model_id'], collect()))
+<p>Модель Ozon {{ $report['ozon_model_id'] }} · найдено {{ $members->count() }} из {{ $report['ozon_model_count'] }} предложений
+@if(isset($report['ozon_parent_id']))
+· <a href="{{ \App\Filament\Resources\Products\ProductResource::getUrl('edit',['record'=>$report['ozon_parent_id']]) }}">Общая карточка</a>
+@endif
+</p>
+@if($members->isNotEmpty())<p class="ct-note">Артикулы: {{ $members->pluck('code')->implode(', ') }}</p>@endif
+@endif
+@foreach($report['issues']??[] as $issue)<p>{{ $issue }}</p>@endforeach
+@if(isset($report['ozon_images']))<p>Фото Ozon: {{ count($report['ozon_images']) }} · складов в снимке 1С: {{ count($report['stocks']) }}</p>@endif
+@if(isset($report['ozon_category']))<p>Категория Ozon {{ $report['ozon_category'] }} · {{ $report['taxon_id'] ? 'Категория сайта №'.$report['taxon_id'] : 'Требуется сопоставление категории' }}</p>@endif
+@else
+@php($api=$report['api']??null)
 <details><summary>Данные API: {{ $row->api_applied_at ? 'сохранены в карточке' : (($api['status']??'')==='found' ? 'получены, не сохранены' : 'не получены') }}</summary>
 @if(($api['status']??'')==='found')
 <p>Код 1С: {{ $api['external_id']??$row->code }}. {{ $row->api_applied_at ? 'Остатки и характеристики сохранены: '.$row->api_applied_at : 'Предварительный просмотр — карточка не изменена.' }}</p>
@@ -54,7 +81,6 @@
 <details><summary>Полный ответ API</summary><pre>{{ json_encode($api,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES) }}</pre></details>
 @else<p>Нет подтверждённого ответа API. {{ $row->message }}</p>@endif
 </details>
-@php($report=json_decode($row->result??'{}',true))
 @php($assetReport=json_decode($row->assets_result??'{}',true))
 <details><summary>Категории со старого сайта и результат сопоставления</summary>
 @if(!empty($assetReport['category_report']))
@@ -65,6 +91,7 @@
 @else<p>Нет сохранённого отчёта с названиями категорий. Это не подтверждение успешного сопоставления.</p>@endif
 @foreach($assetReport['warnings']??[] as $warning)@if(str_contains($warning,'Категория'))<p>{{ $warning }}</p>@endif @endforeach
 </details>
+@endif
 </td></tr>
 @empty<tr><td colspan="4">Нет строк для выбранного фильтра.</td></tr>@endforelse
 </tbody></table></div>

@@ -74,6 +74,11 @@ class CartFulfillment
         $groups = $this->expand($items)->groupBy(fn ($item) => isset($item->configuration['bundle_composition'])
             ? 'bundle:'.$item->configuration['bundle_cart_item_id'] : 'single:'.spl_object_id($item));
         foreach ($groups as $group) {
+            foreach ($group as $item) {
+                \App\Services\Catalog\Transfer\OzonTransfer::requirePriceForPurchase(
+                    $item->buyable ?? Product::findOrFail($item->product_id),
+                );
+            }
             $composition = $group->first()->configuration['bundle_composition'] ?? null;
             $priced = app(PrivateOfferAccess::class)->pricedItems($group, $region);
             if ($composition !== null) {

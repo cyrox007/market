@@ -28,6 +28,10 @@ class SberbankReconciliationTest extends TestCase
             'gateway' => 'sberbank_acquiring', 'is_active' => true, 'is_enabled' => true,
         ]);
         $order = Order::factory()->create(['status' => $orderStatus, 'total' => 1234.56]);
+        if ($orderStatus === 'cancelled') {
+            $order->updateQuietly(['cooling_until' => now()->addHour()]);
+            $order->statusHistory()->create(['status' => 'cancelled']);
+        }
         $payment = $order->payments()->create([
             'payment_method_id' => $method->id, 'currency' => 'RUB',
             'amount' => 1234.56, 'amount_paid' => $amountPaid,
@@ -69,6 +73,22 @@ class SberbankReconciliationTest extends TestCase
         $this->simulateSberCallback($order, ['errorCode' => 0, 'orderStatus' => 2, 'amount' => 123456]);
         $this->assertEquals(1234.56, (float) $payment->fresh()->amount_paid);
         $this->assertEquals('paid', (string) $payment->fresh()->getRawOriginal('status'));
+    }
+
+    public function test_payment_return_requires_order_access_and_confirms_status_at_the_bank(): void
+    {
+        [$order, $payment] = $this->payment();
+        $token = str_repeat('a', 64);
+        $order->updateQuietly(['guest_token_hash' => hash('sha256', $token)]);
+        $path = '/api/v1/order-access/'.$order->id.'/payment-status';
+        $client = \Mockery::mock(SberbankAcquiringClient::class);
+        $client->shouldReceive('getOrderStatusExtended')->once()
+            ->with(self::BANK_ID, $order->number)->andReturn(['errorCode' => 0, 'orderStatus' => 2, 'amount' => 123456]);
+        $this->app->instance(SberbankAcquiringClient::class, $client);
+
+        $this->postJson($path)->assertForbidden();
+        $this->withHeader('X-Order-Token', $token)->postJson($path)->assertOk();
+        $this->assertSame('paid', $payment->fresh()->getRawOriginal('status'));
     }
 
     public function test_order_number_only_callback_checks_stored_bank_payment_id(): void
@@ -136,7 +156,7 @@ class SberbankReconciliationTest extends TestCase
     public function test_sber_refund_is_opt_in_and_reconciles_without_resending(): void
     {
         [$order, $payment] = $this->payment('cancelled', 'paid', 1234.56);
-        config(['orders.automatic_cancel_refunds' => true, 'orders.sberbank_auto_refunds' => false]);
+        config(['orders.automatic_cancel_refunds' => false, 'orders.sberbank_auto_refunds' => false]);
         $service = app(AutomaticOrderRefunds::class);
         $service->execute($order->id);
         $this->assertDatabaseCount('payment_refunds', 0);
@@ -152,6 +172,7 @@ class SberbankReconciliationTest extends TestCase
             ->with(\Mockery::type(Order::class), self::BANK_ID, 1234.56, 'CANCEL-SBER-'.$payment->id)
             ->andReturn(['ok' => true]);
         $this->app->instance(SberbankAcquiringClient::class, $client);
+        $this->travel(61)->minutes();
         $service->execute($order->id);
         $this->assertDatabaseHas('payment_refunds', [
             'payment_id' => $payment->id, 'status' => 'in_progress',
@@ -167,6 +188,47 @@ class SberbankReconciliationTest extends TestCase
         $this->assertDatabaseHas('order_refund_tasks', [
             'order_id' => $order->id, 'status' => 'completed', 'amount' => 0,
         ]);
+    }
+
+    public function test_cancellation_at_or_after_cooling_deadline_stays_in_manual_review(): void
+    {
+        [$order, $payment] = $this->payment('cancelled', 'paid', 1234.56);
+        $cancelledAt = $order->statusHistory()->where('status', 'cancelled')->firstOrFail()->created_at;
+        $order->updateQuietly(['cooling_until' => $cancelledAt]);
+        config(['orders.automatic_cancel_refunds' => false, 'orders.sberbank_auto_refunds' => true]);
+        $this->app->instance(SberbankAcquiringClient::class, \Mockery::mock(SberbankAcquiringClient::class));
+
+        app(AutomaticOrderRefunds::class)->execute($order->id);
+
+        $this->assertDatabaseCount('payment_refunds', 0);
+        $this->assertDatabaseHas('order_refund_tasks', [
+            'order_id' => $order->id, 'status' => 'manual_review', 'amount' => 1234.56,
+        ]);
+        $this->assertSame('paid', $payment->fresh()->getRawOriginal('status'));
+    }
+
+    public function test_operator_can_submit_one_manual_sber_refund_after_cooling(): void
+    {
+        [$order, $payment] = $this->payment('cancelled', 'paid', 1234.56);
+        $operator = \App\Models\User::factory()->create();
+        $service = app(AutomaticOrderRefunds::class);
+        $this->assertFalse($service->canManuallyRefundSberbank($order, $payment));
+        $this->travel(61)->minutes();
+        $client = \Mockery::mock(SberbankAcquiringClient::class);
+        $client->shouldReceive('getOrderStatusExtended')->twice()->with(self::BANK_ID)->andReturn(
+            ['errorCode' => 0, 'orderStatus' => 2, 'amount' => 123456, 'paymentAmountInfo' => ['refundedAmount' => 0]],
+            ['errorCode' => 0, 'orderStatus' => 4, 'amount' => 123456, 'paymentAmountInfo' => ['refundedAmount' => 123456]],
+        );
+        $client->shouldReceive('refundOrder')->once()->with(\Mockery::type(Order::class), self::BANK_ID, 1234.56, 'CANCEL-SBER-'.$payment->id)
+            ->andReturn(['ok' => true]);
+        $this->app->instance(SberbankAcquiringClient::class, $client);
+
+        $refund = $service->manuallyRefundSberbank($order->id, $payment->id, 'Подтверждена отмена', $operator->id);
+
+        $this->assertTrue($refund->isCompleted());
+        $this->assertSame($operator->id, (int) $refund->created_by);
+        $this->assertSame('Подтверждена отмена', $refund->comment);
+        $this->assertFalse($service->canManuallyRefundSberbank($order, $payment->fresh()));
     }
 
     public function test_sber_refund_timeout_stays_pending_and_never_reissues(): void

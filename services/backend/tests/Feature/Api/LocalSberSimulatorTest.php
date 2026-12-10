@@ -89,7 +89,8 @@ class LocalSberSimulatorTest extends TestCase
         [$order, $payment] = $this->payment();
         app(LocalSberSimulator::class)->decide($payment->remote_id, 'success');
         $this->notify($payment->remote_id);
-        $order->refresh()->update(['status' => 'cancelled']);
+        $order->refresh()->updateQuietly(['cooling_until' => now()->addHour()]);
+        $order->changeStatus(\App\Models\Order\OrderStatus::CANCELLED);
         config(['orders.automatic_cancel_refunds' => true, 'orders.sberbank_auto_refunds' => true]);
         $refunds = app(AutomaticOrderRefunds::class);
         $refunds->execute($order->id);

@@ -382,6 +382,15 @@ class Order extends Model implements Payable
         });
     }
 
+    public function scopeCancelledDuringCooling(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder
+    {
+        return $query->where('orders.status', OrderStatus::CANCELLED->value)
+            ->whereNotNull('orders.cooling_until')
+            ->whereHas('statusHistory', fn ($history) => $history
+                ->where('order_status_history.status', OrderStatus::CANCELLED->value)
+                ->whereColumn('order_status_history.created_at', '<', 'orders.cooling_until'));
+    }
+
     /**
      * Calculate total from items.
      */

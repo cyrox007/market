@@ -30,8 +30,8 @@ class EditProduct extends EditRecord
     public function mount(int|string $record): void
     {
         parent::mount($record);
-        if ($this->getRecord()->isVariant()) {
-            $this->redirect(ProductResource::getUrl('edit', ['record' => $this->getRecord()->parent_product_id]));
+        if ($this->getRecord()->isVariant() && $this->getRecord()->parentProduct !== null) {
+            $this->redirect(ProductResource::getUrl('edit', ['record' => $this->getRecord()->parentProduct]));
         }
     }
 
@@ -80,7 +80,7 @@ class EditProduct extends EditRecord
                 ->url(fn (): ?string => $this->record?->parent_product_id
                     ? ProductResource::getUrl('edit', ['record' => $this->record->parent_product_id])
                     : null)
-                ->visible(fn (): bool => (bool) $this->record?->parent_product_id),
+                ->visible(fn (): bool => $this->record?->parentProduct !== null),
 
             ActionGroup::make([
                 Action::make('viewOnSite')
@@ -171,7 +171,14 @@ class EditProduct extends EditRecord
                     }),
 
                 DeleteAction::make()
-                    ->label('Удалить'),
+                    ->label('Удалить')
+                    ->before(function (DeleteAction $action, Product $record): void {
+                        if ($record->variants()->exists()) {
+                            Notification::make()->danger()->title('У товара есть торговые предложения')
+                                ->body('Перенесите или удалите их, затем удалите общую карточку.')->send();
+                            $action->halt();
+                        }
+                    }),
             ])
                 ->label('Действия')
                 ->icon('heroicon-o-ellipsis-horizontal')

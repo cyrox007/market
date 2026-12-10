@@ -9,8 +9,18 @@ class ProcessCancellationRefunds extends \Illuminate\Console\Command
     protected $description = 'Reconcile and process enabled automatic cancellation refunds';
     public function handle(\App\Services\Order\AutomaticOrderRefunds $refunds): int
     {
-        if (! config('orders.automatic_cancel_refunds')) { return self::SUCCESS; }
-        \App\Models\Order\RefundTask::where('status', 'manual_review')->orderBy('updated_at')->limit(20)->get()
+        $otherGatewaysEnabled = config('orders.automatic_cancel_refunds');
+        \App\Models\Order\RefundTask::where('status', 'manual_review')
+            ->when(! $otherGatewaysEnabled, fn ($tasks) => $tasks->where(function ($eligible): void {
+                if (config('orders.sberbank_auto_refunds')) {
+                    $eligible->whereHas('order', fn ($orders) => $orders->cancelledDuringCooling());
+                }
+                $eligible->orWhereExists(fn ($pending) => $pending->selectRaw('1')->from('payment_refunds')
+                    ->join('payments', 'payments.id', '=', 'payment_refunds.payment_id')
+                    ->where('payments.payable_type', 'order')->whereColumn('payments.payable_id', 'order_refund_tasks.order_id')
+                    ->where('payment_refunds.gateway', 'sberbank_acquiring')->where('payment_refunds.status', 'in_progress'));
+            }))
+            ->orderBy('updated_at')->limit(20)->get()
             ->each(function ($task) use ($refunds): void {
                 $task->touch();
                 try { $refunds->execute($task->order_id); }

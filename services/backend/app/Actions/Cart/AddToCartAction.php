@@ -27,6 +27,7 @@ class AddToCartAction
      */
     public function execute(Product $product, int $requested, ?int $shippingLocationId): CartQuantityResult
     {
+        \App\Services\Catalog\Transfer\OzonTransfer::requirePriceForPurchase($product);
         $stock = $this->stockAvailability->resolveAvailableStock($product);
 
         $updatedInPlace = false;

@@ -158,8 +158,8 @@ class MultiWarehouseBundleDelivery
                 'transport_cost' => $transportCost,
                 ...$best['source']['services'],
                 'service_options' => $best['source']['service_options'],
-                'processing_days_min' => (int) $warehouse->processing_days_min,
-                'processing_days_max' => (int) $warehouse->processing_days_max,
+                'processing_days_min' => 0,
+                'processing_days_max' => 0,
                 'delivery_days_min' => (int) $profile->delivery_days_min,
                 'delivery_days_max' => (int) $profile->delivery_days_max,
             ];

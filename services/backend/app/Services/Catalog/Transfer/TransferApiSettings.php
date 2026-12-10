@@ -8,6 +8,24 @@ use Illuminate\Support\Facades\Schema;
 
 class TransferApiSettings
 {
+    public function ozon(): array
+    {
+        $stored = DB::table('catalog_transfer_settings')->where('key', 'ozon_credentials')->value('value');
+        if ($stored !== null) {
+            return json_decode(Crypt::decryptString($stored), true, 16, JSON_THROW_ON_ERROR);
+        }
+
+        return ['client_id' => (string) config('catalog_transfer.ozon_client_id'), 'api_key' => (string) config('catalog_transfer.ozon_api_key')];
+    }
+
+    public function saveOzon(string $clientId, #[\SensitiveParameter] string $key): void
+    {
+        DB::table('catalog_transfer_settings')->updateOrInsert(['key' => 'ozon_credentials'], [
+            'value' => Crypt::encryptString(json_encode(['client_id' => $clientId, 'api_key' => $key], JSON_THROW_ON_ERROR)),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
     public function config(): array
     {
         $config = config('catalog_import.config.svetofor_1c', []);

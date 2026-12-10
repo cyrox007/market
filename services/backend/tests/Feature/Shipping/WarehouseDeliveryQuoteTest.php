@@ -62,8 +62,8 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $quote = $this->quote();
         $this->assertTrue($quote['available']);
         $this->assertSame(1500.0, $quote['selected']['delivery_cost']);
-        $this->assertSame(3, $quote['selected']['delivery_days_min']);
-        $this->assertSame(6, $quote['selected']['delivery_days_max']);
+        $this->assertSame(2, $quote['selected']['delivery_days_min']);
+        $this->assertSame(4, $quote['selected']['delivery_days_max']);
         $this->assertSame(2000.0, $quote['subtotal']);
         $this->assertFalse($this->quote('outside')['available']);
     }
@@ -81,8 +81,8 @@ class WarehouseDeliveryQuoteTest extends TestCase
             ->assertJsonPath('selected.delivery_schedule.confirmation_required', true);
 
         $this->assertArrayNotHasKey('slots', $response->json('selected'));
-        $this->assertSame(3, $response->json('selected.delivery_days_min'));
-        $this->assertSame(6, $response->json('selected.delivery_days_max'));
+        $this->assertSame(2, $response->json('selected.delivery_days_min'));
+        $this->assertSame(4, $response->json('selected.delivery_days_max'));
     }
 
     public function test_quantity_duplicate_lines_and_cheapest_eligible_warehouse(): void
@@ -145,7 +145,7 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $this->assertSame(2.0, (float) $warehouse->productStocks()->first()->reserved_quantity);
         $this->assertSame('house', $order->address->directory_external_id);
         $this->assertSame('12', $order->address->apartment);
-        $this->assertSame(3, $order->delivery_days_min);
+        $this->assertSame(2, $order->delivery_days_min);
         $order->changeStatus(\App\Models\Order\OrderStatus::CANCELLED, 'Проверка возврата');
         app(WarehouseOrderStock::class)->release($order);
         $this->assertSame(5.0, $warehouse->productStocks()->first()->quantity);

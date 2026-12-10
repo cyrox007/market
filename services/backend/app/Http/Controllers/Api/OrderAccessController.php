@@ -7,6 +7,8 @@ use App\Models\Order\Order;
 use App\Models\Order\OrderStatus;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
+use App\Services\Payment\SberbankPaymentAttempts;
 
 class OrderAccessController
 {
@@ -26,6 +28,18 @@ class OrderAccessController
         $order = $this->order($request, $id);
         return response()->json(['order' => new OrderResource($order->load(['items.product', 'statusHistory', 'additionalServices', 'address']))])
             ->header('Cache-Control', 'no-store, private');
+    }
+
+    public function refreshPaymentStatus(Request $request, int $id, SberbankPaymentAttempts $attempts): \Illuminate\Http\JsonResponse
+    {
+        $order = $this->order($request, $id);
+        $pending = $order->payments()->where('status', 'pending')->whereNotNull('remote_id')
+            ->whereHas('method', fn ($method) => $method->where('gateway', 'sberbank_acquiring'))->exists();
+        if ($pending && Cache::add('sber-checkout-return:'.$id, true, 10)) {
+            $attempts->reconcileOrder($order);
+        }
+
+        return $this->show($request, $id);
     }
 
     public function cancel(Request $request, int $id): \Illuminate\Http\JsonResponse

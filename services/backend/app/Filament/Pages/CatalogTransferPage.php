@@ -20,7 +20,7 @@ class CatalogTransferPage extends Page
 
     protected static ?string $navigationLabel = 'Перенос каталога';
 
-    protected static ?string $title = 'Перенос товаров из OpenCart';
+    protected static ?string $title = 'Перенос каталога';
 
     protected static string|UnitEnum|null $navigationGroup = 'Интеграции';
 
@@ -42,6 +42,10 @@ class CatalogTransferPage extends Page
     public string $statusFilter = 'work';
 
     public string $apiToken = '';
+
+    public string $ozonClientId = '';
+
+    public string $ozonApiKey = '';
 
     public bool $analysisOnly = false;
 
@@ -92,11 +96,62 @@ class CatalogTransferPage extends Page
         }
     }
 
+    public function createOzonRun(bool $apply = false): void
+    {
+        abort_unless(static::canAccess(), 403);
+        if ($apply) {
+            abort_unless($this->canApply(ozon: true), 403);
+        }
+        $credentials = app(\App\Services\Catalog\Transfer\TransferApiSettings::class)->ozon();
+        if (blank($credentials['client_id']) || blank($credentials['api_key'])) {
+            $this->notice = 'Сначала сохраните Client ID и API-ключ Ozon.';
+
+            return;
+        }
+        $this->runId = DB::transaction(function () use ($apply): int {
+            $id = DB::table('catalog_transfer_runs')->insertGetId([
+                'apply_enabled' => $apply, 'status' => 'draft', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            DB::table('catalog_transfer_files')->insert([
+                'run_id' => $id, 'name' => 'Ozon и 1С', 'path' => \App\Services\Catalog\Transfer\OzonTransfer::SOURCE,
+                'mapping' => json_encode(['direct_apply' => $apply], JSON_THROW_ON_ERROR),
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+
+            return $id;
+        });
+        $this->resetPage();
+        $this->start();
+    }
+
+    public function saveOzonCredentials(): void
+    {
+        abort_unless(static::canAccess() && auth()->user()->can('update products'), 403);
+        $this->validate([
+            'ozonClientId' => ['required', 'regex:/\A[0-9]{1,32}\z/'],
+            'ozonApiKey' => ['required', 'string', 'max:4096'],
+        ]);
+        app(\App\Services\Catalog\Transfer\TransferApiSettings::class)->saveOzon($this->ozonClientId, trim($this->ozonApiKey));
+        $this->reset('ozonClientId', 'ozonApiKey');
+        $this->notice = 'Доступ к Ozon сохранён.';
+    }
+
+    public function ozonConnectionStatus(): array
+    {
+        abort_unless(static::canAccess() && auth()->user()->can('update products'), 403);
+        $credentials = app(\App\Services\Catalog\Transfer\TransferApiSettings::class)->ozon();
+
+        return [
+            'client_id' => $credentials['client_id'],
+            'has_api_key' => filled($credentials['api_key']),
+        ];
+    }
+
     public function createRun(): void
     {
         abort_unless(static::canAccess(), 403);
         if (! $this->analysisOnly) {
-            abort_unless($this->canApply(), 403);
+            abort_unless($this->canApply(ozon: false), 403);
         }
         $this->validate([
             'uploads' => 'required|array|min:1|max:12',
@@ -188,25 +243,38 @@ class CatalogTransferPage extends Page
     {
         abort_unless(static::canAccess(), 403);
         $run = DB::table('catalog_transfer_runs')->find($this->runId);
-        if (! $run || ! in_array($run->status, ['review', 'review_errors', 'paused'])) {
+        $stalled = $run && $run->status === 'running'
+            && \Illuminate\Support\Carbon::parse($run->heartbeat_at ?? $run->updated_at)->lte(now()->subMinutes(3));
+        if (! $run || (! $stalled && ! in_array($run->status, ['review', 'review_errors', 'paused']))) {
             return;
         }
         if ($run->apply_enabled) {
             abort_unless($this->canApply(), 403);
         }
+        $ozon = DB::table('catalog_transfer_files')->where('run_id', $run->id)
+            ->where('path', \App\Services\Catalog\Transfer\OzonTransfer::SOURCE)->exists();
         $changed = DB::table('catalog_transfer_rows')->where('run_id', $this->runId)
-            ->where(fn ($q) => $q->where('status', 'applied_waiting')->orWhere(fn ($q) => $q->where('status', 'error')->where('attempts', '>', 0))
+            ->where(fn ($q) => $q->where('status', 'applied_waiting')->orWhere(fn ($q) => $q->where('status', 'error')
+                ->when($ozon, fn ($q) => $q->whereNotNull('code'), fn ($q) => $q->where('attempts', '>', 0)))
                 ->when(! $run->apply_enabled, fn ($q) => $q->orWhereIn('status', ['matched', 'unmatched'])))
             ->update(['status' => 'pending', 'attempts' => 0, 'message' => 'Запрошена повторная проверка источника.', 'updated_at' => now()]);
-        if ($changed > 0) {
+        if ($ozon) {
+            $changed += DB::table('catalog_transfer_files')->where('run_id', $run->id)
+                ->where('path', \App\Services\Catalog\Transfer\OzonTransfer::SOURCE)->where('status', 'error')
+                ->update(['status' => 'pending', 'message' => null, 'updated_at' => now()]);
+        }
+        if ($changed > 0 || $stalled) {
             DB::table('catalog_transfer_runs')->where('id', $this->runId)->update(['status' => 'paused', 'updated_at' => now()]);
             $this->start();
         }
     }
 
-    public function canApply(): bool
+    public function canApply(?bool $ozon = null): bool
     {
-        return app()->environment(['local', 'testing']) && static::canAccess()
+        $ozon ??= $this->runId !== null && DB::table('catalog_transfer_files')->where('run_id', $this->runId)
+            ->where('path', \App\Services\Catalog\Transfer\OzonTransfer::SOURCE)->exists();
+
+        return ($ozon ? \App\Services\Catalog\Transfer\OzonTransfer::canWriteCatalog() : app()->environment(['local', 'testing'])) && static::canAccess()
             && auth()->user()->can('create products') && auth()->user()->can('update products');
     }
 
@@ -220,7 +288,19 @@ class CatalogTransferPage extends Page
         $this->runId = DB::transaction(function () use ($original): int {
             $id = DB::table('catalog_transfer_runs')->insertGetId(['apply_enabled' => true, 'status' => 'draft', 'created_at' => now(), 'updated_at' => now()]);
             foreach (DB::table('catalog_transfer_files')->where('run_id', $original->id)->get() as $file) {
-                DB::table('catalog_transfer_files')->insert(['run_id' => $id, 'name' => $file->name, 'path' => $file->path, 'mapping' => $file->mapping, 'created_at' => now(), 'updated_at' => now()]);
+                $ozon = $file->path === \App\Services\Catalog\Transfer\OzonTransfer::SOURCE;
+                $newFile = DB::table('catalog_transfer_files')->insertGetId([
+                    'run_id' => $id, 'name' => $file->name, 'path' => $file->path, 'mapping' => $file->mapping,
+                    'status' => $ozon ? 'done' : 'pending', 'created_at' => now(), 'updated_at' => now(),
+                ]);
+                if ($ozon) {
+                    DB::table('catalog_transfer_rows')->insertUsing(
+                        ['run_id', 'file_id', 'row_number', 'code', 'source', 'result', 'created_at', 'updated_at'],
+                        DB::table('catalog_transfer_rows')->where('file_id', $file->id)
+                            ->whereIn('status', ['matched', 'unmatched'])
+                            ->selectRaw('?, ?, row_number, code, source, result, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP', [$id, $newFile]),
+                    );
+                }
             }
 
             return $id;
@@ -261,6 +341,17 @@ class CatalogTransferPage extends Page
         $query = DB::table('catalog_transfer_rows')->where('catalog_transfer_rows.run_id', $this->runId);
         $counts = (clone $query)->selectRaw('status, count(*) as total')->groupBy('status')->pluck('total', 'status');
         $productIds = (clone $query)->whereNotNull('applied_product_id')->pluck('applied_product_id');
+        $rows = (clone $query)->join('catalog_transfer_files', 'file_id', '=', 'catalog_transfer_files.id')
+            ->select('catalog_transfer_rows.*', 'catalog_transfer_files.name as file_name')
+            ->when($this->searchCode !== '', fn ($q) => $q->where('code', 'like', '%'.$this->searchCode.'%'))
+            ->when($this->statusFilter === 'work', fn ($q) => $q->where('catalog_transfer_rows.status', '!=', 'skipped'))
+            ->when(! in_array($this->statusFilter, ['', 'work']), fn ($q) => $q->where('catalog_transfer_rows.status', $this->statusFilter))
+            ->orderByDesc('catalog_transfer_rows.id')->paginate(25);
+        $visibleModels = $rows->getCollection()->map(fn ($row) => json_decode($row->result ?? '{}', true)['ozon_model_id'] ?? null)
+            ->filter()->unique()->values();
+        $ozonGroups = $visibleModels->isEmpty() ? collect() : (clone $query)
+            ->whereIn('result->ozon_model_id', $visibleModels->all())->get(['code', 'result'])
+            ->groupBy(fn ($row) => json_decode($row->result, true)['ozon_model_id']);
 
         return [
             'runs' => DB::table('catalog_transfer_runs')->latest('id')->limit(20)->get(),
@@ -293,12 +384,8 @@ class CatalogTransferPage extends Page
                 ->when($this->searchCode !== '', fn ($q) => $q->where('code', 'like', '%'.$this->searchCode.'%'))
                 ->when(in_array($this->statusFilter, ['error', 'conflict']), fn ($q) => $q->where('level', 'error'))
                 ->latest('id')->limit(100)->get(),
-            'rows' => $query->join('catalog_transfer_files', 'file_id', '=', 'catalog_transfer_files.id')
-                ->select('catalog_transfer_rows.*', 'catalog_transfer_files.name as file_name')
-                ->when($this->searchCode !== '', fn ($q) => $q->where('code', 'like', '%'.$this->searchCode.'%'))
-                ->when($this->statusFilter === 'work', fn ($q) => $q->where('catalog_transfer_rows.status', '!=', 'skipped'))
-                ->when(! in_array($this->statusFilter, ['', 'work']), fn ($q) => $q->where('catalog_transfer_rows.status', $this->statusFilter))
-                ->orderByDesc('catalog_transfer_rows.id')->paginate(25),
+            'rows' => $rows,
+            'ozonGroups' => $ozonGroups,
         ];
     }
 }

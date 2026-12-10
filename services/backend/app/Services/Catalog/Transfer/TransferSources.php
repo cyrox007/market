@@ -17,10 +17,13 @@ class TransferSources
         self::$code = $code;
     }
 
-    public function image(string $url): array
+    public function image(string $url, bool $ozon = false): array
     {
-        if (app(OpenCartCardParser::class)->imageUrl($url) === null) {
-            throw new \InvalidArgumentException('Изображение должно находиться на старом сайте.');
+        $allowed = $ozon
+            ? preg_match('~\Ahttps://(?:[a-z0-9-]+\.)*ozone\.ru/[^\s]+\z~i', $url) === 1
+            : app(OpenCartCardParser::class)->imageUrl($url) !== null;
+        if (! $allowed) {
+            throw new \InvalidArgumentException('Домен изображения не разрешён для этого источника.');
         }
         $bytes = $this->fetch($url);
         $info = @getimagesizefromstring($bytes);
@@ -77,7 +80,7 @@ class TransferSources
         return ['status' => 'found', 'external_id' => $code, 'payload' => $data['payload'] ?? [], 'price' => $data['price'] ?? null];
     }
 
-    public function enrichment(string $code): array
+    public function enrichment(string $code, bool $includeCharacteristics = true): array
     {
         $config = app(TransferApiSettings::class)->config();
         $base = rtrim((string) ($config['base_url'] ?? ''), '/');
@@ -91,9 +94,12 @@ class TransferSources
             return $detail;
         }
         $result = $detail;
-        foreach (['characteristics', 'stocks'] as $section) {
-            $result[$section] = Cache::remember($key.':'.$section, 300, function () use ($base, $code, $config, $section): array {
-                $body = $this->fetch($base.'/api/v1/integration/1c/v2/cache/products/'.rawurlencode($code).'/'.$section, [], (string) ($config['api_key'] ?? ''));
+        foreach ($includeCharacteristics ? ['characteristics', 'stocks'] : ['stocks'] as $section) {
+            $result[$section] = Cache::remember($key.':'.$section, 300, function () use ($base, $code, $config, $section, $includeCharacteristics): ?array {
+                $body = $this->fetch($base.'/api/v1/integration/1c/v2/cache/products/'.rawurlencode($code).'/'.$section, [], (string) ($config['api_key'] ?? ''), ! $includeCharacteristics);
+                if ($body === null) {
+                    return null;
+                }
                 $data = json_decode($body, true, 64, JSON_THROW_ON_ERROR);
                 foreach (['data', 'items', $section, 'results'] as $wrapper) {
                     if (is_array($data) && isset($data[$wrapper]) && is_array($data[$wrapper])) {
