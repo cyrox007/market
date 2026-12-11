@@ -128,7 +128,7 @@ final class CatalogSearchCorrection
     {
         return Cache::remember('catalog-search-correction-dictionary-v1', now()->addMinutes(15), function (): array {
             $counts = [];
-            $names = Product::query()->select('id', 'name')->active()->lazyById(500);
+            $names = Product::query()->select('id', 'name')->active()->soldSeparately()->lazyById(500);
             foreach ($names->concat(Manufacturer::query()->select('id', 'name')->lazyById(500)) as $record) {
                 preg_match_all('/[а-яё]{4,33}|[a-z]{4,33}/u', mb_strtolower($record->name), $matches);
                 foreach (array_unique($matches[0]) as $word) {

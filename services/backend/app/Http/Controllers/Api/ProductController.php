@@ -359,7 +359,7 @@ class ProductController extends Controller
             }
         }
 
-        $query = Product::query()->catalogItems()->with(['taxons', 'manufacturer', 'manufacturerAttributes.values', 'variantManufacturerAttributes.values', 'parentProduct.manufacturerAttributes.values']);
+        $query = Product::query()->catalogItems()->soldSeparately()->with(['taxons', 'manufacturer', 'manufacturerAttributes.values', 'variantManufacturerAttributes.values', 'parentProduct.manufacturerAttributes.values']);
         $categoryResolved = null;
         if ($categoryId) {
             $query->inCategory($categoryId);
@@ -760,6 +760,7 @@ class ProductController extends Controller
             ->whereNull('parent_product_id')
             ->with($parentEagerLoad)
             ->active()
+            ->soldSeparately()
             ->first();
 
         if ($product !== null) {
@@ -794,6 +795,7 @@ class ProductController extends Controller
             })
             ->whereNotNull('parent_product_id')
             ->active()
+            ->soldSeparately()
             ->first();
 
         if ($variant === null) {
@@ -890,6 +892,7 @@ class ProductController extends Controller
             return $parentProduct->bundleProducts()
                 ->whereNull('parent_product_id')
                 ->active()
+                ->soldSeparately()
                 ->with($eager)
                 ->get();
         }, $hotTtl);
@@ -942,6 +945,7 @@ class ProductController extends Controller
                 'media',
             ])
                 ->catalogItems()
+                ->soldSeparately()
                 ->featured()
                 ->limit(12)
                 ->get();
@@ -984,6 +988,7 @@ class ProductController extends Controller
                 'media',
             ])
                 ->catalogItems()
+                ->soldSeparately()
                 ->new()
                 ->limit(12)
                 ->get();
@@ -1026,7 +1031,8 @@ class ProductController extends Controller
                 'manufacturer',
                 'media',
             ])
-                ->catalogItems();
+                ->catalogItems()
+                ->soldSeparately();
             app(\App\Services\Product\CatalogFilterService::class)->forLocation($location)->apply($roots, ['on_sale' => true]);
             return $roots->limit(12)->get();
         });

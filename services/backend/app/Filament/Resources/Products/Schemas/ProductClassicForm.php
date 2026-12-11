@@ -165,6 +165,13 @@ class ProductClassicForm extends ProductForm
                     ->helperText('Меньше число — выше в списке')
                     ->columnSpanFull(),
 
+                Toggle::make('sold_only_in_bundle')
+                    ->label('Не продаётся отдельно')
+                    ->helperText('Часть комплекта: скрыта с сайта, купить можно только в составе комплекта. Действует на все торговые предложения карточки.')
+                    ->default(false)
+                    ->visible(fn (?Product $record): bool => ! $record?->isVariant())
+                    ->columnSpanFull(),
+
                 Toggle::make('is_variable')
                     ->label(__('filament/admin_sv/product_resource.is_variable'))
                     ->helperText(function ($record) {

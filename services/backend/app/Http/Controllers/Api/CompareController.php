@@ -20,6 +20,7 @@ class CompareController extends Controller
         $productIds = $request->session()->get('compare', []);
         $products = Product::whereIn('id', $productIds)
             ->active()
+            ->soldSeparately()
             ->with(['attributeValues.attribute'])
             ->get();
 

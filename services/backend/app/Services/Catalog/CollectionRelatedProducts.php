@@ -63,6 +63,7 @@ class CollectionRelatedProducts
                 ->whereNull('products.parent_product_id')
                 ->whereNotIn('products.id', $excluded)
                 ->active()
+                ->soldSeparately()
                 ->with($eagerLoad)
                 ->orderBy('product_product_collection.sort_order')
                 ->orderBy('products.id')

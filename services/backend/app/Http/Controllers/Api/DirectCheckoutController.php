@@ -51,6 +51,9 @@ class DirectCheckoutController extends Controller
         if ($item->buyable->is_sellable_bundle || $item->buyable->parentProduct?->is_sellable_bundle) {
             throw \Illuminate\Validation\ValidationException::withMessages(['product_id' => 'Этот товар продаётся комплектом. Выберите покупку комплекта.']);
         }
+        if ($item->buyable->isSoldOnlyInBundle()) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['product_id' => 'Товар «'.$item->buyable->name.'» продаётся только в составе комплекта.']);
+        }
         $price = $pricing->explain($item->buyable, ShippingLocation::find($data['region_id'] ?? null));
 
         return response()->json([

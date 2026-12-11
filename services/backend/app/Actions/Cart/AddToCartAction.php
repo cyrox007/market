@@ -8,6 +8,7 @@ use App\Models\Product\Product;
 use App\Services\Inventory\StockAvailabilityService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Validation\ValidationException;
 use Vanilo\Cart\Events\CartUpdated;
 use Vanilo\Cart\Facades\Cart;
 
@@ -28,6 +29,9 @@ class AddToCartAction
     public function execute(Product $product, int $requested, ?int $shippingLocationId): CartQuantityResult
     {
         \App\Services\Catalog\Transfer\OzonTransfer::requirePriceForPurchase($product);
+        if ($product->isSoldOnlyInBundle()) {
+            throw ValidationException::withMessages(['product_id' => 'Товар «'.$product->name.'» продаётся только в составе комплекта.']);
+        }
         $stock = $this->stockAvailability->resolveAvailableStock($product);
 
         $updatedInPlace = false;
