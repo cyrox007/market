@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Payment;
 
 use App\Models\Order\Order;
+use App\Models\Payment\PaymentMethod;
 use App\Payment\Gateways\SberbankAcquiringGateway;
 use App\Jobs\ProcessSberbankCallbackJob;
 use App\Contracts\Gateway\GatewayLoggerInterface;
@@ -36,6 +37,7 @@ final class SberbankPaymentAttempts
     {
         $payment = $order->getLatestPayment();
         if (! $payment || ! $payment->status->isPending() || ! filled($payment->remote_id)) { return null; }
+        if (! PaymentMethod::active()->whereKey($payment->payment_method_id)->exists()) { return null; }
         return $this->formConfig($payment);
     }
 
@@ -56,6 +58,7 @@ final class SberbankPaymentAttempts
             if (! $this->eligible($order)) { return null; }
             $payment = $order->getLatestPayment();
             if (! $payment || ! ($payment->getMethod()->getGateway() instanceof SberbankAcquiringGateway)) { return null; }
+            if (! PaymentMethod::active()->whereKey($payment->payment_method_id)->exists()) { return null; }
             if (filled($payment->remote_id)) {
                 if (config('local_sber.enabled')) {
                     abort_unless(LocalSberSimulator::isSimulatedId((string) $payment->remote_id), 409);

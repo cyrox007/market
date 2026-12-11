@@ -486,6 +486,19 @@ class SberbankReconciliationTest extends TestCase
         $this->assertSame(self::BANK_ID, $latest->remote_id);
     }
 
+    public function test_disabled_method_does_not_expose_or_retry_a_bank_form(): void
+    {
+        \Illuminate\Support\Facades\Http::fake();
+        [$order, $payment] = $this->payment();
+        $payment->update(['data' => ['sberbank_form_url' => 'https://bank.test/pay']]);
+        PaymentMethod::findOrFail($payment->payment_method_id)->update(['is_active' => false]);
+        $attempts = app(\App\Services\Payment\SberbankPaymentAttempts::class);
+
+        $this->assertNull($attempts->cachedConfig($order));
+        $this->assertNull($attempts->config($order, true));
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     public function test_production_tls_cannot_be_disabled_for_any_bank_operation(): void
     {
         [$order] = $this->payment();

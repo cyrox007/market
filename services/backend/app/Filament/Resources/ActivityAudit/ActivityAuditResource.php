@@ -61,7 +61,11 @@ final class ActivityAuditResource extends Resource
         ])->filters([
             \Filament\Tables\Filters\Filter::make('actor')->label('Пользователь')->schema([
                 \Filament\Forms\Components\TextInput::make('id')->numeric()->label('ID пользователя'),
-            ])->query(fn (Builder $query, array $data) => $query->when($data['id'] ?? null, fn (Builder $q, $id) => \App\Services\Audit\ActivityAuditHistory::forUser($q, (int) $id))),
+                \Filament\Forms\Components\Toggle::make('only_actor')->label('Только действия пользователя'),
+            ])->query(fn (Builder $query, array $data) => $query->when($data['id'] ?? null, fn (Builder $q, $id) => ! empty($data['only_actor'])
+                ? $q->where('actor_id', (int) $id)
+                : \App\Services\Audit\ActivityAuditHistory::forUser($q, (int) $id)))
+                ->indicateUsing(fn (array $data): ?string => empty($data['id']) ? null : 'Пользователь #'.(int) $data['id']),
             \Filament\Tables\Filters\Filter::make('order')->label('Заказ')->schema([
                 \Filament\Forms\Components\TextInput::make('id')->numeric()->label('ID заказа'),
             ])->query(fn (Builder $query, array $data) => $query->when($data['id'] ?? null, fn (Builder $q, $id) => $q->where('subject_type', 'order')->where('subject_id', (int) $id))),

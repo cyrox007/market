@@ -30,6 +30,7 @@ class OneClickLeadService
             throw new HttpResponseException(response()->json(['message' => 'Слишком много новых заявок на этот телефон. Повторите позже.'], 429)->header('Retry-After', RateLimiter::availableIn($phoneKey)));
         }
         $sku = Product::findOrFail($line['product_id']);
+        \App\Services\Catalog\Transfer\OzonTransfer::requirePriceForPurchase($sku);
         try {
             $lead = OneClickLead::create(['number' => 'OC-'.now()->format('Ymd').'-'.Str::upper(Str::random(10)),
                 'name' => $data['name'], 'phone' => $data['phone'], 'comment' => $data['comment'] ?? null,

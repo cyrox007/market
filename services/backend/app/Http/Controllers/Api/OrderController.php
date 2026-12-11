@@ -21,14 +21,11 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use App\Events\OrderCreated;
-use App\Events\UserAutoRegistered;
 use App\Jobs\CancelUnpaidOrderJob;
 use App\Models\User;
-use App\Models\Settings\PublicAuthSettings;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use Illuminate\Support\Carbon;
 use Vanilo\Cart\Facades\Cart;
 use Vanilo\Payment\Factories\PaymentFactory;
@@ -340,48 +337,8 @@ class OrderController extends Controller
                     return response()->json(['message' => $warehouseQuote['reason'], 'available' => false], 422);
                 }
             }
-            // Автоматическая регистрация пользователя, если не авторизован
             $user = $request->user();
-            // Capture checkout identity before optional automatic registration.
             $guestCheckout = $user === null;
-            $autoRegistered = false;
-            $autoRegisteredPassword = null;
-
-            if (!$user) {
-                $publicAccess = PublicAuthSettings::current();
-                // Проверяем, существует ли пользователь с таким email
-                $existingUser = User::where('email', $validated['contact_email'])->first();
-
-                if (!$existingUser && $publicAccess->registration_enabled) {
-                    // Телефон уникален: если он уже за другим аккаунтом (иной email) — новому юзеру
-                    // не присваиваем (иначе коллизия), но в заказе contact_phone сохраняется и уходит в 1С.
-                    $phone = $validated['contact_phone'] ?? null;
-                    if ($phone !== null && User::where('phone', $phone)->exists()) {
-                        $phone = null;
-                    }
-
-                    // Создаем нового пользователя со случайным паролем
-                    $autoRegisteredPassword = Str::random(12);
-                    $user = User::create([
-                        'name' => $validated['contact_name'],
-                        'email' => $validated['contact_email'],
-                        'password' => $autoRegisteredPassword,
-                        'phone' => $phone,
-                    ]);
-
-                    // Автоматически авторизуем пользователя
-                    if ($publicAccess->login_enabled) {
-                        Auth::guard('web')->login($user);
-                    }
-                    $autoRegistered = true;
-
-                    // Отправляем событие автоматической регистрации
-                    event(new UserAutoRegistered($user, $autoRegisteredPassword));
-                } else {
-                    // Р-2: привязываем заказ к владельцу email, но БЕЗ входа в его сессию.
-                    $user = $existingUser;
-                }
-            }
 
             // Проверка и расчет доставки для delivery
             $deliveryCost = 0;
@@ -654,13 +611,6 @@ class OrderController extends Controller
             ];
             if ($gatewayClientConfig !== null) {
                 $responseData['gateway_client_config'] = $gatewayClientConfig;
-            }
-
-            // Добавляем информацию об автоматической регистрации, если она произошла
-            if ($autoRegistered) {
-                $responseData['user_registered'] = true;
-                $responseData['user_authenticated'] = $publicAccess->login_enabled;
-                $responseData['message'] = 'Заказ успешно создан. Для вас автоматически создан аккаунт. Данные для входа отправлены на email.';
             }
 
             return response()->json($responseData, 201);
