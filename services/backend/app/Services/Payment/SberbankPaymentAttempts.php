@@ -34,6 +34,7 @@ final class SberbankPaymentAttempts
 
     public function cachedConfig(Order $order): ?array
     {
+        if (! $order->checkoutPaymentMethod()->active()->exists()) { return null; }
         $payment = $order->getLatestPayment();
         if (! $payment || ! $payment->status->isPending() || ! filled($payment->remote_id)) { return null; }
         return $this->formConfig($payment);
@@ -48,6 +49,7 @@ final class SberbankPaymentAttempts
 
     public function config(Order $order, bool $retry): ?array
     {
+        if (! $order->checkoutPaymentMethod()->active()->exists()) { return null; }
         if (config('local_sber.enabled')) { app(LocalSberSimulator::class)->assertEnabled(); }
         $lock = Cache::lock('sber-registration:'.$order->id, 90);
         if (! $lock->get()) { return null; }

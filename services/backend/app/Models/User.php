@@ -127,7 +127,14 @@ class User extends Authenticatable implements FilamentUser
             return false;
         }
 
-        return $this->hasAnyRole(['super_admin', 'admin', 'manager', 'editor', 'viewer']);
+        return $this->isStaff();
+    }
+
+    public const STAFF_ROLES = ['super_admin', 'admin', 'manager', 'editor', 'viewer'];
+
+    public function isStaff(): bool
+    {
+        return $this->hasAnyRole(self::STAFF_ROLES);
     }
 
     /**

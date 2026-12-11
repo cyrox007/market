@@ -362,28 +362,46 @@ class ProductsTable
 
                 ...self::attributeFilters(),
             ])
-            ->filtersFormSchema(function (array $filters): array {
+            ->filtersFormSchema(function (array $filters, $livewire): array {
                 $baseFilters = array_values(array_filter([
                     $filters['state'] ?? null,
                     $filters['taxons'] ?? null,
                     $filters['manufacturer_name'] ?? null,
                 ]));
 
-                $attributeFilters = array_values(array_filter(
+                $attributeFilters = array_filter(
                     $filters,
                     static fn ($filter, string $name): bool => str_starts_with($name, 'attribute_value_'),
                     ARRAY_FILTER_USE_BOTH,
-                ));
+                );
 
                 if ($attributeFilters === []) {
                     return $baseFilters;
                 }
 
+                $attributeOptions = [];
+                foreach ($attributeFilters as $name => $filter) {
+                    $attributeOptions[$name] = $livewire->getTable()->getFilter($name)->getLabel();
+                    $filter->visible(static function ($livewire) use ($name): bool {
+                        $state = $livewire->tableDeferredFilters ?? $livewire->tableFilters ?? [];
+
+                        return ($state['attribute_picker'] ?? null) === $name
+                            || filled($state[$name]['value'] ?? null);
+                    });
+                }
+
                 return [
                     ...$baseFilters,
                     Section::make('Характеристики')
-                        ->description('Дополнительные фильтры по характеристикам товара. Разверните только при необходимости.')
-                        ->schema($attributeFilters)
+                        ->schema([
+                            Select::make('attribute_picker')
+                                ->label('Добавить фильтр по характеристике')
+                                ->options($attributeOptions)
+                                ->searchable()
+                                ->live()
+                                ->columnSpanFull(),
+                            ...array_values($attributeFilters),
+                        ])
                         ->columns([
                             'sm' => 2,
                             'lg' => 3,

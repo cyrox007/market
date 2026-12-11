@@ -4,13 +4,64 @@ namespace App\Filament\Resources\Users\Pages;
 
 use App\Filament\Resources\Pages\EditRecord;
 use App\Filament\Resources\Users\UserResource;
+use App\Filament\Resources\Orders\OrderResource;
+use App\Models\ActivityAuditEvent;
+use App\Models\Order\Order;
+use App\Services\Audit\ActivityAudit;
 use Filament\Actions;
+use Filament\Schemas\Components\View;
+use Filament\Schemas\Schema;
+use Illuminate\Support\Facades\Gate;
 
 class EditUser extends EditRecord
 {
     protected static string $resource = UserResource::class;
 
     protected array $rolesToSync = [];
+
+    public function content(Schema $schema): Schema
+    {
+        return $schema->components([
+            $this->getFormContentComponent(),
+            View::make('filament.resources.users.staff-summary')
+                ->visible(fn (): bool => $this->record->isStaff()
+                    && ($this->canSeeStaffOrders() || ActivityAudit::canView(auth()->user())))
+                ->viewData(fn (): array => $this->staffSummary()),
+            $this->getRelationManagersContentComponent(),
+        ]);
+    }
+
+    private function canSeeStaffOrders(): bool
+    {
+        return OrderResource::canViewAny() && Gate::allows('view orders');
+    }
+
+    private function staffSummary(): array
+    {
+        $canSeeAudit = ActivityAudit::canView(auth()->user());
+        $canSeeOrders = $this->canSeeStaffOrders();
+        $activity = ActivityAuditEvent::query()->where('actor_id', $this->record->getKey());
+        if (! $canSeeOrders) {
+            $activity->where(fn ($query) => $query->whereNull('subject_type')->orWhere('subject_type', '!=', 'order'));
+        }
+
+        $orders = Order::query()->where(function ($query) use ($activity, $canSeeAudit): void {
+            $query->where('user_id', $this->record->getKey());
+            if ($canSeeAudit) {
+                $query->orWhereIn('id', (clone $activity)->where('subject_type', 'order')
+                    ->where('event_type', 'order.created')->where('result', 'success')->select('subject_id'));
+            }
+        });
+
+        return [
+            'canSeeAudit' => $canSeeAudit,
+            'canSeeOrders' => $canSeeOrders,
+            'staffId' => $this->record->getKey(),
+            'events' => $canSeeAudit ? (clone $activity)->with(['product:id,name', 'order:id,number'])
+                ->latest()->orderByDesc('id')->limit(10)->get() : collect(),
+            'orders' => $canSeeOrders ? $orders->latest()->orderByDesc('id')->limit(10)->get() : collect(),
+        ];
+    }
 
     protected function getHeaderActions(): array
     {

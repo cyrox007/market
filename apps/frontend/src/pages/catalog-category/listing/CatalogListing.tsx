@@ -8,6 +8,7 @@ import { useMediaMatch } from '../../../hooks/useMediaQuery';
 import CatalogHeader from './CatalogHeader';
 import ProductCount from '../../../components/catalog/ProductCount';
 import CategoryDescription from '../components/CategoryDescription';
+import CategoryTiles from '../components/CategoryTiles';
 import FilterChips from './chips/FilterChips';
 import { countProductsIn } from './countProducts';
 import AllFiltersPanel from './all-filters/AllFiltersPanel';
@@ -84,7 +85,11 @@ export default function CatalogListing({
           inCatalog={scope.scope !== 'room'}
         />
 
-        {category?.children && category.children.length > 0 && (
+        {scope.scope === 'category' && category?.children?.length ? (
+          <section className="mt-8 max-md:mt-7 max-vsm:mt-6" aria-label="Подкатегории">
+            <CategoryTiles categories={category.children} onPrefetch={onPrefetchCategory} />
+          </section>
+        ) : category?.children && category.children.length > 0 && (
           <div className="mt-6 flex flex-wrap gap-2 md:gap-3">
             {category.children.map((subcat) => (
               <Link
