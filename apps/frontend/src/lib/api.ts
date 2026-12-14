@@ -93,9 +93,7 @@ const locationSearch = (params?: LocationParams, query = new URLSearchParams()) 
 };
 
 const productList = (endpoint: string, params?: LocationParams) =>
-  retryWithoutDirectory((p: LocationParams) =>
-    fetchAPI<{ data: Product[] }>(`${endpoint}${locationSearch(p)}`),
-  )(params ?? {});
+  fetchAPI<{ data: Product[] }>(`${endpoint}${locationSearch(params)}`);
 
 export interface CustomerLocality {
   externalId: string;
@@ -410,19 +408,17 @@ export const api = {
     count: (params: ProductListParams = {}) =>
       fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(params)}`),
     get: (slug: string, params?: { color?: string; size?: string } & LocationParams) =>
-      retryWithoutDirectory((p: typeof params = {}) => {
+      {
         const query = new URLSearchParams();
-        if (p.color) query.append('color', p.color);
-        if (p.size) query.append('size', p.size);
-        return fetchAPI<ProductPagePayload>(`/products/${slug}${locationSearch(p, query)}`);
-      })(params ?? {}),
+        if (params?.color) query.append('color', params.color);
+        if (params?.size) query.append('size', params.size);
+        return fetchAPI<ProductPagePayload>(`/products/${slug}${locationSearch(params, query)}`);
+      },
     featured: (params?: LocationParams) => productList('/products/featured', params),
     new: (params?: LocationParams) => productList('/products/new', params),
     sale: (params?: LocationParams) => productList('/products/sale', params),
-    collection: (slug: string, params?: { region_id?: number }) => {
-      const query = new URLSearchParams();
-      if (params?.region_id) query.append('region_id', params.region_id.toString());
-      const suffix = query.toString() ? `?${query.toString()}` : '';
+    collection: (slug: string, params?: LocationParams) => {
+      const suffix = locationSearch(params);
       return fetchAPI<{ data: Product[]; collection?: { slug: string; name: string } }>(
         `/products/collections/${slug}${suffix}`,
       );

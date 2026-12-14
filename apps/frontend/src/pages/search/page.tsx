@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import { isSheetHistoryEntry, SearchInput } from '../../components/ui/primitives';
@@ -8,7 +8,8 @@ import { api } from '../../lib/api';
 import { useSSR } from '../../contexts/ssr-context';
 import { useRegion } from '../../hooks/useRegion';
 import { getSearchKey } from '../../utils/ssr-to-swr';
-import type { Product } from '../../lib/api';
+import { isDirectoryUnavailable } from '../../lib/product-list-search';
+import Button from '../../components/ui/primitives/Button';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { SEARCH_SEO } from './seo';
 import {
@@ -39,28 +40,8 @@ export default function Search() {
   const initialProducts = ssrData?.search?.products || null;
 
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
-  const [products, setProducts] = useState<Product[]>(initialProducts?.data || []);
-  const [isLoading, setIsLoading] = useState(!initialProducts);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [total, setTotal] = useState(0);
-
-  // Синхронизируем состояние с SSR данными
-  useLayoutEffect(() => {
-    if (initialProducts && initialSearchQuery) {
-      setProducts(initialProducts.data || []);
-      setTotalPages(initialProducts.meta?.last_page || 1);
-      setTotal(initialProducts.meta?.total || 0);
-      setIsLoading(false);
-    }
-  }, [initialProducts, initialSearchQuery]);
-
-  // Инициализация из URL параметров
   useEffect(() => {
-    const q = searchParams.get('q') || '';
-    const page = parseInt(searchParams.get('page') || '1', 10);
-    setSearchQuery(q);
-    setCurrentPage(page);
+    setSearchQuery(searchParams.get('q') || '');
   }, [searchParams]);
 
   usePageSeo(SEARCH_SEO);
@@ -92,13 +73,14 @@ export default function Search() {
     initialProducts &&
     initialSearchQuery === searchParamsForSWR?.query &&
     searchParamsForSWR &&
+    !searchParamsForSWR.directory_external_id && searchParamsForSWR.region_id === ssrData?.region?.id &&
     searchParamsForSWR.page === (initialProducts.meta?.current_page || 1) &&
     searchParamsForSWR.sort === (ssrData?.search?.sort ?? DEFAULT_SORT);
 
   // Всегда передаём ключ SWR при наличии searchParamsForSWR, чтобы кэш обновлялся (revalidateInterval/revalidateOnFocus).
   // При SSR используем fallbackData — данные показываются сразу, SWR ревалидирует в фоне.
   // Пока сохранённый пункт не прочитан — без запроса (ответ сервера, если есть, уже на экране)
-  const { data: searchData, isLoading: isLoadingSearch } = useSWR(
+  const { data: searchData, error, isValidating, mutate } = useSWR(
     swrKey && (locationReady || shouldUseSSRSearch) ? swrKey : null,
     swrKey
       ? () =>
@@ -115,44 +97,16 @@ export default function Search() {
       fallbackData: shouldUseSSRSearch ? initialProducts : undefined,
       revalidateOnMount: !shouldUseSSRSearch,
       revalidateIfStale: true,
+      shouldRetryOnError: false,
     },
   );
 
-  const searchMeta = searchData?.meta ?? (shouldUseSSRSearch ? initialProducts.meta : undefined);
-
-  // Обновляем состояние при изменении данных
-  useEffect(() => {
-    if (!searchParamsForSWR) {
-      setProducts([]);
-      setTotal(0);
-      setIsLoading(false);
-      return;
-    }
-
-    if (searchData) {
-      const data = searchData.data || [];
-      const meta = searchData.meta || {};
-      const total = meta.total ?? 0;
-      const lastPage = meta.last_page ?? 1;
-
-      setProducts(data);
-      setTotalPages(lastPage);
-      setTotal(total);
-      setIsLoading(false);
-    } else if (initialProducts && shouldUseSSRSearch) {
-      setProducts(initialProducts.data || []);
-      setTotalPages(initialProducts.meta?.last_page || 1);
-      setTotal(initialProducts.meta?.total || 0);
-      setIsLoading(false);
-    } else if (isLoadingSearch) {
-      setIsLoading(true);
-    }
-
-    // Обновляем локальное состояние параметров
-    if (searchParamsForSWR) {
-      setCurrentPage(searchParamsForSWR.page);
-    }
-  }, [searchData, initialProducts, shouldUseSSRSearch, isLoadingSearch, searchParamsForSWR]);
+  const searchMeta = searchData?.meta;
+  const products = error ? [] : searchData?.data ?? [];
+  const isLoading = Boolean(searchParamsForSWR && !searchData && !error);
+  const currentPage = searchParamsForSWR?.page ?? 1;
+  const totalPages = searchMeta?.last_page ?? 1;
+  const total = searchMeta?.total ?? 0;
 
   // Wishlist и compare загружаются через централизованный хук useWishlistAndCompare
 
@@ -196,7 +150,7 @@ export default function Search() {
         <CategoryBreadcrumbs name="Поиск" inCatalog={false} />
         <div className="mt-7 flex flex-wrap items-baseline gap-x-3 gap-y-2 max-md:mt-5">
           <h1 className="text-24 font-bold text-ink">Результаты поиска</h1>
-          {!tooShort && !isLoading && (
+          {!tooShort && !isLoading && !error && (
             <ProductCount total={total} className="font-medium md:text-14" />
           )}
         </div>
@@ -211,12 +165,12 @@ export default function Search() {
           wrapperClassName="mt-6 max-w-2xl"
         />
 
-        {!isLoading && searchMeta?.corrected_query && (
+        {!isLoading && !error && searchMeta?.corrected_query && (
           <p className="mt-4 text-14 text-ink-secondary">
             Показаны результаты по запросу «{searchMeta.corrected_query}»
           </p>
         )}
-        {!isLoading && !!searchMeta?.suggestions?.length && (
+        {!isLoading && !error && !!searchMeta?.suggestions?.length && (
           <div className="mt-4 flex flex-wrap gap-x-3 gap-y-1 text-14">
             <span>Возможно, вы имели в виду</span>
             {searchMeta.suggestions.map((suggestion: string) => {
@@ -247,6 +201,11 @@ export default function Search() {
         <div className="mt-6">
           {tooShort ? (
             <EmptyState title="Введите запрос для поиска" hint="Минимум 2 символа." />
+          ) : error ? (
+            <div role="alert"><EmptyState
+              title={isDirectoryUnavailable(error) ? 'Не удалось уточнить наличие для вашего города' : 'Не удалось загрузить результаты поиска'}
+              action={<Button isLoading={isValidating} onClick={() => void mutate().catch(() => {})}>Попробовать снова</Button>}
+            /></div>
           ) : !isLoading && products.length === 0 ? (
             <EmptyState
               title={`По запросу «${query}» ничего не нашлось`}
@@ -262,7 +221,7 @@ export default function Search() {
           )}
         </div>
 
-        {!tooShort && !isLoading && (
+        {!tooShort && !isLoading && !error && (
           <div className="mt-8">
             <PageLinks
               pages={{ from: currentPage, to: currentPage }}

@@ -53,6 +53,13 @@ export function toProductListSearch(params: ProductListParams = {}): string {
   return query.toString();
 }
 
+export function isDirectoryUnavailable(error: unknown): boolean {
+  const failure = error as { status?: number; data?: { code?: string; message?: string } } | null;
+  return failure?.status === 503 &&
+    (failure.data?.code === 'address_directory_unavailable' ||
+      failure.data?.message === 'Адресный справочник временно недоступен.');
+}
+
 /**
  * Справочник адресов пока пилотный и отвечает 503 — тогда список без пункта,
  * а «по расстоянию» без него невозможно: по популярности
@@ -66,10 +73,7 @@ export const retryWithoutDirectory =
     try {
       return await fetch(params);
     } catch (error) {
-      const failure = error as { status?: number; data?: { code?: string; message?: string } };
-      if (!params.directory_external_id || failure.status !== 503 ||
-          !(failure.data?.code === 'address_directory_unavailable' ||
-            failure.data?.message === 'Адресный справочник временно недоступен.')) throw error;
+      if (!params.directory_external_id || !isDirectoryUnavailable(error)) throw error;
       const { directory_external_id: _, ...rest } = params;
       return markFallback(await fetch((rest.sort_by === 'distance' ? { ...rest, ...SORT_TO_API[DEFAULT_SORT] } : rest) as P));
     }

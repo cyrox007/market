@@ -9,6 +9,7 @@ import { useRegion } from '../../hooks/useRegion';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
 import CatalogHeader from '../catalog-category/listing/CatalogHeader';
+import { isDirectoryUnavailable } from '../../lib/product-list-search';
 
 const COLLECTION_TITLE_FALLBACK: Record<string, string> = {
   new: 'Новинки',
@@ -19,12 +20,12 @@ const COLLECTION_TITLE_FALLBACK: Record<string, string> = {
 
 export default function CollectionPage() {
   const { slug = '' } = useParams<{ slug: string }>();
-  const { region, getRegionId } = useRegion();
+  const { region, getRegionId, locality, locationReady } = useRegion();
   const regionId = getRegionId();
 
   const { data, error, isLoading, isValidating, mutate } = useSWR(
-    slug ? [`/api/products/collections/${slug}`, regionId] : null,
-    () => api.products.collection(slug, regionId ? { region_id: regionId } : undefined),
+    slug && locationReady !== false ? [`/api/products/collections/${slug}`, regionId, locality?.externalId] : null,
+    () => api.products.collection(slug, locality?.externalId ? { region_id: regionId ?? undefined, directory_external_id: locality.externalId } : regionId ? { region_id: regionId } : undefined),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
 
@@ -51,7 +52,7 @@ export default function CollectionPage() {
           <EmptyState title="Подборка не найдена" action={catalogLink} />
         ) : error ? (
           <EmptyState
-            title="Не удалось загрузить подборку"
+            title={isDirectoryUnavailable(error) ? "Не удалось уточнить наличие для вашего города" : "Не удалось загрузить подборку"}
             action={
               <Button shape="rounded" isLoading={isValidating} onClick={() => void mutate()}>
                 Попробовать снова
