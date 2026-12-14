@@ -490,15 +490,18 @@ class ProductController extends Controller
         }
         // Keep the contextual ordering, membership and SQL-derived values separate
         // from the region-independent product models and their relations.
-        $pageData = Product::cachedWithTags(
-            $tags,
-            $cacheKey,
-            function () use ($query, $perPage, $page, &$pageCacheMiss) {
-                $pageCacheMiss = true;
-                return $this->fetchProductsForCache($query, $perPage, $page);
-            },
-            $indexTtl
-        );
+        $pageData = $this->catalogCacheFill(function () use ($tags, $cacheKey, $query, $perPage, $page, &$pageCacheMiss, $indexTtl) {
+            return Product::cachedWithTags(
+                $tags,
+                $cacheKey,
+                function () use ($query, $perPage, $page, &$pageCacheMiss) {
+                    $pageCacheMiss = true;
+                    return $this->fetchProductsForCache($query, $perPage, $page);
+                },
+                $indexTtl,
+                singleFlight: true
+            );
+        });
 
         $stageStarted = $this->catalogTiming($request, $pageCacheMiss ? 'catalog_page_miss' : 'catalog_page_hit', $stageStarted);
         $cardsCacheMiss = false;
@@ -520,11 +523,13 @@ class ProductController extends Controller
             $filtersMetaCacheKey = 'product_filters_meta:sku-v2:'.sha1($baseQueryForFilters->toSql()
                 .json_encode([$baseQueryForFilters->getBindings(), $catalogInput, $roomEffectiveFilters, $location?->id])
                 .Cache::get('catalog_filters_revision', '0').Cache::get('fulfillment_revision', '0').app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
-            $filtersMeta = Cache::remember($filtersMetaCacheKey, 300,
+            $filtersMeta = $this->catalogCacheFill(function () use ($filtersMetaCacheKey, $catalogFilters, $baseQueryForFilters, $catalogInput, $roomEffectiveFilters, &$filtersCacheMiss) {
+                return Product::rememberSingleFlight(Cache::store(), $filtersMetaCacheKey, 300,
                 function () use ($catalogFilters, $baseQueryForFilters, $catalogInput, $roomEffectiveFilters, &$filtersCacheMiss) {
                     $filtersCacheMiss = true;
                     return $catalogFilters->meta($baseQueryForFilters, $catalogInput, $roomEffectiveFilters ?? []);
                 });
+            });
         }
 
         $stageStarted = $this->catalogTiming($request, $filtersCacheMiss ? 'catalog_filters_miss' : 'catalog_filters_hit_or_skipped', $stageStarted);
@@ -549,6 +554,19 @@ class ProductController extends Controller
                 'fulfillment' => ['delivery_quote_endpoint' => '/api/v1/shipping/quote', 'delivery_days_source' => 'warehouse_fulfillment'],
             ],
         ]);
+    }
+
+    /** Busy cache fills must not fall through to a second expensive query. */
+    private function catalogCacheFill(callable $fill): mixed
+    {
+        try {
+            return $fill();
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException $error) {
+            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                'message' => 'Каталог временно занят. Повторите запрос.',
+                'code' => 'catalog_cache_busy',
+            ], 503)->header('Retry-After', '2')->header('Cache-Control', 'private, no-store'));
+        }
     }
 
     /** Measure request-local catalog stages without exposing SQL or customer context. */
@@ -597,29 +615,31 @@ class ProductController extends Controller
      */
     private function hydrateCatalogPage(array $pageData, int $perPage, int $page, string $catalogRevision, string $fulfillmentRevision, bool &$cacheMiss): LengthAwarePaginator
     {
-        $ids = array_column($pageData['rows'], 'id');
+        $ids = array_values(array_unique(array_map('intval', array_column($pageData['rows'], 'id'))));
         sort($ids, SORT_NUMERIC);
         $cards = collect();
         if ($ids !== []) {
             // Global fulfillment revision also protects the eager-loaded stock relations.
             // Use a fixed, short TTL; the regional hot/cold TTL does not control these cards.
             $key = 'idx:sku-cards-v1:'.sha1(json_encode([$catalogRevision, $fulfillmentRevision, $ids]));
-            $cards = Product::cachedWithTags(['product_index_cache'], $key, function () use ($ids, &$cacheMiss) {
-                $cacheMiss = true;
+            $cards = $this->catalogCacheFill(function () use ($key, $ids, &$cacheMiss) {
+                return Product::cachedWithTags(['product_index_cache'], $key, function () use ($ids, &$cacheMiss) {
+                    $cacheMiss = true;
 
-                return Product::query()->catalogItems()->soldSeparately()->whereKey($ids)->with([
-                    'taxons',
-                    'manufacturer',
-                    'manufacturerAttributes.values',
-                    'variantManufacturerAttributes.values',
-                    'parentProduct.manufacturerAttributes.values',
-                    'parentProduct.media',
-                    'parentProduct.taxons',
-                    'parentProduct.manufacturer',
-                    'warehouseStocks.warehouse',
-                    'media',
-                ])->get()->keyBy('id');
-            }, 300);
+                    return Product::query()->catalogItems()->soldSeparately()->whereKey($ids)->with([
+                        'taxons',
+                        'manufacturer',
+                        'manufacturerAttributes.values',
+                        'variantManufacturerAttributes.values',
+                        'parentProduct.manufacturerAttributes.values',
+                        'parentProduct.media',
+                        'parentProduct.taxons',
+                        'parentProduct.manufacturer',
+                        'warehouseStocks.warehouse',
+                        'media',
+                    ])->get()->keyBy('id');
+                }, 300, singleFlight: true);
+            });
         }
 
         $items = collect($pageData['rows'])->map(function (array $row) use ($cards) {
