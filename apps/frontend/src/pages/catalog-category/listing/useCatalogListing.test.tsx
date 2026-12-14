@@ -55,6 +55,45 @@ function renderListing(search: string, options: Partial<CatalogListingOptions> =
 }
 
 describe('useCatalogListing', () => {
+  it.each([500, 503, 504, 'timeout'])('останавливает загрузку при ошибке %s и позволяет повторить запрос', async (status) => {
+    const fetchPage = vi.fn<(params: ProductListParams) => Promise<ProductListResponse>>()
+      .mockRejectedValueOnce(Object.assign(new Error('API error'), { status }))
+      .mockResolvedValue(pageResponse(1));
+    const { result, ids } = renderListing('', { fetchPage });
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    expect(result.current.isLoading).toBe(false);
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    act(() => result.current.retry());
+    await waitFor(() => expect(ids()).toEqual([101, 102]));
+    expect(result.current.error).toBeUndefined();
+  });
+
+  it('сохраняет прежние товары при ошибке фильтра', async () => {
+    const fetchPage = vi.fn((params: ProductListParams) =>
+      params.colors ? Promise.reject(new Error('API error')) : Promise.resolve(pageResponse(1)),
+    );
+    const { result, rerender, ids } = renderListing('', { fetchPage });
+    await waitFor(() => expect(ids()).toEqual([101, 102]));
+    rerender({ query: parseCatalogQuery('?colors=grey') });
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    expect(ids()).toEqual([101, 102]);
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isRefreshing).toBe(false);
+  });
+
+  it('не оставляет индикатор догрузки при ошибке следующей страницы', async () => {
+    const fetchPage = vi.fn((params: ProductListParams) =>
+      params.page === 2 ? Promise.reject(new Error('API error')) : Promise.resolve(pageResponse(1)),
+    );
+    const { result, onQueryChange, rerender, ids } = renderListing('', { fetchPage });
+    await waitFor(() => expect(ids()).toEqual([101, 102]));
+    act(() => result.current.loadMore());
+    rerender({ query: onQueryChange.mock.lastCall![0] });
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    expect(result.current.isLoadingMore).toBe(false);
+    expect(ids()).toEqual([101, 102]);
+  });
+
   it('загружает страницу из адреса', async () => {
     const { result, fetchPage, ids } = renderListing('');
     await waitFor(() => expect(ids()).toEqual([101, 102]));

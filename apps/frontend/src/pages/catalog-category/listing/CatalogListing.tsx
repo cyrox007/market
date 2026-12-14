@@ -15,6 +15,8 @@ import AllFiltersPanel from './all-filters/AllFiltersPanel';
 import EmptyResults from './empty/EmptyResults';
 import CatalogPagination from './pagination/CatalogPagination';
 import ProductGrid from '../../../components/catalog/ProductGrid';
+import EmptyState from '../../../components/catalog/EmptyState';
+import Button from '../../../components/ui/primitives/Button';
 import CatalogToolbar from './toolbar/CatalogToolbar';
 import { useCatalogListing, type CatalogListingOptions } from './useCatalogListing';
 import { useUrlCatalogQuery } from './useUrlCatalogQuery';
@@ -45,9 +47,9 @@ export default function CatalogListing({
     initial,
     paused,
   });
-  const shownTotal = listing.isLoading ? null : listing.total;
+  const shownTotal = listing.isLoading || listing.error ? null : listing.total;
   // Пока новый список не пришёл, на экране прежний — его число для «Показать N» уже неверно
-  const settledTotal = listing.isLoading || listing.isRefreshing ? null : listing.total;
+  const settledTotal = listing.isLoading || listing.isRefreshing || listing.error ? null : listing.total;
   const countProducts = useMemo(() => countProductsIn(scope), [scope]);
   // Один раз на странице: панель создаётся при каждом открытии; null — ширина ещё неизвестна
   const compact = useMediaMatch(BELOW_MD);
@@ -67,7 +69,7 @@ export default function CatalogListing({
     },
     [goToPage],
   );
-  const isEmpty = !listing.isLoading && listing.products.length === 0;
+  const isEmpty = !listing.error && !listing.isLoading && listing.products.length === 0;
   const subcategories = useMemo(
     () => (category?.children ?? []).map((c) => ({ slug: c.slug, name: c.name })),
     [category],
@@ -144,7 +146,20 @@ export default function CatalogListing({
         />
 
         <div className="mt-6">
-          {isEmpty ? (
+          {listing.error && (
+            <div role="alert" className={listing.products.length ? 'mb-6' : undefined}>
+              <EmptyState
+                title="Не удалось загрузить товары"
+                hint={listing.products.length ? 'Показаны прежние результаты. Новый запрос не выполнен.' : 'Попробуйте повторить загрузку.'}
+                action={
+                  <Button shape="rounded" isLoading={listing.isRetrying} onClick={listing.retry}>
+                    Повторить загрузку
+                  </Button>
+                }
+              />
+            </div>
+          )}
+          {listing.error && !listing.products.length ? null : isEmpty ? (
             <EmptyResults
               query={query}
               sectionTotal={category?.products_count || null}
@@ -161,7 +176,7 @@ export default function CatalogListing({
           )}
         </div>
 
-        {!isEmpty && !listing.isLoading && (
+        {!listing.error && !isEmpty && !listing.isLoading && (
           <div className="mt-8 empty:hidden max-vsm:mt-6">
             <CatalogPagination
               query={query}
