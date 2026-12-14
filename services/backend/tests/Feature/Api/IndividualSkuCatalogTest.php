@@ -44,6 +44,36 @@ class IndividualSkuCatalogTest extends TestCase
         $this->getJson('/api/v1/products/count?category_slug='.$category->slug)->assertExactJson(['total' => 3]);
     }
 
+    public function test_catalog_cards_are_reused_across_regions_and_orders_and_invalidated_on_changes(): void
+    {
+        [$category, $parent, $red, $blue, $simple] = $this->items();
+        $firstLocation = ShippingLocation::factory()->create(['is_active' => true]);
+        $secondLocation = ShippingLocation::factory()->create(['is_active' => true]);
+        config(['api_metrics.enabled' => true, 'api_metrics.header_response_time' => true]);
+        $url = '/api/v1/products?category_slug='.$category->slug.'&sort_by=price&shipping_location_id=';
+
+        $first = $this->getJson($url.$firstLocation->id.'&sort_order=asc')->assertOk()->assertJsonPath('meta.total', 3);
+        $this->assertSame([$red->id, $simple->id, $blue->id], array_column($first->json('data'), 'id'));
+        $this->assertStringContainsString('catalog_cards_miss;', $first->headers->get('Server-Timing'));
+
+        $other = $this->getJson($url.$secondLocation->id.'&sort_order=desc')->assertOk()->assertJsonPath('meta.total', 3);
+        $this->assertSame([$blue->id, $simple->id, $red->id], array_column($other->json('data'), 'id'));
+        $this->assertStringContainsString('catalog_page_miss;', $other->headers->get('Server-Timing'));
+        $this->assertStringContainsString('catalog_cards_hit_or_empty;', $other->headers->get('Server-Timing'));
+        $this->assertSame(300.0, (float) $other->json('data.0.price'));
+
+        $red->update(['name' => 'Новое название', 'price' => 400]);
+        $changed = $this->getJson($url.$secondLocation->id.'&sort_order=desc')->assertOk()
+            ->assertJsonPath('data.0.id', $red->id)->assertJsonPath('data.0.name', 'Новое название');
+        $this->assertSame(400.0, (float) $changed->json('data.0.price'));
+        $this->assertStringContainsString('catalog_cards_miss;', $changed->headers->get('Server-Timing'));
+
+        $category->update(['name' => 'Новое название категории']);
+        $renamed = $this->getJson($url.$firstLocation->id.'&sort_order=asc')->assertOk();
+        $this->assertStringContainsString('catalog_cards_miss;', $renamed->headers->get('Server-Timing'));
+        $this->assertSame('Новое название категории', $renamed->json('data.0.category.name'));
+    }
+
     public function test_manual_featured_selection_does_not_require_fabricated_sales(): void
     {
         [, $parent, $red, $blue] = $this->items();

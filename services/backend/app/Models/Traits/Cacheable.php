@@ -225,6 +225,8 @@ trait Cacheable
     protected function flushCategoryCache(): void
     {
         $categoryId = $this->getKey();
+        // Catalog cards contain category names and relations, independent of the requested category.
+        Cache::forever('catalog_filters_revision', (string) \Illuminate\Support\Str::uuid());
 
         // Ключи show/tree/index кладутся через cached() с тегами модели: на redis они
         // живут в теговом пространстве, поэтому один plain-forget их не видит — гасим и там.

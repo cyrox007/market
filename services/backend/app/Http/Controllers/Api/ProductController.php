@@ -343,10 +343,11 @@ class ProductController extends Controller
             json_encode($attributes),
             $manufacturerId ?: $manufacturerSlug ?: 'null'
         );
+        $catalogRevision = Cache::get('catalog_filters_revision', '0');
         $cacheKey = 'idx:v3:' . md5($cacheKeyPayload . '|room:' . ($roomSlug ?: 'null')
             .'|room_constraints:'.json_encode([$roomEffectiveFilters, $roomCategoryIds])
             .'|dimension_filters:'.json_encode($catalogInput).'|categories:'.json_encode($categorySlugs).'|sale:'.(int) $request->boolean('on_sale')
-            .'|revision:'.Cache::get('catalog_filters_revision', '0')
+            .'|revision:'.$catalogRevision
             .'|location:'.($request->input('shipping_location_id') ?? $request->input('region_id') ?? 'none'));
 
         // ВАЖНО: Получаем регион из запроса ДО построения запроса
@@ -354,7 +355,8 @@ class ProductController extends Controller
         $location = $this->getRegionFromRequest($request);
         $destination = app(\App\Services\Shipping\CatalogDestination::class)->resolve($request, $location);
         $request->attributes->set('warehouse_destination', $destination);
-        $cacheKey = 'idx:sku-v2:'.sha1($cacheKey.json_encode($destination).Cache::get('fulfillment_revision', '0').app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
+        $fulfillmentRevision = Cache::get('fulfillment_revision', '0');
+        $cacheKey = 'idx:sku-page-v3:'.sha1($cacheKey.json_encode($destination).$fulfillmentRevision.app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
         if ($location) {
             $request->merge(['_region_id' => $location->id, '_region' => $location]);
             if (! $countOnly) {
@@ -482,29 +484,26 @@ class ProductController extends Controller
         }
 
         $pageCacheMiss = false;
+        $tags = ['product_index_cache'];
         if ($categoryId) {
-            $products = Product::cachedWithTags(
-                ["category_{$categoryId}_products", "product_index_cache"],
-                $cacheKey,
-                function () use ($query, $perPage, $request, &$pageCacheMiss) {
-                    $pageCacheMiss = true;
-                    return $this->fetchProductsForCache($query, $perPage, $request, true);
-                },
-                $indexTtl
-            );
-        } else {
-            $products = Product::cachedWithTags(
-                ["product_index_cache"],
-                $cacheKey,
-                function () use ($query, $perPage, $request, &$pageCacheMiss) {
-                    $pageCacheMiss = true;
-                    return $this->fetchProductsForCache($query, $perPage, $request, true);
-                },
-                $indexTtl
-            );
+            $tags[] = "category_{$categoryId}_products";
         }
+        // Keep the contextual ordering, membership and SQL-derived values separate
+        // from the region-independent product models and their relations.
+        $pageData = Product::cachedWithTags(
+            $tags,
+            $cacheKey,
+            function () use ($query, $perPage, $page, &$pageCacheMiss) {
+                $pageCacheMiss = true;
+                return $this->fetchProductsForCache($query, $perPage, $page);
+            },
+            $indexTtl
+        );
 
         $stageStarted = $this->catalogTiming($request, $pageCacheMiss ? 'catalog_page_miss' : 'catalog_page_hit', $stageStarted);
+        $cardsCacheMiss = false;
+        $products = $this->hydrateCatalogPage($pageData, $perPage, $page, $catalogRevision, $fulfillmentRevision, $cardsCacheMiss);
+        $stageStarted = $this->catalogTiming($request, $cardsCacheMiss ? 'catalog_cards_miss' : 'catalog_cards_hit_or_empty', $stageStarted);
 
         // Передаём локацию в request для ProductResource (избегаем N+1)
         $location = $this->getRegionFromRequest($request);
@@ -577,29 +576,68 @@ class ProductController extends Controller
         $query->orderBy('products.id', 'asc');
     }
 
-    /**
-     * Получить товары для кэширования (вынесено в отдельный метод для переиспользования).
-     * Для списка каталога ($listView = true) не грузим attributeValues — меньше БД и payload.
-     */
-    protected function fetchProductsForCache(\Illuminate\Database\Eloquent\Builder $query, int $perPage, Request $request, bool $listView = false)
+    /** Cache only the ordered SKU IDs, pagination total and query-specific projections. */
+    protected function fetchProductsForCache(\Illuminate\Database\Eloquent\Builder $query, int $perPage, int $page): array
     {
-        $with = [
-            'taxons',
-            'parentProduct.media',
-            'parentProduct.taxons',
-            'parentProduct.manufacturer',
-            'warehouseStocks.warehouse',
-            'manufacturer',
-            'media',
-        ];
-        if (!$listView) {
-            $with[] = 'attributeValues.attribute';
-        }
-        $products = $query->with($with)->paginate($perPage);
+        $selection = (clone $query)->setEagerLoads([])->paginate($perPage, ['products.*'], 'page', $page);
 
-        // Не фильтруем по видимости в регионе здесь: кэш общий для всех регионов.
-        // is_visible_in_region и цены подставляются в ProductResource при отдаче по request._region.
-        return $products;
+        return [
+            'total' => $selection->total(),
+            'rows' => $selection->getCollection()->map(fn (Product $product) => [
+                'id' => $product->id,
+                'projections' => array_intersect_key($product->getAttributes(), array_flip(['rating', 'nearest_distance_km'])),
+            ])->all(),
+        ];
+    }
+
+    /**
+     * Reuse the same batch of catalog cards for identical SKU sets, regardless
+     * of region, filters, order or customer. Never cache resolved prices,
+     * availability, request-specific palettes or response resources here.
+     */
+    private function hydrateCatalogPage(array $pageData, int $perPage, int $page, string $catalogRevision, string $fulfillmentRevision, bool &$cacheMiss): LengthAwarePaginator
+    {
+        $ids = array_column($pageData['rows'], 'id');
+        sort($ids, SORT_NUMERIC);
+        $cards = collect();
+        if ($ids !== []) {
+            // Global fulfillment revision also protects the eager-loaded stock relations.
+            // Use a fixed, short TTL; the regional hot/cold TTL does not control these cards.
+            $key = 'idx:sku-cards-v1:'.sha1(json_encode([$catalogRevision, $fulfillmentRevision, $ids]));
+            $cards = Product::cachedWithTags(['product_index_cache'], $key, function () use ($ids, &$cacheMiss) {
+                $cacheMiss = true;
+
+                return Product::query()->catalogItems()->soldSeparately()->whereKey($ids)->with([
+                    'taxons',
+                    'manufacturer',
+                    'manufacturerAttributes.values',
+                    'variantManufacturerAttributes.values',
+                    'parentProduct.manufacturerAttributes.values',
+                    'parentProduct.media',
+                    'parentProduct.taxons',
+                    'parentProduct.manufacturer',
+                    'warehouseStocks.warehouse',
+                    'media',
+                ])->get()->keyBy('id');
+            }, 300);
+        }
+
+        $items = collect($pageData['rows'])->map(function (array $row) use ($cards) {
+            $card = $cards->get($row['id']);
+            if ($card === null) {
+                return null;
+            }
+            // Do not write distance or other contextual projections into the shared cache.
+            $product = clone $card;
+            $product->setRawAttributes(array_replace($product->getAttributes(), $row['projections']), true);
+
+            return $product;
+        })->filter()->values();
+
+        return new LengthAwarePaginator($items, $pageData['total'], $perPage, $page, [
+            'path' => LengthAwarePaginator::resolveCurrentPath(),
+            'pageName' => 'page',
+        ]);
     }
 
     /**
