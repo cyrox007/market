@@ -117,15 +117,6 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
     };
   }, [refreshAllCounts]);
 
-  // Обновляем счетчики периодически (каждые 60 секунд, только когда вкладка активна)
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        refreshAllCounts();
-      }
-    }, 60000);
-    return () => clearInterval(interval);
-  }, [refreshAllCounts]);
 
   const value: CountersContextType = useMemo(
     () => ({

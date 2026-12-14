@@ -183,7 +183,8 @@ export function useCart() {
     cartKey,
     () => runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined)),
     {
-      revalidateOnFocus: false,
+      revalidateOnFocus: true,
+      refreshInterval: 0,
       revalidateOnReconnect: true,
       revalidateIfStale: false,
       keepPreviousData: true,

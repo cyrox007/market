@@ -41,3 +41,16 @@ it('keeps known counts visible during background refresh', async () => {
   expect(showedLoading).toBe(false);
   expect(screen.getByText('Избранное: 5')).toBeInTheDocument();
 });
+
+
+it('does not poll while the page is idle', async () => {
+  vi.useFakeTimers();
+  try {
+    render(<CountersProvider initialCounters={{ cartCount: 1, wishlistCount: 3, compareCount: 2 }}><Counts /></CountersProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(api.counters.all).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
