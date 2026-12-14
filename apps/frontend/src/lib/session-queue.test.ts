@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { isSessionBusy, onIdle, resetSessionQueue, runSessionRead, runSessionTask } from './session-queue';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { isSessionBusy, onIdle, resetSessionQueue, runSessionRead, runSessionTask, markSessionChanged, subscribeSessionChanges, SESSION_CHANGE_KEY } from './session-queue';
 import { deferred, flush } from '../test/deferred';
 
 describe('session-queue', () => {
@@ -107,6 +107,84 @@ describe('session-queue', () => {
     await flush();
 
     expect(started).toEqual(['a', 'b']);
+  });
+
+  it('shares only concurrent reads of the same key and version', async () => {
+    const gate = deferred<number>();
+    const load = vi.fn(() => gate.promise);
+    const a = runSessionRead(load, 'cart');
+    const b = runSessionRead(load, 'cart');
+    expect(a).toBe(b);
+    const write = runSessionTask(async () => undefined);
+    const next = vi.fn(async () => 2);
+    const c = runSessionRead(next, 'cart');
+    await flush();
+    expect(load).toHaveBeenCalledOnce();
+    expect(next).not.toHaveBeenCalled();
+    gate.resolve(1);
+    expect(await a).toBe(1);
+    await write;
+    expect(await c).toBe(2);
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it('publishes only scoped invalidation after all local writes settle', async () => {
+    localStorage.removeItem(SESSION_CHANGE_KEY);
+    const gate = deferred<void>();
+    const task = runSessionTask(async () => {
+      markSessionChanged('cart');
+      markSessionChanged('cart');
+      markSessionChanged('wishlist');
+      await gate.promise;
+    });
+    await flush();
+    expect(localStorage.getItem(SESSION_CHANGE_KEY)).toBeNull();
+    gate.resolve();
+    await task;
+    const message = JSON.parse(localStorage.getItem(SESSION_CHANGE_KEY)!);
+    expect(message.scopes).toEqual(['cart', 'wishlist']);
+    expect(Object.keys(message).sort()).toEqual(['nonce', 'scopes']);
+    localStorage.removeItem(SESSION_CHANGE_KEY);
+  });
+
+  it('coalesces tab changes and waits for pending local writes before refreshing', async () => {
+    const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const handler = vi.fn();
+    const off = subscribeSessionChanges(handler);
+    const gate = deferred<void>();
+    const write = runSessionTask(() => gate.promise);
+    const receive = (scopes: string[]) => window.dispatchEvent(new StorageEvent('storage', {
+      key: SESSION_CHANGE_KEY, newValue: JSON.stringify({ scopes }),
+    }));
+    try {
+      receive(['cart']);
+      receive(['wishlist', 'cart']);
+      await flush();
+      expect(handler).not.toHaveBeenCalled();
+      gate.resolve();
+      await write;
+      await flush();
+      expect(handler).toHaveBeenCalledOnce();
+      expect([...handler.mock.calls[0][0]].sort()).toEqual(['cart', 'wishlist']);
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flush();
+      expect(handler).toHaveBeenCalledOnce();
+      visible.mockReturnValue('hidden');
+      receive(['auth']);
+      await flush();
+      expect(handler).toHaveBeenCalledOnce();
+      visible.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flush();
+      expect(handler).toHaveBeenCalledTimes(2);
+      expect([...handler.mock.calls[1][0]]).toEqual(['auth']);
+    } finally {
+      gate.resolve();
+      await write;
+      off();
+      visible.mockRestore();
+    }
   });
 
   it('never overlaps a read with a write', async () => {

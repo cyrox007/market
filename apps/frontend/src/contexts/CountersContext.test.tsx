@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CountersProvider } from './CountersContext';
 import { useCounters } from '../hooks/useCounters';
 import { api } from '../lib/api';
+import { STOREFRONT_DATA_CHANGED, STOREFRONT_SESSION_CHANGED } from '../lib/session-queue';
 
 vi.mock('../lib/api', () => ({ api: { counters: { all: vi.fn() } } }));
 afterEach(cleanup);
@@ -11,7 +12,8 @@ beforeEach(() => vi.resetAllMocks());
 function Counts() {
   const counters = useCounters();
   return <>{counters.isLoading ? <p>Загрузка</p> : counters.error ? <p>Ошибка счетчиков</p> : <p>Избранное: {counters.wishlistCount}</p>}
-    <button onClick={() => { void counters.refreshAllCounts(); }}>Повторить</button></>;
+    <button onClick={() => { void counters.refreshAllCounts(); }}>Повторить</button>
+    <button onClick={() => { void Promise.all([counters.refreshCartCount(), counters.refreshWishlistCount(), counters.refreshCompareCount()]); }}>Обновить все три</button></>;
 }
 
 it('exposes a failed counters request and allows an immediate successful retry', async () => {
@@ -53,4 +55,26 @@ it('does not poll while the page is idle', async () => {
     cleanup();
     vi.useRealTimers();
   }
+});
+
+it('shares a single aggregate request for simultaneous individual counter refreshes', async () => {
+  vi.mocked(api.counters.all).mockResolvedValue({ cart: 1, wishlist: 8, compare: 2 });
+  render(<CountersProvider initialCounters={{ cartCount: 1, wishlistCount: 3, compareCount: 2 }}><Counts /></CountersProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Обновить все три' }));
+  expect(await screen.findByText('Избранное: 8')).toBeInTheDocument();
+  expect(api.counters.all).toHaveBeenCalledOnce();
+});
+
+it('refreshes cross-tab counters and clears old account counters on session change', async () => {
+  let finish!: (value: { cart: number; wishlist: number; compare: number }) => void;
+  vi.mocked(api.counters.all).mockResolvedValueOnce({ cart: 1, wishlist: 8, compare: 2 })
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<CountersProvider initialCounters={{ cartCount: 1, wishlistCount: 3, compareCount: 2 }}><Counts /></CountersProvider>);
+  act(() => { window.dispatchEvent(new Event(STOREFRONT_DATA_CHANGED)); });
+  expect(await screen.findByText('Избранное: 8')).toBeInTheDocument();
+  act(() => { window.dispatchEvent(new Event(STOREFRONT_SESSION_CHANGED)); });
+  expect(screen.queryByText('Избранное: 8')).not.toBeInTheDocument();
+  await waitFor(() => expect(api.counters.all).toHaveBeenCalledTimes(2));
+  await act(async () => finish({ cart: 0, wishlist: 0, compare: 0 }));
+  expect(await screen.findByText('Избранное: 0')).toBeInTheDocument();
 });

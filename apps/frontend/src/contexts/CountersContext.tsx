@@ -23,6 +23,7 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
   const [hasLoaded, setHasLoaded] = useState(Boolean(initialCounters));
   const inFlightRef = useRef<Promise<void> | null>(null);
   const loadedRef = useRef(Boolean(initialCounters));
+  const refreshVersionRef = useRef(-1);
   const lastRefreshAtRef = useRef(0);
 
   const setCartCountValue = useCallback((count: number) => {
@@ -46,10 +47,13 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
     if (inFlightRef.current) {
       // A new session may arrive during a request. Queue a fresh read rather
       // than applying the old account's counters or dropping the signal.
-      return force ? inFlightRef.current.then(() => refreshAllCounts(initial, false)) : inFlightRef.current;
+      return force && refreshVersionRef.current !== sessionWriteVersion()
+        ? inFlightRef.current.then(() => refreshAllCounts(initial, false))
+        : inFlightRef.current;
     }
     if (!force && Date.now() - lastRefreshAtRef.current < 10_000) return Promise.resolve();
     const version = sessionWriteVersion();
+    refreshVersionRef.current = version;
     lastRefreshAtRef.current = Date.now();
     const load = async () => {
       setIsLoading(!loadedRef.current);
@@ -58,6 +62,9 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
         const data = await (initial && storefrontRead ? storefrontRead('counters', (value) => value, fallback) : fallback());
         if (version !== sessionWriteVersion()) {
           lastRefreshAtRef.current = 0;
+          // Reconcile after queued changes if this was the first read; known
+          // optimistic counters stay visible until the next refresh.
+          if (!loadedRef.current) queueMicrotask(() => void refreshAllCounts(initial));
           return;
         }
         loadedRef.current = true;
@@ -89,6 +96,12 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
 
   useEffect(() => {
     const handleSessionChanged = () => {
+      loadedRef.current = false;
+      setHasLoaded(false);
+      setIsLoading(true);
+      setCartCountValue(0);
+      setWishlistCount(0);
+      setCompareCount(0);
       lastRefreshAtRef.current = 0;
       void refreshAllCounts(true, true);
     };
@@ -102,7 +115,7 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
       window.removeEventListener(STOREFRONT_SESSION_CHANGED, handleSessionChanged);
       window.removeEventListener(STOREFRONT_DATA_CHANGED, handleDataChanged);
     };
-  }, [refreshAllCounts]);
+  }, [refreshAllCounts, setCartCountValue]);
 
   const value: CountersContextType = useMemo(
     () => ({

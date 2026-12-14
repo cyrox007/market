@@ -53,3 +53,21 @@ it('falls back to the existing endpoint if bootstrap is unavailable', async () =
   expect(await read('cart', x => x, fallback)).toEqual(snapshot.cart);
   expect(fallback).toHaveBeenCalledOnce();
 });
+
+it('starts a new shared snapshot after session change, using the last cart region', async () => {
+  const fresh = { ...snapshot, counters: { cart: 2, wishlist: 1, compare: 0 } };
+  const load = vi.fn().mockResolvedValueOnce(snapshot).mockResolvedValueOnce(fresh);
+  const read = createStorefrontReader(load);
+  await read('cart', x => x, async () => snapshot.cart, 42);
+  await runSessionTask(async () => undefined);
+  read.restart();
+  const fallback = vi.fn(async () => snapshot.cart);
+  const [counts] = await Promise.all([
+    read('counters', x => x, async () => snapshot.counters),
+    read('cart', x => x, fallback, 42),
+    read('user', x => x, async () => null),
+  ]);
+  expect(counts).toEqual(fresh.counters);
+  expect(load.mock.calls).toEqual([[42], [42]]);
+  expect(fallback).not.toHaveBeenCalled();
+});
