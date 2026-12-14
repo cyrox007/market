@@ -10,8 +10,8 @@ export interface LoadedPage {
   response: ProductListResponse;
 }
 
-export const sectionOf = (scope: Pick<CatalogScope, 'scope' | 'slug'>) =>
-  `${scope.scope}:${scope.slug}`;
+export const sectionOf = (scope: CatalogScope) =>
+  JSON.stringify([scope.scope, scope.slug, scope.regionId ?? null, scope.localityId ?? null]);
 
 export const pageKey = (scope: CatalogScope, params: ProductListParams): PageKey => [
   'catalog-products',

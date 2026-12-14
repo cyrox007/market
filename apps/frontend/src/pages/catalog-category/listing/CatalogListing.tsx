@@ -47,9 +47,9 @@ export default function CatalogListing({
     initial,
     paused,
   });
-  const shownTotal = listing.isLoading || listing.error ? null : listing.total;
+  const shownTotal = listing.isLoading || listing.error || listing.availabilityUnconfirmed ? null : listing.total;
   // Пока новый список не пришёл, на экране прежний — его число для «Показать N» уже неверно
-  const settledTotal = listing.isLoading || listing.isRefreshing || listing.error ? null : listing.total;
+  const settledTotal = listing.isLoading || listing.isRefreshing || listing.error || listing.availabilityUnconfirmed ? null : listing.total;
   const countProducts = useMemo(() => countProductsIn(scope), [scope]);
   // Один раз на странице: панель создаётся при каждом открытии; null — ширина ещё неизвестна
   const compact = useMediaMatch(BELOW_MD);
@@ -146,6 +146,19 @@ export default function CatalogListing({
         />
 
         <div className="mt-6">
+          {!listing.error && listing.availabilityUnconfirmed && (
+            <div role="alert" className="mb-6">
+              <EmptyState
+                title="Не удалось уточнить наличие для вашего города"
+                hint="Показаны предварительные результаты без точного населённого пункта. Повторите проверку доступности."
+                action={
+                  <Button shape="rounded" isLoading={listing.isRefreshing} onClick={listing.retry}>
+                    Проверить доступность
+                  </Button>
+                }
+              />
+            </div>
+          )}
           {listing.error && (
             <div role="alert" className={listing.products.length ? 'mb-6' : undefined}>
               <EmptyState

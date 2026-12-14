@@ -387,14 +387,13 @@ export const api = {
   products: {
     /** Справочник адресов ответил 503 — повтор без пункта (market-docs/15) */
     list: (params: ProductListParams = {}) =>
-      retryWithoutDirectory((p) =>
-        fetchAPI<ProductListResponse>(`/products?${toProductListSearch(p)}`),
+      retryWithoutDirectory(
+        (p) => fetchAPI<ProductListResponse>(`/products?${toProductListSearch(p)}`),
+        (response) => ({ ...response, location_resolved: false, availability_confirmed: false }),
       )(params),
     /** Только число карточек — те же фильтры, без товаров и meta.filters */
     count: (params: ProductListParams = {}) =>
-      retryWithoutDirectory((p) =>
-        fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(p)}`),
-      )(params),
+      fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(params)}`),
     get: (slug: string, params?: { color?: string; size?: string } & LocationParams) =>
       retryWithoutDirectory((p: typeof params = {}) => {
         const query = new URLSearchParams();
@@ -970,6 +969,8 @@ export interface FiltersMeta {
 
 export interface ProductListResponse {
   data: Product[];
+  location_resolved?: boolean;
+  availability_confirmed?: boolean;
   meta?: {
     current_page?: number;
     last_page?: number;

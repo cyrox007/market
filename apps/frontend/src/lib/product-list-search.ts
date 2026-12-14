@@ -60,13 +60,17 @@ export function toProductListSearch(params: ProductListParams = {}): string {
 export const retryWithoutDirectory =
   <T, P extends Pick<ProductListParams, 'directory_external_id' | 'sort_by'> = ProductListParams>(
     fetch: (params: P) => Promise<T>,
+    markFallback: (response: T) => T = (response) => response,
   ) =>
   async (params: P): Promise<T> => {
     try {
       return await fetch(params);
     } catch (error) {
-      if (!params.directory_external_id || (error as { status?: number }).status !== 503) throw error;
+      const failure = error as { status?: number; data?: { code?: string; message?: string } };
+      if (!params.directory_external_id || failure.status !== 503 ||
+          !(failure.data?.code === 'address_directory_unavailable' ||
+            failure.data?.message === 'Адресный справочник временно недоступен.')) throw error;
       const { directory_external_id: _, ...rest } = params;
-      return fetch((rest.sort_by === 'distance' ? { ...rest, ...SORT_TO_API[DEFAULT_SORT] } : rest) as P);
+      return markFallback(await fetch((rest.sort_by === 'distance' ? { ...rest, ...SORT_TO_API[DEFAULT_SORT] } : rest) as P));
     }
   };

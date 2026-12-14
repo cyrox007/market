@@ -135,6 +135,7 @@ export function useCatalogListing({
     hasMore: range.to < lastPage,
     isLoading: !data && !error,
     error,
+    availabilityUnconfirmed: data?.some((page) => page.availability_confirmed === false) ?? false,
     isRetrying: Boolean(error) && isValidating,
     retry,
     isLoadingMore,

@@ -94,6 +94,23 @@ describe('useCatalogListing', () => {
     expect(ids()).toEqual([101, 102]);
   });
 
+  it('не показывает результаты другого населённого пункта при ошибке', async () => {
+    const fetchPage = vi.fn((params: ProductListParams) =>
+      params.directory_external_id ? Promise.reject(new Error('API error')) : Promise.resolve(pageResponse(1)),
+    );
+    const { result, rerender, ids } = renderListing('', { fetchPage });
+    await waitFor(() => expect(ids()).toEqual([101, 102]));
+    rerender({ query: parseCatalogQuery(''), scope: { ...scope, localityId: 'other' } });
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    expect(ids()).toEqual([]);
+  });
+
+  it('помечает результаты без подтверждённой доступности', async () => {
+    const fetchPage = vi.fn(async () => ({ ...pageResponse(1), availability_confirmed: false }));
+    const { result } = renderListing('', { fetchPage });
+    await waitFor(() => expect(result.current.availabilityUnconfirmed).toBe(true));
+  });
+
   it('загружает страницу из адреса', async () => {
     const { result, fetchPage, ids } = renderListing('');
     await waitFor(() => expect(ids()).toEqual([101, 102]));
