@@ -20,6 +20,12 @@ class CatalogRedisSingleFlightTest extends TestCase
             $this->markTestSkipped('Requires an isolated Redis test instance.');
         }
 
+        // Guard against accidentally using a remote Redis from .env.
+        foreach (['default', 'cache'] as $connection) {
+            $this->assertContains(config("database.redis.{$connection}.host"), ['127.0.0.1', 'localhost', '::1']);
+            $this->assertEmpty(config("database.redis.{$connection}.url"));
+        }
+
         config(['cache.default' => 'redis']);
     }
 
