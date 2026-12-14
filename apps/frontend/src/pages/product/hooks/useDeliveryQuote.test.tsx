@@ -111,6 +111,12 @@ describe('сроки доставки на странице товара', () =>
     await waitFor(() => expect(quote).toHaveBeenCalled());
     expect(result.current).toEqual({ delivery: null, pickup: null });
   });
+  it('reports an address outage instead of a confirmed absence of delivery', async () => {
+    quote.mockRejectedValue({ status: 503, data: { code: 'address_directory_unavailable' } });
+    const { result } = renderHook(() => useDeliveryQuote(simple, null, 1), { wrapper });
+    await waitFor(() => expect(result.current).toMatchObject({ delivery: null, pickup: null, unavailable: true }));
+  });
+
   it('комплект: считаем по реальным частям, корень и предложение — отдельно', async () => {
     const kit = {
       id: 155,

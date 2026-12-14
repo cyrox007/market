@@ -366,3 +366,14 @@ it('shows server discounts in checkout without changing the payable subtotal', a
   expect(screen.getByText('Фасад: Дуб Юкон')).toBeInTheDocument();
   expect(screen.getByText('Стоимость товаров').parentElement).toHaveTextContent(/1\s500/);
 });
+
+it('blocks checkout on an unconfirmed delivery quote and allows retry', async () => {
+  vi.mocked(api.shipping.quote).mockRejectedValueOnce({ status: 503, data: { message: 'Адресный справочник временно недоступен.' } }).mockResolvedValue(quote);
+  renderCheckout();
+  await fillGuest();
+  expect(await screen.findByText('Адресный справочник временно недоступен.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeDisabled();
+  expect(api.orders.create).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить расчёт' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeEnabled());
+});

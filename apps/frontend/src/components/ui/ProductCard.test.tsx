@@ -87,6 +87,16 @@ describe('ProductCard', () => {
     ).toBeDisabled();
   });
 
+  it('does not present provisional stock or permit a quick purchase', () => {
+    const add = vi.fn();
+    render(<MemoryRouter><ProductCard product={{ ...product, stock_label: '10 шт.' }}
+      availabilityUnconfirmed onAddToCart={add} /></MemoryRouter>);
+    expect(screen.getByText('Наличие уточняется')).toBeVisible();
+    expect(screen.queryByText('10 шт.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'В корзину' })).toBeDisabled();
+    expect(add).not.toHaveBeenCalled();
+  });
+
   it('комплект без состава — «Цена уточняется» вместо 0 ₽', () => {
     render(
       <MemoryRouter>

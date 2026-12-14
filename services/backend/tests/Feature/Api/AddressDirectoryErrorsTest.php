@@ -30,7 +30,12 @@ class AddressDirectoryErrorsTest extends TestCase
     public function test_service_failure_is_not_reported_as_invalid_selection(): void
     {
         Http::fake(['*' => Http::response([], 500)]);
-        $this->getJson('/api/v1/products?directory_external_id='.self::ID)->assertStatus(503);
+        foreach (['/products', '/products/featured', '/products/search?q=стол', '/products/example', '/products/collections/sale'] as $path) {
+            $separator = str_contains($path, '?') ? '&' : '?';
+            $this->getJson('/api/v1'.$path.$separator.'directory_external_id='.self::ID)
+                ->assertStatus(503)->assertJsonPath('code', 'address_directory_unavailable')
+                ->assertJsonPath('availability_confirmed', false);
+        }
         $this->getJson('/api/v1/address-directory/hierarchy/'.self::ID)->assertStatus(503);
     }
 

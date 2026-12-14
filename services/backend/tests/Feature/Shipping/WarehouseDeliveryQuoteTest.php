@@ -269,6 +269,7 @@ class WarehouseDeliveryQuoteTest extends TestCase
         $this->postJson('/api/v1/cart', ['product_id' => $this->product->id, 'quantity' => 1])->assertCreated();
         Cache::flush();
         Http::swap((new \Illuminate\Http\Client\Factory)->fake(['*' => Http::response([], 503)]));
-        $this->postJson('/api/v1/shipping/quote', ['directory_external_id' => 'house'])->assertStatus(503);
+        $this->postJson('/api/v1/shipping/quote', ['directory_external_id' => 'house'])->assertStatus(503)
+            ->assertJsonPath('code', 'address_directory_unavailable')->assertJsonPath('availability_confirmed', false);
     }
 }

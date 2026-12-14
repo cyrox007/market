@@ -40,6 +40,16 @@ describe('useProductPage: пункт справочника', () => {
     expect(get).toHaveBeenCalledWith('tumba', { region_id: 1, directory_external_id: 'lip' });
   });
 
+  it('does not display SSR stock after a regional outage', async () => {
+    ssr.value = { product: { product: { slug: 'tumba' } } };
+    location.params = { directory_external_id: 'lip' };
+    get.mockRejectedValueOnce({ status: 503, data: { code: 'address_directory_unavailable' } });
+    const { result } = renderHook(() => useProductPage('tumba'), { wrapper });
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.directoryUnavailable).toBe(true);
+    expect(result.current.product).toBeNull();
+  });
+
   it('без SSR не запрашивает, пока пункт не прочитан', () => {
     location.ready = false;
     const { result } = renderHook(() => useProductPage('tumba'), { wrapper });
