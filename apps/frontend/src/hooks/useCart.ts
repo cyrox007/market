@@ -146,7 +146,7 @@ function getCartSync(cache: Cache, mutate: ScopedMutator): CartSync {
     if (!sync.dirty) return;
     sync.dirty = false;
     const { cartKey, regionId } = sync.context;
-    runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined))
+    runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined), cartKey)
       .then((fresh) => {
         // Пока шла сверка, успели кликнуть — после их отправки будет новая сверка
         if (sync.quantities.hasPending()) return;
@@ -184,15 +184,15 @@ export function useCart() {
   } = useSWR(
     cartKey,
     () => {
-      const fallback = () => runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined));
+      const fallback = () => runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined), cartKey);
       return storefrontRead ? storefrontRead('cart', (data) => data, fallback, regionId ?? undefined) : fallback();
     },
     {
-      revalidateOnFocus: true,
+      revalidateOnFocus: false, // storefront session listener owns focus refresh
       refreshInterval: 0,
       revalidateOnReconnect: true,
       revalidateIfStale: false,
-      keepPreviousData: true,
+      keepPreviousData: false,
       dedupingInterval: 5000,
     },
   );

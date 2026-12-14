@@ -160,7 +160,7 @@ function getSyncs(cache: Cache, mutate: ScopedMutator): Syncs {
     size: (data: T | undefined) => number,
     bump: () => (delta: number) => void,
   ) =>
-    runSessionRead(load)
+    runSessionRead(load, key)
       .then((fresh) => {
         if (sync.hasPending()) return;
         const delta = size(fresh) - size(cache.get(key)?.data as T | undefined);
@@ -211,7 +211,7 @@ export function useWishlistAndCompare() {
   const { data: wishlistData, error: wishlistError, mutate: mutateWishlist } = useSWR<WishlistData>(
     WISHLIST_KEY,
     () => {
-      const fallback = () => runSessionRead(() => api.wishlist.list());
+      const fallback = () => runSessionRead(() => api.wishlist.list(), WISHLIST_KEY);
       return storefrontRead ? storefrontRead('wishlist', (data) => data, fallback) : fallback();
     },
     {
@@ -224,7 +224,7 @@ export function useWishlistAndCompare() {
   const { data: compareData, error: compareError, mutate: mutateCompare } = useSWR<CompareData>(
     COMPARE_KEY,
     () => {
-      const fallback = () => runSessionRead(() => api.compare.list());
+      const fallback = () => runSessionRead(() => api.compare.list(), COMPARE_KEY);
       return storefrontRead ? storefrontRead('compare', (data) => data, fallback) : fallback();
     },
     {

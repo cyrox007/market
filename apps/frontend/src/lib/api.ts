@@ -2,6 +2,7 @@ import type { DimensionKey } from './catalog-query';
 import { checkoutIdempotencyKey } from './checkout-idempotency';
 import { guestOrderHeaders, saveGuestOrderToken } from './guest-order-access';
 import { retryWithoutDirectory, toProductListSearch } from './product-list-search';
+import { markSessionChanged } from './session-queue';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 
@@ -25,7 +26,16 @@ async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> 
   const controller = !options?.signal && needsTimeout(cleanEndpoint) ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), API_TIMEOUT_MS) : undefined;
   try {
-    return await request<T>(url, { ...options, signal: controller?.signal ?? options?.signal });
+    const result = await request<T>(url, { ...options, signal: controller?.signal ?? options?.signal });
+    const method = options?.method?.toUpperCase() ?? 'GET';
+    if (method !== 'GET' && method !== 'HEAD') {
+      const path = cleanEndpoint.split('?')[0];
+      if (/^\/cart(?:\/|$)/.test(path) || path === '/orders') markSessionChanged('cart');
+      else if (/^\/wishlist(?:\/|$)/.test(path)) markSessionChanged('wishlist');
+      else if (/^\/compare(?:\/|$)/.test(path)) markSessionChanged('compare');
+      else if (['/auth/login', '/auth/logout', '/auth/register', '/auth/profile'].includes(path)) markSessionChanged('auth');
+    }
+    return result;
   } catch (err) {
     if (controller?.signal.aborted) {
       throw Object.assign(new Error(`API Timeout after ${API_TIMEOUT_MS}ms`), { status: 504 });

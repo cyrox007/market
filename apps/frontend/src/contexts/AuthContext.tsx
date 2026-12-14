@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } fro
 import { api, type User, type RegistrationData, type VerifiedRegistrationData, type ProfileUpdateData } from '../lib/api';
 import { AuthContext, type AuthContextType } from './auth-context';
 import { useStorefrontReader } from './ssr-context';
-import { runSessionRead, runSessionTask, STOREFRONT_SESSION_CHANGED } from '../lib/session-queue';
+import { runSessionRead, runSessionTask, STOREFRONT_SESSION_CHANGED, STOREFRONT_DATA_CHANGED, subscribeSessionChanges } from '../lib/session-queue';
 import { useSWRConfig } from 'swr';
 
 interface AuthProviderProps {
@@ -31,7 +31,7 @@ export function AuthProvider({
 
     isRefreshingRef.current = true;
     try {
-      const fallback = () => runSessionRead(() => api.auth.me()).then((response) => response.user);
+      const fallback = () => runSessionRead(() => api.auth.me(), '/api/auth/me').then((response) => response.user);
       const current = await (initial && storefrontRead ? storefrontRead('user', (value) => value, fallback) : fallback());
       setUser(current);
     } catch (error: any) {
@@ -71,11 +71,28 @@ export function AuthProvider({
   }, [refreshUser, initialUser, authChecked]);
 
   const refreshSessionData = useCallback(() => {
+    storefrontRead?.restart();
     void mutate((key) => typeof key === 'string' &&
       (key === '/api/wishlist' || key === '/api/compare' || key === '/api/cart' || key.startsWith('/api/cart?')),
       undefined, { revalidate: true }).catch(() => {});
     window.dispatchEvent(new Event(STOREFRONT_SESSION_CHANGED));
-  }, [mutate]);
+  }, [mutate, storefrontRead]);
+
+  useEffect(() => subscribeSessionChanges((changed) => {
+    if (changed.has('auth')) {
+      // Clear previous-account data before requesting the new snapshot.
+      setUser(null);
+      refreshSessionData();
+      void refreshUser(true, true);
+      return;
+    }
+    void mutate((key) => typeof key === 'string' && (
+      (changed.has('cart') && (key === '/api/cart' || key.startsWith('/api/cart?'))) ||
+      (changed.has('wishlist') && key === '/api/wishlist') ||
+      (changed.has('compare') && key === '/api/compare')
+    )).catch(() => {});
+    window.dispatchEvent(new Event(STOREFRONT_DATA_CHANGED));
+  }), [mutate, refreshSessionData, refreshUser]);
 
   const login = useCallback(async (email: string, password: string) => {
     const response = await runSessionTask(() => api.auth.login(email, password));
