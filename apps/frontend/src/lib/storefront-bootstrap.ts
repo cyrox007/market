@@ -10,13 +10,15 @@ export function createStorefrontReader(load: (regionId?: number) => Promise<Stor
   let version = -1;
   let region: number | undefined;
   const consumed = new Set<Section>();
+  let lastCartRegion: number | undefined;
 
-  return async function read<K extends Section, T>(
+  async function read<K extends Section, T>(
     section: K,
     select: (data: StorefrontBootstrap[K]) => T,
     fallback: () => Promise<T>,
     regionId?: number,
   ): Promise<T> {
+    if (section === 'cart') lastCartRegion = regionId;
     // Wait for the first Set-Cookie before starting an incompatible read.
     // Otherwise two requests without a session cookie could create two sessions.
     const afterStartup = () => pending ? pending.then(fallback, fallback) : fallback();
@@ -24,10 +26,11 @@ export function createStorefrontReader(load: (regionId?: number) => Promise<Stor
     consumed.add(section);
     if (!started) {
       started = true;
-      region = regionId;
+      region = section === 'cart' ? regionId : lastCartRegion;
       version = sessionWriteVersion();
       pending = runSessionRead(() => load(region));
-      const clear = () => { pending = undefined; };
+      const startedRequest = pending;
+      const clear = () => { if (pending === startedRequest) pending = undefined; };
       void pending.then(clear, clear);
     }
     const request = pending;
@@ -42,7 +45,13 @@ export function createStorefrontReader(load: (regionId?: number) => Promise<Stor
       // Old backend / outage: preserve original endpoint and error handling.
     }
     return fallback();
-  };
+  }
+
+  return Object.assign(read, { restart: () => {
+    started = false;
+    pending = undefined;
+    consumed.clear();
+  } });
 }
 
 export type StorefrontReader = ReturnType<typeof createStorefrontReader>;

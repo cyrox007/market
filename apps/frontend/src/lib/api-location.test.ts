@@ -32,13 +32,12 @@ describe('пункт справочника в карточке и на глав
     expect(urls(fetchMock)[0]).toContain('/products/featured?region_id=7&directory_external_id=eacb5f15');
   });
 
-  it('справочник недоступен (503) — повтор без пункта', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(unavailable())
-      .mockResolvedValue(ok({ product: {} }));
+  it('справочник недоступен (503) — карточка не подменяет населённый пункт', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(unavailable());
     vi.stubGlobal('fetch', fetchMock);
-    await api.products.get('divan', { region_id: 7, directory_external_id: 'eacb5f15' });
-    expect(urls(fetchMock)[1]).toMatch(/\/products\/divan\?region_id=7$/);
+    await expect(api.products.get('divan', { region_id: 7, directory_external_id: 'eacb5f15' }))
+      .rejects.toMatchObject({ status: 503 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(urls(fetchMock)[0]).toContain('directory_external_id=eacb5f15');
   });
 });
