@@ -80,7 +80,7 @@ trait Cacheable
      * Opt-in cache fill protection. Lock the logical key on the same store;
      * the tagged repository still owns reads, writes and invalidation.
      */
-    public static function rememberSingleFlight(Repository $repository, string $key, int $ttl, callable $callback, int $waitSeconds = 2)
+    public static function rememberSingleFlight(Repository $repository, string $key, int $ttl, callable $callback, ?int $waitSeconds = null)
     {
         $value = $repository->get($key);
         if ($value !== null) {
@@ -93,8 +93,11 @@ trait Cacheable
             throw new LockTimeoutException('Cache store does not support atomic locks.');
         }
 
-        $lock = $store->lock('catalog-fill:'.hash('sha256', $key), 120)
-            ->betweenBlockedAttemptsSleepFor(100);
+        $waitSeconds = max(0, min(10, $waitSeconds ?? (int) config('cache.catalog_fill.wait_seconds', 2)));
+        $leaseSeconds = max(1, min(600, (int) config('cache.catalog_fill.lease_seconds', 120)));
+        $pollMs = max(50, min(500, (int) config('cache.catalog_fill.poll_ms', 100)));
+        $lock = $store->lock('catalog-fill:'.hash('sha256', $key), $leaseSeconds)
+            ->betweenBlockedAttemptsSleepFor($pollMs);
 
         try {
             $lock->block($waitSeconds);
@@ -110,7 +113,25 @@ trait Cacheable
 
         try {
             // Recheck after acquisition: another worker may have filled it.
-            return $repository->remember($key, $ttl, $callback);
+            $value = $repository->get($key);
+            if ($value !== null) {
+                return $value;
+            }
+
+            $value = $callback();
+            // An expired producer must not knowingly replace a newer result.
+            // This is an ownership check, not an atomic fencing transaction.
+            if (! $lock->isOwnedByCurrentProcess()) {
+                $winner = $repository->get($key);
+                if ($winner !== null) {
+                    return $winner;
+                }
+
+                throw new LockTimeoutException('Catalog cache fill lease expired.');
+            }
+            $repository->put($key, $value, $ttl);
+
+            return $value;
         } finally {
             $lock->release();
         }

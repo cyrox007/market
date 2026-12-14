@@ -52,6 +52,9 @@ class IndividualSkuCatalogTest extends TestCase
         // not an object-reference array cache.
         config(['cache.default' => 'database']);
         [$category, $parent, $red, $blue, $simple] = $this->items();
+        // Color-row fixtures schedule a deferred global revision bump. Complete
+        // the fixture's after-response work before testing the first cold read.
+        app(\Illuminate\Support\Defer\DeferredCallbackCollection::class)->invoke();
         $firstLocation = ShippingLocation::factory()->create(['is_active' => true]);
         $secondLocation = ShippingLocation::factory()->create(['is_active' => true]);
         config(['api_metrics.enabled' => true, 'api_metrics.header_response_time' => true]);

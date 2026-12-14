@@ -127,4 +127,12 @@ return [
     */
     'clear_catalog_on_product_change' => env('CLEAR_CATALOG_CACHE_ON_PRODUCT_CHANGE', true),
 
+    // Shared cache fill locks: a bounded wait, and a lease longer than a normal
+    // catalogue request. Tune on staging before production rollout.
+    'catalog_fill' => [
+        'wait_seconds' => (int) env('CATALOG_CACHE_WAIT_SECONDS', 2),
+        'lease_seconds' => (int) env('CATALOG_CACHE_LEASE_SECONDS', 120),
+        'poll_ms' => (int) env('CATALOG_CACHE_POLL_MS', 100),
+    ],
+
 ];
