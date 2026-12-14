@@ -231,6 +231,8 @@ class ProductController extends Controller
      */
     public function index(Request $request, bool $countOnly = false): AnonymousResourceCollection|JsonResponse
     {
+        $stageStarted = hrtime(true);
+        $request->attributes->set('catalog_timing', []);
         $request->validate([
             'on_sale' => 'sometimes|boolean',
             'price_min' => 'sometimes|numeric|min:0|max:100000000000',
@@ -359,6 +361,8 @@ class ProductController extends Controller
             }
         }
 
+        $stageStarted = $this->catalogTiming($request, 'catalog_context', $stageStarted);
+
         $query = Product::query()->catalogItems()->soldSeparately()->with(['taxons', 'manufacturer', 'manufacturerAttributes.values', 'variantManufacturerAttributes.values', 'parentProduct.manufacturerAttributes.values']);
         $categoryResolved = null;
         if ($categoryId) {
@@ -437,6 +441,7 @@ class ProductController extends Controller
             $this->applyCatalogSort($query, $sortBy, $sortOrder);
         }
 
+        $stageStarted = $this->catalogTiming($request, 'catalog_query', $stageStarted);
         $categoryId = $categoryResolved?->id ?? $categoryId;
         $indexTtl = $this->isHotIndexRequest($request) ? (int) config('cache_segments.hot_ttl', 86400) : (int) config('cache_segments.cold_ttl', 36000);
 
@@ -475,11 +480,13 @@ class ProductController extends Controller
             }
         }
 
+        $pageCacheMiss = false;
         if ($categoryId) {
             $products = Product::cachedWithTags(
                 ["category_{$categoryId}_products", "product_index_cache"],
                 $cacheKey,
-                function () use ($query, $perPage, $request) {
+                function () use ($query, $perPage, $request, &$pageCacheMiss) {
+                    $pageCacheMiss = true;
                     return $this->fetchProductsForCache($query, $perPage, $request, true);
                 },
                 $indexTtl
@@ -488,12 +495,15 @@ class ProductController extends Controller
             $products = Product::cachedWithTags(
                 ["product_index_cache"],
                 $cacheKey,
-                function () use ($query, $perPage, $request) {
+                function () use ($query, $perPage, $request, &$pageCacheMiss) {
+                    $pageCacheMiss = true;
                     return $this->fetchProductsForCache($query, $perPage, $request, true);
                 },
                 $indexTtl
             );
         }
+
+        $stageStarted = $this->catalogTiming($request, $pageCacheMiss ? 'catalog_page_miss' : 'catalog_page_hit', $stageStarted);
 
         // Передаём локацию в request для ProductResource (избегаем N+1)
         $location = $this->getRegionFromRequest($request);
@@ -505,13 +515,19 @@ class ProductController extends Controller
         // Если категория не задана, фильтрацию по атрибутам/цветам/размерам не строим — это сильно нагружает БД
         // и в реальном фронте каталог всегда фильтруется по категории.
         $filtersMeta = null;
+        $filtersCacheMiss = false;
         if ($categoryId || $categorySlugs || $roomSlug) {
             $filtersMetaCacheKey = 'product_filters_meta:sku-v2:'.sha1($baseQueryForFilters->toSql()
                 .json_encode([$baseQueryForFilters->getBindings(), $catalogInput, $roomEffectiveFilters, $location?->id])
                 .Cache::get('catalog_filters_revision', '0').Cache::get('fulfillment_revision', '0').app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
             $filtersMeta = Cache::remember($filtersMetaCacheKey, 300,
-                fn () => $catalogFilters->meta($baseQueryForFilters, $catalogInput, $roomEffectiveFilters ?? []));
+                function () use ($catalogFilters, $baseQueryForFilters, $catalogInput, $roomEffectiveFilters, &$filtersCacheMiss) {
+                    $filtersCacheMiss = true;
+                    return $catalogFilters->meta($baseQueryForFilters, $catalogInput, $roomEffectiveFilters ?? []);
+                });
         }
+
+        $stageStarted = $this->catalogTiming($request, $filtersCacheMiss ? 'catalog_filters_miss' : 'catalog_filters_hit_or_skipped', $stageStarted);
 
         if ($location) {
             $this->regionRuleService->preloadRulesForLocation($location);
@@ -524,12 +540,26 @@ class ProductController extends Controller
             $catalogFilters->filters($catalogInput, $roomEffectiveFilters ?? []))->pluck('products.id')->all());
         app(\App\Services\Pricing\PricingEngine::class)->preload($request->attributes->get('matching_sku_ids'), $location);
 
+        $stageStarted = $this->catalogTiming($request, 'catalog_availability_pricing', $stageStarted);
+        $request->attributes->set('catalog_serialization_start_ns', $stageStarted);
+
         return ProductResource::collection($products)->additional([
             'meta' => [
                 'filters' => $filtersMeta,
                 'fulfillment' => ['delivery_quote_endpoint' => '/api/v1/shipping/quote', 'delivery_days_source' => 'warehouse_fulfillment'],
             ],
         ]);
+    }
+
+    /** Measure request-local catalog stages without exposing SQL or customer context. */
+    private function catalogTiming(Request $request, string $stage, int $started): int
+    {
+        $now = hrtime(true);
+        $timings = $request->attributes->get('catalog_timing', []);
+        $timings[$stage] = round(($now - $started) / 1_000_000, 2);
+        $request->attributes->set('catalog_timing', $timings);
+
+        return $now;
     }
 
     private function applyCatalogSort(\Illuminate\Database\Eloquent\Builder $query, string $sortBy, string $sortOrder): void

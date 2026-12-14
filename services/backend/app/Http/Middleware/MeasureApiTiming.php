@@ -29,7 +29,18 @@ class MeasureApiTiming
             $requestStart = (float) $request->server('REQUEST_TIME_FLOAT', $start);
             $phpMs = max($durationMs, (int) round((microtime(true) - $requestStart) * 1000));
             $response->headers->set('X-Response-Time', $phpMs . 'ms');
-            $response->headers->set('Server-Timing', 'php;dur='.$phpMs.', route;dur='.$durationMs);
+            $timings = ['php;dur='.$phpMs, 'route;dur='.$durationMs];
+            $catalogTimings = $request->attributes->get('catalog_timing', []);
+            $serializationStarted = $request->attributes->get('catalog_serialization_start_ns');
+            if (is_int($serializationStarted)) {
+                $catalogTimings['catalog_response'] = round((hrtime(true) - $serializationStarted) / 1_000_000, 2);
+            }
+            foreach ($catalogTimings as $stage => $ms) {
+                if (preg_match('/^catalog_[a-z_]+$/D', $stage) && is_numeric($ms)) {
+                    $timings[] = $stage.';dur='.max(0, $ms);
+                }
+            }
+            $response->headers->set('Server-Timing', implode(', ', $timings));
         }
 
         $threshold = config('api_metrics.log_slow_threshold_ms', 1000);
