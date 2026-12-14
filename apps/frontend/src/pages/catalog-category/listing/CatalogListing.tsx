@@ -192,7 +192,12 @@ export default function CatalogListing({
 
         {category?.description ? (
           <div className="mt-10 max-vsm:mt-8">
-            <CategoryDescription name={displayName} description={category.description} />
+            <CategoryDescription
+              key={category.id}
+              name={displayName}
+              description={category.description}
+              descriptionText={category.description_text}
+            />
           </div>
         ) : null}
       </div>

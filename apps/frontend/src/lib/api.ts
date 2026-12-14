@@ -703,6 +703,8 @@ export interface Category {
   name: string;
   slug: string;
   description: string | null;
+  /** Plain display text for HTML descriptions; null for legacy plain descriptions. */
+  description_text?: string | null;
   image: string | null;
   image_thumb: string | null;
   image_hd: string | null;

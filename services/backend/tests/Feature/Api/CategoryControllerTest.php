@@ -108,4 +108,14 @@ class CategoryControllerTest extends TestCase
                 ],
             ]);
     }
+    public function test_html_description_has_plain_display_text_without_changing_original(): void
+    {
+        $html = '<p>Классические &amp; современные шкафы.</p><p>Вторая строка.</p>';
+        $category = Category::factory()->create(['description' => $html]);
+
+        $this->getJson("/api/v1/categories/{$category->slug}")
+            ->assertOk()
+            ->assertJsonPath('category.description', $html)
+            ->assertJsonPath('category.description_text', "Классические & современные шкафы.\nВторая строка.");
+    }
 }
