@@ -17,7 +17,10 @@ export function createStorefrontReader(load: (regionId?: number) => Promise<Stor
     fallback: () => Promise<T>,
     regionId?: number,
   ): Promise<T> {
-    if (consumed.has(section)) return fallback();
+    // Wait for the first Set-Cookie before starting an incompatible read.
+    // Otherwise two requests without a session cookie could create two sessions.
+    const afterStartup = () => pending ? pending.then(fallback, fallback) : fallback();
+    if (consumed.has(section)) return afterStartup();
     consumed.add(section);
     if (!started) {
       started = true;
@@ -29,7 +32,7 @@ export function createStorefrontReader(load: (regionId?: number) => Promise<Stor
     }
     const request = pending;
     if (!request || version !== sessionWriteVersion() ||
-        (section === 'cart' && region !== regionId)) return fallback();
+        (section === 'cart' && region !== regionId)) return afterStartup();
     try {
       const result = await request;
       if (version === sessionWriteVersion() && result[section] !== undefined) {

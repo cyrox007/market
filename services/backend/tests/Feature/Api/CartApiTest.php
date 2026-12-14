@@ -44,11 +44,12 @@ class CartApiTest extends TestCase
             'audience_type' => 'users', 'user_ids' => [$user->id],
             'adjustment_type' => 'discount_percent', 'amount' => 10, 'priority' => 0,
         ]);
-        $this->actingAs($user, 'web')->getJson('/api/v1/storefront/bootstrap')->assertOk()
+        $this->postJson('/api/v1/auth/login', ['email' => $user->email, 'password' => 'password'])->assertOk();
+        $this->getJson('/api/v1/storefront/bootstrap')->assertOk()
             ->assertJsonPath('user.id', $user->id)
             ->assertJsonPath('cart.item_count', 1)
             ->assertJsonPath('cart.items.0.price', 900);
-        $this->actingAs($user, 'web')->getJson('/api/v1/storefront/bootstrap?summary=1')->assertOk()
+        $this->getJson('/api/v1/storefront/bootstrap?summary=1')->assertOk()
             ->assertJsonPath('user.id', $user->id)
             ->assertJsonPath('counters.cart', 1)
             ->assertJsonMissingPath('cart')

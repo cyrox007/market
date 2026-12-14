@@ -3,7 +3,7 @@ import useSWR, { useSWRConfig } from 'swr';
 import type { Cache, ScopedMutator } from 'swr';
 import { api } from '../lib/api';
 import { useStorefrontReader } from '../contexts/ssr-context';
-import { onIdle, runSessionRead, runSessionTask } from '../lib/session-queue';
+import { onIdle, runSessionRead, runSessionTask, STOREFRONT_SESSION_CHANGED } from '../lib/session-queue';
 import { createIntentSync } from '../lib/intent-sync';
 import type { Cart, CartItem } from '../lib/api';
 import { useCounters } from './useCounters';
@@ -202,6 +202,18 @@ export function useCart() {
       setCartCount(cart.item_count);
     }
   }, [cart?.item_count, setCartCount]);
+
+  useEffect(() => {
+    const resetLineIds = () => {
+      // The next cart snapshot belongs to the new session, not the old cart.
+      cartSync.lineIds.clear();
+      cartSync.lineKeys.clear();
+      cartSync.lines.clear();
+      cartSync.previews.clear();
+    };
+    window.addEventListener(STOREFRONT_SESSION_CHANGED, resetLineIds);
+    return () => window.removeEventListener(STOREFRONT_SESSION_CHANGED, resetLineIds);
+  }, [cartSync]);
 
   const syncCartFromServer = useCallback(async () => {
     const rid = regionIdRef.current;

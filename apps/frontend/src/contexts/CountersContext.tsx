@@ -70,7 +70,7 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
     }
   }, []);
 
-  const refreshAllCounts = useCallback(async () => {
+  const refreshAllCounts = useCallback(async (initial = false) => {
     const now = Date.now();
     if (inFlightRef.current) return;
     // Защита от частых повторных вызовов (focus/visibility/interval).
@@ -82,7 +82,7 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
       setIsLoading(!hasLoaded);
       // Один запрос вместо трёх: корзина + избранное + сравнение.
       const fallback = () => runSessionRead(() => api.counters.all());
-      const data = await (storefrontRead ? storefrontRead('counters', (value) => value, fallback) : fallback());
+      const data = await (initial && storefrontRead ? storefrontRead('counters', (value) => value, fallback) : fallback());
       setError(null);
       setHasLoaded(true);
       setCartCountValue(data.cart || 0);
@@ -104,7 +104,7 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
       setIsLoading(false);
       return;
     }
-    refreshAllCounts();
+    refreshAllCounts(true);
   }, [refreshAllCounts, initialCounters]);
 
   // Обновляем счетчики при возвращении на вкладку

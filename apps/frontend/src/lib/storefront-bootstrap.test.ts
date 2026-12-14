@@ -36,6 +36,7 @@ it('does not use a previous snapshot across a queued mutation or a region change
   const fallback = vi.fn(() => runSessionRead(async () => fresh));
   const first = read('counters', x => x, async () => snapshot.counters);
   const cart = read('cart', x => x, fallback, 42);
+  expect(fallback).not.toHaveBeenCalled(); // first session read still pending
   const write = runSessionTask(async () => undefined);
   const wishlist = vi.fn(async () => ({ data: [] }));
   const later = read('wishlist', x => x, wishlist);
