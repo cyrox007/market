@@ -277,7 +277,7 @@ class OrderController extends Controller
                     $pickupPoint = $pickup->customerPoint($validated['pickup_directory_external_id']);
                 } catch (\RuntimeException $error) {
                     report($error);
-                    return response()->json(['message' => 'Адресный справочник временно недоступен.'], 503);
+                    return response()->json(['message' => 'Адресный справочник временно недоступен.', 'code' => 'address_directory_unavailable', 'availability_confirmed' => false], 503);
                 }
                 $warehouseQuote = ['selected' => $pickup->select(
                     (int) $validated['warehouse_id'],
@@ -334,7 +334,7 @@ class OrderController extends Controller
                     ]));
                 } catch (\RuntimeException $error) {
                     report($error);
-                    return response()->json(['message' => 'Не удалось проверить адрес и тариф доставки. Повторите позже.'], 503);
+                    return response()->json(['message' => 'Не удалось проверить адрес и тариф доставки. Повторите позже.', 'code' => 'delivery_quote_unavailable', 'availability_confirmed' => false], 503);
                 }
                 if (!$warehouseQuote['available']) {
                     return response()->json(['message' => $warehouseQuote['reason'], 'available' => false], 422);

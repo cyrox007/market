@@ -47,7 +47,7 @@ const contactFrom = (user: User | null | undefined, phone: string, email: string
 };
 
 export function useWarehouseCheckout() {
-  const { cart, reloadCart, isLoading } = useCart();
+  const { cart, reloadCart, isLoading, error: cartError } = useCart();
   const { user } = useAuth();
   const [search] = useSearchParams();
   const navigate = useNavigate();
@@ -127,6 +127,7 @@ export function useWarehouseCheckout() {
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const [quoteRevision, setQuoteRevision] = useState(0);
+  const [failedQuoteKey, setFailedQuoteKey] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState('');
@@ -233,6 +234,8 @@ export function useWarehouseCheckout() {
     }
     let active = true;
     setCalculatingKey(quoteKey);
+    setCalculation(null);
+    setFailedQuoteKey(null);
     runSessionRead(() =>
       api.shipping.quote({
         ...destination,
@@ -258,6 +261,8 @@ export function useWarehouseCheckout() {
       })
       .catch((problem) => {
         if (!active) return;
+        setCalculation(null);
+        setFailedQuoteKey(quoteKey);
         if (problem?.status === 422 && problem?.data?.available === false && Number.isFinite(problem.data.subtotal) && Array.isArray(problem.data.options)) {
           setCalculation({ key: quoteKey, data: problem.data });
         }
@@ -308,6 +313,7 @@ export function useWarehouseCheckout() {
   }
   const canSubmit =
     !refreshFailed &&
+    (direct || !cartError) &&
     !busy &&
     !calculating &&
     !!items.length &&
@@ -380,7 +386,13 @@ export function useWarehouseCheckout() {
         setWarehouse(null);
         setQuoteRevision((revision) => revision + 1);
         setConfirmation('Цена изменилась. Проверьте сумму и подтвердите заказ повторно.');
-      } else
+      } else {
+        if (p.status === 503) {
+          setCalculation(null);
+          setFailedQuoteKey(quoteKey);
+          setPoints({ key: pickupKey, data: null });
+          setPoint('');
+        }
         setError(
           Object.values(p.data?.errors || {})
             .flat()
@@ -388,6 +400,7 @@ export function useWarehouseCheckout() {
             p.data?.message ||
             'Не удалось создать заказ.',
         );
+      }
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -445,7 +458,9 @@ export function useWarehouseCheckout() {
     setDetails,
     busy,
     calculating,
-    error: [error, confirmation].filter(Boolean).join(' '),
+    error: [!direct && cartError, error, confirmation].filter(Boolean).join(' '),
+    quoteFailed: mode === 'delivery' && failedQuoteKey === quoteKey,
+    retryQuote: () => { setQuoteRevision((revision) => revision + 1); },
     hasUnavailable,
     canSubmit,
     submit,

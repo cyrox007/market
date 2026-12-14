@@ -192,7 +192,7 @@ export default function CatalogListing({
               />
             </div>
           )}
-          {listing.error && !listing.products.length ? null : isEmpty ? (
+          {(listing.error || listing.availabilityUnconfirmed) && !listing.products.length ? null : isEmpty ? (
             <EmptyResults
               query={query}
               sectionTotal={category?.products_count || null}
@@ -202,6 +202,7 @@ export default function CatalogListing({
           ) : (
             <ProductGrid
               products={listing.products}
+              availabilityUnconfirmed={listing.availabilityUnconfirmed}
               isLoading={listing.isLoading}
               isLoadingMore={listing.isLoadingMore}
               isRefreshing={listing.isRefreshing}
@@ -209,7 +210,7 @@ export default function CatalogListing({
           )}
         </div>
 
-        {!listing.error && !isEmpty && !listing.isLoading && (
+        {!listing.error && !listing.availabilityUnconfirmed && !isEmpty && !listing.isLoading && (
           <div className="mt-8 empty:hidden max-vsm:mt-6">
             <CatalogPagination
               query={query}
