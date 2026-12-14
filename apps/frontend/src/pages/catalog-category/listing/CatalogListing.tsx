@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Category } from '../../../lib/api';
 import { resetFilters, type CatalogScope } from '../../../lib/catalog-query';
@@ -27,7 +27,8 @@ interface CatalogListingProps {
   scope: CatalogScope;
   initial: CatalogListingOptions['initial'];
   paused: boolean;
-  onPrefetchCategory: (slug: string) => void;
+  onPrefetchCategory: (category: Category) => void;
+  timingStart?: number | null;
 }
 
 /** Список товаров конечной категории и комнаты (market-docs/43, задачи 03–06) */
@@ -38,6 +39,7 @@ export default function CatalogListing({
   initial,
   paused,
   onPrefetchCategory,
+  timingStart,
 }: CatalogListingProps) {
   const [query, setQuery] = useUrlCatalogQuery();
   const listing = useCatalogListing({
@@ -47,6 +49,24 @@ export default function CatalogListing({
     initial,
     paused,
   });
+  const measuredStart = useRef<number | null>(null);
+  const firstProductsReady = !listing.error && !listing.isLoading && !listing.availabilityUnconfirmed && listing.products.length > 0;
+  useEffect(() => {
+    if (!firstProductsReady || timingStart == null || measuredStart.current === timingStart ||
+        typeof window.performance.measure !== 'function' || typeof window.requestAnimationFrame !== 'function') return;
+    let nextFrame = 0;
+    const frame = window.requestAnimationFrame(() => {
+      nextFrame = window.requestAnimationFrame(() => {
+        window.performance.clearMeasures('catalog:first-products');
+        window.performance.measure('catalog:first-products', { start: timingStart, end: window.performance.now() });
+        measuredStart.current = timingStart;
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.cancelAnimationFrame(nextFrame);
+    };
+  }, [firstProductsReady, timingStart]);
   const shownTotal = listing.isLoading || listing.error || listing.availabilityUnconfirmed ? null : listing.total;
   // Пока новый список не пришёл, на экране прежний — его число для «Показать N» уже неверно
   const settledTotal = listing.isLoading || listing.isRefreshing || listing.error || listing.availabilityUnconfirmed ? null : listing.total;
@@ -98,8 +118,8 @@ export default function CatalogListing({
                 key={subcat.id}
                 to={`/catalog/${subcat.slug}`}
                 className="whitespace-nowrap rounded-pill bg-surface-grey px-4 py-2 text-14 text-ink outline-none transition-colors hover:bg-surface-border focus-visible:ring-2 focus-visible:ring-brand-green"
-                onMouseEnter={() => onPrefetchCategory(subcat.slug)}
-                onFocus={() => onPrefetchCategory(subcat.slug)}
+                onMouseEnter={() => onPrefetchCategory(subcat)}
+                onFocus={() => onPrefetchCategory(subcat)}
               >
                 {subcat.name}
               </Link>

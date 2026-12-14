@@ -1,9 +1,8 @@
 import { useCallback } from 'react';
+import { setCategoryFragmentFromCategory } from '../lib/category-fragment-cache';
+import type { Category } from '../lib/api';
 
-/**
- * Спекулятивные сетевые запросы при наведении временно отключены:
- * переход по ссылке сам загрузит раздел и список товаров через общий загрузчик.
- */
+/** Пока оптимизируется API, наведение заполняет только локальный фрагмент из уже загруженных данных. */
 export function usePrefetchCategory() {
-  return useCallback((_slug: string) => {}, []);
+  return useCallback((category: Category) => setCategoryFragmentFromCategory(category), []);
 }

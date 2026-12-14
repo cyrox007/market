@@ -4,7 +4,7 @@ import type { Category } from '../../../lib/api';
 
 interface CategoryTilesProps {
   categories: Category[];
-  onPrefetch?: (slug: string) => void;
+  onPrefetch?: (category: Category) => void;
 }
 
 export default function CategoryTiles({ categories, onPrefetch }: CategoryTilesProps) {
@@ -21,8 +21,8 @@ export default function CategoryTiles({ categories, onPrefetch }: CategoryTilesP
             key={category.id}
             to={`/catalog/${category.slug}`}
             className="group min-w-0 rounded-[18px] outline-none transition-transform duration-fast hover:-translate-y-0.5 focus-visible:-translate-y-0.5"
-            onMouseEnter={() => onPrefetch?.(category.slug)}
-            onFocus={() => onPrefetch?.(category.slug)}
+            onMouseEnter={() => onPrefetch?.(category)}
+            onFocus={() => onPrefetch?.(category)}
           >
             <div className="aspect-[188/174] overflow-hidden rounded-[18px] bg-surface-grey p-2 transition-shadow duration-fast group-hover:shadow-[0_6px_18px_rgba(20,20,20,0.16)] group-focus-visible:shadow-[0_6px_18px_rgba(20,20,20,0.16)] max-vsm:rounded-[16px] max-vsm:p-1.5">
               {image ? (

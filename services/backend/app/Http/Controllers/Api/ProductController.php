@@ -233,6 +233,7 @@ class ProductController extends Controller
     {
         $stageStarted = hrtime(true);
         $request->attributes->set('catalog_timing', []);
+        $request->attributes->remove('catalog_serialization_start_ns');
         $request->validate([
             'on_sale' => 'sometimes|boolean',
             'price_min' => 'sometimes|numeric|min:0|max:100000000000',
