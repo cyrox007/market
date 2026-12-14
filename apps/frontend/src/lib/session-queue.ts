@@ -9,6 +9,10 @@ let chain: Promise<unknown> = Promise.resolve();
 /** Завершится, когда отработает последняя поставленная мутация */
 let writesDone: Promise<unknown> = Promise.resolve();
 let pending = 0;
+let writeVersion = 0;
+
+export const sessionWriteVersion = () => writeVersion;
+export const STOREFRONT_SESSION_CHANGED = 'storefront-session-changed';
 const idleListeners = new Set<() => void>();
 
 const settle = () => {
@@ -17,6 +21,7 @@ const settle = () => {
 };
 
 export function runSessionTask<T>(task: () => Promise<T>): Promise<T> {
+  writeVersion += 1;
   pending += 1;
   const run = chain.then(() => task());
   chain = run.then(settle, settle);
@@ -53,5 +58,6 @@ export function resetSessionQueue(): void {
   chain = Promise.resolve();
   writesDone = Promise.resolve();
   pending = 0;
+  writeVersion += 1;
   idleListeners.clear();
 }

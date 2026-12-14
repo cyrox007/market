@@ -152,88 +152,39 @@ async function createServer() {
 
         const hasAuthSession = requestHasAuthSession(req.cookies);
 
-        // Параллельно: auth (только с сессией), счётчики и публичные деревья.
-        const parallelTasks: Promise<unknown>[] = [
-          // Counts also belong to guest sessions; never share them between requests.
-          ssrApi.cart.count(),
-          ssrApi.wishlist.count(),
-          ssrApi.compare.count(),
-          // Дерево категорий нужно шапке на каждом маршруте. Кэш общий для всех
-          // посетителей, поэтому бэкенд получает один запрос в 5 минут.
+        // Private summary for existing sessions only. Fresh visitors
+        // establish a session in the browser's bootstrap request.
+        const [summary, categoryTreeResponse, roomTreeResponse] = await Promise.allSettled([
+          hasAuthSession ? ssrApi.storefront.summary() : Promise.resolve(null),
           withCacheSWR(
             createCacheKey('/categories/tree?view=menu', undefined, undefined),
             () => ssrApi.categories.menuTree(),
             { ttl: 300 },
           ),
-          // Дерево комнат — вторая таксономия, тоже нужна шапке на каждом маршруте.
           withCacheSWR(
             createCacheKey('/rooms/tree?view=menu', undefined, undefined),
             () => ssrApi.rooms.menuTree(),
             { ttl: 300 },
           ),
-        ];
+        ] as const);
 
-        if (hasAuthSession) {
-          parallelTasks.unshift(
-            ssrApi.auth.me(),
-          );
-        }
-
-        const parallelResults = await Promise.allSettled(parallelTasks);
-
-        let resultOffset = 0;
-        if (hasAuthSession) {
-          const userResponse = parallelResults[resultOffset++];
-          if (
-            userResponse.status === 'fulfilled' &&
-            (userResponse.value as { user?: unknown })?.user
-          ) {
-            ssrContext.user = (userResponse.value as { user: SSRContext['user'] }).user;
-            ssrContext.authChecked = true;
-          }
-          // Если запрос профиля не удался — authChecked не ставим, клиент перепроверит сам.
-        } else {
-          // Куки сессии нет — гость точно не авторизован, повторная проверка /auth/me не нужна.
+        if (summary.status === 'fulfilled' && summary.value) {
+          ssrContext.user = summary.value.user;
+          ssrContext.authChecked = true;
+          ssrContext.counters = {
+            cartCount: summary.value.counters.cart,
+            wishlistCount: summary.value.counters.wishlist,
+            compareCount: summary.value.counters.compare,
+          };
+        } else if (!hasAuthSession) {
           ssrContext.authChecked = true;
         }
 
-
-        const cartCountResponse = parallelResults[resultOffset++];
-        const wishlistCountResponse = parallelResults[resultOffset++];
-        const compareCountResponse = parallelResults[resultOffset++];
-        const categoryTreeResponse = parallelResults[resultOffset++];
-        const roomTreeResponse = parallelResults[resultOffset++];
-
-
-        if (categoryTreeResponse.status === 'fulfilled') {
-          const tree = (categoryTreeResponse.value as { tree?: unknown[] })?.tree;
-          if (tree?.length) ssrContext.categoryTree = tree;
+        if (categoryTreeResponse.status === 'fulfilled' && categoryTreeResponse.value?.tree?.length) {
+          ssrContext.categoryTree = categoryTreeResponse.value.tree;
         }
-
-        if (roomTreeResponse.status === 'fulfilled') {
-          const tree = (roomTreeResponse.value as { tree?: unknown[] })?.tree;
-          if (tree?.length) ssrContext.roomTree = tree;
-        }
-
-
-
-        const counters = {
-          cartCount:
-            cartCountResponse.status === 'fulfilled'
-              ? (cartCountResponse.value as { count?: number }).count || 0
-              : 0,
-          wishlistCount:
-            wishlistCountResponse.status === 'fulfilled'
-              ? (wishlistCountResponse.value as { count?: number }).count || 0
-              : 0,
-          compareCount:
-            compareCountResponse.status === 'fulfilled'
-              ? (compareCountResponse.value as { count?: number }).count || 0
-              : 0,
-        };
-
-        if (counters.cartCount > 0 || counters.wishlistCount > 0 || counters.compareCount > 0) {
-          ssrContext.counters = counters;
+        if (roomTreeResponse.status === 'fulfilled' && roomTreeResponse.value?.tree?.length) {
+          ssrContext.roomTree = roomTreeResponse.value.tree;
         }
 
         const regionId = ssrContext.region?.id;

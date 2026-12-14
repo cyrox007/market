@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
 import { api, type User, type RegistrationData, type VerifiedRegistrationData, type ProfileUpdateData } from '../lib/api';
 import { AuthContext, type AuthContextType } from './auth-context';
+import { useStorefrontReader } from './ssr-context';
+import { runSessionRead, runSessionTask, STOREFRONT_SESSION_CHANGED } from '../lib/session-queue';
+import { useSWRConfig } from 'swr';
 
 interface AuthProviderProps {
   children: ReactNode;
@@ -14,11 +17,13 @@ export function AuthProvider({
   initialUser = null,
   authChecked = false,
 }: AuthProviderProps) {
+  const storefrontRead = useStorefrontReader();
+  const { mutate } = useSWRConfig();
   const [user, setUser] = useState<User | null>(initialUser);
   const [isLoading, setIsLoading] = useState(!initialUser && !authChecked);
   const isRefreshingRef = useRef(false);
 
-  const refreshUser = useCallback(async (force = false) => {
+  const refreshUser = useCallback(async (force = false, initial = false) => {
     // Предотвращаем параллельные запросы
     if (isRefreshingRef.current && !force) {
       return;
@@ -26,8 +31,9 @@ export function AuthProvider({
 
     isRefreshingRef.current = true;
     try {
-      const response = await api.auth.me();
-      setUser(response.user);
+      const fallback = () => runSessionRead(() => api.auth.me()).then((response) => response.user);
+      const current = await (initial && storefrontRead ? storefrontRead('user', (value) => value, fallback) : fallback());
+      setUser(current);
     } catch (error: any) {
       if (error?.status === 401) {
         setUser(null);
@@ -35,7 +41,7 @@ export function AuthProvider({
     } finally {
       isRefreshingRef.current = false;
     }
-  }, []);
+  }, [storefrontRead]);
 
   useEffect(() => {
     // Если есть initialUser или сервер уже проверил авторизацию (в т.ч. гость) — не загружаем повторно
@@ -47,7 +53,7 @@ export function AuthProvider({
     // Загружаем пользователя при монтировании только если нет initialUser
     let mounted = true;
 
-    refreshUser()
+    refreshUser(false, true)
       .then(() => {
         if (mounted) {
           setIsLoading(false);
@@ -64,32 +70,42 @@ export function AuthProvider({
     };
   }, [refreshUser, initialUser, authChecked]);
 
+  const refreshSessionData = useCallback(() => {
+    void mutate((key) => typeof key === 'string' &&
+      (key === '/api/wishlist' || key === '/api/compare' || key === '/api/cart' || key.startsWith('/api/cart?')),
+      undefined, { revalidate: true }).catch(() => {});
+    window.dispatchEvent(new Event(STOREFRONT_SESSION_CHANGED));
+  }, [mutate]);
+
   const login = useCallback(async (email: string, password: string) => {
-    const response = await api.auth.login(email, password);
+    const response = await runSessionTask(() => api.auth.login(email, password));
     // Устанавливаем пользователя сразу после успешного логина
     setUser(response.user);
     setIsLoading(false);
-  }, []);
+    refreshSessionData();
+  }, [refreshSessionData]);
 
   const register = useCallback(
     async (data: RegistrationData | VerifiedRegistrationData) => {
-      const response = await api.auth.register(data);
+      const response = await runSessionTask(() => api.auth.register(data));
       const authenticated = response.authenticated !== false;
       setUser(authenticated ? response.user : null);
+      refreshSessionData();
       return authenticated;
     },
-    [],
+    [refreshSessionData],
   );
 
   const logout = useCallback(async () => {
     try {
-      await api.auth.logout();
+      await runSessionTask(() => api.auth.logout());
+      refreshSessionData();
     } catch (error) {
       // Игнорируем ошибки при выходе
     } finally {
       setUser(null);
     }
-  }, []);
+  }, [refreshSessionData]);
 
   const updateProfile = useCallback(async (data: ProfileUpdateData) => {
     const response = await api.auth.updateProfile(data);

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import { api } from '../lib/api';
-import { runSessionRead } from '../lib/session-queue';
+import { runSessionRead, STOREFRONT_SESSION_CHANGED } from '../lib/session-queue';
+import { useStorefrontReader } from './ssr-context';
 import { CountersContext, type CountersContextType } from './counters-context';
 
 interface CountersProviderProps {
@@ -13,6 +14,7 @@ interface CountersProviderProps {
 }
 
 export function CountersProvider({ children, initialCounters }: CountersProviderProps) {
+  const storefrontRead = useStorefrontReader();
   const [cartCount, setCartCount] = useState(initialCounters?.cartCount || 0);
   const [wishlistCount, setWishlistCount] = useState(initialCounters?.wishlistCount || 0);
   const [compareCount, setCompareCount] = useState(initialCounters?.compareCount || 0);
@@ -79,7 +81,8 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
       lastRefreshAtRef.current = now;
       setIsLoading(!hasLoaded);
       // Один запрос вместо трёх: корзина + избранное + сравнение.
-      const data = await runSessionRead(() => api.counters.all());
+      const fallback = () => runSessionRead(() => api.counters.all());
+      const data = await (storefrontRead ? storefrontRead('counters', (value) => value, fallback) : fallback());
       setError(null);
       setHasLoaded(true);
       setCartCountValue(data.cart || 0);
@@ -93,7 +96,7 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
       inFlightRef.current = false;
       setIsLoading(false);
     }
-  }, [setCartCountValue, hasLoaded]);
+  }, [setCartCountValue, hasLoaded, storefrontRead]);
 
   // Загружаем счетчики при монтировании только если нет initialCounters
   useEffect(() => {
@@ -111,9 +114,15 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
         refreshAllCounts();
       }
     };
+    const handleSessionChanged = () => {
+      lastRefreshAtRef.current = 0;
+      void refreshAllCounts();
+    };
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener(STOREFRONT_SESSION_CHANGED, handleSessionChanged);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener(STOREFRONT_SESSION_CHANGED, handleSessionChanged);
     };
   }, [refreshAllCounts]);
 

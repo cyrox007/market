@@ -8,7 +8,7 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000
 const API_TIMEOUT_MS = 20_000;
 
 // Очередь сессии и вход не обрываем: сервер доработает запрос и запишет сессию поверх следующего
-const NO_TIMEOUT_PREFIXES = ['/cart', '/wishlist', '/compare', '/counters', '/orders', '/auth'];
+const NO_TIMEOUT_PREFIXES = ['/cart', '/wishlist', '/compare', '/counters', '/orders', '/auth', '/storefront/bootstrap'];
 
 const needsTimeout = (endpoint: string) =>
   !NO_TIMEOUT_PREFIXES.some(
@@ -135,7 +135,22 @@ export interface DirectoryRegion {
   label: string;
 }
 
+export interface StorefrontSummary {
+  user: User | null;
+  counters: { cart: number; wishlist: number; compare: number };
+}
+
+export interface StorefrontBootstrap extends StorefrontSummary {
+  cart: Cart;
+  wishlist: { data: WishlistItem[] };
+  compare: { products: Product[]; count: number };
+}
+
 export const api = {
+  storefront: {
+    bootstrap: (regionId?: number) =>
+      fetchAPI<StorefrontBootstrap>(`/storefront/bootstrap${locationSearch({ region_id: regionId })}`),
+  },
   /** Справочник адресов: регион, затем пункт внутри него (бэкендер, 21.10) */
   addressDirectory: {
     options: (level: 'localities' | 'streets' | 'buildings', parentExternalId: string | null, q: string, signal?: AbortSignal) => {

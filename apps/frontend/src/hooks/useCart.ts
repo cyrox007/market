@@ -2,6 +2,7 @@
 import useSWR, { useSWRConfig } from 'swr';
 import type { Cache, ScopedMutator } from 'swr';
 import { api } from '../lib/api';
+import { useStorefrontReader } from '../contexts/ssr-context';
 import { onIdle, runSessionRead, runSessionTask } from '../lib/session-queue';
 import { createIntentSync } from '../lib/intent-sync';
 import type { Cart, CartItem } from '../lib/api';
@@ -162,6 +163,7 @@ function getCartSync(cache: Cache, mutate: ScopedMutator): CartSync {
 
 export function useCart() {
   const { setCartCount } = useCounters();
+  const storefrontRead = useStorefrontReader();
   const { getRegionId } = useRegion();
   const regionIdRef = useRef<number | null>(null);
   regionIdRef.current = getRegionId();
@@ -181,7 +183,10 @@ export function useCart() {
     mutate: mutateCart,
   } = useSWR(
     cartKey,
-    () => runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined)),
+    () => {
+      const fallback = () => runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined));
+      return storefrontRead ? storefrontRead('cart', (data) => data, fallback, regionId ?? undefined) : fallback();
+    },
     {
       revalidateOnFocus: true,
       refreshInterval: 0,
