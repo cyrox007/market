@@ -196,12 +196,14 @@ export function createSSRApi(req: IncomingMessage) {
       list: () => fetchAPI<{ data: any[] }>('/categories'),
       get: (slug: string) => fetchAPI<{ category: any }>(`/categories/${slug}`),
       tree: () => fetchAPI<{ tree: any[] }>('/categories/tree'),
+      menuTree: () => fetchAPI<{ tree: any[] }>('/categories/tree?view=menu'),
     },
     // Комнаты — вторая таксономия; формат совпадает с categories.
     rooms: {
       list: () => fetchAPI<{ data: any[] }>('/rooms'),
       get: (slug: string) => fetchAPI<{ category: any }>(`/rooms/${slug}`),
       tree: () => fetchAPI<{ tree: any[] }>('/rooms/tree'),
+      menuTree: () => fetchAPI<{ tree: any[] }>('/rooms/tree?view=menu'),
     },
     sliders: {
       list: () => fetchAPI<{ data: any[] }>('/sliders'),

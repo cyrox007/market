@@ -375,12 +375,14 @@ export const api = {
     list: () => fetchAPI<{ data: Category[] }>('/categories'),
     get: (slug: string) => fetchAPI<{ category: Category }>(`/categories/${slug}`),
     tree: () => fetchAPI<{ tree: Category[] }>('/categories/tree'),
+    menuTree: () => fetchAPI<{ tree: Category[] }>('/categories/tree?view=menu'),
   },
   // Комнаты — вторая таксономия; формат ответов совпадает с categories.
   rooms: {
     list: () => fetchAPI<{ data: Category[] }>('/rooms'),
     get: (slug: string) => fetchAPI<{ category: Category }>(`/rooms/${slug}`),
     tree: () => fetchAPI<{ tree: Category[] }>('/rooms/tree'),
+    menuTree: () => fetchAPI<{ tree: Category[] }>('/rooms/tree?view=menu'),
   },
   products: {
     /** Справочник адресов ответил 503 — повтор без пункта (market-docs/15) */

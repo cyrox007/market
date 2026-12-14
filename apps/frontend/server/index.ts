@@ -161,14 +161,14 @@ async function createServer() {
           // Дерево категорий нужно шапке на каждом маршруте. Кэш общий для всех
           // посетителей, поэтому бэкенд получает один запрос в 5 минут.
           withCacheSWR(
-            createCacheKey('/categories/tree', undefined, undefined),
-            () => ssrApi.categories.tree(),
+            createCacheKey('/categories/tree?view=menu', undefined, undefined),
+            () => ssrApi.categories.menuTree(),
             { ttl: 300 },
           ),
           // Дерево комнат — вторая таксономия, тоже нужна шапке на каждом маршруте.
           withCacheSWR(
-            createCacheKey('/rooms/tree', undefined, undefined),
-            () => ssrApi.rooms.tree(),
+            createCacheKey('/rooms/tree?view=menu', undefined, undefined),
+            () => ssrApi.rooms.menuTree(),
             { ttl: 300 },
           ),
         ];
