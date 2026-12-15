@@ -66,6 +66,6 @@ export const DEMO_CATEGORY_IMAGES: Record<string, string> = {
  * как только бэкендер заведёт настоящие.
  */
 export const DEMO_EXTRA_CATEGORIES = [
-  { id: 'demo-kuhni', name: 'Кухни', slug: 'kuhni', image: '/home/cat-kuhni.jpg' },
-  { id: 'demo-prihozhie', name: 'Прихожие', slug: 'prihozhie', image: '/home/cat-prihozhie.jpg' },
+  { id: 'demo-kuhni', name: 'Кухни', slug: 'kuxni', image: '/home/cat-kuhni.jpg' },
+  { id: 'demo-prihozhie', name: 'Прихожие', slug: 'prixozaia', image: '/home/cat-prihozhie.jpg' },
 ];

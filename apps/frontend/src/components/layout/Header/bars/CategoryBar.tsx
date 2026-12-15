@@ -25,11 +25,11 @@ const DEFAULT_CATEGORIES: HeaderCategory[] = [
   { to: '/catalog/divany', label: 'Диваны' },
   { to: '/catalog/krovati', label: 'Кровати' },
   { to: '/catalog/shkafy', label: 'Шкафы' },
-  { to: '/catalog/kuhni', label: 'Кухни' },
+  { to: '/catalog/kuxni', label: 'Кухни' },
   { to: '/catalog/stoly-i-stulya', label: 'Столы и стулья' },
   { to: '/catalog/matrasy', label: 'Матрасы' },
   { to: '/catalog/detskaya', label: 'Детская' },
-  { to: '/catalog/prihozhie', label: 'Прихожие' },
+  { to: '/catalog/prixozaia', label: 'Прихожие' },
   { to: '/catalog/gostinye', label: 'Гостиные' },
 ];
 
