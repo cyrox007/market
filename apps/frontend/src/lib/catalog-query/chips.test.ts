@@ -13,6 +13,10 @@ const meta: FiltersMeta = {
   price: { min: 5000, max: 90000 },
   colors: [{ slug: 'grey', name: 'Серый' }],
   sizes: [{ slug: '200x90', name: '200×90' }],
+  color_elements: [{
+    id: 2, slug: 'fasad', name: 'Фасад', filter_name: 'Цвет фасада',
+    values: [{ slug: 'white', name: 'Белый' }],
+  }],
   attributes: [
     {
       id: 1,
@@ -59,6 +63,18 @@ describe('плашки выбранных фильтров', () => {
 });
 
 describe('снятие плашки и число фильтров', () => {
+  it('снимает один цвет элемента при пустых фасетах, сохраняя остальные фильтры', () => {
+    const query = parseCatalogQuery(
+      '?sort=cheap&page=3&colors=grey&element_colors[fasad][]=white&element_colors[fasad][]=oak&element_colors[legs][]=white',
+    );
+    const [white] = filterChips(query, { meta }).filter((chip) => chip.label === 'Цвет фасада: Белый');
+    expect(activeFilterCount(query)).toBe(4);
+    expect(filterChips(query).map((chip) => chip.id)).toContain(white.id);
+    expect(removeChip(query, white.id)).toMatchObject({
+      page: 1, sort: 'cheap', colors: ['grey'], elementColors: { fasad: ['oak'], legs: ['white'] },
+    });
+    expect(toCatalogSearch(resetFilters(query))).toBe('sort=cheap');
+  });
   it('снятие плашки убирает только её и возвращает на первую страницу', () => {
     const query = parseCatalogQuery('?price_min=10000&colors=grey,red&page=4&sort=cheap');
     const red = filterChips(query, { meta }).find((c) => c.label === 'red')!;

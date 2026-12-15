@@ -63,7 +63,7 @@ function listNames(names: ChipNames): Record<ListKey, Named[] | undefined> {
   };
 }
 
-/** Порядок плашек: диапазоны, «По акции», списки, атрибуты */
+/** Порядок плашек: диапазоны, «По акции», списки, цвета элементов, атрибуты */
 export function filterChips(query: CatalogQuery, names: ChipNames = {}): FilterChip[] {
   const chips: FilterChip[] = [];
   for (const key of RANGE_KEYS) {
@@ -78,6 +78,17 @@ export function filterChips(query: CatalogQuery, names: ChipNames = {}): FilterC
   for (const key of Object.keys(LIST_KEYS) as ListKey[]) {
     for (const slug of query[key]) {
       chips.push({ id: [key, slug].join(SEPARATOR), label: nameIn(lists[key], slug) });
+    }
+  }
+
+  for (const [element, values] of Object.entries(query.elementColors)) {
+    const facet = names.meta?.color_elements?.find((item) => item.slug === element);
+    const title = facet?.filter_name || `Цвет: ${facet?.name || element}`;
+    for (const slug of values) {
+      chips.push({
+        id: ['element-color', element, slug].join(SEPARATOR),
+        label: `${title}: ${nameIn(facet?.values, slug)}`,
+      });
     }
   }
 
@@ -103,11 +114,12 @@ export function removeChip(query: CatalogQuery, chipId: string): CatalogQuery {
   if ((RANGE_KEYS as readonly string[]).includes(kind)) next[kind as RangeKey] = {};
   else if (kind === 'on_sale') next.onSale = false;
   else if (kind in LIST_KEYS) next[kind as ListKey] = without(query[kind as ListKey], rest[0]);
-  else if (kind === 'attr') {
-    const [attr, slug] = rest;
-    const { [attr]: values = [], ...others } = query.attributes;
+  else if (kind === 'attr' || kind === 'element-color') {
+    const field = kind === 'attr' ? 'attributes' : 'elementColors';
+    const [group, slug] = rest;
+    const { [group]: values = [], ...others } = query[field];
     const left = without(values, slug);
-    next.attributes = left.length ? { ...others, [attr]: left } : others;
+    next[field] = left.length ? { ...others, [group]: left } : others;
   }
   return next;
 }

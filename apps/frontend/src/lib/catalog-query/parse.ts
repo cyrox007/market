@@ -1,4 +1,4 @@
-import { readAttributes, readLists } from './lists';
+import { readAttributes, readElementColors, readLists } from './lists';
 import { readRanges } from './ranges';
 import { readSort } from './sort';
 import { MANUFACTURER_ATTRIBUTE, type CatalogQuery } from './types';
@@ -20,6 +20,7 @@ export function parseCatalogQuery(search: string | URLSearchParams): CatalogQuer
     ...lists,
     manufacturers: [...new Set([...lists.manufacturers, ...makers])],
     attributes,
+    elementColors: readElementColors(params),
     onSale: params.get('on_sale') === '1',
   };
 }

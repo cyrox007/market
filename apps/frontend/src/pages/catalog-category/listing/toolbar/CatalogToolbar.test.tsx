@@ -50,6 +50,19 @@ function renderToolbar(
 }
 
 describe('строка фильтров', () => {
+  it('выбирает основной цвет в строке и применяет с первой страницы', async () => {
+    const { onQueryChange, countProducts } = renderToolbar('?sort=cheap&page=2', {
+      meta: { ...meta, colors: [{ id: 1, slug: 'grey', name: 'Серый', hex: '#808080', count: 42 }] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Цвет' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Цвет' }));
+    fireEvent.click(dialog.getByRole('checkbox', { name: 'Серый' }));
+    expect(onQueryChange).not.toHaveBeenCalled();
+    const applied = parseCatalogQuery('?sort=cheap&colors=grey');
+    await waitFor(() => expect(countProducts).toHaveBeenCalledWith(applied));
+    fireEvent.click(await dialog.findByRole('button', { name: 'Показать 42 товара' }));
+    expect(onQueryChange).toHaveBeenCalledWith(applied);
+  });
   it('ширина ещё неизвестна (сервер) — обе раскладки, лишнюю скрывает CSS', () => {
     compact = null;
     const { container } = render(

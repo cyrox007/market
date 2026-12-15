@@ -5,6 +5,7 @@ import { MANUFACTURER_ATTRIBUTE, type CatalogQuery } from '../../../../lib/catal
 import { filterAvailability } from '../fields/availability';
 import { basicFilters, type BasicFilterKey } from '../fields/basicFilters';
 import CheckboxList, { type CheckboxOption } from './CheckboxList';
+import ColorList from '../fields/ColorList';
 
 interface FilterSectionsProps {
   draft: CatalogQuery;
@@ -96,16 +97,39 @@ export default function FilterSections({ draft, set, meta, subcategories }: Filt
       ),
     });
   }
-  if (meta?.colors.length) {
+  if (meta?.colors?.length || draft.colors.length) {
     sections.push({
       key: 'colors',
       title: 'Цвет',
       defaultOpen: false,
       body: (
-        <CheckboxList
-          options={toOptions(meta.colors)}
-          value={draft.colors}
+        <ColorList
+          colors={meta?.colors}
+          selected={draft.colors}
           onChange={(colors) => set({ colors })}
+        />
+      ),
+    });
+  }
+  const elementFacets = new Map((meta?.color_elements ?? []).map((facet) => [facet.slug, facet]));
+  const selectedElements = new Map(Object.entries(draft.elementColors));
+  const elementSlugs = new Set([...elementFacets.keys(), ...selectedElements.keys()]);
+  for (const slug of elementSlugs) {
+    const facet = elementFacets.get(slug);
+    const selected = selectedElements.get(slug) ?? [];
+    if (!facet?.values.length && !selected.length) continue;
+    sections.push({
+      key: `element-color:${slug}`,
+      title: facet?.filter_name || `Цвет: ${facet?.name || slug}`,
+      defaultOpen: false,
+      body: (
+        <ColorList
+          colors={facet?.values}
+          selected={selected}
+          onChange={(colors) => {
+            const { [slug]: _, ...otherColors } = draft.elementColors;
+            set({ elementColors: colors.length ? { ...otherColors, [slug]: colors } : otherColors });
+          }}
         />
       ),
     });

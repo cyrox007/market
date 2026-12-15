@@ -1,4 +1,5 @@
 import type { ProductListParams } from './api';
+import { writeElementColors } from './catalog-query/lists';
 import { SORT_TO_API } from './catalog-query/sort';
 import { DEFAULT_SORT } from './catalog-query/types';
 
@@ -46,6 +47,7 @@ export function toProductListSearch(params: ProductListParams = {}): string {
   const query = new URLSearchParams();
   for (const name of SCALARS) append(query, name, params[name]);
   for (const name of LISTS) append(query, name, params[name]);
+  if (params.element_colors) writeElementColors(query, params.element_colors);
   for (const [slug, values] of Object.entries(params.attributes ?? {})) {
     for (const value of values) query.append(`attributes[${slug}][]`, value);
   }
