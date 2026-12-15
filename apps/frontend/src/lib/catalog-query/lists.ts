@@ -1,6 +1,7 @@
 import { LIST_KEYS, type ListKey } from './types';
 
 const ATTR_PREFIX = 'attr_';
+const ATTR_SEARCH_PREFIX = 'attrq_';
 
 /** По алфавиту: порядок отметок не меняет адрес */
 const sorted = (values: string[]) => [...values].sort();
@@ -27,6 +28,15 @@ export function readAttributes(params: URLSearchParams): Record<string, string[]
   return attributes;
 }
 
+export function readAttributeSearch(params: URLSearchParams): Record<string, string> {
+  const terms: Record<string, string> = {};
+  for (const [name, value] of params) {
+    const term = value.trim();
+    if (name.startsWith(ATTR_SEARCH_PREFIX) && term) terms[name.slice(ATTR_SEARCH_PREFIX.length)] = term;
+  }
+  return terms;
+}
+
 export function writeLists(params: URLSearchParams, lists: Record<ListKey, string[]>): void {
   for (const [field, name] of Object.entries(LIST_KEYS)) {
     const values = lists[field as ListKey];
@@ -38,5 +48,12 @@ export function writeAttributes(params: URLSearchParams, attributes: Record<stri
   for (const slug of sorted(Object.keys(attributes))) {
     const values = attributes[slug];
     if (values.length) params.set(`${ATTR_PREFIX}${slug}`, sorted(values).join(','));
+  }
+}
+
+export function writeAttributeSearch(params: URLSearchParams, terms: Record<string, string>) {
+  for (const slug of sorted(Object.keys(terms))) {
+    const term = terms[slug].trim();
+    if (term) params.set(`${ATTR_SEARCH_PREFIX}${slug}`, term);
   }
 }

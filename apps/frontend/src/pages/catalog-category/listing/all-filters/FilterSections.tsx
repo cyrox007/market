@@ -5,6 +5,7 @@ import { MANUFACTURER_ATTRIBUTE, type CatalogQuery } from '../../../../lib/catal
 import { filterAvailability } from '../fields/availability';
 import { basicFilters, type BasicFilterKey } from '../fields/basicFilters';
 import CheckboxList, { type CheckboxOption } from './CheckboxList';
+import SearchField from './SearchField';
 
 interface FilterSectionsProps {
   draft: CatalogQuery;
@@ -76,6 +77,24 @@ export default function FilterSections({ draft, set, meta, subcategories }: Filt
     });
   }
   for (const attr of meta?.attributes ?? []) {
+    if (attr.filter_by_search) {
+      sections.push({
+        key: `attrq:${attr.slug}`,
+        title: attr.name,
+        defaultOpen: false,
+        body: (
+          <SearchField
+            label={attr.name}
+            value={draft.attributeSearch[attr.slug] ?? ''}
+            onChange={(term) => {
+              const { [attr.slug]: _previous, ...others } = draft.attributeSearch;
+              set({ attributeSearch: term.trim() ? { ...others, [attr.slug]: term } : others });
+            }}
+          />
+        ),
+      });
+      continue;
+    }
     // Производители — своим разделом выше
     if (!attr.values.length || attr.slug === MANUFACTURER_ATTRIBUTE) continue;
     sections.push({

@@ -88,4 +88,10 @@ describe('подпись выбора', () => {
     expect(filtersSignature(third)).toBe(filtersSignature({ ...third, page: 1 }));
     expect(filtersSignature(third)).not.toBe(filtersSignature({ ...third, onSale: false }));
   });
+
+  it('строка поиска по атрибуту сохраняется туда и обратно, пустая отбрасывается', () => {
+    const query = parseCatalogQuery('?attrq_nazvanie=%D0%9B%D0%B0%D0%B3%D1%83%D0%BD%D0%B0&attrq_kod=+');
+    expect(query.attributeSearch).toEqual({ nazvanie: 'Лагуна' });
+    expect(parseCatalogQuery(toCatalogSearch(query)).attributeSearch).toEqual({ nazvanie: 'Лагуна' });
+  });
 });

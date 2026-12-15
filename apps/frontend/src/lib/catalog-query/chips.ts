@@ -87,6 +87,10 @@ export function filterChips(query: CatalogQuery, names: ChipNames = {}): FilterC
       chips.push({ id: ['attr', attr, slug].join(SEPARATOR), label: nameIn(attrValues, slug) });
     }
   }
+
+  for (const [attr, term] of Object.entries(query.attributeSearch)) {
+    chips.push({ id: ['attrq', attr].join(SEPARATOR), label: `${nameIn(names.meta?.attributes, attr)}: ${term}` });
+  }
   return chips;
 }
 
@@ -108,6 +112,9 @@ export function removeChip(query: CatalogQuery, chipId: string): CatalogQuery {
     const { [attr]: values = [], ...others } = query.attributes;
     const left = without(values, slug);
     next.attributes = left.length ? { ...others, [attr]: left } : others;
+  } else if (kind === 'attrq') {
+    const { [rest[0]]: _removed, ...others } = query.attributeSearch;
+    next.attributeSearch = others;
   }
   return next;
 }

@@ -46,7 +46,7 @@ class CatalogDimensionsFacetsTest extends TestCase
         return $p;
     }
 
-    public function test_attribute_discovery_uses_single_storage_without_union_inside_in(): void
+    public function test_attribute_discovery_uses_single_storage_without_union(): void
     {
         $cat = Category::factory()->create();
         $simple = $this->root($cat);
@@ -60,9 +60,8 @@ class CatalogDimensionsFacetsTest extends TestCase
             $slugs = collect($response->json('meta.filters.attributes'))->pluck('slug')->all();
             $this->assertContains('fabric', $slugs);
             $this->assertContains('mechanism', $slugs);
-            $discovery = collect(DB::getQueryLog())->pluck('query')->first(fn ($sql) => str_contains($sql, 'select * from "product_attributes" where "id" in'));
+            $discovery = collect(DB::getQueryLog())->pluck('query')->first(fn ($sql) => str_contains($sql, 'select distinct "used"."attribute_id" from "product_product_attributes"'));
             $this->assertNotNull($discovery);
-            $this->assertStringContainsString('product_product_attributes', $discovery);
             $this->assertStringNotContainsString('union', strtolower($discovery));
         } finally {
             DB::disableQueryLog();

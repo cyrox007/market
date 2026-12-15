@@ -5169,6 +5169,20 @@
                 }
               }
             }
+          },
+          {
+            "name": "attribute_search",
+            "in": "query",
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Строка поиска по характеристике с filter_by_search: attribute_search[<slug характеристики>]=<текст>. Совпадение по части значения без учёта регистра, до 100 символов.",
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
@@ -5220,8 +5234,14 @@
                             },
                             "attributes": {
                               "type": "array",
+                              "description": "Фильтры по характеристикам. У filter_by_search = true список values пуст: фильтр задаётся строкой attribute_search.",
                               "items": {
-                                "type": "object"
+                                "type": "object",
+                                "properties": {
+                                  "filter_by_search": {
+                                    "type": "boolean"
+                                  }
+                                }
                               }
                             },
                             "has_on_sale": {
@@ -9545,6 +9565,20 @@
             "required": false,
             "schema": {
               "type": "object"
+            }
+          },
+          {
+            "name": "attribute_search",
+            "in": "query",
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Строка поиска по характеристике с filter_by_search: attribute_search[<slug характеристики>]=<текст>. Совпадение по части значения без учёта регистра, до 100 символов.",
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           },
           {

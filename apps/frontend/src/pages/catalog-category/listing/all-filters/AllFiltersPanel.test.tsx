@@ -35,6 +35,7 @@ const meta: FiltersMeta = {
         { id: 3, name: 'Аккордеон', slug: 'akk', count: 0 },
       ],
     },
+    { id: 5, name: 'Название', slug: 'nazvanie', filter_by_search: true, values: [] },
     // Производитель в API — характеристика (market-docs/44, ответ 3)
     {
       id: 9,
@@ -107,6 +108,18 @@ describe('панель «Все фильтры»', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Механизм трансформации' }));
     expect(within(dialog).getByRole('checkbox', { name: 'Еврокнижка' })).toBeEnabled();
     expect(within(dialog).getByRole('checkbox', { name: 'Аккордеон' })).toBeDisabled();
+  });
+
+  it('атрибут со строкой поиска: введённый текст копится и применяется', async () => {
+    const { dialog, onQueryChange } = renderPanel();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Название' }));
+    fireEvent.change(within(dialog).getByRole('searchbox', { name: 'Название' }), {
+      target: { value: 'Лагуна' },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Показать 42 товара' }));
+
+    expect(onQueryChange).toHaveBeenCalledWith(parseCatalogQuery('?attrq_nazvanie=Лагуна'));
   });
 
   it('«Сбросить все фильтры» очищает черновик, не применяет', () => {

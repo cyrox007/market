@@ -25,6 +25,12 @@ describe('параметры списка товаров → строка зап
     );
   });
 
+  it('строка поиска по атрибуту — attribute_search[slug]', () => {
+    expect(decodeURIComponent(toProductListSearch({ page: 1, attribute_search: { nazvanie: 'Лагуна 800' } }))).toBe(
+      'page=1&attribute_search[nazvanie]=Лагуна+800',
+    );
+  });
+
   it('пункт справочника — directory_external_id', () => {
     expect(toProductListSearch({ page: 1, region_id: 7, directory_external_id: 'eacb5f15' })).toBe(
       'page=1&region_id=7&directory_external_id=eacb5f15',

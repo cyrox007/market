@@ -99,6 +99,7 @@ class Attribute extends Model
         'slug',
         'type',
         'is_filterable',
+        'filter_by_search',
         'is_required',
         'is_use_in_variations',
         'allow_custom_value',
@@ -109,6 +110,7 @@ class Attribute extends Model
     protected $casts = [
         'is_multiple' => 'boolean',
         'is_filterable' => 'boolean',
+        'filter_by_search' => 'boolean',
         'is_required' => 'boolean',
         'is_use_in_variations' => 'boolean',
         'allow_custom_value' => 'boolean',
