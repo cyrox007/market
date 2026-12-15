@@ -340,7 +340,7 @@ class CatalogFilterService
             ->joinSub($scopeIds, 'scope', 'scope.id', '=', 'used.product_id')
             ->distinct()->pluck('used.attribute_id');
         $listed = [];
-        foreach (Attribute::whereIn('id', $usedAttributes)->where(fn ($q) => $q->where('is_filterable', true)
+        foreach (Attribute::whereIn('id', $usedAttributes)->where('slug', '!=', 'rich-kontent-json')->where(fn ($q) => $q->where('is_filterable', true)
             ->orWhereIn('slug', [Attribute::SLUG_SIZE, Attribute::SLUG_MANUFACTURER]))->orderBy('sort_order')->orderBy('id')->get() as $attribute) {
             $this->attributesBySlug[$attribute->slug] = $attribute;
             if (in_array($attribute->slug, self::DIMENSIONS, true)) {

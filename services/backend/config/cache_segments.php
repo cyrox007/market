@@ -23,9 +23,6 @@ return [
     /** TTL для остальных ключей (страницы 2+, фильтры, поиск) */
     'cold_ttl' => (int) env('CACHE_COLD_TTL', 36000), // 10 часов
 
-    /** TTL мета-данных фильтров раздела, секунды */
-    'filters_meta_ttl' => 3600,
-
     /** Включить предпрогрев по расписанию (если есть scheduler) */
     'warm_schedule' => env('CACHE_WARM_SCHEDULE', true),
 ];

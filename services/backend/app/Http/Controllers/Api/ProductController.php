@@ -502,7 +502,7 @@ class ProductController extends Controller
             $request->merge(['_region_id' => $location->id, '_region' => $location]);
         }
 
-        // Мета-данные фильтров: кэшируем по категории (одни и те же для всех запросов категории).
+        // Мета-данные фильтров: кэшируем по категории (одни и те же для всех запросов категории), TTL 5 мин.
         // Если категория не задана, фильтрацию по атрибутам/цветам/размерам не строим — это сильно нагружает БД
         // и в реальном фронте каталог всегда фильтруется по категории.
         $filtersMeta = null;
@@ -510,7 +510,7 @@ class ProductController extends Controller
             $filtersMetaCacheKey = 'product_filters_meta:sku-v2:'.sha1($baseQueryForFilters->toSql()
                 .json_encode([$baseQueryForFilters->getBindings(), $catalogInput, $roomEffectiveFilters, $location?->id])
                 .Cache::get('catalog_filters_revision', '0').Cache::get('fulfillment_revision', '0').app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
-            $filtersMeta = Cache::remember($filtersMetaCacheKey, (int) config('cache_segments.filters_meta_ttl'),
+            $filtersMeta = Cache::remember($filtersMetaCacheKey, 300,
                 fn () => $catalogFilters->meta($baseQueryForFilters, $catalogInput, $roomEffectiveFilters ?? []));
         }
 
