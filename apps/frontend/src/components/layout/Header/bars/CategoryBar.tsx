@@ -20,17 +20,17 @@ interface CategoryBarProps {
 }
 
 const DEFAULT_CATEGORIES: HeaderCategory[] = [
-  { to: '/catalog/sale', label: 'Распродажа', accent: true, badge: 'до −60%' },
-  { to: '/catalog/stock', label: 'Сток' },
+  { to: '/catalog/akciia', label: 'Распродажа', accent: true, badge: 'до −60%' },
+  { to: '/catalog/stok', label: 'Сток' },
   { to: '/catalog/divany', label: 'Диваны' },
   { to: '/catalog/krovati', label: 'Кровати' },
   { to: '/catalog/shkafy', label: 'Шкафы' },
   { to: '/catalog/kuxni', label: 'Кухни' },
-  { to: '/catalog/stoly-i-stulya', label: 'Столы и стулья' },
+  { to: '/catalog/stoly-i-stulia', label: 'Столы и стулья' },
   { to: '/catalog/matrasy', label: 'Матрасы' },
-  { to: '/catalog/detskaya', label: 'Детская' },
+  { to: '/catalog/detskaia-mebel', label: 'Детская' },
   { to: '/catalog/prixozaia', label: 'Прихожие' },
-  { to: '/catalog/gostinye', label: 'Гостиные' },
+  { to: '/catalog/gostinaia', label: 'Гостиные' },
 ];
 
 /** Нижняя полоса шапки. Замеры и адаптив — market-docs/13-header.md */
