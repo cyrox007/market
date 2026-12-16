@@ -34,7 +34,8 @@ class OneCOrdersAccessPageTest extends TestCase
         $this->admin('super_admin');
         $this->assertTrue(OneCOrdersAccessPage::canAccess());
         Livewire::test(OneCOrdersAccessPage::class)->assertSuccessful()
-            ->assertSee('Доступ 1С к заказам');
+            ->assertSee('Доступ 1С к заказам')
+            ->assertDontSee('Скопировать токен');
     }
 
     public function test_issued_token_works_without_static_env_setting_and_can_be_revoked(): void
@@ -49,7 +50,9 @@ class OneCOrdersAccessPageTest extends TestCase
             ->set('name', '1С — рабочая база')
             ->call('issueToken')
             ->assertHasNoErrors()
-            ->assertSee('Новый токен');
+            ->assertSee('Новый токен')
+            ->assertSee('Скопировать токен')
+            ->assertSee('navigator.clipboard.writeText', false);
         $plaintext = $component->get('issuedToken');
         $id = $component->get('issuedTokenId');
         $this->assertIsString($plaintext);
@@ -66,7 +69,9 @@ class OneCOrdersAccessPageTest extends TestCase
 
         // Finish the creation component's actions before switching to an API
         // HTTP request; the Livewire testing snapshot is request-scoped.
-        $component->call('dismissIssuedToken')->assertSet('issuedToken', null);
+        $component->call('dismissIssuedToken')->assertSet('issuedToken', null)
+            ->assertDontSee('Скопировать токен')
+            ->assertDontSee($plaintext);
 
         $this->withHeader('X-1C-Orders-Token', $plaintext)
             ->getJson('/api/v1/integration/1c/orders')->assertOk();
@@ -80,6 +85,7 @@ class OneCOrdersAccessPageTest extends TestCase
         Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
         $revokeComponent = Livewire::test(OneCOrdersAccessPage::class)
             ->assertDontSee($plaintext)
+            ->assertDontSee('Скопировать токен')
             ->assertSee('Выданные токены')
             ->assertSee('1С — рабочая база');
         $revokeComponent->call('revokeToken', $id)->assertSuccessful();

@@ -8,7 +8,7 @@ use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Dedicated machine credentials for the read-only 1C order export.
+ * Dedicated machine credentials for the read-only 1C order and product exports.
  * No administrator cookie, customer Sanctum token or outgoing 1C key.
  */
 class AuthorizeOneCOrdersRead
