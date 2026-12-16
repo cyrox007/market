@@ -416,7 +416,9 @@ export const api = {
       )(params),
     /** Только фасеты: не загружает карточки и не зависит от страницы/сортировки */
     filters: (params: ProductListParams = {}, signal?: AbortSignal) =>
-      fetchAPI<ProductFiltersResponse>(`/products/filters?${toProductListSearch(params)}`, { signal }),
+      retryWithoutDirectory(
+        (p) => fetchAPI<ProductFiltersResponse>(`/products/filters?${toProductListSearch(p)}`, { signal }),
+      )(params),
     /** Только число карточек — те же фильтры, без товаров и meta.filters */
     count: (params: ProductListParams = {}, signal?: AbortSignal) =>
       fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(params)}`, { signal }),

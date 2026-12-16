@@ -144,6 +144,10 @@ export function useCatalogListing({
     },
   );
 
+  useEffect(() => {
+    if (paused) filterController.current?.abort();
+  }, [paused]);
+
   useEffect(() => () => filterController.current?.abort(), []);
 
   const currentFilters = !paused && loadedFilters?.section === section
