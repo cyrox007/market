@@ -5396,6 +5396,16 @@
                 "type": "string"
               }
             }
+          },
+          {
+            "name": "include_filters",
+            "in": "query",
+            "required": false,
+            "description": "false — вернуть страницу товаров без вычисления meta.filters. По умолчанию true для обратной совместимости.",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
           }
         ],
         "responses": {
@@ -10723,7 +10733,9 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["directory_external_id"],
+                "required": [
+                  "directory_external_id"
+                ],
                 "properties": {
                   "directory_external_id": {
                     "type": "string",
@@ -11899,6 +11911,344 @@
           },
           "429": {
             "description": "Превышен лимит запросов"
+          }
+        }
+      }
+    },
+    "/api/v1/products/filters": {
+      "get": {
+        "operationId": "getProductFilters",
+        "summary": "Получить фасеты каталога отдельно от товаров",
+        "description": "Возвращает только фильтры для той же выборки каталога, что GET /api/v1/products. Использует те же category/room, регион, поиск, цену, производителя и пользовательские фильтры; каждый фасет применяет excluding_self. Не запрашивает карточки и не зависит от page/per_page/sort.",
+        "tags": [
+          "Products"
+        ],
+        "parameters": [
+          {
+            "name": "category_id",
+            "in": "query",
+            "description": "ID категории",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "category_slug",
+            "in": "query",
+            "description": "Slug категории",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "price_min",
+            "in": "query",
+            "description": "Минимальная цена",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "float"
+            }
+          },
+          {
+            "name": "price_max",
+            "in": "query",
+            "description": "Максимальная цена",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "float"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Поисковый запрос",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "region_id",
+            "in": "query",
+            "description": "ID региона доставки",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "example": 558
+          },
+          {
+            "name": "colors",
+            "in": "query",
+            "description": "Фильтр «Цвет»: slug базовых цветов основного цвета (массив или строка через запятую)",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sizes",
+            "in": "query",
+            "description": "Фильтр по размерам (массив или строка через запятую, формат: 180x90)",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "attributes",
+            "in": "query",
+            "description": "Фильтр по характеристикам",
+            "required": false,
+            "schema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "manufacturer_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Совместимость: прежняя сущность производителя. Для характеристики используйте attr_proizvoditel.",
+            "deprecated": true
+          },
+          {
+            "name": "manufacturer_slug",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Совместимость: прежняя сущность производителя. Для характеристики используйте attr_proizvoditel.",
+            "deprecated": true
+          },
+          {
+            "name": "shipping_location_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Приоритетный параметр локации (региональные цены/видимость)"
+          },
+          {
+            "name": "category_slugs",
+            "in": "query",
+            "required": false,
+            "description": "До 100 slug через запятую или category_slugs[]. Объединение категорий с потомками; другие фильтры применяются через AND. Неизвестный slug: 422.",
+            "schema": {
+              "type": "string",
+              "example": "divany,krovati"
+            }
+          },
+          {
+            "name": "on_sale",
+            "in": "query",
+            "required": false,
+            "description": "1 — только предложения со скидкой: цена до акции выше текущей эффективной цены с учётом региона и авторизованного покупателя. Совпадения проверяются на одном активном SKU. 0 — без ограничения.",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ],
+              "default": 0
+            }
+          },
+          {
+            "name": "room_slug",
+            "in": "query",
+            "required": false,
+            "description": "Slug комнаты: фильтры и meta.filters учитывают её ограничения.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "room_id",
+            "in": "query",
+            "required": false,
+            "description": "ID комнаты (альтернатива room_slug).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "attr_proizvoditel",
+            "in": "query",
+            "required": false,
+            "description": "Slug производителей через запятую (OR). Значения и count — в meta.filters.attributes с slug=proizvoditel; count считает уникальные родительские товары. Неизвестное значение даёт пустую выдачу. Другие характеристики: attr_{slug}.",
+            "schema": {
+              "type": "string",
+              "example": "manufacturer-a,manufacturer-b"
+            }
+          },
+          {
+            "name": "width_min",
+            "in": "query",
+            "required": false,
+            "description": "Габарит в мм из sirina-mm. Включительная граница; max >= min. Совпадение на одном активном SKU с прочими фильтрами.",
+            "schema": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "example": 1000
+          },
+          {
+            "name": "width_max",
+            "in": "query",
+            "required": false,
+            "description": "Габарит в мм из sirina-mm. Включительная граница; max >= min. Совпадение на одном активном SKU с прочими фильтрами.",
+            "schema": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "example": 2500
+          },
+          {
+            "name": "depth_min",
+            "in": "query",
+            "required": false,
+            "description": "Габарит в мм из glubina-mm. Включительная граница; max >= min. Совпадение на одном активном SKU с прочими фильтрами.",
+            "schema": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "example": 1000
+          },
+          {
+            "name": "depth_max",
+            "in": "query",
+            "required": false,
+            "description": "Габарит в мм из glubina-mm. Включительная граница; max >= min. Совпадение на одном активном SKU с прочими фильтрами.",
+            "schema": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "example": 2500
+          },
+          {
+            "name": "height_min",
+            "in": "query",
+            "required": false,
+            "description": "Габарит в мм из vysota-mm. Включительная граница; max >= min. Совпадение на одном активном SKU с прочими фильтрами.",
+            "schema": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "example": 1000
+          },
+          {
+            "name": "height_max",
+            "in": "query",
+            "required": false,
+            "description": "Габарит в мм из vysota-mm. Включительная граница; max >= min. Совпадение на одном активном SKU с прочими фильтрами.",
+            "schema": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "example": 2500
+          },
+          {
+            "name": "directory_external_id",
+            "in": "query",
+            "description": "GUID объекта справочника: регион, населённый пункт или здание. Определяет покрытие складов; не равен бизнес region_id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "latitude",
+            "in": "query",
+            "description": "Широта для расстояния; передаётся парой с longitude.",
+            "schema": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            }
+          },
+          {
+            "name": "longitude",
+            "in": "query",
+            "description": "Долгота для расстояния; передаётся парой с latitude.",
+            "schema": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          },
+          {
+            "name": "element_colors",
+            "in": "query",
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Фильтр по цвету элемента: element_colors[<slug элемента>][]=<slug базового цвета>",
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "name": "attribute_search",
+            "in": "query",
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Строка поиска по характеристике с filter_by_search: attribute_search[<slug характеристики>]=<текст>. Совпадение по части значения без учёта регистра, до 100 символов.",
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Фасеты каталога",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "filters"
+                  ],
+                  "properties": {
+                    "filters": {
+                      "type": "object",
+                      "description": "Та же структура, что meta.filters в GET /api/v1/products: price, colors, color_elements, sizes, attributes, manufacturers, dimensions, has_sale, facet_mode."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Некорректные параметры фильтрации; Laravel JSON message и errors."
           }
         }
       }

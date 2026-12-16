@@ -32,6 +32,14 @@ class CatalogOpenApiTest extends TestCase
                 $this->assertContains($name, $parameters);
             }
         }
+        $productParameters = array_column($spec['paths']['/api/v1/products']['get']['parameters'], 'name');
+        $this->assertContains('include_filters', $productParameters);
+        $this->assertArrayHasKey('/api/v1/products/filters', $spec['paths']);
+        $filterParameters = array_column($spec['paths']['/api/v1/products/filters']['get']['parameters'], 'name');
+        $this->assertContains('category_slug', $filterParameters);
+        $this->assertNotContains('page', $filterParameters);
+        $this->assertNotContains('sort_by', $filterParameters);
+
         $filters = $spec['paths']['/api/v1/products']['get']['responses']['200']['content']['application/json']['schema']['properties']['meta']['properties']['filters'];
         $this->assertSame(['excluding_self'], $filters['properties']['facet_mode']['enum']);
         foreach (['width', 'depth', 'height'] as $key) {
