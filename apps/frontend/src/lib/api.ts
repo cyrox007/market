@@ -938,9 +938,24 @@ export interface VariantInfo {
   available_colors_for_size: Array<{ id: number; name: string; slug: string; code: string | null }>;
 }
 
+export interface CatalogColorFacet {
+  id?: number | null;
+  slug?: string | null;
+  name?: string | null;
+  hex?: string | null;
+  count?: number;
+}
+
 export interface FiltersMeta {
   price: { min: number; max: number };
-  colors: ColorOption[];
+  colors: CatalogColorFacet[];
+  color_elements?: {
+    id: number;
+    name: string;
+    slug: string;
+    filter_name: string;
+    values: CatalogColorFacet[];
+  }[];
   sizes: SizeOption[];
   attributes: {
     id: number;
@@ -987,6 +1002,7 @@ export interface ProductListParams {
   per_page?: number;
   page?: number;
   colors?: string[];
+  element_colors?: Record<string, string[]>;
   sizes?: string[];
   attributes?: Record<string, string[]>;
   region_id?: number;

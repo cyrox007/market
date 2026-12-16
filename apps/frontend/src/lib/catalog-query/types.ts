@@ -26,6 +26,7 @@ export interface CatalogQuery extends Record<RangeKey, Range>, Record<ListKey, s
   sort: CatalogSort;
   /** slug атрибута → slug значений */
   attributes: Record<string, string[]>;
+  elementColors: Record<string, string[]>;
   onSale: boolean;
 }
 

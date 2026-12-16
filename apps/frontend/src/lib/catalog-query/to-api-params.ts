@@ -42,6 +42,7 @@ export function toApiParams(query: CatalogQuery, scope: CatalogScope): ProductLi
   }
 
   if (query.colors.length) params.colors = query.colors;
+  if (Object.keys(query.elementColors).length) params.element_colors = query.elementColors;
   if (query.sizes.length) params.sizes = query.sizes;
   const attributes = query.manufacturers.length
     ? { ...query.attributes, [MANUFACTURER_ATTRIBUTE]: query.manufacturers }
