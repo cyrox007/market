@@ -66,6 +66,8 @@ export function useCatalogListing({
     size,
     setSize,
     isValidating,
+    error,
+    mutate,
   } = useSWRInfinite<LoadedPage, Error, (i: number) => PageKey | null>(
     (i) =>
       (paused && !fromServer) || range.from + i > range.to
@@ -83,17 +85,24 @@ export function useCatalogListing({
       revalidateFirstPage: false,
       revalidateOnFocus: false,
       keepPreviousData: true,
+      refreshInterval: 0,
+      shouldRetryOnError: false,
     },
   );
 
   const wantedSize = range.to - range.from + 1;
   useEffect(() => {
-    if (size !== wantedSize) void setSize(wantedSize);
+    if (size !== wantedSize) void setSize(wantedSize).catch(() => {});
   }, [size, wantedSize, setSize]);
 
-  const data =
-    loaded && loaded[0]?.section === section ? loaded.map((page) => page.response) : undefined;
-  const isLoadingMore = Boolean(data) && (data?.length ?? 0) < wantedSize;
+  const data = useMemo(
+    () => (loaded && loaded[0]?.section === section ? loaded.map((page) => page.response) : undefined),
+    [loaded, section],
+  );
+  const isLoadingMore = !error && Boolean(data) && (data?.length ?? 0) < wantedSize;
+  const retry = useCallback(() => {
+    void mutate().catch(() => {});
+  }, [mutate]);
 
   const products = useMemo(
     () => (data ?? []).flatMap((page) => page.data).filter((p) => p.is_visible_in_region !== false),
@@ -124,10 +133,14 @@ export function useCatalogListing({
     lastPage,
     pages: { from: range.from, to: range.to },
     hasMore: range.to < lastPage,
-    isLoading: !data,
+    isLoading: !data && !error,
+    error,
+    availabilityUnconfirmed: data?.some((page) => page.availability_confirmed === false) ?? false,
+    isRetrying: Boolean(error) && isValidating,
+    retry,
     isLoadingMore,
     /** Новый запрос грузится, на экране — прежний список */
-    isRefreshing: isValidating && Boolean(data) && !isLoadingMore,
+    isRefreshing: !error && isValidating && Boolean(data) && !isLoadingMore,
     filtersMeta,
     loadMore,
     goToPage,

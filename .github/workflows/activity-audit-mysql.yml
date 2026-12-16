@@ -32,6 +32,15 @@ jobs:
         options: >-
           --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
           --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     defaults:
       run:
         working-directory: services/backend
@@ -62,3 +71,125 @@ jobs:
         run: vendor/bin/phpunit tests/Feature/Admin/ActivityAuditTest.php
       - name: Bounded synthetic audit workload
         run: php artisan migrate --force && php tests/Manual/ActivityAuditMysqlSmoke.php
+
+      - name: BE-01 isolated catalog HTTP benchmark
+        env:
+          CACHE_STORE: redis
+          REDIS_CLIENT: predis
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: '6379'
+          API_METRICS_ENABLED: 'true'
+          API_METRICS_HEADER_RESPONSE_TIME: 'true'
+          API_METRICS_STORE_ENABLED: 'true'
+          APP_DEBUG: 'false'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/catalog-benchmark
+          # Never run against a deployed database or remote API.
+          php artisan tinker --execute='
+            throw_unless(app()->environment("testing") && config("database.default") === "mysql" && config("database.connections.mysql.host") === "127.0.0.1" && config("database.connections.mysql.database") === "activity_audit_ci" && config("cache.default") === "redis" && config("database.redis.cache.host") === "127.0.0.1", new RuntimeException("Expected isolated CI services"));
+            $category = \App\Models\Product\Category::factory()->create(["name"=>"CI benchmark", "slug"=>"ci-catalog-benchmark"]);
+            for ($i=1; $i<=60; $i++) {
+                $p = \App\Models\Product\Product::factory()->create(["name"=>"CI product ".$i, "slug"=>"ci-product-".$i, "sku"=>"CI-P-".$i, "price"=>1000+$i, "parent_product_id"=>null, "is_variable"=>false]);
+                $p->taxons()->attach($category);
+            }
+            for ($i=1; $i<=10; $i++) {
+                $p = \App\Models\Product\Product::factory()->create(["name"=>"CI group ".$i, "slug"=>"ci-group-".$i, "sku"=>"CI-G-".$i, "is_variable"=>true, "parent_product_id"=>null]);
+                $p->taxons()->attach($category);
+                for ($v=1; $v<=2; $v++) {
+                    \App\Models\Product\Product::factory()->create(["name"=>"CI variant ".$i."-".$v, "slug"=>"ci-variant-".$i."-".$v, "sku"=>"CI-V-".$i."-".$v, "price"=>2000+$i*10+$v, "parent_product_id"=>$p->id, "is_variable"=>false]);
+                }
+            }
+            $regions = [];
+            foreach ([1,2] as $n) {
+                $regions[] = \App\Models\Shipping\ShippingLocation::factory()->create(["name"=>"CI region ".$n, "slug"=>"ci-bench-region-".$n, "type"=>"region", "code"=>(string)(90+$n), "is_active"=>true])->id;
+            }
+            file_put_contents("/tmp/catalog-benchmark/fixture.json", json_encode(["regions"=>$regions,"category"=>$category->slug,"expected_skus"=>80], JSON_THROW_ON_ERROR));
+          '
+          test -s /tmp/catalog-benchmark/fixture.json
+          php artisan serve --host=127.0.0.1 --port=8000 --no-reload >/tmp/catalog-benchmark/server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8000/up >/dev/null
+          python3 - <<'PY'
+          import json, math, pathlib, re, statistics, subprocess, urllib.parse
+          root = pathlib.Path("/tmp/catalog-benchmark")
+          fixture = json.loads((root / "fixture.json").read_text())
+          samples = []
+          expected_ids = None
+
+          def require(condition, message):
+              if not condition:
+                  raise RuntimeError(message)
+
+          def sample(region, phase, cycle):
+              global expected_ids
+              query = urllib.parse.urlencode(dict(category_slug=fixture["category"],
+                  shipping_location_id=region, sort_by="price", sort_order="asc", per_page=20, page=1))
+              body, headers = root / "body.tmp", root / "headers.tmp"
+              output = subprocess.check_output(["curl", "--fail", "--silent", "--show-error",
+                  "--max-time", "30", "-H", "Accept: application/json", "-D", str(headers),
+                  "-o", str(body), "-w", "%{http_code} %{time_starttransfer} %{size_download}",
+                  "http://127.0.0.1:8000/api/v1/products?" + query], text=True)
+              code, ttfb, size = output.split()
+              payload = json.loads(body.read_text())
+              ids = [row["id"] for row in payload["data"]]
+              require(code == "200" and len(ids) == 20 and len(set(ids)) == 20
+                      and payload["meta"]["total"] == fixture["expected_skus"], "Unexpected catalog response")
+              if expected_ids is None:
+                  expected_ids = ids
+              require(ids == expected_ids, "SKU page differs across requests or regions")
+              timing = next((line.split(":", 1)[1].strip() for line in headers.read_text().splitlines()
+                             if line.lower().startswith("server-timing:")), "")
+              stages = dict((name, float(value)) for name, value in
+                            re.findall(r"([a-z_]+);dur=([0-9.]+)", timing))
+              required = {"cold": ("catalog_page_miss", "catalog_cards_miss"),
+                          "cross_region": ("catalog_page_miss", "catalog_cards_hit_or_empty"),
+                          "warm": ("catalog_page_hit", "catalog_cards_hit_or_empty")}[phase]
+              require(all(key in stages for key in required), f"{phase}: unexpected Server-Timing {timing}")
+              require(all(key in stages for key in ("catalog_context", "catalog_query",
+                      "catalog_availability_pricing", "catalog_response")), "Missing stage timings")
+              samples.append(dict(region=region, phase=phase, cycle=cycle, ttfb_ms=float(ttfb)*1000,
+                                  response_bytes=int(size), stages_ms=stages, ids=ids))
+              (root / "samples.json").write_text(json.dumps(samples, indent=2))
+
+          # Alternate the cold region; clear only the disposable CI Redis cache.
+          for cycle in range(40):
+              first, other = fixture["regions"][::1 if cycle % 2 == 0 else -1]
+              subprocess.run(["php", "artisan", "cache:clear"], check=True, stdout=subprocess.DEVNULL)
+              sample(first, "cold", cycle)
+              sample(first, "warm", cycle)
+              sample(other, "cross_region", cycle)
+              sample(other, "warm", cycle)
+
+          def stats(values):
+              ordered = sorted(values)
+              return dict(n=len(ordered), p50=round(statistics.median(ordered), 3),
+                          p95=round(ordered[math.ceil(.95*len(ordered))-1], 3))
+
+          summary = []
+          for region in fixture["regions"]:
+              for phase in ("cold", "cross_region", "warm"):
+                  group = [s for s in samples if s["region"] == region and s["phase"] == phase]
+                  stages = sorted({key for s in group for key in s["stages_ms"]})
+                  summary.append(dict(region=region, phase=phase, ttfb_ms=stats([s["ttfb_ms"] for s in group]),
+                      response_bytes=stats([s["response_bytes"] for s in group]),
+                      stages_ms={key: stats([s["stages_ms"][key] for s in group if key in s["stages_ms"]])
+                                 for key in stages}))
+          report = dict(scope="synthetic CI, loopback HTTP, MySQL 8.4 / Redis 7, not production",
+                        fixture=fixture, summary=summary)
+          (root / "report.json").write_text(json.dumps(report, indent=2))
+          print(json.dumps(report, indent=2))
+          PY
+      - name: Upload BE-01 benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-http-benchmark
+          path: |
+            /tmp/catalog-benchmark/fixture.json
+            /tmp/catalog-benchmark/report.json
+            /tmp/catalog-benchmark/samples.json
+            /tmp/catalog-benchmark/server.log
+          if-no-files-found: ignore
+          retention-days: 7

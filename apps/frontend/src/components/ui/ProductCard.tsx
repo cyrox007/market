@@ -26,6 +26,7 @@ interface ProductCardProps {
   onMouseLeave?: () => void;
   /** Первый ряд карточек — загрузка изображения с высоким приоритетом для быстрого LCP */
   priority?: boolean;
+  availabilityUnconfirmed?: boolean;
 }
 
 /** Кнопки лежат поверх растянутой ссылки, иначе клик по ним уводил бы на товар */
@@ -85,6 +86,7 @@ function ProductCard({
   onMouseEnter,
   onMouseLeave,
   priority = false,
+  availabilityUnconfirmed = false,
 }: ProductCardProps) {
   const navigate = useNavigate();
   const { openCart } = useCartPanel();
@@ -102,12 +104,12 @@ function ProductCard({
   const variableParent = isVariableParent(product);
   // Вариант без подсказки сервера выбирается на странице товара; иначе кладём первый доступный
   const choiceRequired = needsVariantChoice(product);
-  const inCart = cartQuantity > 0 && !choiceRequired;
+  const inCart = !availabilityUnconfirmed && cartQuantity > 0 && !choiceRequired;
   // image_hd в списке товаров API отдаёт null намеренно — в цепочке он лишний
   const image = product.thumbnail || product.image;
   const swatches = toSwatches(product);
   const availability = availabilityOf(product);
-  const unavailable = !variableParent && availability.status === 'out';
+  const unavailable = availabilityUnconfirmed || (!variableParent && availability.status === 'out');
   // Как в Price: зачёркнутая цена видна, когда old_price задан
   const onSale = product.old_price != null;
 
@@ -197,7 +199,9 @@ function ProductCard({
           )}
 
           <div className={cn(OVERLAY, 'flex items-start justify-between')}>
-            {product.stock_label ? (
+            {availabilityUnconfirmed ? (
+              <Badge variant="info" size="sm">Наличие уточняется</Badge>
+            ) : product.stock_label ? (
               <Badge variant="info" size="sm">
                 {product.stock_label}
               </Badge>
@@ -306,7 +310,7 @@ function ProductCard({
           </span>
 
           <div className="flex items-end justify-between gap-2">
-            {isUnconfiguredKit(product) ? (
+            {availabilityUnconfirmed || isUnconfiguredKit(product) ? (
               <span className="text-16 font-medium text-ink-secondary">Цена уточняется</span>
             ) : (
               <Price
@@ -333,6 +337,7 @@ function ProductCard({
 
 function areEqual(prev: ProductCardProps, next: ProductCardProps): boolean {
   return (
+    prev.availabilityUnconfirmed === next.availabilityUnconfirmed &&
     prev.product.id === next.product.id &&
     prev.product.price === next.product.price &&
     prev.product.is_bundle_configured === next.product.is_bundle_configured &&

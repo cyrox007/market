@@ -3,7 +3,7 @@
  * Передает cookies из Express request в Laravel API
  */
 
-import type { DocumentsPageResponse, HomeSliders, ProductListParams, ProductListResponse, Review } from './api';
+import type { DocumentsPageResponse, HomeSliders, ProductListParams, ProductListResponse, Review, StorefrontSummary } from './api';
 import { toProductListSearch } from './product-list-search';
 import type { IncomingMessage } from 'http';
 
@@ -112,6 +112,7 @@ export function createSSRApi(req: IncomingMessage) {
   const fetchAPI = createSSRFetch(req);
 
   return {
+    storefront: { summary: () => fetchAPI<StorefrontSummary>('/storefront/bootstrap?summary=1') },
     documents: { get: () => fetchAPI<DocumentsPageResponse>('/documents') },
     contact: {
       get: () => fetchAPI<{ contact: { home_meta_title?: string | null } }>('/contact'),
@@ -196,12 +197,14 @@ export function createSSRApi(req: IncomingMessage) {
       list: () => fetchAPI<{ data: any[] }>('/categories'),
       get: (slug: string) => fetchAPI<{ category: any }>(`/categories/${slug}`),
       tree: () => fetchAPI<{ tree: any[] }>('/categories/tree'),
+      menuTree: () => fetchAPI<{ tree: any[] }>('/categories/tree?view=menu'),
     },
     // Комнаты — вторая таксономия; формат совпадает с categories.
     rooms: {
       list: () => fetchAPI<{ data: any[] }>('/rooms'),
       get: (slug: string) => fetchAPI<{ category: any }>(`/rooms/${slug}`),
       tree: () => fetchAPI<{ tree: any[] }>('/rooms/tree'),
+      menuTree: () => fetchAPI<{ tree: any[] }>('/rooms/tree?view=menu'),
     },
     sliders: {
       list: () => fetchAPI<{ data: any[] }>('/sliders'),

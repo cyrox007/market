@@ -6,10 +6,13 @@ interface Props {
   city: string | null;
   delivery: string | null;
   pickup: string | null;
+  unavailable?: boolean;
+  retry?: () => void;
 }
 
 /** «Доставка: г. … — срок» и «Самовывоз: …» (Figma 669:43425). Значки — из макета */
-export default function DeliveryInfo({ city, delivery, pickup }: Props) {
+export default function DeliveryInfo({ city, delivery, pickup, unavailable, retry }: Props) {
+  if (unavailable) return <p role="alert" className="text-14 text-ink-secondary">Не удалось подтвердить сроки доставки и самовывоза.{' '}<button type="button" className="underline" onClick={retry}>Повторить</button></p>;
   if (!delivery && !pickup) return null;
   return (
     <div className="flex flex-col gap-2 animate-fadeIn motion-reduce:animate-none">

@@ -22,7 +22,7 @@ async function loadPublicAuthSettings(): Promise<PublicAuthSettings> {
 
 export function usePublicAuthSettings() {
   const { data, error, mutate } = useSWR('/auth/settings', loadPublicAuthSettings, {
-    refreshInterval: 30_000,
+    refreshInterval: 0,
     revalidateOnFocus: true,
     shouldRetryOnError: false,
   });

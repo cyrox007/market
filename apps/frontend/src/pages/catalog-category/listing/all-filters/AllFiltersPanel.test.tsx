@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FiltersMeta } from '../../../../lib/api';
-import { parseCatalogQuery, type CatalogQuery } from '../../../../lib/catalog-query';
+import { parseCatalogQuery, toApiParams, toCatalogSearch, type CatalogQuery } from '../../../../lib/catalog-query';
 import AllFiltersPanel from './AllFiltersPanel';
+import { toProductListSearch } from '../../../../lib/product-list-search';
 
 let compact = false;
 
@@ -24,6 +25,10 @@ afterEach(() => vi.useRealTimers());
 const meta: FiltersMeta = {
   price: { min: 890, max: 180350 },
   colors: [{ slug: 'grey', name: 'Серый', count: 3 }],
+  color_elements: [{
+    id: 2, slug: 'fasad', name: 'Фасад', filter_name: 'Цвет фасада',
+    values: [{ id: 3, slug: 'white', name: 'Белый', hex: '#FFFFFF', count: 42 }],
+  }],
   sizes: [],
   attributes: [
     {
@@ -53,7 +58,7 @@ const meta: FiltersMeta = {
 function renderPanel(search = '', options: { count?: number } = {}) {
   const onQueryChange = vi.fn<(next: CatalogQuery) => void>();
   const onClose = vi.fn();
-  const countProducts = vi.fn(() => Promise.resolve(options.count ?? 42));
+  const countProducts = vi.fn((_query: CatalogQuery) => Promise.resolve(options.count ?? 42));
   render(
     <AllFiltersPanel
       open
@@ -71,6 +76,28 @@ function renderPanel(search = '', options: { count?: number } = {}) {
 }
 
 describe('панель «Все фильтры»', () => {
+  it('выбирает цвет фасада и передаёт одинаковый фильтр в счётчик, адрес и выдачу', async () => {
+    compact = true;
+    const { dialog, countProducts, onQueryChange } = renderPanel('?colors=grey&page=2');
+    const panel = within(dialog);
+    fireEvent.click(panel.getByRole('button', { name: 'Цвет фасада' }));
+    fireEvent.click(panel.getByRole('checkbox', { name: 'Белый' }));
+    expect(onQueryChange).not.toHaveBeenCalled();
+
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    const draft = countProducts.mock.calls[0]?.[0];
+    const scope = { scope: 'category', slug: 'shkafy', regionId: 7 } as const;
+    const request = new URLSearchParams(toProductListSearch(toApiParams(draft, scope)));
+    expect(request.getAll('element_colors[fasad][]')).toEqual(['white']);
+    expect(request.get('colors')).toBe('grey');
+    expect(request.get('region_id')).toBe('7');
+
+    fireEvent.click(panel.getByRole('button', { name: 'Показать 42 товара' }));
+    const applied = onQueryChange.mock.calls[0][0];
+    expect(applied.page).toBe(1);
+    expect(toCatalogSearch(applied)).toBe('colors=grey&element_colors%5Bfasad%5D%5B%5D=white');
+    expect(toApiParams(parseCatalogQuery(toCatalogSearch(applied)), scope)).toEqual(toApiParams(draft, scope));
+  });
   it('разделы по макету; механизм — свёрнут', () => {
     const { dialog } = renderPanel();
     const headings = within(dialog)

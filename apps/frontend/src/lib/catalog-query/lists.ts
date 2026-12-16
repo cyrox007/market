@@ -2,6 +2,7 @@ import { LIST_KEYS, type ListKey } from './types';
 
 const ATTR_PREFIX = 'attr_';
 const ATTR_SEARCH_PREFIX = 'attrq_';
+const ELEMENT_COLOR_PARAM = /^element_colors\[([a-z0-9_-]+)\]\[\]$/i;
 
 /** По алфавиту: порядок отметок не меняет адрес */
 const sorted = (values: string[]) => [...values].sort();
@@ -35,6 +36,23 @@ export function readAttributeSearch(params: URLSearchParams): Record<string, str
     if (name.startsWith(ATTR_SEARCH_PREFIX) && term) terms[name.slice(ATTR_SEARCH_PREFIX.length)] = term;
   }
   return terms;
+}
+
+export function readElementColors(params: URLSearchParams): Record<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const name of new Set(params.keys())) {
+    const slug = ELEMENT_COLOR_PARAM.exec(name)?.[1];
+    if (!slug) continue;
+    const values = readValues(params, name);
+    if (values.length) groups.set(slug, sorted(values));
+  }
+  return Object.fromEntries(groups);
+}
+
+export function writeElementColors(params: URLSearchParams, groups: Record<string, string[]>): void {
+  for (const slug of sorted(Object.keys(groups))) {
+    for (const value of sorted(groups[slug])) params.append(`element_colors[${slug}][]`, value);
+  }
 }
 
 export function writeLists(params: URLSearchParams, lists: Record<ListKey, string[]>): void {

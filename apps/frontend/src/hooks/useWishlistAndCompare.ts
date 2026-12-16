@@ -7,6 +7,7 @@ import { useCallback, useMemo } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
 import type { Cache, ScopedMutator } from 'swr';
 import { api } from '../lib/api';
+import { useStorefrontReader } from '../contexts/ssr-context';
 import { apiErrorMessage } from '../lib/api-error';
 import { useCartToast } from '../contexts/cart-toast-context';
 import { createIntentSync } from '../lib/intent-sync';
@@ -159,7 +160,7 @@ function getSyncs(cache: Cache, mutate: ScopedMutator): Syncs {
     size: (data: T | undefined) => number,
     bump: () => (delta: number) => void,
   ) =>
-    runSessionRead(load)
+    runSessionRead(load, key)
       .then((fresh) => {
         if (sync.hasPending()) return;
         const delta = size(fresh) - size(cache.get(key)?.data as T | undefined);
@@ -198,6 +199,7 @@ function getSyncs(cache: Cache, mutate: ScopedMutator): Syncs {
  * Хук для получения списков wishlist и compare
  */
 export function useWishlistAndCompare() {
+  const storefrontRead = useStorefrontReader();
   const { bumpWishlistCount, bumpCompareCount } = useCounters();
   const { cache, mutate } = useSWRConfig();
   const syncs = getSyncs(cache, mutate);
@@ -208,7 +210,10 @@ export function useWishlistAndCompare() {
 
   const { data: wishlistData, error: wishlistError, mutate: mutateWishlist } = useSWR<WishlistData>(
     WISHLIST_KEY,
-    () => runSessionRead(() => api.wishlist.list()),
+    () => {
+      const fallback = () => runSessionRead(() => api.wishlist.list(), WISHLIST_KEY);
+      return storefrontRead ? storefrontRead('wishlist', (data) => data, fallback) : fallback();
+    },
     {
       revalidateOnFocus: false,
       revalidateIfStale: false,
@@ -218,7 +223,10 @@ export function useWishlistAndCompare() {
 
   const { data: compareData, error: compareError, mutate: mutateCompare } = useSWR<CompareData>(
     COMPARE_KEY,
-    () => runSessionRead(() => api.compare.list()),
+    () => {
+      const fallback = () => runSessionRead(() => api.compare.list(), COMPARE_KEY);
+      return storefrontRead ? storefrontRead('compare', (data) => data, fallback) : fallback();
+    },
     {
       revalidateOnFocus: false,
       revalidateIfStale: false,

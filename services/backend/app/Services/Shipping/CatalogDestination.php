@@ -23,7 +23,12 @@ class CatalogDestination
                 $snapshot = app(AddressDirectoryClient::class)->hierarchy($request->input('directory_external_id'));
             } catch (\RuntimeException $error) {
                 report($error);
-                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => 'Адресный справочник временно недоступен.'], 503));
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                    'message' => 'Адресный справочник временно недоступен.',
+                    'code' => 'address_directory_unavailable',
+                    'location_resolved' => false,
+                    'availability_confirmed' => false,
+                ], 503));
             }
             $target = $snapshot['target'] ?? [];
             if (\App\Services\Address\AddressHierarchy::isLocality($target)) {

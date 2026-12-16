@@ -6,6 +6,7 @@ import type { ProductPagePayload } from '../../../lib/api';
 import { useSSR } from '../../../contexts/ssr-context';
 import { useLocationParams } from '../../../hooks/useLocationParams';
 import { getProductKey } from '../../../utils/ssr-to-swr';
+import { isDirectoryUnavailable } from '../../../lib/product-list-search';
 
 export type ProductPageStatus = 'ready' | 'loading' | 'not-found' | 'error';
 
@@ -21,7 +22,8 @@ export function useProductPage(slug: string | undefined) {
   const ssrOffer = ssrContext?.privateOfferContext ?? null;
 
   const ssrPayload: ProductPagePayload | undefined =
-    ssr?.product && ssr.product.slug === slug && ssrOffer === offer
+    ssr?.product && ssr.product.slug === slug && ssrOffer === offer &&
+      !params.directory_external_id && params.region_id === ssrContext?.region?.id
       ? {
           product: ssr.product,
           variant_info: ssr.variant_info,
@@ -43,7 +45,8 @@ export function useProductPage(slug: string | undefined) {
     dedupingInterval: 60_000,
     // С закрытой ценой прошлый ответ не держим: иначе при смене предложения на экране
     // на мгновение останется цена другого контекста
-    keepPreviousData: !offer,
+    keepPreviousData: false,
+    shouldRetryOnError: false,
   });
 
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -63,7 +66,8 @@ export function useProductPage(slug: string | undefined) {
   const product = data?.product && data.product.slug === slug ? data.product : null;
 
   let status: ProductPageStatus;
-  if (product) status = 'ready';
+  if (isDirectoryUnavailable(error)) status = 'error';
+  else if (product) status = 'ready';
   else if (error) status = error.status === 404 ? 'not-found' : 'error';
   else if (isLoading || data === undefined || (data.product && data.product.slug !== slug))
     status = 'loading';
@@ -71,5 +75,5 @@ export function useProductPage(slug: string | undefined) {
 
   const related = Array.isArray(data?.related?.data) && product ? data.related.data : [];
 
-  return { product, status, related, isRefreshing, retry: () => mutate() };
+  return { product, status, related, isRefreshing, directoryUnavailable: isDirectoryUnavailable(error), retry: () => mutate() };
 }

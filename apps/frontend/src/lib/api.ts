@@ -2,13 +2,14 @@ import type { DimensionKey } from './catalog-query';
 import { checkoutIdempotencyKey } from './checkout-idempotency';
 import { guestOrderHeaders, saveGuestOrderToken } from './guest-order-access';
 import { retryWithoutDirectory, toProductListSearch } from './product-list-search';
+import { markSessionChanged } from './session-queue';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 
 const API_TIMEOUT_MS = 20_000;
 
 // Очередь сессии и вход не обрываем: сервер доработает запрос и запишет сессию поверх следующего
-const NO_TIMEOUT_PREFIXES = ['/cart', '/wishlist', '/compare', '/counters', '/orders', '/auth'];
+const NO_TIMEOUT_PREFIXES = ['/cart', '/wishlist', '/compare', '/counters', '/orders', '/auth', '/storefront/bootstrap'];
 
 const needsTimeout = (endpoint: string) =>
   !NO_TIMEOUT_PREFIXES.some(
@@ -25,7 +26,16 @@ async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> 
   const controller = !options?.signal && needsTimeout(cleanEndpoint) ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), API_TIMEOUT_MS) : undefined;
   try {
-    return await request<T>(url, { ...options, signal: controller?.signal ?? options?.signal });
+    const result = await request<T>(url, { ...options, signal: controller?.signal ?? options?.signal });
+    const method = options?.method?.toUpperCase() ?? 'GET';
+    if (method !== 'GET' && method !== 'HEAD') {
+      const path = cleanEndpoint.split('?')[0];
+      if (/^\/cart(?:\/|$)/.test(path) || path === '/orders') markSessionChanged('cart');
+      else if (/^\/wishlist(?:\/|$)/.test(path)) markSessionChanged('wishlist');
+      else if (/^\/compare(?:\/|$)/.test(path)) markSessionChanged('compare');
+      else if (['/auth/login', '/auth/logout', '/auth/register', '/auth/profile'].includes(path)) markSessionChanged('auth');
+    }
+    return result;
   } catch (err) {
     if (controller?.signal.aborted) {
       throw Object.assign(new Error(`API Timeout after ${API_TIMEOUT_MS}ms`), { status: 504 });
@@ -93,9 +103,7 @@ const locationSearch = (params?: LocationParams, query = new URLSearchParams()) 
 };
 
 const productList = (endpoint: string, params?: LocationParams) =>
-  retryWithoutDirectory((p: LocationParams) =>
-    fetchAPI<{ data: Product[] }>(`${endpoint}${locationSearch(p)}`),
-  )(params ?? {});
+  fetchAPI<{ data: Product[] }>(`${endpoint}${locationSearch(params)}`);
 
 export interface CustomerLocality {
   externalId: string;
@@ -135,7 +143,22 @@ export interface DirectoryRegion {
   label: string;
 }
 
+export interface StorefrontSummary {
+  user: User | null;
+  counters: { cart: number; wishlist: number; compare: number };
+}
+
+export interface StorefrontBootstrap extends StorefrontSummary {
+  cart: Cart;
+  wishlist: { data: WishlistItem[] };
+  compare: { products: Product[]; count: number };
+}
+
 export const api = {
+  storefront: {
+    bootstrap: (regionId?: number) =>
+      fetchAPI<StorefrontBootstrap>(`/storefront/bootstrap${locationSearch({ region_id: regionId })}`),
+  },
   /** Справочник адресов: регион, затем пункт внутри него (бэкендер, 21.10) */
   addressDirectory: {
     options: (level: 'localities' | 'streets' | 'buildings', parentExternalId: string | null, q: string, signal?: AbortSignal) => {
@@ -375,38 +398,37 @@ export const api = {
     list: () => fetchAPI<{ data: Category[] }>('/categories'),
     get: (slug: string) => fetchAPI<{ category: Category }>(`/categories/${slug}`),
     tree: () => fetchAPI<{ tree: Category[] }>('/categories/tree'),
+    menuTree: () => fetchAPI<{ tree: Category[] }>('/categories/tree?view=menu'),
   },
   // Комнаты — вторая таксономия; формат ответов совпадает с categories.
   rooms: {
     list: () => fetchAPI<{ data: Category[] }>('/rooms'),
     get: (slug: string) => fetchAPI<{ category: Category }>(`/rooms/${slug}`),
     tree: () => fetchAPI<{ tree: Category[] }>('/rooms/tree'),
+    menuTree: () => fetchAPI<{ tree: Category[] }>('/rooms/tree?view=menu'),
   },
   products: {
     /** Справочник адресов ответил 503 — повтор без пункта (market-docs/15) */
     list: (params: ProductListParams = {}) =>
-      retryWithoutDirectory((p) =>
-        fetchAPI<ProductListResponse>(`/products?${toProductListSearch(p)}`),
+      retryWithoutDirectory(
+        (p) => fetchAPI<ProductListResponse>(`/products?${toProductListSearch(p)}`),
+        (response) => ({ ...response, location_resolved: false, availability_confirmed: false }),
       )(params),
     /** Только число карточек — те же фильтры, без товаров и meta.filters */
     count: (params: ProductListParams = {}) =>
-      retryWithoutDirectory((p) =>
-        fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(p)}`),
-      )(params),
+      fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(params)}`),
     get: (slug: string, params?: { color?: string; size?: string } & LocationParams) =>
-      retryWithoutDirectory((p: typeof params = {}) => {
+      {
         const query = new URLSearchParams();
-        if (p.color) query.append('color', p.color);
-        if (p.size) query.append('size', p.size);
-        return fetchAPI<ProductPagePayload>(`/products/${slug}${locationSearch(p, query)}`);
-      })(params ?? {}),
+        if (params?.color) query.append('color', params.color);
+        if (params?.size) query.append('size', params.size);
+        return fetchAPI<ProductPagePayload>(`/products/${slug}${locationSearch(params, query)}`);
+      },
     featured: (params?: LocationParams) => productList('/products/featured', params),
     new: (params?: LocationParams) => productList('/products/new', params),
     sale: (params?: LocationParams) => productList('/products/sale', params),
-    collection: (slug: string, params?: { region_id?: number }) => {
-      const query = new URLSearchParams();
-      if (params?.region_id) query.append('region_id', params.region_id.toString());
-      const suffix = query.toString() ? `?${query.toString()}` : '';
+    collection: (slug: string, params?: LocationParams) => {
+      const suffix = locationSearch(params);
       return fetchAPI<{ data: Product[]; collection?: { slug: string; name: string } }>(
         `/products/collections/${slug}${suffix}`,
       );
@@ -701,6 +723,8 @@ export interface Category {
   name: string;
   slug: string;
   description: string | null;
+  /** Plain display text for HTML descriptions; null for legacy plain descriptions. */
+  description_text?: string | null;
   image: string | null;
   image_thumb: string | null;
   image_hd: string | null;
@@ -938,9 +962,24 @@ export interface VariantInfo {
   available_colors_for_size: Array<{ id: number; name: string; slug: string; code: string | null }>;
 }
 
+export interface CatalogColorFacet {
+  id?: number | null;
+  slug?: string | null;
+  name?: string | null;
+  hex?: string | null;
+  count?: number;
+}
+
 export interface FiltersMeta {
   price: { min: number; max: number };
-  colors: ColorOption[];
+  colors: CatalogColorFacet[];
+  color_elements?: {
+    id: number;
+    name: string;
+    slug: string;
+    filter_name: string;
+    values: CatalogColorFacet[];
+  }[];
   sizes: SizeOption[];
   attributes: {
     id: number;
@@ -968,6 +1007,8 @@ export interface FiltersMeta {
 
 export interface ProductListResponse {
   data: Product[];
+  location_resolved?: boolean;
+  availability_confirmed?: boolean;
   meta?: {
     current_page?: number;
     last_page?: number;
@@ -989,6 +1030,7 @@ export interface ProductListParams {
   per_page?: number;
   page?: number;
   colors?: string[];
+  element_colors?: Record<string, string[]>;
   sizes?: string[];
   attributes?: Record<string, string[]>;
   /** slug атрибута → строка поиска */

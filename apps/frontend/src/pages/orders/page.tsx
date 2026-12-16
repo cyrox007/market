@@ -27,7 +27,7 @@ export default function Orders() {
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
   const orders = useSWR(user ? ['account', user.id, 'compact-orders', group, page] : null,
     () => runSessionRead(() => api.orders.listCompact({ page, per_page: 10, group: group === 'all' ? undefined : group })),
-    { keepPreviousData: false, shouldRetryOnError: false });
+    { keepPreviousData: false, shouldRetryOnError: false, refreshInterval: 60_000 });
   const visible = orders.data?.data ?? [];
   const setPage = (value: number) => setParams(current => {
     const next = new URLSearchParams(current);

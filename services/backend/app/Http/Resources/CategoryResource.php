@@ -5,6 +5,7 @@ namespace App\Http\Resources;
 use App\Services\Seo\SeoApiTransformer;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Str;
 
 class CategoryResource extends JsonResource
 {
@@ -23,6 +24,7 @@ class CategoryResource extends JsonResource
             'name' => $this->name,
             'slug' => $this->slug ?? \Str::slug($this->name),
             'description' => $this->description,
+            'description_text' => $this->htmlDescriptionText($this->description),
             'popular_title' => $this->popular_title,
             'regional' => app(\App\Services\Product\CategoryRegionalText::class)->render($this->resource, $request),
             'image' => $media ? $media->getUrl() : null,
@@ -40,5 +42,18 @@ class CategoryResource extends JsonResource
             'full_path' => $this->full_path,
             'full_path_array' => $this->when(property_exists($this->resource, 'full_path_array'), fn() => $this->full_path_array),
         ];
+    }
+    /** Keep the existing description contract; provide display text for rich HTML. */
+    private function htmlDescriptionText(?string $description): ?string
+    {
+        if ($description === null || $description === strip_tags($description)) {
+            return null;
+        }
+
+        $html = Str::sanitizeHtml($description);
+        $html = preg_replace('~<br\b[^>]*>|</(?:p|div|li|h[1-6])\s*>~i', "\n", $html) ?? $html;
+        $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        return trim(preg_replace('/\n[\h\n]+/u', "\n", $text) ?? $text);
     }
 }

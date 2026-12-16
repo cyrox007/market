@@ -47,7 +47,10 @@ export default function CategoryCarouselConnected() {
     }),
   );
 
-  const withDemo = items.length >= 9 ? items : [...items, ...DEMO_EXTRA_CATEGORIES.map(toItem)];
+  const fallbackItems = DEMO_EXTRA_CATEGORIES.map(toItem).filter(
+    (fallback) => !items.some((item) => item.to === fallback.to),
+  );
+  const withDemo = items.length >= 9 ? items : [...items, ...fallbackItems];
 
   return <CategoryCarousel items={withDemo} />;
 }

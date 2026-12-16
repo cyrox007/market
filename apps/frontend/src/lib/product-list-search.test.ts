@@ -38,13 +38,13 @@ describe('параметры списка товаров → строка зап
   });
 });
 
-const failure = (status: number) => Object.assign(new Error(`API Error: ${status}`), { status });
+const failure = (status: number, code?: string) => Object.assign(new Error(`API Error: ${status}`), { status, data: { code } });
 
 describe('справочник адресов недоступен (503)', () => {
   it('повтор без пункта, «по расстоянию» — по популярности: каталог не пустой', async () => {
     const fetch = vi
       .fn()
-      .mockRejectedValueOnce(failure(503))
+      .mockRejectedValueOnce(failure(503, 'address_directory_unavailable'))
       .mockResolvedValueOnce({ data: [] });
     const params = {
       page: 1,
@@ -53,7 +53,7 @@ describe('справочник адресов недоступен (503)', () =>
       sort_by: 'distance',
       sort_order: 'asc' as const,
     };
-    await expect(retryWithoutDirectory(fetch)(params)).resolves.toEqual({ data: [] });
+    await expect(retryWithoutDirectory(fetch, (result) => ({ ...result, availability_confirmed: false }))(params)).resolves.toEqual({ data: [], availability_confirmed: false });
     expect(fetch).toHaveBeenLastCalledWith({
       page: 1,
       region_id: 7,
@@ -68,6 +68,10 @@ describe('справочник адресов недоступен (503)', () =>
       retryWithoutDirectory(other)({ page: 1, directory_external_id: 'x' }),
     ).rejects.toMatchObject({ status: 500 });
     expect(other).toHaveBeenCalledTimes(1);
+
+    const overloaded = vi.fn().mockRejectedValue(failure(503));
+    await expect(retryWithoutDirectory(overloaded)({ page: 1, directory_external_id: 'x' })).rejects.toMatchObject({ status: 503 });
+    expect(overloaded).toHaveBeenCalledTimes(1);
 
     const plain = vi.fn().mockRejectedValue(failure(503));
     await expect(retryWithoutDirectory(plain)({ page: 1 })).rejects.toMatchObject({ status: 503 });

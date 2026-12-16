@@ -11,6 +11,7 @@ import AllFiltersButton from './AllFiltersButton';
 import { filterAvailability } from '../fields/availability';
 import { basicFilters, type BasicFilterKey } from '../fields/basicFilters';
 import FilterDropdown from './FilterDropdown';
+import ColorList from '../fields/ColorList';
 import OnSalePill from './OnSalePill';
 import SortControl from '../../../../components/catalog/SortControl';
 
@@ -94,6 +95,15 @@ export default function CatalogToolbar({
           {body}
         </FilterDropdown>
       ))}
+      {(meta?.colors?.length || query.colors.length) ? (
+        <FilterDropdown label="Цвет" surface="colors" draft={draft} className="w-[264px]">
+          <ColorList
+            colors={meta?.colors}
+            selected={draft.draft.colors}
+            onChange={(colors) => draft.set({ colors })}
+          />
+        </FilterDropdown>
+      ) : null}
       {available.onSale && (
         <OnSalePill checked={query.onSale} onChange={(onSale) => applyNow({ onSale })} />
       )}

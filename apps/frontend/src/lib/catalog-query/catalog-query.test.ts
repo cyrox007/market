@@ -60,6 +60,17 @@ describe('адрес ↔ запрос каталога', () => {
     expect(toCatalogSearch(query)).toBe(search);
   });
 
+  it('канонизирует цвета каждого элемента и включает их в подпись запроса', () => {
+    const query = parseCatalogQuery(
+      '?element_colors[legs][]=black&element_colors[fasad][]=white&element_colors[fasad][]=oak,white&element_colors[empty][]=',
+    );
+    expect(query.elementColors).toEqual({ fasad: ['oak', 'white'], legs: ['black'] });
+    expect(filtersSignature(query)).toBe(
+      'element_colors%5Bfasad%5D%5B%5D=oak&element_colors%5Bfasad%5D%5B%5D=white&element_colors%5Blegs%5D%5B%5D=black',
+    );
+    expect(parseCatalogQuery(toCatalogSearch(query)).elementColors).toEqual(query.elementColors);
+  });
+
   it('повторы и пустые значения в списках отбрасываются', () => {
     const query = parseCatalogQuery('?colors=grey,,grey&colors=red&attr_mechanism=&on_sale=0');
     expect(query.colors).toEqual(['grey', 'red']);
