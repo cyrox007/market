@@ -55,12 +55,16 @@ describe('fetchCatalogPage', () => {
     await oldRequest;
   });
 
-  it('отменяет запросы предыдущего раздела при переходе в другой раздел', async () => {
+  it('позволяет отменить старый раздел, не затрагивая запросы другого раздела', async () => {
     let oldSignal: AbortSignal | undefined;
+    let newSignal: AbortSignal | undefined;
     let resolveOld!: (value: ProductListResponse) => void;
     const old = new Promise<ProductListResponse>((resolve) => { resolveOld = resolve; });
     list.mockImplementation((p: ProductListParams, signal?: AbortSignal) => {
-      if (p.category_slug === 'stulya') return Promise.resolve(answer(2));
+      if (p.category_slug === 'stulya') {
+        newSignal = signal;
+        return Promise.resolve(answer(2));
+      }
       oldSignal = signal;
       return old;
     });
@@ -68,8 +72,9 @@ describe('fetchCatalogPage', () => {
     const oldRequest = fetchCatalogPage('category:divany', params());
     await Promise.resolve();
     await fetchCatalogPage('category:stulya', { category_slug: 'stulya', page: 1 });
-    abortCatalogPageRequests('category:stulya', JSON.stringify({ category_slug: 'stulya' }));
+    abortCatalogPageRequests('category:divany', '__section_changed__');
     expect(oldSignal?.aborted).toBe(true);
+    expect(newSignal?.aborted).toBe(false);
     resolveOld(answer(1));
     await oldRequest;
   });

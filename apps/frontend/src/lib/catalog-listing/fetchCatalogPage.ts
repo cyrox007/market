@@ -22,7 +22,7 @@ const signatureWithoutPage = (params: ProductListParams) => {
 /** Abort requests made obsolete by a changed filter/sort selection. */
 export function abortCatalogPageRequests(section: string, keepSignature: string): void {
   for (const [key, request] of inFlight) {
-    if (request.section === section && request.filterSignature === keepSignature) continue;
+    if (request.section !== section || request.filterSignature === keepSignature) continue;
     request.controller.abort();
     inFlight.delete(key);
   }

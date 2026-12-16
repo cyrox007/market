@@ -63,10 +63,15 @@ export function useCatalogListing({
   const pageRequestParams = { ...base };
   delete pageRequestParams.page;
   const pageRequestSignature = JSON.stringify(pageRequestParams);
+  const previousSection = useRef(section);
   const filterController = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (previousSection.current !== section) {
+      abortCatalogPageRequests(previousSection.current, '__section_changed__');
+    }
     abortCatalogPageRequests(section, pageRequestSignature);
+    previousSection.current = section;
   }, [section, pageRequestSignature]);
 
   const [appending, setAppending] = useState<number | null>(null);
