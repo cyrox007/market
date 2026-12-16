@@ -262,8 +262,7 @@ class ProductClassicForm extends ProductForm
 
                         \App\Filament\Forms\AttributeValueSelect::make('attribute_value_id')
                             ->label('Значение')
-                            ->options(fn (Field $component, Get $get) => ProductAttributeFormLookup::current()
-                                ->values($component, $get->integer('attribute_id', isNullable: true), ordered: true))
+                            ->withLazyValues()
                             ->multiple(fn (Field $component, Get $get) => (bool) ProductAttributeFormLookup::current()
                                 ->attribute($component, $get->integer('attribute_id', isNullable: true))?->is_multiple)
                             ->searchable()

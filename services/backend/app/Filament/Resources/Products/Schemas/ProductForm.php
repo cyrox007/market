@@ -572,17 +572,7 @@ class ProductForm
 
                         \App\Filament\Forms\AttributeValueSelect::make('attribute_value_id')
                             ->label('Значение')
-                            ->options(function ($get) {
-                                $attributeId = $get('attribute_id');
-                                if (!$attributeId) {
-                                    return [];
-                                }
-                                $attr = Attribute::find($attributeId);
-                                if (!$attr) {
-                                    return [];
-                                }
-                                return $attr->values()->orderBy('sort_order')->pluck('value', 'id');
-                            })
+                            ->withLazyValues()
                             ->multiple(function ($get) {
                                 $attributeId = $get('attribute_id');
                                 if (!$attributeId) {

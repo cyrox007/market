@@ -260,18 +260,7 @@ class ProductTabbedForm extends ProductForm
 
                         \App\Filament\Forms\AttributeValueSelect::make('attribute_value_id')
                             ->label('Значение')
-                            ->options(function ($get) {
-                                $attributeId = $get('attribute_id');
-                                if (! $attributeId) {
-                                    return [];
-                                }
-
-                                return AttributeValue::query()
-                                    ->where('attribute_id', $attributeId)
-                                    ->orderBy('sort_order')
-                                    ->orderBy('value')
-                                    ->pluck('value', 'id');
-                            })
+                            ->withLazyValues()
                             ->multiple(function ($get) {
                                 $attributeId = $get('attribute_id');
                                 return $attributeId && (bool) Attribute::query()->find($attributeId)?->is_multiple;

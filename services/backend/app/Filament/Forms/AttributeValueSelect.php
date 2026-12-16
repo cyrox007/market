@@ -3,6 +3,7 @@
 namespace App\Filament\Forms;
 
 use App\Filament\Resources\Products\Attributes\AttributeValueQuickCreate;
+use App\Models\Product\AttributeValue;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Utilities\Get;
@@ -12,6 +13,76 @@ use Livewire\Attributes\Renderless;
 /** A value picker whose single/multiple mode can change while editing a row. */
 class AttributeValueSelect extends Select
 {
+    private bool $lazyValues = false;
+
+    /**
+     * Load only saved labels during rendering. Filament requests the options
+     * through its renderless Livewire method when the dropdown is opened.
+     */
+    public function withLazyValues(): static
+    {
+        $this->lazyValues = true;
+
+        return $this
+            ->view('filament.forms.lazy-attribute-value-select')
+            ->searchable()
+            ->optionsLimit(100)
+            ->options(fn (Get $get): array => self::valueOptions($get->integer('attribute_id', isNullable: true)))
+            ->getSearchResultsUsing(fn (Get $get, string $search): array => self::valueOptions(
+                $get->integer('attribute_id', isNullable: true), $search,
+            ))
+            ->getOptionLabelUsing(fn (Get $get, $value): ?string => self::selectedLabels(
+                $get->integer('attribute_id', isNullable: true), [$value],
+            )[$value] ?? null)
+            ->getOptionLabelsUsing(fn (Get $get, array $values): array => self::selectedLabels(
+                $get->integer('attribute_id', isNullable: true), $values,
+            ))
+            ->loadingMessage('Загрузка значений…')
+            ->searchingMessage('Поиск значений…')
+            ->searchPrompt('Поиск по всем значениям характеристики')
+            ->extraAlpineAttributes([
+                // Filament 4.3 uses the same message class for loading and
+                // empty results. Mark only its actual loading state.
+                'x-init' => <<<'JS'
+                    const showLoadingState = select.showLoadingState.bind(select)
+                    select.showLoadingState = (isSearching) => {
+                        showLoadingState(isSearching)
+                        select.dropdown.querySelector('.fi-select-input-message')?.classList.add('attribute-values-loading')
+                    }
+                    JS,
+            ]);
+    }
+
+    private static function valueOptions(?int $attributeId, string $search = ''): array
+    {
+        if (! $attributeId) {
+            return [];
+        }
+
+        return AttributeValue::query()
+            ->where('attribute_id', $attributeId)
+            ->when($search !== '', fn ($query) => $query->where('value', 'like', '%'.$search.'%'))
+            ->orderBy('sort_order')
+            ->orderBy('value')
+            ->orderBy('id')
+            ->limit(100)
+            ->pluck('value', 'id')
+            ->all();
+    }
+
+    private static function selectedLabels(?int $attributeId, array $values): array
+    {
+        if (! $attributeId || $values === []) {
+            return [];
+        }
+
+        return AttributeValue::query()
+            ->where('attribute_id', $attributeId)
+            ->whereKey($values)
+            ->pluck('value', 'id')
+            ->all();
+    }
+
     /**
      * Создание справочного значения для характеристики текущей строки формы.
      */
@@ -41,7 +112,19 @@ class AttributeValueSelect extends Select
     {
         $key = parent::getLivewireKey();
 
-        return $key === null ? null : $key.'.'.($this->isMultiple() ? 'multiple' : 'single');
+        if ($key === null) {
+            return null;
+        }
+
+        $key .= '.'.($this->isMultiple() ? 'multiple' : 'single');
+
+        // A different attribute needs a fresh dropdown even if its selection
+        // mode is unchanged. Do not retain the previous attribute's options.
+        if ($this->lazyValues) {
+            $key .= '.'.(int) ($this->getContainer()->getRawState()['attribute_id'] ?? 0);
+        }
+
+        return $key;
     }
 
     #[ExposedLivewireMethod]
