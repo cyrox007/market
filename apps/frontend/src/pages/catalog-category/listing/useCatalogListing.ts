@@ -207,7 +207,7 @@ export function useCatalogListing({
     filtersMeta,
     filtersError,
     isLoadingFilters: !paused && !currentFilters && !filtersError && filtersLoading,
-    isRefreshingFilters: Boolean(currentFilters) && filtersValidating,
+    isRefreshingFilters: filtersValidating,
     retryFilters,
     loadMore,
     goToPage,
