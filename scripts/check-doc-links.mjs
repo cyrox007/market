@@ -12,6 +12,8 @@ const activeDocs = [
   'services/backend/README.md',
   'market-docs/README.md',
   'market-docs/system-overview.md',
+  'market-docs/onec-direct-orders-read-api.md',
+  'market-docs/onec-direct-products-read-api.md',
   'market-docs/disaster-recovery.md',
   'market-docs/DOCS_POLICY.md',
   'market-docs/documentation-inventory.md',

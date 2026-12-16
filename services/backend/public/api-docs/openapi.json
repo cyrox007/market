@@ -41,7 +41,7 @@
         "type": "apiKey",
         "in": "header",
         "name": "X-1C-Orders-Token",
-        "description": "Заголовок X-1C-Orders-Token. Токен выдаётся через Filament → Интеграции → Доступ 1С к заказам (роль super_admin), хранится только SHA-256; право orders:read, срок действия, возможный whitelist IP и отзыв. Отдельный резервный статический секрет в .env допустим при ONEC_ORDERS_READ_ENABLED=true. Не использовать административную сессию и ONEC_API_KEY."
+        "description": "Заголовок X-1C-Orders-Token. Токен выдаётся через Filament → Интеграции → Доступ 1С к заказам (роль super_admin), хранится только SHA-256; право orders:read для чтения заказов и товаров либо отдельное orders:status:write для статусов, срок действия, возможный whitelist IP и отзыв. Отдельный резервный статический секрет в .env допустим при ONEC_ORDERS_READ_ENABLED=true. Не использовать административную сессию и ONEC_API_KEY."
       }
     },
     "schemas": {
@@ -3670,6 +3670,219 @@
               }
             },
             "description": "История статусов, включая прошлые допуском ранее события"
+          }
+        }
+      },
+      "OneCProductWarehouseStock": {
+        "type": "object",
+        "required": [
+          "warehouse_id",
+          "warehouse_external_id",
+          "warehouse_name",
+          "quantity",
+          "reserved_quantity",
+          "cart_reserved_quantity",
+          "available_quantity"
+        ],
+        "properties": {
+          "warehouse_id": {
+            "type": "integer",
+            "description": "Внутренний ID склада"
+          },
+          "warehouse_external_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "Внешний код склада"
+          },
+          "warehouse_name": {
+            "type": "string",
+            "description": "Название склада"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Физический остаток"
+          },
+          "reserved_quantity": {
+            "type": "number",
+            "description": "Резерв заказов"
+          },
+          "cart_reserved_quantity": {
+            "type": "number",
+            "description": "Неистёкшие резервы корзин"
+          },
+          "available_quantity": {
+            "type": "number",
+            "description": "Свободный остаток, не меньше нуля"
+          }
+        }
+      },
+      "OneCProductReadItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "parent_id",
+          "name",
+          "external_id",
+          "sku",
+          "type",
+          "sold_only_in_bundle",
+          "price",
+          "original_price",
+          "stock",
+          "available_stock",
+          "available_to_order",
+          "stocks",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Внутренний ID позиции"
+          },
+          "parent_id": {
+            "type": "integer",
+            "nullable": true,
+            "description": "ID родительской карточки"
+          },
+          "name": {
+            "type": "string",
+            "description": "Наименование конкретной позиции"
+          },
+          "external_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "Собственный внешний код; не наследуется"
+          },
+          "sku": {
+            "type": "string",
+            "nullable": true,
+            "description": "Собственный SKU; сохраняйте ведущие нули"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "simple",
+              "variant",
+              "bundle"
+            ]
+          },
+          "sold_only_in_bundle": {
+            "type": "boolean",
+            "description": "Позиция продаётся только в комплекте"
+          },
+          "price": {
+            "type": "string",
+            "nullable": true,
+            "description": "Сохранённая базовая цена SKU в RUB, без динамических правил",
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+          },
+          "original_price": {
+            "type": "string",
+            "nullable": true,
+            "description": "Сохранённая исходная цена в RUB",
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+          },
+          "stock": {
+            "type": "number",
+            "nullable": true,
+            "description": "Суммарный физический остаток активных количественных складов; null у виртуального комплекта"
+          },
+          "available_stock": {
+            "type": "number",
+            "nullable": true,
+            "description": "Свободный остаток после резервов заказов и корзин; null у виртуального комплекта"
+          },
+          "available_to_order": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Доступность под заказ, не фиктивный остаток; null у виртуального комплекта"
+          },
+          "stocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OneCProductWarehouseStock"
+            }
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Дата изменения записи товара, не курсор изменений складов или ценовых правил"
+          }
+        }
+      },
+      "OneCProductsReadResponse": {
+        "type": "object",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OneCProductReadItem"
+            }
+          },
+          "meta": {
+            "type": "object",
+            "required": [
+              "limit",
+              "snapshot_max_id",
+              "next_after_id",
+              "has_more",
+              "as_of",
+              "mode",
+              "currency",
+              "price_scope",
+              "stock_scope"
+            ],
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "snapshot_max_id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "next_after_id": {
+                "type": "integer",
+                "nullable": true
+              },
+              "has_more": {
+                "type": "boolean"
+              },
+              "as_of": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "list"
+                ]
+              },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "RUB"
+                ]
+              },
+              "price_scope": {
+                "type": "string",
+                "enum": [
+                  "catalog_base"
+                ]
+              },
+              "stock_scope": {
+                "type": "string",
+                "enum": [
+                  "global"
+                ]
+              }
+            }
           }
         }
       },
@@ -11213,6 +11426,119 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/integration/1c/products": {
+      "get": {
+        "operationId": "readProductsForOneC",
+        "tags": [
+          "Integration 1C"
+        ],
+        "summary": "Прямое чтение товаров, цен, кодов и складских остатков для 1С",
+        "description": "READ-only из первичной БД Laravel. Тот же X-1C-Orders-Token с orders:read, что и у списка заказов; токен записи статусов не подходит. Активные простые товары и отдельные активные SKU активного родителя. Цены каталожные, остатки глобальные по активным количественным складам; виртуальные комплекты не имеют собственного физического остатка. Общий лимит с чтением заказов. ID-пагинация не является журналом изменений или транзакционным снимком. Полный контракт: market-docs/onec-direct-products-read-api.md.",
+        "security": [
+          {
+            "oneCOrdersToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "query",
+            "required": false,
+            "description": "Точный внутренний ID позиции",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "external_id",
+            "in": "query",
+            "required": false,
+            "description": "Точный внешний код (по правилам сравнения БД)",
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          },
+          {
+            "name": "sku",
+            "in": "query",
+            "required": false,
+            "description": "Точный SKU (по правилам сравнения БД)",
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          },
+          {
+            "name": "after_id",
+            "in": "query",
+            "required": false,
+            "description": "Последний обработанный ID предыдущей страницы",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "snapshot_max_id",
+            "in": "query",
+            "required": false,
+            "description": "Верхняя граница из meta первой страницы",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Размер страницы",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Список товарных позиций",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OneCProductsReadResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Отсутствует действительный токен с правом orders:read"
+          },
+          "403": {
+            "description": "HTTPS обязателен на production"
+          },
+          "422": {
+            "description": "Неверные параметры или курсор",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Общий лимит чтения исчерпан; повторить после Retry-After"
+          },
+          "500": {
+            "description": "Ошибка сервера"
+          }
+        }
       }
     },
     "/api/v1/integration/1c/orders": {
