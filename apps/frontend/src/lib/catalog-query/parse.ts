@@ -1,4 +1,4 @@
-import { readAttributes, readElementColors, readLists } from './lists';
+import { readAttributeSearch, readAttributes, readElementColors, readLists } from './lists';
 import { readRanges } from './ranges';
 import { readSort } from './sort';
 import { MANUFACTURER_ATTRIBUTE, type CatalogQuery } from './types';
@@ -12,7 +12,8 @@ export function parseCatalogQuery(search: string | URLSearchParams): CatalogQuer
   const params = new URLSearchParams(search);
   const lists = readLists(params);
   // attr_proizvoditel — формат API; в запросе это производители
-  const { [MANUFACTURER_ATTRIBUTE]: makers = [], ...attributes } = readAttributes(params);
+  const { [MANUFACTURER_ATTRIBUTE]: makers = [] as string[], ...attributes }: Record<string, string[]> =
+    readAttributes(params);
   return {
     page: readPage(params),
     sort: readSort(params),
@@ -20,6 +21,7 @@ export function parseCatalogQuery(search: string | URLSearchParams): CatalogQuer
     ...lists,
     manufacturers: [...new Set([...lists.manufacturers, ...makers])],
     attributes,
+    attributeSearch: readAttributeSearch(params),
     elementColors: readElementColors(params),
     onSale: params.get('on_sale') === '1',
   };

@@ -51,6 +51,9 @@ export function toProductListSearch(params: ProductListParams = {}): string {
   for (const [slug, values] of Object.entries(params.attributes ?? {})) {
     for (const value of values) query.append(`attributes[${slug}][]`, value);
   }
+  for (const [slug, term] of Object.entries(params.attribute_search ?? {})) {
+    query.append(`attribute_search[${slug}]`, term);
+  }
   for (const name of AFTER_ATTRIBUTES) append(query, name, params[name]);
   return query.toString();
 }

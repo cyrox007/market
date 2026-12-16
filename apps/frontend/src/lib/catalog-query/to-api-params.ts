@@ -48,6 +48,7 @@ export function toApiParams(query: CatalogQuery, scope: CatalogScope): ProductLi
     ? { ...query.attributes, [MANUFACTURER_ATTRIBUTE]: query.manufacturers }
     : query.attributes;
   if (Object.keys(attributes).length) params.attributes = attributes;
+  if (Object.keys(query.attributeSearch).length) params.attribute_search = query.attributeSearch;
   if (query.onSale) params.on_sale = true;
   return params;
 }

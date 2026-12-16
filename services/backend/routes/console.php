@@ -28,6 +28,7 @@ if (config('activity_audit.enabled')) {
 // Full catalog-quality and image checks run in the scheduler, never in a web request.
 // The bank sandbox deliberately schedules only its own two commands.
 Schedule::command('catalog:audit-cards')->dailyAt('03:30')->withoutOverlapping(180);
+Schedule::command('catalog:sync-filter-search')->hourly()->withoutOverlapping(30);
 
 Schedule::command('payments:reconcile-sberbank')->everyMinute()->withoutOverlapping(10)->runInBackground();
 Schedule::command('orders:recover-integration')->everyFiveMinutes()->withoutOverlapping(5);

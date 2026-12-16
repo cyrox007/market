@@ -60,8 +60,9 @@ class CatalogFilterService
             $except,
         );
         unset($mandatory['colors']);
+        $input['attribute_search'] = $this->searchTerms($input['attribute_search'] ?? []);
         if ($except !== null) {
-            unset($attrs[$except], $input[$except.'_min'], $input[$except.'_max']);
+            unset($attrs[$except], $input['attribute_search'][$except], $input[$except.'_min'], $input[$except.'_max']);
             if (isset(self::DIMENSIONS[$except])) {
                 unset($attrs[self::DIMENSIONS[$except]]);
             }
@@ -90,7 +91,8 @@ class CatalogFilterService
 
     private function hasPredicates(array $filters): bool
     {
-        if (! empty($filters['attributes']) || ! empty($filters['on_sale']) || $this->colors->hasPredicates($filters)) {
+        if (! empty($filters['attributes']) || ! empty($filters['attribute_search']) || ! empty($filters['on_sale'])
+            || $this->colors->hasPredicates($filters)) {
             return true;
         }
         foreach (array_merge(['price'], array_keys(self::DIMENSIONS)) as $key) {
@@ -137,6 +139,21 @@ class CatalogFilterService
                     ->where(function ($v) use ($resolved, $custom) {
                         $v->whereIn('av.attribute_value_id', $resolved)->orWhereIn('av.custom_value', $custom);
                     });
+            });
+        }
+        foreach ($filters['attribute_search'] ?? [] as $slug => $term) {
+            $attribute = $this->attribute($slug);
+            if (! $attribute) {
+                $sku->whereRaw('1 = 0');
+
+                continue;
+            }
+            $pattern = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term).'%';
+            $sku->whereExists(function ($sub) use ($attribute, $pattern) {
+                $sub->selectRaw('1')->fromSub($this->effectiveRows($attribute), 'av')
+                    ->leftJoin('product_attribute_values as searched_value', 'searched_value.id', '=', 'av.attribute_value_id')
+                    ->whereColumn('av.sku_id', 'products.id')
+                    ->whereRaw('COALESCE(searched_value.value, av.custom_value) LIKE ?', [$pattern]);
             });
         }
         $this->colors->apply($sku, $filters);
@@ -191,6 +208,20 @@ class CatalogFilterService
             is_array($values) ? $values : explode(',', (string) $values)), fn ($v) => $v !== '')));
     }
 
+    /** @return array<string, string> строка поиска по ЧПУ характеристики */
+    private function searchTerms(mixed $input): array
+    {
+        $terms = [];
+        foreach (is_array($input) ? $input : [] as $slug => $term) {
+            $term = is_string($term) ? trim($term) : '';
+            if ($term !== '') {
+                $terms[(string) $slug] = mb_substr($term, 0, 100);
+            }
+        }
+
+        return $terms;
+    }
+
     /** One storage pivot; a SKU's own attribute overrides an inherited root attribute. */
     private function rows(Attribute $attribute): \Illuminate\Database\Query\Builder
     {
@@ -198,18 +229,27 @@ class CatalogFilterService
             ->select('product_id', 'attribute_value_id', 'custom_value'), 'stored');
     }
 
-    private function effectiveRows(Attribute $attribute): \Illuminate\Database\Query\Builder
+    /** @param Attribute|Attribute[] $attributes */
+    private function effectiveRows(Attribute|array $attributes, array|Builder|null $skus = null): \Illuminate\Database\Query\Builder
     {
-        $direct = $this->rows($attribute)->selectRaw('product_id as sku_id, attribute_value_id, custom_value');
+        $attributes = is_array($attributes) ? $attributes : [$attributes];
+        $within = fn ($query, string $column) => $skus === null ? $query : $query->whereIn($column, is_array($skus) ? $skus : clone $skus);
+        $direct = $within(DB::table('product_product_attributes as own')
+            ->whereIn('own.attribute_id', array_map(fn (Attribute $attribute) => $attribute->id, $attributes)), 'own.product_id')
+            ->selectRaw('own.attribute_id, own.product_id as sku_id, own.attribute_value_id, own.custom_value');
         // Variation attributes are SKU-specific; parent's option list must not grant every SKU all colors.
-        if ($attribute->is_use_in_variations || $attribute->slug === Attribute::SLUG_SIZE) {
+        $inheritable = array_values(array_map(fn (Attribute $attribute) => $attribute->id, array_filter($attributes,
+            fn (Attribute $attribute) => ! $attribute->is_use_in_variations && $attribute->slug !== Attribute::SLUG_SIZE)));
+        if ($inheritable === []) {
             return $direct;
         }
-        $inherited = DB::table('products as inheriting_sku')
-            ->joinSub($this->rows($attribute), 'root_value', 'root_value.product_id', '=', 'inheriting_sku.parent_product_id')
-            ->whereNotExists(fn ($q) => $q->selectRaw('1')->fromSub($this->rows($attribute), 'own_value')
-                ->whereColumn('own_value.product_id', 'inheriting_sku.id'))
-            ->selectRaw('inheriting_sku.id as sku_id, root_value.attribute_value_id, root_value.custom_value');
+        $inherited = $within(DB::table('products as inheriting_sku')
+            ->join('product_product_attributes as root_value', 'root_value.product_id', '=', 'inheriting_sku.parent_product_id')
+            ->whereIn('root_value.attribute_id', $inheritable), 'inheriting_sku.id')
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('product_product_attributes as sku_value')
+                ->whereColumn('sku_value.product_id', 'inheriting_sku.id')
+                ->whereColumn('sku_value.attribute_id', 'root_value.attribute_id'))
+            ->selectRaw('root_value.attribute_id, inheriting_sku.id as sku_id, root_value.attribute_value_id, root_value.custom_value');
 
         return $direct->unionAll($inherited);
     }
@@ -227,6 +267,26 @@ class CatalogFilterService
         }
 
         return $valid->selectRaw('sku_id, CAST(raw_mm AS DECIMAL(15,3)) as mm')->whereRaw('CAST(raw_mm AS DECIMAL(15,3)) > 0');
+    }
+
+    /** Значения характеристик с общим набором SKU одним запросом. @param Attribute[] $attributes */
+    private function facetValues(array $attributes, array|Builder $skus): array
+    {
+        $values = [];
+        DB::query()->fromSub($this->effectiveRows($attributes, $skus), 'facet')
+            ->leftJoin('product_attribute_values as val', 'val.id', '=', 'facet.attribute_value_id')
+            ->selectRaw('facet.attribute_id, facet.attribute_value_id, facet.custom_value, val.value, val.slug, COUNT(DISTINCT facet.sku_id) as product_count')
+            ->groupBy('facet.attribute_id', 'facet.attribute_value_id', 'facet.custom_value', 'val.value', 'val.slug')
+            ->get()->each(function ($v) use (&$values) {
+                $name = trim((string) ($v->value ?? $v->custom_value));
+                if ($name !== '') {
+                    $values[$v->attribute_id][] = ['id' => $v->attribute_value_id, 'name' => $name, 'value' => $name,
+                        'slug' => $v->slug ?: (Str::slug($name) ?: 'value-'.substr(sha1(mb_strtolower($name)), 0, 12)),
+                        'count' => (int) $v->product_count];
+                }
+            });
+
+        return array_map(fn (array $list) => collect($list)->sortBy('name')->values()->all(), $values);
     }
 
     private function facetIds(Builder $roots, array $filters): array|Builder
@@ -275,32 +335,44 @@ class CatalogFilterService
         $parentIds = (clone $roots)->reorder()->select('products.parent_product_id');
         $scopeIds = Product::query()->active()->where(fn ($q) => $q->whereIn('id', clone $rootIds)
             ->orWhereIn('id', clone $parentIds))->select('id');
-        $usedAttributes = DB::table('product_product_attributes')->whereIn('product_id', clone $scopeIds)->select('attribute_id');
-        foreach (Attribute::whereIn('id', $usedAttributes)->where(fn ($q) => $q->where('is_filterable', true)
-            ->orWhereIn('slug', [Attribute::SLUG_SIZE, Attribute::SLUG_MANUFACTURER]))->orderBy('sort_order')->get() as $attribute) {
+        // Производная таблица: с вложенным IN запрос перебирает весь каталог.
+        $usedAttributes = DB::table('product_product_attributes as used')
+            ->joinSub($scopeIds, 'scope', 'scope.id', '=', 'used.product_id')
+            ->distinct()->pluck('used.attribute_id');
+        $listed = [];
+        foreach (Attribute::whereIn('id', $usedAttributes)->where('slug', '!=', 'rich-kontent-json')->where(fn ($q) => $q->where('is_filterable', true)
+            ->orWhereIn('slug', [Attribute::SLUG_SIZE, Attribute::SLUG_MANUFACTURER]))->orderBy('sort_order')->orderBy('id')->get() as $attribute) {
             $this->attributesBySlug[$attribute->slug] = $attribute;
             if (in_array($attribute->slug, self::DIMENSIONS, true)) {
                 continue; // Numeric dimensions have a separate range contract.
             }
-            $skus = $this->facetIds($roots, $this->filters($input, $mandatory, $attribute->slug));
-            $values = DB::query()->fromSub($this->effectiveRows($attribute), 'facet')
-                ->join('products as sku', 'sku.id', '=', 'facet.sku_id')
-                ->leftJoin('product_attribute_values as val', 'val.id', '=', 'facet.attribute_value_id')
-                ->whereIn('facet.sku_id', $skus)
-                ->selectRaw('facet.attribute_value_id, facet.custom_value, val.value, val.slug, COUNT(DISTINCT sku.id) as product_count')
-                ->groupBy('facet.attribute_value_id', 'facet.custom_value', 'val.value', 'val.slug')
-                ->get()->map(function ($v) {
-                    $name = trim((string) ($v->value ?? $v->custom_value));
+            $listed[] = $attribute;
+        }
+        $groups = [];
+        foreach ($listed as $attribute) {
+            if (! $attribute->filter_by_search) {
+                $filters = $this->filters($input, $mandatory, $attribute->slug);
+                $groups[sha1(json_encode($filters))] ??= ['filters' => $filters, 'attributes' => []];
+                $groups[sha1(json_encode($filters))]['attributes'][] = $attribute;
+            }
+        }
+        $valuesById = [];
+        foreach ($groups as $group) {
+            $valuesById += $this->facetValues($group['attributes'], $this->facetIds($roots, $group['filters']));
+        }
+        foreach ($listed as $attribute) {
+            if ($attribute->filter_by_search) {
+                $meta['attributes'][] = ['id' => $attribute->id, 'name' => $attribute->name,
+                    'slug' => $attribute->slug, 'filter_by_search' => true, 'values' => []];
 
-                    return ['id' => $v->attribute_value_id, 'name' => $name, 'value' => $name,
-                        'slug' => $v->slug ?: (Str::slug($name) ?: 'value-'.substr(sha1(mb_strtolower($name)), 0, 12)),
-                        'count' => (int) $v->product_count];
-                })->filter(fn ($v) => $v['name'] !== '')->sortBy('name')->values()->all();
+                continue;
+            }
+            $values = $valuesById[$attribute->id] ?? [];
             if ($attribute->slug === Attribute::SLUG_SIZE) {
                 $meta['sizes'] = $values;
             } elseif ($values !== []) {
                 $meta['attributes'][] = ['id' => $attribute->id, 'name' => $attribute->name,
-                    'slug' => $attribute->slug, 'values' => $values];
+                    'slug' => $attribute->slug, 'filter_by_search' => false, 'values' => $values];
                 if ($attribute->slug === Attribute::SLUG_MANUFACTURER) {
                     $meta['manufacturers'] = $values;
                 }

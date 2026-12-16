@@ -83,6 +83,7 @@ class CatalogTransfer
                 if ($ozon && app(OzonVariantGroups::class)->step($runId)) {
                     return 0;
                 }
+                Product::flushAllProductCaches();
             }
             $hasErrors = DB::table('catalog_transfer_files')->where('run_id', $runId)->where('status', 'error')->exists()
                 || DB::table('catalog_transfer_rows')->where('run_id', $runId)->whereIn('status', ['error', 'conflict', 'applied_waiting'])->exists()

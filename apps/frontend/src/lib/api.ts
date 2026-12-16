@@ -985,6 +985,8 @@ export interface FiltersMeta {
     id: number;
     name: string;
     slug: string;
+    /** true — фильтр строкой поиска, values пуст */
+    filter_by_search?: boolean;
     values: {
       id: number;
       name: string;
@@ -1031,6 +1033,8 @@ export interface ProductListParams {
   element_colors?: Record<string, string[]>;
   sizes?: string[];
   attributes?: Record<string, string[]>;
+  /** slug атрибута → строка поиска */
+  attribute_search?: Record<string, string>;
   region_id?: number;
   /** Пункт справочника адресов — покрытие складов и «по расстоянию» */
   directory_external_id?: string;

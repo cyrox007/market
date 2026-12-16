@@ -1,4 +1,4 @@
-import { writeAttributes, writeElementColors, writeLists } from './lists';
+import { writeAttributeSearch, writeAttributes, writeElementColors, writeLists } from './lists';
 import { writeRanges } from './ranges';
 import { DEFAULT_SORT, type CatalogQuery } from './types';
 
@@ -10,6 +10,7 @@ export function toCatalogSearch(query: CatalogQuery): string {
   writeLists(params, query);
   writeElementColors(params, query.elementColors);
   writeAttributes(params, query.attributes);
+  writeAttributeSearch(params, query.attributeSearch);
   if (query.onSale) params.set('on_sale', '1');
   if (query.page > 1) params.set('page', String(query.page));
   return params.toString();

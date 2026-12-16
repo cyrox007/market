@@ -15,6 +15,12 @@ describe('запрос каталога → параметры API', () => {
     });
   });
 
+  it('строка поиска по атрибуту — attribute_search', () => {
+    expect(toApiParams(parseCatalogQuery('?attrq_nazvanie=Лагуна'), category)).toMatchObject({
+      attribute_search: { nazvanie: 'Лагуна' },
+    });
+  });
+
   it('комната передаётся как room_slug', () => {
     const params = toApiParams(parseCatalogQuery(''), { scope: 'room', slug: 'gostinaya' });
     expect(params).toMatchObject({ room_slug: 'gostinaya' });

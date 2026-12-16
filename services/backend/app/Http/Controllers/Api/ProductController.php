@@ -319,6 +319,7 @@ class ProductController extends Controller
         $catalogInput = ['price_min' => $priceMin, 'price_max' => $priceMax,
             'colors' => $colors, 'element_colors' => is_array($elementColors) ? $elementColors : [],
             'sizes' => $sizes, 'attributes' => $attributes,
+            'attribute_search' => is_array($request->input('attribute_search')) ? $request->input('attribute_search') : [],
             'on_sale' => $request->boolean('on_sale')];
         foreach (\App\Services\Product\CatalogFilterService::DIMENSIONS as $dimension => $slug) {
             foreach (['min', 'max'] as $bound) {

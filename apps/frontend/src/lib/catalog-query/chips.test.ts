@@ -18,6 +18,7 @@ const meta: FiltersMeta = {
     values: [{ slug: 'white', name: 'Белый' }],
   }],
   attributes: [
+    { id: 5, name: 'Название', slug: 'nazvanie', filter_by_search: true, values: [] },
     {
       id: 1,
       name: 'Механизм',
@@ -90,6 +91,13 @@ describe('снятие плашки и число фильтров', () => {
     const query = parseCatalogQuery('?attr_mechanism=evro');
     const [chip] = filterChips(query, { meta });
     expect(removeChip(query, chip.id).attributes).toEqual({});
+  });
+
+  it('строка поиска по атрибуту — одна плашка «Атрибут: текст», снимается целиком', () => {
+    const query = parseCatalogQuery('?attrq_nazvanie=Лагуна');
+    const [chip] = filterChips(query, { meta });
+    expect(chip.label).toBe('Название: Лагуна');
+    expect(removeChip(query, chip.id).attributeSearch).toEqual({});
   });
 
   it('число на «Фильтры (N)» равно числу плашек', () => {
