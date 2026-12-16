@@ -140,7 +140,7 @@ export function useCatalogListing({
     },
   );
 
-  useEffect(() => () => filterController.current?.abort(), [section, filterRequestSignature]);
+  useEffect(() => () => filterController.current?.abort(), []);
 
   const currentFilters = !paused && loadedFilters?.section === section
     ? loadedFilters.response
