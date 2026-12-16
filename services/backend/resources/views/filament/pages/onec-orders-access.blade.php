@@ -16,17 +16,36 @@
         </section>
 
         @if ($issuedToken !== null)
-            <section role="status" class="rounded-xl border-2 border-amber-500 bg-amber-50 p-6 dark:bg-amber-950/20">
+            <section role="status" wire:key="onec-issued-token-{{ $issuedTokenId }}"
+                     x-data="{ copyStatus: '' }"
+                     class="rounded-xl border-2 border-amber-500 bg-amber-50 p-6 dark:bg-amber-950/20">
                 <h2 class="text-lg font-semibold">Новый токен — скопируйте сейчас</h2>
                 <p class="mt-2 text-sm">
                     Секрет показывается однократно: после обновления страницы или закрытия этого блока его
                     нельзя восстановить. В базе хранится только хеш. Не отправляйте его в чат или в URL.
                 </p>
                 <label for="one-c-issued-token" class="mt-4 block text-sm font-medium">X-1C-Orders-Token</label>
-                <input id="one-c-issued-token" type="text" readonly
-                       onclick="this.select()"
-                       class="mt-1 w-full rounded-lg border border-gray-400 bg-white p-3 font-mono text-sm text-gray-900"
-                       value="{{ $issuedToken }}" aria-label="Скопировать выданный токен">
+                <div class="mt-1 flex flex-wrap items-center gap-2">
+                    <input id="one-c-issued-token" type="text" readonly x-ref="issuedToken"
+                           x-on:click="$el.select()"
+                           class="min-w-0 flex-1 rounded-lg border border-gray-400 bg-white p-3 font-mono text-sm text-gray-900"
+                           value="{{ $issuedToken }}" aria-label="Выданный токен">
+                    <x-filament::button type="button" color="gray" icon="heroicon-o-clipboard-document"
+                        x-on:click="
+                            copyStatus = '';
+                            try {
+                                await navigator.clipboard.writeText($refs.issuedToken.value);
+                                copyStatus = 'Токен скопирован';
+                            } catch {
+                                $refs.issuedToken.focus();
+                                $refs.issuedToken.select();
+                                copyStatus = 'Не удалось скопировать автоматически. Нажмите Ctrl+C (или Cmd+C).';
+                            }
+                        ">
+                        Скопировать токен
+                    </x-filament::button>
+                </div>
+                <p class="mt-2 text-sm" role="status" aria-live="polite" x-text="copyStatus"></p>
                 <div class="mt-3">
                     <x-filament::button color="gray" wire:click="dismissIssuedToken">
                         Я сохранил токен — скрыть
