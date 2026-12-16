@@ -7,6 +7,7 @@ use App\Actions\Product\BuildMergedProductDraftAction;
 use App\Actions\Product\DetachVariantFromParentAction;
 use App\Actions\Product\GetVariationAttributesForProductAction;
 use App\Actions\Product\SyncVariantVariationAttributesAction;
+use App\Filament\Forms\AttributeValueSelect;
 use App\Filament\Forms\ProductAttributeFormLookup;
 use App\Filament\Forms\ProductColorRowsField;
 use App\Filament\Forms\WarehouseStocksFormComponents;
@@ -143,23 +144,22 @@ class ProductVariantsRelationManager extends RelationManager
         // Параметры вариации, которые определяют её название/уникальность в системе
         $variantAttributeFields = [];
         $otherVariationAttributesSectionFields = [];
-        $variationAttributes = app(GetVariationAttributesForProductAction::class)->execute($parentProduct);
+        $variationAttributes = app(GetVariationAttributesForProductAction::class)->execute($parentProduct, loadValues: false);
         foreach ($variationAttributes as $attr) {
             $isVariantAttribute = $attr->slug === \App\Models\Product\Attribute::SLUG_VARIANT;
             // Строковые типы + числовой ввод (number_input) рендерим как поля ввода,
             // а select/number/color — как выбор из списка значений
             $isInputType = in_array($attr->type, ['string', 'text', 'number_input']);
-            $options = $attr->orderedValues->pluck('value', 'id');
-            $hasOptions = $options->isNotEmpty();
+            $hasOptions = (bool) $attr->values_exists;
 
             // Если allow_custom_value включен И есть предопределенные значения —
             // для НЕ-списочных типов (не select) показываем Select + поле для ручного ввода.
             // Для чистых списков (type=select) даём только готовые значения без своего текста.
             if ($attr->allow_custom_value && $hasOptions && $attr->type !== 'select') {
-                $selectField = Select::make('variation_attr_' . $attr->id)
+                $selectField = AttributeValueSelect::make('variation_attr_' . $attr->id)
                     ->label($attr->name . ' (из списка)')
                     ->multiple(fn () => $attr->is_multiple)
-                    ->options($options)
+                    ->withLazyValues((int) $attr->id)
                     ->searchable()
                     ->helperText('Выберите значение из списка или введите своё ниже')
                     ->live()
@@ -246,10 +246,10 @@ class ProductVariantsRelationManager extends RelationManager
             }
             // Иначе - только Select с предопределенными значениями
             else {
-                $field = Select::make('variation_attr_' . $attr->id)
+                $field = AttributeValueSelect::make('variation_attr_' . $attr->id)
                     ->multiple(fn () => $attr->is_multiple)
                     ->label($attr->name)
-                    ->options($options)
+                    ->withLazyValues((int) $attr->id)
                     ->required(($isVariantAttribute || $attr->is_required) && $hasOptions)
                     ->helperText($isVariantAttribute
                         ? 'Основной параметр, который определяет название и уникальность вариации.'
@@ -385,9 +385,8 @@ class ProductVariantsRelationManager extends RelationManager
                             $set('custom_value', null);
                             $component->getContainer()->getParentComponent()?->partiallyRender();
                         }),
-                    \App\Filament\Forms\AttributeValueSelect::make('attribute_value_id')->label('Значение')
-                        ->options(fn (Field $component, Get $get) => ProductAttributeFormLookup::current()
-                            ->values($component, $get->integer('attribute_id', isNullable: true), ordered: true))
+                    AttributeValueSelect::make('attribute_value_id')->label('Значение')
+                        ->withLazyValues()
                         ->multiple(fn (Field $component, Get $get) => (bool) ProductAttributeFormLookup::current()
                             ->attribute($component, $get->integer('attribute_id', isNullable: true))?->is_multiple)
                         ->searchable()->live()
@@ -757,7 +756,7 @@ class ProductVariantsRelationManager extends RelationManager
                         // Группируем атрибуты по ID (один атрибут — несколько значений)
                         $data['offer_attributes'] = app(\App\Services\Product\OfferAttributeOverrides::class)->formData($record, $parent);
                         $grouped = $record->variantAttributes->groupBy('id');
-                        $formAttrs = app(GetVariationAttributesForProductAction::class)->execute($parent);
+                        $formAttrs = app(GetVariationAttributesForProductAction::class)->execute($parent, loadValues: false);
 
                         foreach ($formAttrs as $attr) {
                             $items = $grouped->get($attr->id);

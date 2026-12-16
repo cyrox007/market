@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Actions\Product\GetVariationAttributesForProductAction;
 use App\Filament\Forms\AttributeValueSelect;
 use App\Filament\Forms\ProductAttributeFormLookup;
 use App\Filament\Resources\Products\Pages\EditProduct;
@@ -100,6 +101,70 @@ class OfferAttributeValueQuickCreateTest extends TestCase
 
         $this->assertSame(0, $attribute->values()->count());
         $this->assertSame('Сохранить', $page->data['offer_attributes']['first']['custom_value']);
+    }
+
+    public function test_offer_override_loads_only_its_own_options_and_labels(): void
+    {
+        $attribute = $this->attribute(multiple: true);
+        $other = $this->attribute();
+        $saved = $attribute->values()->create(['value' => 'Сохранённое', 'slug' => 'saved']);
+        $foreign = $other->values()->create(['value' => 'Чужое', 'slug' => 'foreign']);
+        $parent = Product::factory()->create(['is_variable' => true]);
+        [$page, $select] = $this->form($parent, [
+            'first' => ['attribute_id' => $attribute->id, 'attribute_value_id' => [$saved->id], 'custom_value' => null],
+        ]);
+
+        $this->assertTrue($select->hasDynamicOptions());
+        $this->assertTrue($select->hasDynamicSearchResults());
+        $this->assertSame([$saved->id => $saved->value], $select->getOptions());
+        $this->assertSame([$saved->id => $saved->value], $select->getOptionLabels(false));
+        $this->assertSame([], $select->getSearchResults($foreign->value));
+
+        $page->data['offer_attributes']['first']['attribute_value_id'] = [$foreign->id];
+        $this->assertSame([], $select->getOptionLabels(false));
+    }
+
+    public function test_variation_parameter_uses_metadata_and_fixed_attribute_lazy_lookup(): void
+    {
+        $attribute = $this->attribute(multiple: true);
+        $attribute->update(['is_use_in_variations' => true]);
+        $other = $this->attribute();
+        $saved = $attribute->values()->create(['value' => 'Selected variation', 'slug' => 'saved']);
+        $foreign = $other->values()->create(['value' => 'Other variation', 'slug' => 'foreign']);
+        $parent = Product::factory()->create(['is_variable' => true]);
+        $parent->variationAttributeSelection()->attach($attribute->id);
+
+        $action = app(GetVariationAttributesForProductAction::class);
+        $metadata = $action->execute($parent, loadValues: false);
+        $this->assertTrue((bool) $metadata->firstWhere('id', $attribute->id)->values_exists);
+        foreach ($metadata as $item) {
+            $this->assertFalse($item->relationLoaded('orderedValues'));
+            $this->assertFalse($item->relationLoaded('values'));
+        }
+        $this->assertTrue($action->execute($parent)->firstWhere('id', $attribute->id)->relationLoaded('orderedValues'));
+
+        $page = new EditProduct;
+        $page->record = $parent;
+        $field = 'variation_attr_'.$attribute->id;
+        $page->data = [$field => [$saved->id]];
+        $schema = ProductVariantsRelationManager::offerForm(
+            Schema::make($page)->model(Product::class)->statePath('data')->operation('edit'),
+            $parent,
+        );
+        $section = collect($schema->getComponents())
+            ->first(fn ($component) => $component instanceof Section
+                && $component->getHeading() === 'Параметры вариации');
+        $select = collect($section->getChildComponents())
+            ->first(fn ($component) => $component instanceof AttributeValueSelect && $component->getName() === $field);
+
+        $this->assertInstanceOf(AttributeValueSelect::class, $select);
+        $this->assertTrue($select->hasDynamicOptions());
+        $this->assertTrue($select->hasDynamicSearchResults());
+        $this->assertSame([$saved->id => $saved->value], $select->getOptions());
+        $this->assertSame([$saved->id => $saved->value], $select->getOptionLabels(false));
+        $this->assertSame([], $select->getSearchResults($foreign->value));
+        $page->data[$field] = [$foreign->id];
+        $this->assertSame([], $select->getOptionLabels(false));
     }
 
     private function attribute(bool $multiple = false): Attribute

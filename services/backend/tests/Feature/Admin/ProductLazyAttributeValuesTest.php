@@ -4,6 +4,7 @@ namespace Tests\Feature\Admin;
 
 use App\Filament\Forms\AttributeValueSelect;
 use App\Filament\Resources\Products\Pages\EditProduct;
+use App\Filament\Resources\Products\RelationManagers\ProductVariantsRelationManager;
 use App\Filament\Resources\Products\Schemas\ProductClassicForm;
 use App\Models\Product\Attribute;
 use App\Models\Product\AttributeValue;
@@ -79,6 +80,37 @@ class ProductLazyAttributeValuesTest extends TestCase
 
         $page->data['product_attributes']['first']['attribute_value_id'] = [$foreign->id];
         $this->assertSame([], $select->getOptionLabels(false));
+    }
+
+    public function test_offer_edit_modal_does_not_render_unused_variation_or_override_values(): void
+    {
+        Role::findOrCreate('super_admin', 'web');
+        $user = User::factory()->create();
+        $user->assignRole('super_admin');
+        $this->actingAs($user);
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+
+        $variation = $this->attribute(true);
+        $variation->update(['is_use_in_variations' => true]);
+        $override = $this->attribute();
+        $savedVariation = $this->value($variation, 'saved-offer-variation');
+        $savedOverride = $this->value($override, 'saved-offer-override');
+        $this->value($variation, 'unused-variation-dictionary-marker');
+        $this->value($override, 'unused-override-dictionary-marker');
+        $parent = Product::factory()->create(['is_variable' => true]);
+        $parent->variationAttributeSelection()->attach($variation->id);
+        $offer = Product::factory()->create(['parent_product_id' => $parent->id, 'is_variable' => false]);
+        $offer->attributes()->attach($variation->id, ['attribute_value_id' => $savedVariation->id]);
+        $offer->attributes()->attach($override->id, ['attribute_value_id' => $savedOverride->id]);
+
+        Livewire::test(ProductVariantsRelationManager::class, [
+            'ownerRecord' => $parent, 'pageClass' => EditProduct::class,
+        ])
+            ->mountTableAction('edit', $offer)
+            ->assertSee('saved-offer-variation')
+            ->assertSee('saved-offer-override')
+            ->assertDontSee('unused-variation-dictionary-marker')
+            ->assertDontSee('unused-override-dictionary-marker');
     }
 
     private function attribute(bool $multiple = false): Attribute

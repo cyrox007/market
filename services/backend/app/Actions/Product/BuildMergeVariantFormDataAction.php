@@ -31,7 +31,7 @@ class BuildMergeVariantFormDataAction
         $label = $this->resolveOfferLabel($variant, $variantLabelOverride ?? $existingLabel);
         $data['variation_custom_' . $variantAttribute->id] = $label;
 
-        $variationAttributes = $this->getVariationAttributesForProductAction->execute($parent);
+        $variationAttributes = $this->getVariationAttributesForProductAction->execute($parent, loadValues: false);
         $variant->loadMissing('attributes');
 
         foreach ($variationAttributes as $attribute) {
