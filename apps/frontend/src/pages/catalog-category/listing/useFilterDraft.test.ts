@@ -19,6 +19,26 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('useFilterDraft', () => {
+  it('отменяет HTTP-подсчёт предыдущего черновика при новом выборе', async () => {
+    const first = deferred<number>();
+    const signals: AbortSignal[] = [];
+    const countProducts = vi.fn((_q: CatalogQuery, signal?: AbortSignal) => {
+      signals.push(signal!);
+      return first.promise;
+    });
+    const { result } = renderDraft({ countProducts });
+    act(() => result.current.open('all'));
+    act(() => result.current.set({ colors: ['red'] }));
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    expect(signals).toHaveLength(1);
+
+    act(() => result.current.set({ onSale: true }));
+    expect(signals[0].aborted).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    expect(countProducts).toHaveBeenCalledTimes(2);
+  });
+
+
   it('открытие: черновик — применённые фильтры, число известно без запроса', () => {
     const { result, countProducts } = renderDraft();
     act(() => result.current.open('all'));
