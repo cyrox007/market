@@ -33,6 +33,15 @@ describe('createSSRApi', () => {
     expect(calledUrl).not.toContain('attr_material=');
   });
 
+  it('fetches the private storefront summary in one request with session cookies', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ user: null, counters: { cart: 0, wishlist: 0, compare: 0 } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    await createSSRApi({ headers: { cookie: 'laravel-session=guest' } } as any).storefront.summary();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/storefront/bootstrap?summary=1');
+    expect(fetchMock.mock.calls[0][1].headers.Cookie).toBe('laravel-session=guest');
+  });
+
   it('reviews.list — одобренные отзывы товара по id', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,

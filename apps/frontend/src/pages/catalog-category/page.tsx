@@ -42,6 +42,11 @@ export default function CatalogCategory() {
     [isRooms, slug, region?.id, locality],
   );
 
+  // Начало клиентского перехода, включая ожидание категории; SSR измеряет от гидрации.
+  const timingStart = useMemo(
+    () => (typeof window !== 'undefined' ? window.performance.now() : null),
+    [isRooms, slug, region?.id, locality?.externalId],
+  );
   const ssrListing = ssrData?.category;
   const initial =
     ssrListing?.products && ssrListing.productsParams
@@ -82,6 +87,7 @@ export default function CatalogCategory() {
       scope={scope}
       initial={initial}
       paused={!locationReady}
+      timingStart={timingStart}
       onPrefetchCategory={prefetchCategory}
     />
   );

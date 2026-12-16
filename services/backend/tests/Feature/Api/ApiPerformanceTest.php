@@ -23,6 +23,24 @@ class ApiPerformanceTest extends TestCase
         $this->assertTrue($collector->recorded);
     }
 
+    public function test_catalog_timing_is_exposed_without_customer_parameters(): void
+    {
+        Config::set('api_metrics.enabled', true);
+        Config::set('api_metrics.header_response_time', true);
+        Config::set('api_metrics.store_enabled', false);
+        $request = \Illuminate\Http\Request::create('/api/v1/products');
+        $collector = new \App\Services\ApiMetrics\ApiMetricsCollector;
+        $response = (new \App\Http\Middleware\MeasureApiTiming($collector))->handle($request, function ($request) {
+            $request->attributes->set('catalog_timing', ['catalog_page_hit' => 12.5, 'catalog_filters_miss' => 31]);
+            $request->attributes->set('catalog_serialization_start_ns', hrtime(true));
+            return response()->json(['data' => []]);
+        });
+        $header = $response->headers->get('Server-Timing');
+        $this->assertStringContainsString('catalog_page_hit;dur=12.5', $header);
+        $this->assertStringContainsString('catalog_filters_miss;dur=31', $header);
+        $this->assertStringContainsString('catalog_response;dur=', $header);
+    }
+
     public function test_api_response_includes_x_response_time_header(): void
     {
         Config::set('api_metrics.enabled', true);

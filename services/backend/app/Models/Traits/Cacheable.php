@@ -2,6 +2,9 @@
 
 namespace App\Models\Traits;
 
+use Illuminate\Cache\Repository;
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
@@ -60,16 +63,78 @@ trait Cacheable
     /**
      * Кэшировать с дополнительными тегами (например, для категории)
      */
-    public static function cachedWithTags(array $additionalTags, string $suffix = 'index', ?callable $callback = null, int $ttl = 36000)
+    public static function cachedWithTags(array $additionalTags, string $suffix = 'index', ?callable $callback = null, int $ttl = 36000, bool $singleFlight = false)
     {
         $key = static::cacheKey($suffix);
+        $repository = static::supportsCacheTags()
+            ? Cache::tags(array_merge(static::getCacheTags(), $additionalTags))
+            : Cache::store();
+        $callback ??= fn () => static::all();
 
-        if (static::supportsCacheTags()) {
-            $tags = array_merge(static::getCacheTags(), $additionalTags);
-            return Cache::tags($tags)->remember($key, $ttl, $callback ?? fn() => static::all());
+        return $singleFlight
+            ? static::rememberSingleFlight($repository, $key, $ttl, $callback)
+            : $repository->remember($key, $ttl, $callback);
+    }
+
+    /**
+     * Opt-in cache fill protection. Lock the logical key on the same store;
+     * the tagged repository still owns reads, writes and invalidation.
+     */
+    public static function rememberSingleFlight(Repository $repository, string $key, int $ttl, callable $callback, ?int $waitSeconds = null)
+    {
+        $value = $repository->get($key);
+        if ($value !== null) {
+            return $value;
         }
 
-        return Cache::remember($key, $ttl, $callback ?? fn() => static::all());
+        $store = $repository->getStore();
+        if (! $store instanceof LockProvider) {
+            // Do not run expensive parallel fills on a store without locks.
+            throw new LockTimeoutException('Cache store does not support atomic locks.');
+        }
+
+        $waitSeconds = max(0, min(10, $waitSeconds ?? (int) config('cache.catalog_fill.wait_seconds', 2)));
+        $leaseSeconds = max(1, min(600, (int) config('cache.catalog_fill.lease_seconds', 120)));
+        $pollMs = max(50, min(500, (int) config('cache.catalog_fill.poll_ms', 100)));
+        $lock = $store->lock('catalog-fill:'.hash('sha256', $key), $leaseSeconds)
+            ->betweenBlockedAttemptsSleepFor($pollMs);
+
+        try {
+            $lock->block($waitSeconds);
+        } catch (LockTimeoutException $error) {
+            // The producer may have finished at the wait deadline.
+            $value = $repository->get($key);
+            if ($value !== null) {
+                return $value;
+            }
+
+            throw $error;
+        }
+
+        try {
+            // Recheck after acquisition: another worker may have filled it.
+            $value = $repository->get($key);
+            if ($value !== null) {
+                return $value;
+            }
+
+            $value = $callback();
+            // An expired producer must not knowingly replace a newer result.
+            // This is an ownership check, not an atomic fencing transaction.
+            if (! $lock->isOwnedByCurrentProcess()) {
+                $winner = $repository->get($key);
+                if ($winner !== null) {
+                    return $winner;
+                }
+
+                throw new LockTimeoutException('Catalog cache fill lease expired.');
+            }
+            $repository->put($key, $value, $ttl);
+
+            return $value;
+        } finally {
+            $lock->release();
+        }
     }
 
     /**
@@ -225,6 +290,8 @@ trait Cacheable
     protected function flushCategoryCache(): void
     {
         $categoryId = $this->getKey();
+        // Catalog cards contain category names and relations, independent of the requested category.
+        Cache::forever('catalog_filters_revision', (string) \Illuminate\Support\Str::uuid());
 
         // Ключи show/tree/index кладутся через cached() с тегами модели: на redis они
         // живут в теговом пространстве, поэтому один plain-forget их не видит — гасим и там.

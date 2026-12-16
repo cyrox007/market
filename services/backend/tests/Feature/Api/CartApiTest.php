@@ -19,6 +19,44 @@ class CartApiTest extends TestCase
 
     use RefreshDatabase;
 
+    public function test_storefront_bootstrap_matches_existing_session_endpoints_and_preserves_cart(): void
+    {
+        $product = Product::factory()->create(['state' => 'active', 'parent_product_id' => null, 'price' => 1000]);
+        $this->postJson('/api/v1/cart', ['product_id' => $product->id, 'quantity' => 1])->assertCreated();
+        $this->postJson('/api/v1/wishlist/'.$product->id)->assertCreated();
+        $this->postJson('/api/v1/compare/'.$product->id)->assertCreated();
+
+        $guest = $this->getJson('/api/v1/storefront/bootstrap')->assertOk()
+            ->assertJsonPath('user', null)
+            ->assertJsonPath('counters.cart', 1)
+            ->assertJsonPath('counters.wishlist', 1)
+            ->assertJsonPath('counters.compare', 1)
+            ->assertJsonPath('cart.items.0.product_id', $product->id);
+        $this->assertStringContainsString('no-store', $guest->headers->get('Cache-Control'));
+        $this->assertStringContainsString('Cookie', $guest->headers->get('Vary'));
+        $this->assertSame($this->getJson('/api/v1/cart')->json(), $guest->json('cart'));
+        $this->assertSame($this->getJson('/api/v1/wishlist')->json('data.0.product_id'), $guest->json('wishlist.data.0.product_id'));
+        $this->assertSame($this->getJson('/api/v1/compare')->json('products.0.id'), $guest->json('compare.products.0.id'));
+
+        $user = \App\Models\User::factory()->create();
+        \App\Models\Pricing\PricingRule::create([
+            'name' => 'Персональная скидка', 'is_active' => true, 'target_type' => 'all',
+            'audience_type' => 'users', 'user_ids' => [$user->id],
+            'adjustment_type' => 'discount_percent', 'amount' => 10, 'priority' => 0,
+        ]);
+        $this->postJson('/api/v1/auth/login', ['email' => $user->email, 'password' => 'password'])->assertOk();
+        $this->getJson('/api/v1/storefront/bootstrap')->assertOk()
+            ->assertJsonPath('user.id', $user->id)
+            ->assertJsonPath('cart.item_count', 1)
+            ->assertJsonPath('cart.items.0.price', 900);
+        $this->getJson('/api/v1/storefront/bootstrap?summary=1')->assertOk()
+            ->assertJsonPath('user.id', $user->id)
+            ->assertJsonPath('counters.cart', 1)
+            ->assertJsonMissingPath('cart')
+            ->assertJsonMissingPath('wishlist')
+            ->assertJsonMissingPath('compare');
+    }
+
     public function test_cart_prefers_shipping_location_id_over_region_id(): void
     {
         $validLocation = ShippingLocation::factory()->create([

@@ -13,6 +13,7 @@ interface ProductCardConnectedProps {
   product: Product;
   /** Первый ряд — картинка с высоким приоритетом для LCP */
   priority?: boolean;
+  availabilityUnconfirmed?: boolean;
   className?: string;
 }
 
@@ -20,7 +21,7 @@ interface ProductCardConnectedProps {
  * Карточка, которая сама знает своё состояние: корзина, избранное, сравнение.
  * Страницы передают только товар. market-docs/34 §1, 35
  */
-export default function ProductCardConnected({ product, priority, className }: ProductCardConnectedProps) {
+export default function ProductCardConnected({ product, priority, className, availabilityUnconfirmed }: ProductCardConnectedProps) {
   const { cart, addProductToCart, changeProductQuantity } = useCartActions();
   const { wishlistProductIds, compareProductIds, toggleWishlist, toggleCompare } = useWishlistAndCompare();
   const wishlistId = productIdForWishlist(product);
@@ -31,6 +32,7 @@ export default function ProductCardConnected({ product, priority, className }: P
     <ProductCard
       product={product}
       priority={priority}
+      availabilityUnconfirmed={availabilityUnconfirmed}
       className={className}
       onMouseEnter={() => prefetchProduct(product.slug)}
       cartQuantity={getCartQuantityForProduct(cart?.items, product)}

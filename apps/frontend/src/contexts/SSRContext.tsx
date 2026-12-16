@@ -1,4 +1,6 @@
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { api } from '../lib/api';
+import { createStorefrontReader } from '../lib/storefront-bootstrap';
 import type { SSRContext as SSRData } from '../types/ssr';
 import { SSRContext } from './ssr-context';
 
@@ -9,6 +11,7 @@ interface SSRProviderProps {
 
 /** Стабильная ссылка value, чтобы не вызывать лишние ре-рендеры и циклы в потребителях (useEffect с initialProducts). */
 export function SSRProvider({ children, data }: SSRProviderProps) {
-  const value = useMemo(() => ({ data }), [data]);
+  const [storefrontRead] = useState(() => createStorefrontReader((regionId) => api.storefront.bootstrap(regionId)));
+  const value = useMemo(() => ({ data, storefrontRead }), [data, storefrontRead]);
   return <SSRContext.Provider value={value}>{children}</SSRContext.Provider>;
 }

@@ -97,6 +97,32 @@ class FulfillmentFrontContractTest extends TestCase
         $this->getJson('/api/v1/products?directory_external_id=house')->assertOk()->assertJsonPath('data.0.stock', 0)->assertJsonPath('data.0.in_stock', false);
     }
 
+    public function test_catalog_card_reuses_live_eligible_stocks_without_requerying_for_backorder(): void
+    {
+        $sku = Product::factory()->create(['stock' => 999, 'backorder' => true]);
+        $warehouse = $this->warehouse($sku, quantity: 7);
+        $this->warehouse($sku, ['is_active' => false], quantity: 100);
+
+        $this->partialMock(\App\Services\Inventory\WarehouseStockResolver::class)
+            ->shouldReceive('eligibleStocks')->twice()->passthru();
+
+        $url = '/api/v1/products?directory_external_id=house';
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.0.id', $sku->id)
+            ->assertJsonPath('data.0.stock', 7)
+            ->assertJsonPath('data.0.stocks.0.quantity', 7)
+            ->assertJsonPath('data.0.available_to_order', true)
+            ->assertJsonCount(1, 'data.0.stocks');
+
+        // Update the live order reserve between requests; the cached card
+        // must never reuse the previous request's available quantity.
+        $warehouse->productStocks()->where('product_id', $sku->id)->update(['reserved_quantity' => 3]);
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.0.stock', 4)
+            ->assertJsonPath('data.0.stocks.0.quantity', 4)
+            ->assertJsonPath('data.0.available_to_order', true);
+    }
+
     public function test_distance_sort_is_before_pagination_with_unknown_last(): void
     {
         $unknown = Product::factory()->create();

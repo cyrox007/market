@@ -6,16 +6,19 @@ import { useLocationParams } from '../../../hooks/useLocationParams';
 import { getHomeProductsKey } from '../../../utils/ssr-to-swr';
 import { cn } from '../../../lib/cn';
 import { PAGE_CONTAINER } from '../../../lib/layout';
+import EmptyState from '../../../components/catalog/EmptyState';
+import Button from '../../../components/ui/primitives/Button';
+import { isDirectoryUnavailable } from '../../../lib/product-list-search';
 
 export default function FeaturedProducts() {
   const ssrData = useSSR();
   const initialFeaturedProducts = ssrData?.home?.featuredProducts || [];
 
   const { params, ready } = useLocationParams();
-  const fromServer = initialFeaturedProducts.length > 0;
+  const fromServer = initialFeaturedProducts.length > 0 && !params.directory_external_id && params.region_id === ssrData?.region?.id;
 
   // SSR не знает пункт покупателя: с пунктом ответ сервера перезапрашиваем
-  const { data: featuredProductsData, isLoading: isLoadingFeatured } = useSWR(
+  const { data: featuredProductsData, isLoading: isLoadingFeatured, error, mutate, isValidating } = useSWR(
     ready || fromServer
       ? getHomeProductsKey('featured', params.region_id, params.directory_external_id)
       : null,
@@ -24,6 +27,7 @@ export default function FeaturedProducts() {
       fallbackData: fromServer ? { data: initialFeaturedProducts } : undefined,
       revalidateOnMount: !fromServer || Boolean(params.directory_external_id),
       revalidateIfStale: true,
+      shouldRetryOnError: false,
     },
   );
 
@@ -38,6 +42,13 @@ export default function FeaturedProducts() {
       link: '/collections/featured',
     },
   ];
+
+  if (error) {
+    return <section className={cn(PAGE_CONTAINER, 'py-8')} role="alert">
+      <EmptyState title={isDirectoryUnavailable(error) ? 'Не удалось уточнить наличие для вашего города' : 'Не удалось загрузить подборку'}
+        action={<Button isLoading={isValidating} onClick={() => void mutate().catch(() => {})}>Попробовать снова</Button>} />
+    </section>;
+  }
 
   if (isLoading) {
     return (

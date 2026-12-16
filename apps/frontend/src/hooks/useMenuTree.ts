@@ -51,6 +51,7 @@ export function useMenuTree(
   }, [storageKey]);
 
   const { data, isLoading } = useSWR(swrKey, fetcher, {
+    refreshInterval: 0,
     revalidateIfStale: false,
     revalidateOnFocus: false,
     dedupingInterval: 60_000,

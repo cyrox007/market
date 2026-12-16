@@ -32,7 +32,7 @@ export const swrConfig: SWRConfiguration = {
   revalidateOnFocus: false,
   revalidateOnReconnect: true,
   revalidateIfStale: true,
-  refreshInterval: 60_000, // Revalidate at most once a minute.
+  refreshInterval: 0, // Poll only where the business workflow explicitly requires it.
   dedupingInterval: 15_000, // 15 сек дедуп — не дергать один и тот же ключ при переходах
   focusThrottleInterval: 10_000,
   errorRetryCount: 2,

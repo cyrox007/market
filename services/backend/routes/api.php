@@ -158,6 +158,8 @@ Route::prefix('v1')->group(function () {
 
     // Счётчики шапки одним запросом (корзина + избранное + сравнение)
     Route::middleware(['api-session'])->get('/counters', [CountersController::class, 'index']);
+    Route::middleware(['api-session', \App\Http\Middleware\PricingCustomerContext::class])
+        ->get('/storefront/bootstrap', [CountersController::class, 'bootstrap']);
 
     // Cart (public - uses sessions)
     Route::middleware(['api-session', \App\Http\Middleware\PricingCustomerContext::class])->prefix('cart')->group(function () {

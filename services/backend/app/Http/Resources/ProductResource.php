@@ -195,12 +195,18 @@ class ProductResource extends JsonResource
             }
         }
 
-        $resolvedStock = ($isVariableKit || $isSimpleKit)
-            ? $kitAvailableSets
-            : $warehouseStockResolver->resolveForProduct($this->resource, $region);
+        // For a concrete SKU the priority resolver already reads exactly the
+        // eligible, reservation-adjusted stocks used by resolveForProduct.
+        // Reuse that live result within the card, never across requests.
+        $isConcreteSku = ! $this->isVariable() || $this->isVariant();
         $stocks = ($isVariableKit || $isSimpleKit)
             ? []
             : app(\App\Services\Inventory\WarehousePriorityResolver::class)->resolve($this->resource, $region)['stocks'];
+        $resolvedStock = ($isVariableKit || $isSimpleKit)
+            ? $kitAvailableSets
+            : ($isConcreteSku
+                ? (float) array_sum(array_column($stocks, 'quantity'))
+                : $warehouseStockResolver->resolveForProduct($this->resource, $region));
         $imageMedia = $this->resource->getFirstMedia('images');
         if (! $imageMedia && $this->isVariant()) {
             $imageMedia = $this->resource->parentProduct?->getFirstMedia('images');
@@ -237,7 +243,7 @@ class ProductResource extends JsonResource
             'in_stock' => $resolvedStock > 0,
             'available_in_region' => $regionalIds === null ? null : in_array($this->id, $regionalIds, true),
             'available_to_order' => ($isVariableKit || $isSimpleKit) ? ($kitAvailableSets > 0 || (isset($kit) && app(\App\Services\Product\SellableBundle::class)->canOrder($kit['items'])))
-                : $warehouseStockResolver->availableToOrder($this->resource, $region),
+                : $warehouseStockResolver->availableToOrder($this->resource, $region, $isConcreteSku ? $stocks !== [] : null),
             'stock_scope' => $region || ($request->attributes->get('warehouse_destination')['specified'] ?? false) ? 'destination' : 'global',
             'stock' => $resolvedStock,
             'stock_known' => $resolvedStock !== null,

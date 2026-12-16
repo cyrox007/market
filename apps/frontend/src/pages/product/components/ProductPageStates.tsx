@@ -45,15 +45,15 @@ export function ProductNotFound() {
 }
 
 /** Сбой связи или ошибка сервера — не «не найден» */
-export function ProductLoadError({ onRetry }: { onRetry: () => void }) {
+export function ProductLoadError({ onRetry, directoryUnavailable }: { onRetry: () => void; directoryUnavailable?: boolean }) {
   return (
     <div className={`${PAGE_CONTAINER} py-12 max-vsm:py-8 text-ink`}>
       <div className="rounded-card bg-surface-grey p-10 max-md:p-6 max-vsm:p-5" role="alert">
         <h1 className="font-display text-32 max-vsm:text-24 font-bold mb-3">
-          Не удалось загрузить товар
+          {directoryUnavailable ? 'Не удалось уточнить наличие для вашего города' : 'Не удалось загрузить товар'}
         </h1>
         <p className="text-16 text-ink-secondary mb-6">
-          Проверьте соединение и попробуйте ещё раз. Если не поможет, зайдите чуть позже.
+          {directoryUnavailable ? 'Адресный справочник временно недоступен. Повторите проверку.' : 'Проверьте соединение и попробуйте ещё раз. Если не поможет, зайдите чуть позже.'}
         </p>
         <div className="flex flex-wrap gap-3 max-vsm:flex-col">
           <Button onClick={onRetry} size="lg" className="max-vsm:w-full">

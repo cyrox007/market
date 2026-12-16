@@ -5,6 +5,7 @@ import type { ProductDetail, ProductVariant, ShippingQuote } from '../../../lib/
 import { bundleQuoteRequest } from '../lib/bundle';
 import { deliverySummary } from '../lib/delivery';
 import { isVariableParent } from '../lib/variants';
+import { isDirectoryUnavailable } from '../../../lib/product-list-search';
 
 /**
  * Сроки доставки и самовывоза для выбранного варианта, количества и населённого пункта.
@@ -38,7 +39,7 @@ export function useDeliveryQuote(
         ] as const)
       : null;
 
-  const { data } = useSWR(
+  const { data, error, mutate } = useSWR(
     key,
     () =>
       api.shipping.quote<ShippingQuote>({
@@ -60,5 +61,6 @@ export function useDeliveryQuote(
     },
   );
 
-  return deliverySummary(key ? data : undefined);
+  if (key && isDirectoryUnavailable(error)) return { delivery: null, pickup: null, unavailable: true, retry: () => void mutate().catch(() => {}) };
+  return deliverySummary(key && !error ? data : undefined);
 }

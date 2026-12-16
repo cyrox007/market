@@ -7,6 +7,6 @@ export function useOrderSummary(userId: number | undefined, enabled = true) {
   return useSWR(
     userId && enabled ? ['account', userId, 'order-summary'] : null,
     () => runSessionRead(api.orders.summary),
-    { keepPreviousData: false, shouldRetryOnError: false },
+    { keepPreviousData: false, shouldRetryOnError: false, refreshInterval: 60_000 },
   );
 }

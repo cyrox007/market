@@ -10,6 +10,7 @@ interface ProductGridProps {
   isLoadingMore: boolean;
   /** На экране прежний список, новый грузится */
   isRefreshing: boolean;
+  availabilityUnconfirmed?: boolean;
 }
 
 /** До 550 — одна колонка, дальше 2 / 3 / 4 (market-docs/44) */
@@ -24,6 +25,7 @@ export default function ProductGrid({
   isLoading,
   isLoadingMore,
   isRefreshing,
+  availabilityUnconfirmed,
 }: ProductGridProps) {
   if (isLoading) {
     return (
@@ -39,7 +41,7 @@ export default function ProductGrid({
       data-product-shop
     >
       {products.map((product, index) => (
-        <ProductCardConnected key={product.id} product={product} priority={index < 4} />
+        <ProductCardConnected key={product.id} product={product} priority={index < 4} availabilityUnconfirmed={availabilityUnconfirmed} />
       ))}
       {isLoadingMore && skeletons(4)}
     </div>

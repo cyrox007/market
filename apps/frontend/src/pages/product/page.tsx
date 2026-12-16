@@ -10,7 +10,7 @@ import { useProductPage } from './hooks/useProductPage';
 
 export default function ProductPage() {
   const { slug } = useParams<{ slug: string }>();
-  const { product, status, related, isRefreshing, retry } = useProductPage(slug);
+  const { product, status, related, isRefreshing, retry, directoryUnavailable } = useProductPage(slug);
   // canonical без ?variant, если бэк его не прислал; эффект — только в браузере
   const seo = product?.seo;
   usePageSeo(
@@ -25,7 +25,7 @@ export default function ProductPage() {
   );
 
   if (status === 'not-found') return <ProductNotFound />;
-  if (status === 'error') return <ProductLoadError onRetry={retry} />;
+  if (status === 'error') return <ProductLoadError onRetry={() => void retry().catch(() => {})} directoryUnavailable={directoryUnavailable} />;
   if (!product) return <ProductPageSkeleton />;
 
   return (

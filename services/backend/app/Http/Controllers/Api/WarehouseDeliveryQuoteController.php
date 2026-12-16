@@ -81,7 +81,7 @@ class WarehouseDeliveryQuoteController extends Controller
         } catch (\RuntimeException $error) {
             report($error);
 
-            return response()->json(['message' => 'Адресный справочник временно недоступен.'], 503);
+            return response()->json(['message' => 'Адресный справочник временно недоступен.', 'code' => 'address_directory_unavailable', 'availability_confirmed' => false], 503);
         }
 
         return response()->json((new \App\Http\Resources\WarehouseDeliveryQuoteResource($result))->resolve($request), $result['available'] || isset($data['items']) ? 200 : 422);

@@ -18,12 +18,12 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
 
   // Шапка: дерево категорий есть на любом маршруте
   if (ssrContext.categoryTree?.length) {
-    fallback['/api/categories/tree'] = { tree: ssrContext.categoryTree };
+    fallback['/api/categories/tree?view=menu'] = { tree: ssrContext.categoryTree };
   }
 
   // Шапка: дерево комнат — вторая таксономия, тоже на любом маршруте
   if (ssrContext.roomTree?.length) {
-    fallback['/api/rooms/tree'] = { tree: ssrContext.roomTree };
+    fallback['/api/rooms/tree?view=menu'] = { tree: ssrContext.roomTree };
   }
 
   // Главная страница

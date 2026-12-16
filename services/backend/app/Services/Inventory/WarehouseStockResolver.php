@@ -46,13 +46,13 @@ class WarehouseStockResolver
         // No process-global SKU cache: request geography and live inventory must not leak.
     }
 
-    public function availableToOrder(Product $product, ?ShippingLocation $location): bool
+    public function availableToOrder(Product $product, ?ShippingLocation $location, ?bool $hasEligibleStocks = null): bool
     {
         $destination = request()->attributes->get('warehouse_destination') ?? app(WarehouseCoverage::class)->destination($location);
         if ($product->isVariable() && ! $product->isVariant()) {
             return $product->variants()->active()->get()->contains(fn ($sku) => $this->availableToOrder($sku, $location));
         }
-        if ($product->backorder && $this->eligibleStocks($product, $location, $destination)->isNotEmpty()) {
+        if ($product->backorder && ($hasEligibleStocks ?? $this->eligibleStocks($product, $location, $destination)->isNotEmpty())) {
             return true;
         }
         return \App\Models\Inventory\SourceProductAvailability::where('product_id', $product->id)

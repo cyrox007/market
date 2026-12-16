@@ -41,7 +41,7 @@ class WarehousePickupController extends Controller
             return $pickup->customerPoint($directoryExternalId);
         } catch (RuntimeException $error) {
             report($error);
-            throw new HttpResponseException(response()->json(['message' => 'Адресный справочник временно недоступен.'], 503));
+            throw new HttpResponseException(response()->json(['message' => 'Адресный справочник временно недоступен.', 'code' => 'address_directory_unavailable', 'availability_confirmed' => false], 503));
         }
     }
 }

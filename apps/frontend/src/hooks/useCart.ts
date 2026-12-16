@@ -2,7 +2,8 @@
 import useSWR, { useSWRConfig } from 'swr';
 import type { Cache, ScopedMutator } from 'swr';
 import { api } from '../lib/api';
-import { onIdle, runSessionRead, runSessionTask } from '../lib/session-queue';
+import { useStorefrontReader } from '../contexts/ssr-context';
+import { onIdle, runSessionRead, runSessionTask, STOREFRONT_SESSION_CHANGED } from '../lib/session-queue';
 import { createIntentSync } from '../lib/intent-sync';
 import type { Cart, CartItem } from '../lib/api';
 import { useCounters } from './useCounters';
@@ -145,7 +146,7 @@ function getCartSync(cache: Cache, mutate: ScopedMutator): CartSync {
     if (!sync.dirty) return;
     sync.dirty = false;
     const { cartKey, regionId } = sync.context;
-    runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined))
+    runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined), cartKey)
       .then((fresh) => {
         // Пока шла сверка, успели кликнуть — после их отправки будет новая сверка
         if (sync.quantities.hasPending()) return;
@@ -162,6 +163,7 @@ function getCartSync(cache: Cache, mutate: ScopedMutator): CartSync {
 
 export function useCart() {
   const { setCartCount } = useCounters();
+  const storefrontRead = useStorefrontReader();
   const { getRegionId } = useRegion();
   const regionIdRef = useRef<number | null>(null);
   regionIdRef.current = getRegionId();
@@ -181,12 +183,16 @@ export function useCart() {
     mutate: mutateCart,
   } = useSWR(
     cartKey,
-    () => runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined)),
+    () => {
+      const fallback = () => runSessionRead(() => api.cart.get(regionId ? { region_id: regionId } : undefined), cartKey);
+      return storefrontRead ? storefrontRead('cart', (data) => data, fallback, regionId ?? undefined) : fallback();
+    },
     {
-      revalidateOnFocus: false,
+      revalidateOnFocus: false, // storefront session listener owns focus refresh
+      refreshInterval: 0,
       revalidateOnReconnect: true,
       revalidateIfStale: false,
-      keepPreviousData: true,
+      keepPreviousData: false,
       dedupingInterval: 5000,
     },
   );
@@ -196,6 +202,18 @@ export function useCart() {
       setCartCount(cart.item_count);
     }
   }, [cart?.item_count, setCartCount]);
+
+  useEffect(() => {
+    const resetLineIds = () => {
+      // The next cart snapshot belongs to the new session, not the old cart.
+      cartSync.lineIds.clear();
+      cartSync.lineKeys.clear();
+      cartSync.lines.clear();
+      cartSync.previews.clear();
+    };
+    window.addEventListener(STOREFRONT_SESSION_CHANGED, resetLineIds);
+    return () => window.removeEventListener(STOREFRONT_SESSION_CHANGED, resetLineIds);
+  }, [cartSync]);
 
   const syncCartFromServer = useCallback(async () => {
     const rid = regionIdRef.current;

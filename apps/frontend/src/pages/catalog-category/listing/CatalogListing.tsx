@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Category } from '../../../lib/api';
 import { resetFilters, type CatalogScope } from '../../../lib/catalog-query';
@@ -15,6 +15,8 @@ import AllFiltersPanel from './all-filters/AllFiltersPanel';
 import EmptyResults from './empty/EmptyResults';
 import CatalogPagination from './pagination/CatalogPagination';
 import ProductGrid from '../../../components/catalog/ProductGrid';
+import EmptyState from '../../../components/catalog/EmptyState';
+import Button from '../../../components/ui/primitives/Button';
 import CatalogToolbar from './toolbar/CatalogToolbar';
 import { useCatalogListing, type CatalogListingOptions } from './useCatalogListing';
 import { useUrlCatalogQuery } from './useUrlCatalogQuery';
@@ -25,7 +27,8 @@ interface CatalogListingProps {
   scope: CatalogScope;
   initial: CatalogListingOptions['initial'];
   paused: boolean;
-  onPrefetchCategory: (slug: string) => void;
+  onPrefetchCategory: (category: Category) => void;
+  timingStart?: number | null;
 }
 
 /** Список товаров конечной категории и комнаты (market-docs/43, задачи 03–06) */
@@ -36,6 +39,7 @@ export default function CatalogListing({
   initial,
   paused,
   onPrefetchCategory,
+  timingStart,
 }: CatalogListingProps) {
   const [query, setQuery] = useUrlCatalogQuery();
   const listing = useCatalogListing({
@@ -45,9 +49,27 @@ export default function CatalogListing({
     initial,
     paused,
   });
-  const shownTotal = listing.isLoading ? null : listing.total;
+  const measuredStart = useRef<number | null>(null);
+  const firstProductsReady = !listing.error && !listing.isLoading && !listing.availabilityUnconfirmed && listing.products.length > 0;
+  useEffect(() => {
+    if (!firstProductsReady || timingStart == null || measuredStart.current === timingStart ||
+        typeof window.performance.measure !== 'function' || typeof window.requestAnimationFrame !== 'function') return;
+    let nextFrame = 0;
+    const frame = window.requestAnimationFrame(() => {
+      nextFrame = window.requestAnimationFrame(() => {
+        window.performance.clearMeasures('catalog:first-products');
+        window.performance.measure('catalog:first-products', { start: timingStart, end: window.performance.now() });
+        measuredStart.current = timingStart;
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.cancelAnimationFrame(nextFrame);
+    };
+  }, [firstProductsReady, timingStart]);
+  const shownTotal = listing.isLoading || listing.error || listing.availabilityUnconfirmed ? null : listing.total;
   // Пока новый список не пришёл, на экране прежний — его число для «Показать N» уже неверно
-  const settledTotal = listing.isLoading || listing.isRefreshing ? null : listing.total;
+  const settledTotal = listing.isLoading || listing.isRefreshing || listing.error || listing.availabilityUnconfirmed ? null : listing.total;
   const countProducts = useMemo(() => countProductsIn(scope), [scope]);
   // Один раз на странице: панель создаётся при каждом открытии; null — ширина ещё неизвестна
   const compact = useMediaMatch(BELOW_MD);
@@ -67,7 +89,7 @@ export default function CatalogListing({
     },
     [goToPage],
   );
-  const isEmpty = !listing.isLoading && listing.products.length === 0;
+  const isEmpty = !listing.error && !listing.isLoading && listing.products.length === 0;
   const subcategories = useMemo(
     () => (category?.children ?? []).map((c) => ({ slug: c.slug, name: c.name })),
     [category],
@@ -96,8 +118,8 @@ export default function CatalogListing({
                 key={subcat.id}
                 to={`/catalog/${subcat.slug}`}
                 className="whitespace-nowrap rounded-pill bg-surface-grey px-4 py-2 text-14 text-ink outline-none transition-colors hover:bg-surface-border focus-visible:ring-2 focus-visible:ring-brand-green"
-                onMouseEnter={() => onPrefetchCategory(subcat.slug)}
-                onFocus={() => onPrefetchCategory(subcat.slug)}
+                onMouseEnter={() => onPrefetchCategory(subcat)}
+                onFocus={() => onPrefetchCategory(subcat)}
               >
                 {subcat.name}
               </Link>
@@ -144,7 +166,33 @@ export default function CatalogListing({
         />
 
         <div className="mt-6">
-          {isEmpty ? (
+          {!listing.error && listing.availabilityUnconfirmed && (
+            <div role="alert" className="mb-6">
+              <EmptyState
+                title="Не удалось уточнить наличие для вашего города"
+                hint="Показаны предварительные результаты без точного населённого пункта. Повторите проверку доступности."
+                action={
+                  <Button shape="rounded" isLoading={listing.isRefreshing} onClick={listing.retry}>
+                    Проверить доступность
+                  </Button>
+                }
+              />
+            </div>
+          )}
+          {listing.error && (
+            <div role="alert" className={listing.products.length ? 'mb-6' : undefined}>
+              <EmptyState
+                title="Не удалось загрузить товары"
+                hint={listing.products.length ? 'Показаны прежние результаты. Новый запрос не выполнен.' : 'Попробуйте повторить загрузку.'}
+                action={
+                  <Button shape="rounded" isLoading={listing.isRetrying} onClick={listing.retry}>
+                    Повторить загрузку
+                  </Button>
+                }
+              />
+            </div>
+          )}
+          {(listing.error || listing.availabilityUnconfirmed) && !listing.products.length ? null : isEmpty ? (
             <EmptyResults
               query={query}
               sectionTotal={category?.products_count || null}
@@ -154,6 +202,7 @@ export default function CatalogListing({
           ) : (
             <ProductGrid
               products={listing.products}
+              availabilityUnconfirmed={listing.availabilityUnconfirmed}
               isLoading={listing.isLoading}
               isLoadingMore={listing.isLoadingMore}
               isRefreshing={listing.isRefreshing}
@@ -161,7 +210,7 @@ export default function CatalogListing({
           )}
         </div>
 
-        {!isEmpty && !listing.isLoading && (
+        {!listing.error && !listing.availabilityUnconfirmed && !isEmpty && !listing.isLoading && (
           <div className="mt-8 empty:hidden max-vsm:mt-6">
             <CatalogPagination
               query={query}
@@ -177,7 +226,12 @@ export default function CatalogListing({
 
         {category?.description ? (
           <div className="mt-10 max-vsm:mt-8">
-            <CategoryDescription name={displayName} description={category.description} />
+            <CategoryDescription
+              key={category.id}
+              name={displayName}
+              description={category.description}
+              descriptionText={category.description_text}
+            />
           </div>
         ) : null}
       </div>
