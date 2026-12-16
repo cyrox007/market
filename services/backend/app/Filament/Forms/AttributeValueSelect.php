@@ -15,27 +15,30 @@ class AttributeValueSelect extends Select
 {
     private bool $lazyValues = false;
 
+    private ?int $fixedAttributeId = null;
+
     /**
      * Load only saved labels during rendering. Filament requests the options
      * through its renderless Livewire method when the dropdown is opened.
      */
-    public function withLazyValues(): static
+    public function withLazyValues(?int $attributeId = null): static
     {
         $this->lazyValues = true;
+        $this->fixedAttributeId = $attributeId;
 
         return $this
             ->view('filament.forms.lazy-attribute-value-select')
             ->searchable()
             ->optionsLimit(100)
-            ->options(fn (Get $get): array => self::valueOptions($get->integer('attribute_id', isNullable: true)))
+            ->options(fn (Get $get): array => self::valueOptions($attributeId ?? $get->integer('attribute_id', isNullable: true)))
             ->getSearchResultsUsing(fn (Get $get, string $search): array => self::valueOptions(
-                $get->integer('attribute_id', isNullable: true), $search,
+                $attributeId ?? $get->integer('attribute_id', isNullable: true), $search,
             ))
             ->getOptionLabelUsing(fn (Get $get, $value): ?string => self::selectedLabels(
-                $get->integer('attribute_id', isNullable: true), [$value],
+                $attributeId ?? $get->integer('attribute_id', isNullable: true), [$value],
             )[$value] ?? null)
             ->getOptionLabelsUsing(fn (Get $get, array $values): array => self::selectedLabels(
-                $get->integer('attribute_id', isNullable: true), $values,
+                $attributeId ?? $get->integer('attribute_id', isNullable: true), $values,
             ))
             ->loadingMessage('Загрузка значений…')
             ->searchingMessage('Поиск значений…')
@@ -121,7 +124,7 @@ class AttributeValueSelect extends Select
         // A different attribute needs a fresh dropdown even if its selection
         // mode is unchanged. Do not retain the previous attribute's options.
         if ($this->lazyValues) {
-            $key .= '.'.(int) ($this->getContainer()->getRawState()['attribute_id'] ?? 0);
+            $key .= '.'.($this->fixedAttributeId ?? (int) ($this->getContainer()->getRawState()['attribute_id'] ?? 0));
         }
 
         return $key;

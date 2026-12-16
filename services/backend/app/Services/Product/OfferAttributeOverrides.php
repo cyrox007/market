@@ -11,7 +11,7 @@ class OfferAttributeOverrides
 {
     public function ids(Product $parent): array
     {
-        $variationIds = app(GetVariationAttributesForProductAction::class)->execute($parent)->pluck('id');
+        $variationIds = app(GetVariationAttributesForProductAction::class)->execute($parent, loadValues: false)->pluck('id');
 
         return Attribute::whereNotIn('id', $variationIds)->where('slug', '!=', Attribute::SLUG_MANUFACTURER)
             ->pluck('id')->map(fn ($id) => (int) $id)->all();

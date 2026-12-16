@@ -27,7 +27,7 @@ class SyncVariantVariationAttributesAction
             'data' => $data,
             'variant_id' => $variant->id,
         ]);
-        $attributes = $this->getVariationAttributesForProductAction->execute($parentProduct, $forcedAttributeIds);
+        $attributes = $this->getVariationAttributesForProductAction->execute($parentProduct, $forcedAttributeIds, loadValues: false);
 
         if ($attributes->isEmpty()) {
             Log::debug('[SyncVariantVariationAttributesAction] no attributes to sync', [
