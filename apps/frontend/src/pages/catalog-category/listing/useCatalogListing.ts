@@ -60,7 +60,6 @@ export function useCatalogListing({
     delete params.sort_order;
     return params;
   }, [base]);
-  const filterRequestSignature = JSON.stringify(filtersParams);
   const pageRequestParams = { ...base };
   delete pageRequestParams.page;
   const pageRequestSignature = JSON.stringify(pageRequestParams);
