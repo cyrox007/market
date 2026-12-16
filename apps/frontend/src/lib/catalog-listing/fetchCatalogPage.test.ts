@@ -40,11 +40,11 @@ describe('fetchCatalogPage', () => {
     let oldSignal: AbortSignal | undefined;
     let resolveOld!: (value: ProductListResponse) => void;
     const old = new Promise<ProductListResponse>((resolve) => { resolveOld = resolve; });
-    list.mockImplementation((p: ProductListParams, signal?: AbortSignal) => {
-      if (p.colors) return Promise.resolve(answer(2));
+    list.mockImplementationOnce((_p: ProductListParams, signal?: AbortSignal) => {
       oldSignal = signal;
       return old;
     });
+    list.mockResolvedValueOnce(answer(2));
 
     const oldRequest = fetchCatalogPage('category:divany', params());
     await Promise.resolve();
@@ -60,13 +60,13 @@ describe('fetchCatalogPage', () => {
     let newSignal: AbortSignal | undefined;
     let resolveOld!: (value: ProductListResponse) => void;
     const old = new Promise<ProductListResponse>((resolve) => { resolveOld = resolve; });
-    list.mockImplementation((p: ProductListParams, signal?: AbortSignal) => {
-      if (p.category_slug === 'stulya') {
-        newSignal = signal;
-        return Promise.resolve(answer(2));
-      }
+    list.mockImplementationOnce((_p: ProductListParams, signal?: AbortSignal) => {
       oldSignal = signal;
       return old;
+    });
+    list.mockImplementationOnce((_p: ProductListParams, signal?: AbortSignal) => {
+      newSignal = signal;
+      return Promise.resolve(answer(2));
     });
 
     const oldRequest = fetchCatalogPage('category:divany', params());
