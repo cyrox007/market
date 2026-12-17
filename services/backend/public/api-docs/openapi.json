@@ -3732,7 +3732,8 @@
           "available_stock",
           "available_to_order",
           "stocks",
-          "updated_at"
+          "updated_at",
+          "status"
         ],
         "properties": {
           "id": {
@@ -3763,8 +3764,10 @@
             "enum": [
               "simple",
               "variant",
-              "bundle"
-            ]
+              "bundle",
+              "group"
+            ],
+            "description": "group — родительская карточка вариантов без собственного количественного остатка. bundle — виртуальный комплект."
           },
           "sold_only_in_bundle": {
             "type": "boolean",
@@ -3808,6 +3811,15 @@
             "format": "date-time",
             "nullable": true,
             "description": "Дата изменения записи товара, не курсор изменений складов или ценовых правил"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "draft",
+              "inactive"
+            ],
+            "description": "active — активен, допускается к публикации при соблюдении правил витрины; draft — черновик, карточка на подготовке; inactive — неактивен, позиция отключена. У ТП используется собственный статус, независимо от статуса родителя."
           }
         }
       },
@@ -3829,19 +3841,12 @@
             "required": [
               "limit",
               "snapshot_max_id",
-              "next_after_id",
-              "has_more",
-              "as_of",
-              "mode",
-              "currency",
-              "price_scope",
-              "stock_scope"
+              "next_after_id"
             ],
             "properties": {
               "limit": {
                 "type": "integer",
-                "minimum": 1,
-                "maximum": 100
+                "minimum": 1
               },
               "snapshot_max_id": {
                 "type": "integer",
@@ -3849,38 +3854,8 @@
               },
               "next_after_id": {
                 "type": "integer",
-                "nullable": true
-              },
-              "has_more": {
-                "type": "boolean"
-              },
-              "as_of": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "mode": {
-                "type": "string",
-                "enum": [
-                  "list"
-                ]
-              },
-              "currency": {
-                "type": "string",
-                "enum": [
-                  "RUB"
-                ]
-              },
-              "price_scope": {
-                "type": "string",
-                "enum": [
-                  "catalog_base"
-                ]
-              },
-              "stock_scope": {
-                "type": "string",
-                "enum": [
-                  "global"
-                ]
+                "nullable": true,
+                "description": "Курсор следующей страницы. Null означает конец выгрузки."
               }
             }
           }
@@ -11481,7 +11456,7 @@
           "Integration 1C"
         ],
         "summary": "Прямое чтение товаров, цен, кодов и складских остатков для 1С",
-        "description": "READ-only из первичной БД Laravel. Тот же X-1C-Orders-Token с orders:read, что и у списка заказов; токен записи статусов не подходит. Активные простые товары и отдельные активные SKU активного родителя. Цены каталожные, остатки глобальные по активным количественным складам; виртуальные комплекты не имеют собственного физического остатка. Общий лимит с чтением заказов. ID-пагинация не является журналом изменений или транзакционным снимком. Полный контракт: market-docs/onec-direct-products-read-api.md.",
+        "description": "READ-only из первичной БД Laravel. Тот же X-1C-Orders-Token с orders:read, что и у списка заказов; токен записи статусов не подходит. Без фильтра выдаются товары всех статусов, включая родительские карточки и торговые предложения. Цены каталожные, остатки глобальные по активным количественным складам; виртуальные комплекты не имеют собственного физического остатка. ID-пагинация не является журналом изменений или транзакционным снимком. Полный контракт: market-docs/onec-direct-products-read-api.md. Для обхода начните с limit=200. Передавайте meta.next_after_id как after_id и сохраняйте snapshot_max_id из первой страницы. Завершите обход при next_after_id=null.\n\n### Пример пагинации\n\nПервая страница: `?limit=2`. Если пришли `snapshot_max_id=120` и `next_after_id=102`, следующий запрос: `?limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `next_after_id=null`.",
         "security": [
           {
             "oneCOrdersToken": []
@@ -11519,6 +11494,20 @@
             }
           },
           {
+            "name": "status",
+            "in": "query",
+            "description": "active — активен, допускается к публикации при соблюдении правил витрины; draft — черновик, карточка на подготовке; inactive — неактивен, позиция отключена. У ТП используется собственный статус, независимо от статуса родителя. Без параметра — все статусы.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "draft",
+                "inactive"
+              ]
+            },
+            "example": "inactive"
+          },
+          {
             "name": "after_id",
             "in": "query",
             "required": false,
@@ -11546,9 +11535,9 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100,
               "default": 50
-            }
+            },
+            "example": 200
           }
         ],
         "responses": {
@@ -11569,7 +11558,7 @@
             "description": "HTTPS обязателен на production"
           },
           "422": {
-            "description": "Неверные параметры или курсор",
+            "description": "Некорректные параметры запроса. Возвращается JSON с полями message и errors даже без заголовка Accept.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11577,9 +11566,6 @@
                 }
               }
             }
-          },
-          "429": {
-            "description": "Общий лимит чтения исчерпан; повторить после Retry-After"
           },
           "500": {
             "description": "Ошибка сервера"
@@ -11594,7 +11580,7 @@
           "Integration 1C"
         ],
         "summary": "Защищённое прямое чтение заказов после периода охлаждения",
-        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включается отдельно. GET не предоставляет запись статусов.",
+        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включается отдельно. GET не предоставляет запись статусов.\n\n### Пример пагинации\n\nПервая страница: `?status=accepted,assembling&limit=2`. Если пришли `snapshot_max_id=120`, `next_after_id=102` и `has_more=true`, следующий запрос: `?status=accepted,assembling&limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `has_more=false`.",
         "security": [
           {
             "oneCOrdersToken": []
@@ -11625,10 +11611,24 @@
             "name": "status",
             "in": "query",
             "required": false,
-            "description": "Коды статусов через запятую, например assembling,assembled",
+            "description": "Один или несколько кодов через запятую. Совпадение с любым из них. Фильтр применяется только к допущенным заказам. Неизвестный код возвращает 422.\n\n| Код | Значение | Выдаётся после охлаждения |\n| --- | --- | --- |\n| `new` | Новый заказ | Нет |\n| `manager_processing` | В обработке у менеджера | Нет |\n| `awaiting_payment` | Ожидает оплаты | Нет |\n| `accepted` | Принят к исполнению | Да |\n| `assembling` | Собирается | Да |\n| `assembled` | Собран | Да |\n| `shipped` | Отправлен | Да |\n| `in_transit` | В пути | Да |\n| `delivered` | Доставлен | Да |\n| `cancelled` | Отменён | Только если ранее прошёл допуск |",
             "schema": {
               "type": "string",
               "maxLength": 255
+            },
+            "examples": {
+              "accepted": {
+                "summary": "Принятые",
+                "value": "accepted"
+              },
+              "inProgress": {
+                "summary": "Принятые или в сборке",
+                "value": "accepted,assembling"
+              },
+              "cancelled": {
+                "summary": "Допущенные ранее отменённые заказы",
+                "value": "cancelled"
+              }
             }
           },
           {
@@ -11655,7 +11655,7 @@
             "name": "cooling_from",
             "in": "query",
             "required": false,
-            "description": "Дедлайн охлаждения с даты UTC включительно",
+            "description": "Дата начала выборки по времени окончания охлаждения (UTC, YYYY-MM-DD, включительно). Например, чтобы найти уже допущенные к выгрузке заказы, у которых час ожидания закончился 17 декабря, задайте обе границы 2026-12-17. Это дата окончания окна отмены, а не дата создания, оплаты или доставки. Заказы с действующим охлаждением по-прежнему скрыты.",
             "schema": {
               "type": "string",
               "format": "date"
@@ -11665,7 +11665,7 @@
             "name": "cooling_to",
             "in": "query",
             "required": false,
-            "description": "Дедлайн охлаждения по дату UTC включительно",
+            "description": "Последняя дата окончания охлаждения (UTC, YYYY-MM-DD, включительно до конца дня). Оставьте оба поля пустыми для обычной выгрузки. Эти поля полезны для сверки по дате окончания охлаждения.",
             "schema": {
               "type": "string",
               "format": "date"
@@ -11675,7 +11675,7 @@
             "name": "delivery_type",
             "in": "query",
             "required": false,
-            "description": "Тип получения",
+            "description": "Способ получения. delivery — доставка по адресу покупателя. pickup — самовывоз из выбранной точки. Без параметра возвращаются оба способа.",
             "schema": {
               "type": "string",
               "enum": [
@@ -11753,9 +11753,6 @@
                 }
               }
             }
-          },
-          "429": {
-            "description": "Превышен лимит; использовать Retry-After"
           },
           "500": {
             "description": "Ошибка сервера"
@@ -11908,9 +11905,6 @@
           },
           "422": {
             "description": "Неверные параметры запроса"
-          },
-          "429": {
-            "description": "Превышен лимит запросов"
           }
         }
       }

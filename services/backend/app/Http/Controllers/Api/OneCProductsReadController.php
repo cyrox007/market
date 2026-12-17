@@ -16,15 +16,17 @@ class OneCProductsReadController extends Controller
         $filters = $request->validate([
             'product_id' => 'sometimes|integer|min:1',
             'external_id' => 'sometimes|string|max:255',
+            'status' => 'sometimes|in:active,draft,inactive',
             'sku' => 'sometimes|string|max:255',
             'after_id' => 'sometimes|integer|min:0',
             'snapshot_max_id' => 'sometimes|integer|min:0',
-            'limit' => 'sometimes|integer|min:1|max:100',
+            'limit' => 'sometimes|integer|min:1',
         ]);
 
-        // Use the same individual-position scope as the catalog: never count
-        // a variant parent as a separate SKU or borrow a sibling's identifiers.
-        $query = Product::query()->catalogItems();
+        $query = Product::query();
+        if (isset($filters['status'])) {
+            $query->where('state', $filters['status']);
+        }
         if (isset($filters['product_id'])) {
             $query->whereKey((int) $filters['product_id']);
         }
@@ -44,13 +46,14 @@ class OneCProductsReadController extends Controller
 
         $limit = (int) ($filters['limit'] ?? 50);
         $products = $query->where('id', '>', $afterId)->where('id', '<=', $maxId)
+            ->withExists('variants')
             ->with(['parentProduct:id,is_sellable_bundle,sold_only_in_bundle',
                 'warehouseStocks' => fn ($stocks) => $stocks
                     ->whereHas('warehouse', fn ($warehouse) => $warehouse
                         ->where('is_active', true)->where('stock_mode', 'quantity'))
                     ->with('warehouse:id,external_id,name')
                     ->orderBy('warehouse_id')])
-            ->orderBy('id')->limit($limit + 1)->get();
+            ->orderBy('id')->limit($limit < PHP_INT_MAX ? $limit + 1 : $limit)->get();
 
         $hasMore = $products->count() > $limit;
         $page = $products->take($limit)->values();
@@ -61,12 +64,6 @@ class OneCProductsReadController extends Controller
                 'limit' => $limit,
                 'snapshot_max_id' => $maxId,
                 'next_after_id' => $hasMore ? (int) $page->last()->id : null,
-                'has_more' => $hasMore,
-                'as_of' => now()->toISOString(),
-                'mode' => 'list',
-                'currency' => 'RUB',
-                'price_scope' => 'catalog_base',
-                'stock_scope' => 'global',
             ],
         ]);
     }

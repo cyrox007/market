@@ -20,7 +20,6 @@ class OneCProductsReadTest extends TestCase
         config([
             'onec_orders_read.enabled' => true,
             'onec_orders_read.token' => self::TOKEN,
-            'onec_orders_read.per_minute' => 120,
         ]);
     }
 
@@ -50,36 +49,52 @@ class OneCProductsReadTest extends TestCase
         $this->getJson(self::URL)->assertUnauthorized();
     }
 
+    public function test_invalid_parameters_return_json_without_an_accept_header(): void
+    {
+        $this->withHeader('X-1C-Orders-Token', self::TOKEN)
+            ->get(self::URL.'?limit=0')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('limit');
+    }
+
     public function test_exports_individual_skus_and_own_prices_and_codes_with_cursor(): void
     {
         $simple = Product::factory()->create(['sku' => '00100', 'external_id' => 'one-100', 'price' => 1200.25, 'original_price' => 1500]);
-        $parent = Product::factory()->create(['is_variable' => true, 'external_id' => 'parent']);
+        $parent = Product::factory()->create(['is_variable' => true, 'external_id' => 'parent', 'state' => 'draft']);
         $variant = Product::factory()->create(['parent_product_id' => $parent->id, 'sku' => '00200', 'external_id' => null, 'price' => 2400]);
         $hidden = Product::factory()->create(['parent_product_id' => $parent->id]);
         DB::table('products')->where('id', $hidden->id)->update(['state' => 'inactive']);
 
-        $first = $this->listProducts(['limit' => 1])->assertOk()
+        $first = $this->listProducts(['limit' => 1, 'status' => 'active'])->assertOk()
             ->assertJsonPath('data.0.id', $simple->id)
             ->assertJsonPath('data.0.sku', '00100')
             ->assertJsonPath('data.0.external_id', 'one-100')
             ->assertJsonPath('data.0.price', '1200.25')
             ->assertJsonPath('data.0.original_price', '1500.00')
-            ->assertJsonPath('meta.has_more', true);
+            ->assertJsonPath('meta.next_after_id', $simple->id)
+            ->assertJsonCount(3, 'meta');
 
         Product::factory()->create();
-        $this->listProducts(['limit' => 1, 'after_id' => $simple->id, 'snapshot_max_id' => $first->json('meta.snapshot_max_id')])
+        $this->listProducts(['limit' => 1, 'status' => 'active', 'after_id' => $first->json('meta.next_after_id'), 'snapshot_max_id' => $first->json('meta.snapshot_max_id')])
             ->assertOk()->assertJsonPath('data.0.id', $variant->id)
             ->assertJsonPath('data.0.parent_id', $parent->id)
             ->assertJsonPath('data.0.external_id', null)
             ->assertJsonPath('data.0.sku', '00200')
             ->assertJsonPath('data.0.price', '2400.00')
-            ->assertJsonPath('meta.has_more', false);
+            ->assertJsonPath('meta.next_after_id', null)
+            ->assertJsonCount(3, 'meta');
 
         $this->listProducts(['sku' => '00100', 'external_id' => 'one-100'])->assertOk()->assertJsonCount(1, 'data');
         $this->listProducts(['sku' => '00100', 'external_id' => 'wrong'])->assertOk()->assertJsonCount(0, 'data');
-        $this->listProducts(['product_id' => $parent->id])->assertOk()->assertJsonCount(0, 'data');
-        $this->listProducts(['product_id' => $hidden->id])->assertOk()->assertJsonCount(0, 'data');
-        $this->listProducts(['limit' => 101])->assertUnprocessable();
+        $this->listProducts(['product_id' => $parent->id])->assertOk()->assertJsonPath('data.0.type', 'group')->assertJsonPath('data.0.status', 'draft');
+        $this->listProducts(['status' => 'inactive'])->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $hidden->id)->assertJsonPath('data.0.status', 'inactive');
+        $this->listProducts(['status' => 'draft'])->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $parent->id);
+        $this->listProducts()->assertOk()->assertJsonCount(5, 'data');
+        $this->listProducts(['status' => 'unknown'])->assertUnprocessable()->assertJsonValidationErrors('status');
+        $this->listProducts(['limit' => 200])->assertOk()->assertJsonPath('meta.limit', 200);
+        $this->listProducts(['limit' => 0])->assertUnprocessable();
         $this->listProducts(['after_id' => 3, 'snapshot_max_id' => 2])->assertUnprocessable();
     }
 

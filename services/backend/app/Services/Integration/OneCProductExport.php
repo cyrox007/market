@@ -33,7 +33,9 @@ class OneCProductExport
         return $products->map(function (Product $product) use ($cartReservations, $sources): array {
             $virtual = (bool) ($product->isVariant()
                 ? $product->parentProduct?->is_sellable_bundle : $product->is_sellable_bundle);
-            $stocks = $virtual ? collect() : $product->warehouseStocks->map(function ($stock) use ($cartReservations): array {
+            $group = ! $product->isVariant() && ($product->isVariable() || $product->variants_exists);
+            $hasOwnStock = ! $virtual && ! $group;
+            $stocks = ! $hasOwnStock ? collect() : $product->warehouseStocks->map(function ($stock) use ($cartReservations): array {
                 $physical = (float) $stock->quantity;
                 $reserved = (float) ($stock->reserved_quantity ?? 0);
                 $cart = (float) ($cartReservations->get($stock->product_id.':'.$stock->warehouse_id)->quantity ?? 0);
@@ -60,13 +62,14 @@ class OneCProductExport
                 'name' => (string) $product->name,
                 'external_id' => $product->external_id,
                 'sku' => $product->sku,
-                'type' => $virtual ? 'bundle' : ($product->isVariant() ? 'variant' : 'simple'),
+                'status' => $product->getRawOriginal('state'),
+                'type' => $virtual ? 'bundle' : ($group ? 'group' : ($product->isVariant() ? 'variant' : 'simple')),
                 'sold_only_in_bundle' => $product->isSoldOnlyInBundle(),
                 'price' => $this->money($product->price),
                 'original_price' => $this->money($product->original_price),
-                'stock' => $virtual ? null : $stocks->sum('quantity'),
-                'available_stock' => $virtual ? null : $stocks->sum('available_quantity'),
-                'available_to_order' => $virtual ? null : $availableToOrder,
+                'stock' => ! $hasOwnStock ? null : $stocks->sum('quantity'),
+                'available_stock' => ! $hasOwnStock ? null : $stocks->sum('available_quantity'),
+                'available_to_order' => ! $hasOwnStock ? null : $availableToOrder,
                 'stocks' => $stocks->all(),
                 'updated_at' => $product->updated_at?->toISOString(),
             ];
