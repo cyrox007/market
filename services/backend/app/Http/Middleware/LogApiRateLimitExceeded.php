@@ -26,9 +26,17 @@ class LogApiRateLimitExceeded
             ? $route->getName()
             : null;
 
+        $limiter = $this->limiterName($route);
         $userId = $request->user()?->getAuthIdentifier();
-        $clientType = $userId === null ? 'ip' : 'user';
-        $identifier = $userId === null ? (string) ($request->ip() ?? 'unknown') : (string) $userId;
+        $usesUserIdentity = $userId !== null && (
+            in_array($limiter, ['address-read', 'address-geo'], true)
+            || $limiter === null
+            || ($limiter !== null && preg_match('/^\d+,\d+$/', $limiter) === 1)
+        );
+        $clientType = $usesUserIdentity ? 'user' : 'ip';
+        $identifier = $usesUserIdentity
+            ? (string) $userId
+            : (string) ($request->ip() ?? 'unknown');
         $clientHash = hash_hmac(
             'sha256',
             $clientType.':'.$identifier,
@@ -39,7 +47,7 @@ class LogApiRateLimitExceeded
             'route' => $routeName ?: $routeUri,
             'route_uri' => $routeUri,
             'method' => $request->method(),
-            'limiter' => $this->limiterName($route),
+            'limiter' => $limiter,
             'client_type' => $clientType,
             'client_hash' => $clientHash,
             'retry_after' => $response->headers->get('Retry-After'),
