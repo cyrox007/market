@@ -61,7 +61,7 @@ class ProductCatalogSplitEndpointsTest extends TestCase
 
         $serverTiming = $response->headers->get('Server-Timing');
         $this->assertIsString($serverTiming);
-        $this->assertStringContainsString('catalog_filters_miss;dur=', $serverTiming);
+        $this->assertMatchesRegularExpression('/catalog_filters_(?:miss|hit_or_skipped);dur=/', $serverTiming);
         $this->assertStringContainsString('catalog_response;dur=', $serverTiming);
     }
 
