@@ -62,7 +62,7 @@ class OneCProductExport
                 'name' => (string) $product->name,
                 'external_id' => $product->external_id,
                 'sku' => $product->sku,
-                'status' => $product->state,
+                'status' => $product->getRawOriginal('state'),
                 'type' => $virtual ? 'bundle' : ($group ? 'group' : ($product->isVariant() ? 'variant' : 'simple')),
                 'sold_only_in_bundle' => $product->isSoldOnlyInBundle(),
                 'price' => $this->money($product->price),
