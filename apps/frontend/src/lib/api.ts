@@ -77,10 +77,11 @@ async function request<T>(
     },
     credentials: 'include', // Для поддержки Sanctum cookie-based auth
   });
+  const responseHeaders = { get: (name: string) => response.headers?.get?.(name) ?? null };
 
   if (!response.ok) {
     let errorData: any = null;
-    if (isJsonContentType(response.headers.get('content-type'))) {
+    if (isJsonContentType(responseHeaders.get('content-type'))) {
       try {
         errorData = await response.json();
       } catch {
@@ -89,7 +90,7 @@ async function request<T>(
     }
 
     const retryAfterMs =
-      response.status === 429 ? retryAfterMsFromResponse(response.headers, errorData) : undefined;
+      response.status === 429 ? retryAfterMsFromResponse(responseHeaders, errorData) : undefined;
     const error = createApiHttpError(
       response.status,
       response.statusText,
@@ -103,7 +104,7 @@ async function request<T>(
     throw error;
   }
 
-  const contentType = response.headers.get('content-type');
+  const contentType = responseHeaders.get('content-type');
   if (contentType && !isJsonContentType(contentType)) {
     throw createInvalidApiResponseError();
   }
