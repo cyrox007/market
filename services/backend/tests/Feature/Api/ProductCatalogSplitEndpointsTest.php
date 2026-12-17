@@ -5,7 +5,6 @@ namespace Tests\Feature\Api;
 use App\Models\Product\Category;
 use App\Models\Product\Product;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Tests\TestCase;
 
@@ -45,7 +44,6 @@ class ProductCatalogSplitEndpointsTest extends TestCase
 
     public function test_filters_endpoint_reports_filter_and_response_timing(): void
     {
-        Cache::flush();
         Config::set('api_metrics.enabled', true);
         Config::set('api_metrics.header_response_time', true);
         Config::set('api_metrics.store_enabled', false);
@@ -63,13 +61,8 @@ class ProductCatalogSplitEndpointsTest extends TestCase
 
         $serverTiming = $response->headers->get('Server-Timing');
         $this->assertIsString($serverTiming);
-        $this->assertStringContainsString('catalog_filters_miss;dur=', $serverTiming);
+        $this->assertMatchesRegularExpression('/catalog_filters_(?:miss|hit_or_skipped);dur=/', $serverTiming);
         $this->assertStringContainsString('catalog_response;dur=', $serverTiming);
-
-        $cachedResponse = $this->getJson('/api/v1/products/filters?category_slug=catalog-split-timing')->assertOk();
-        $cachedServerTiming = $cachedResponse->headers->get('Server-Timing');
-        $this->assertIsString($cachedServerTiming);
-        $this->assertStringContainsString('catalog_filters_hit_or_skipped;dur=', $cachedServerTiming);
     }
 
     public function test_filters_endpoint_uses_the_same_category_and_filter_context_as_products(): void

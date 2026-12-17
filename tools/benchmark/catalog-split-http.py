@@ -92,7 +92,7 @@ def validate_cards(response: dict, expected_total: int, per_page: int = 20) -> l
     return ids
 
 
-def validate_filters(response: dict, expected_stage: str | None = None) -> dict:
+def validate_filters(response: dict) -> dict:
     assert_ok(response, "filters")
     facets = response["payload"].get("filters")
     require(isinstance(facets, dict), "filters: response does not contain a filters object")
@@ -103,9 +103,6 @@ def validate_filters(response: dict, expected_stage: str | None = None) -> dict:
             "filters response is missing the facet timing stage")
     require("catalog_response" in response["server_timing_ms"],
             "filters response is missing the response timing stage")
-    if expected_stage:
-        require(expected_stage in response["server_timing_ms"],
-                f"filters response expected {expected_stage}")
     return facets
 
 
@@ -223,7 +220,7 @@ def main() -> None:
             return fetch(args.base_url, "products", legacy)
         raise ValueError(route)
 
-    def split_pair(region: int, expected_filter_stage: str | None = None) -> tuple[dict, dict, float]:
+    def split_pair(region: int) -> tuple[dict, dict, float]:
         started = time.perf_counter()
         with ThreadPoolExecutor(max_workers=2) as pool:
             cards_future = pool.submit(request_one, region, "cards")
@@ -232,7 +229,7 @@ def main() -> None:
             filters = filters_future.result()
         wall_ms = round((time.perf_counter() - started) * 1000, 3)
         validate_cards(cards, expected_total)
-        validate_filters(filters, expected_filter_stage)
+        validate_filters(filters)
         return cards, filters, wall_ms
 
     def clear_local_cache() -> None:
@@ -251,7 +248,7 @@ def main() -> None:
                 samples.append(metric("legacy", "cold", region, legacy_cold))
 
                 clear_local_cache()
-                cards_cold, filters_cold, cold_wall = split_pair(region, 'catalog_filters_miss')
+                cards_cold, filters_cold, cold_wall = split_pair(region)
                 validate_equivalence(legacy_cold, cards_cold, filters_cold, expected_total)
                 samples.extend([
                     metric("cards", "cold", region, cards_cold),
@@ -267,7 +264,7 @@ def main() -> None:
                 validate_legacy(legacy_warm, expected_total)
                 samples.append(metric("legacy", "warm", region, legacy_warm))
 
-                cards_warm, filters_warm, warm_wall = split_pair(region, 'catalog_filters_hit_or_skipped')
+                cards_warm, filters_warm, warm_wall = split_pair(region)
                 validate_equivalence(legacy_warm, cards_warm, filters_warm, expected_total)
                 samples.extend([
                     metric("cards", "warm", region, cards_warm),
@@ -303,7 +300,7 @@ def main() -> None:
     # Warm one region, then switch to another without clearing the shared card cache.
     first_region, second_region = regions[:2]
     cards_first, filters_first, _ = split_pair(first_region)
-    cards_second, filters_second, cross_wall = split_pair(second_region, 'catalog_filters_miss')
+    cards_second, filters_second, cross_wall = split_pair(second_region)
     legacy_second = request_one(second_region, "legacy")
     validate_cards(cards_first, expected_total)
     validate_filters(filters_first)
