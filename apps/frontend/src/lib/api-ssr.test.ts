@@ -53,4 +53,21 @@ describe('createSSRApi', () => {
     await createSSRApi({ headers: {} } as any).reviews.list(82);
     expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/products\/82\/reviews$/);
   });
+
+  it('normalizes SSR 429 and exposes Retry-After without gateway HTML', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response('<html>gateway details</html>', {
+        status: 429,
+        headers: { 'content-type': 'text/html', 'Retry-After': '45' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock as any);
+
+    const request = createSSRApi({ headers: {} } as any).reviews.list(82);
+    const error = await request.catch((value: Error) => value);
+    expect(error).toMatchObject({ status: 429, retryAfter: 45 });
+    expect(error.message).not.toContain('<html>');
+    expect(error.message).not.toContain('gateway details');
+  });
+
 });

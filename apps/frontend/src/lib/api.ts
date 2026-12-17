@@ -3,6 +3,7 @@ import { checkoutIdempotencyKey } from './checkout-idempotency';
 import { guestOrderHeaders, saveGuestOrderToken } from './guest-order-access';
 import { retryWithoutDirectory, toProductListSearch } from './product-list-search';
 import { markSessionChanged } from './session-queue';
+import { ApiError, assertApiCooldown, parseApiResponse } from './api-error';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 
@@ -38,7 +39,7 @@ async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> 
     return result;
   } catch (err) {
     if (controller?.signal.aborted) {
-      throw Object.assign(new Error(`API Timeout after ${API_TIMEOUT_MS}ms`), { status: 504 });
+      throw new ApiError('API Timeout after ' + API_TIMEOUT_MS + 'ms', 504, { code: 'API_TIMEOUT' });
     }
     throw err;
   } finally {
@@ -47,6 +48,7 @@ async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> 
 }
 
 async function request<T>(url: string, options: RequestInit): Promise<T> {
+  assertApiCooldown(url);
   const response = await fetch(url, {
     ...options,
     headers: {
@@ -59,34 +61,7 @@ async function request<T>(url: string, options: RequestInit): Promise<T> {
     credentials: 'include', // Для поддержки Sanctum cookie-based auth
   });
 
-  if (!response.ok) {
-    let errorMessage = response.statusText;
-    let errorData: any = null;
-
-    try {
-      const contentType = response.headers.get('content-type');
-      if (contentType && contentType.includes('application/json')) {
-        errorData = await response.json();
-        errorMessage = errorData.message || errorData.error || errorMessage;
-      } else {
-        const errorText = await response.text().catch(() => response.statusText);
-        errorMessage = errorText || errorMessage;
-      }
-    } catch {
-      // Если не удалось распарсить, используем статус текст
-    }
-
-    const error = new Error(`API Error: ${response.status} ${errorMessage}`) as any;
-    error.status = response.status;
-    error.retryAfter = Math.max(
-      1,
-      Number(response.headers.get('Retry-After')) || Number(errorData?.retry_after) || 60,
-    );
-    error.data = errorData;
-    throw error;
-  }
-
-  return response.json();
+  return parseApiResponse<T>(response, url);
 }
 
 /** Местоположение покупателя: регион цен и пункт справочника для складов (market-docs/44) */

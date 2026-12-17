@@ -43,6 +43,21 @@ export const swrConfig: SWRConfiguration = {
     }
     return true;
   },
+  onErrorRetry: (error: any, _key, config, revalidate, revalidateOpts) => {
+    const retryCount = revalidateOpts.retryCount ?? 0;
+    if (retryCount >= (config.errorRetryCount ?? 0)) return;
+
+    // 100 мс запаса исключают повтор до истечения клиентского cooldown.
+    const delay =
+      error?.status === 429
+        ? Math.max(0, Number(error.retryAfter) || 60) * 1000 + 100
+        : (config.errorRetryInterval ?? 8000);
+
+    setTimeout(
+      () => revalidate({ ...revalidateOpts, retryCount: retryCount + 1 }),
+      delay,
+    );
+  },
 };
 
 export function createSwrConfig(customFallback?: Record<string, any>): SWRConfiguration {

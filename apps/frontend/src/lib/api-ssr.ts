@@ -5,6 +5,7 @@
 
 import type { DocumentsPageResponse, HomeSliders, ProductListParams, ProductListResponse, Review, StorefrontSummary } from './api';
 import { toProductListSearch } from './product-list-search';
+import { ApiError, parseApiResponse } from './api-error';
 import type { IncomingMessage } from 'http';
 
 /** Браузер использует относительный /api/v1; SSR ходит на upstream напрямую с cookies клиента */
@@ -65,11 +66,9 @@ export function createSSRFetch(req: IncomingMessage) {
 
       // Явно помечаем таймауты, чтобы сервер мог их логировать.
       if (err?.name === 'AbortError') {
-        const timeoutError = new Error(
-          `API Timeout after ${SSR_API_TIMEOUT_MS}ms for ${url}`,
-        ) as any;
-        timeoutError.status = 504;
-        throw timeoutError;
+        throw new ApiError('API Timeout after ' + SSR_API_TIMEOUT_MS + 'ms', 504, {
+          code: 'API_TIMEOUT',
+        });
       }
 
       throw err;
@@ -77,30 +76,7 @@ export function createSSRFetch(req: IncomingMessage) {
       clearTimeout(timeoutId);
     }
 
-    if (!response.ok) {
-      let errorMessage = response.statusText;
-      let errorData: any = null;
-
-      try {
-        const contentType = response.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-          errorData = await response.json();
-          errorMessage = errorData.message || errorData.error || errorMessage;
-        } else {
-          const errorText = await response.text().catch(() => response.statusText);
-          errorMessage = errorText || errorMessage;
-        }
-      } catch {
-        // Если не удалось распарсить, используем статус текст
-      }
-
-      const error = new Error(`API Error: ${response.status} ${errorMessage}`) as any;
-      error.status = response.status;
-      error.data = errorData;
-      throw error;
-    }
-
-    return response.json();
+    return parseApiResponse<T>(response, url);
   };
 }
 

@@ -1,17 +1,12 @@
 /**
- * SWR Fetcher - кастомный fetcher для SWR с поддержкой API клиента
- *
- * SWR ключи должны быть в формате, который можно распарсить для вызова правильного API метода
- * Это будет обрабатываться в конкретных компонентах через кастомные fetcher функции
+ * SWR Fetcher - кастомный fetcher для SWR с общей обработкой ошибок API.
  */
+import { assertApiCooldown, parseApiResponse } from './api-error';
 
-/**
- * Базовый fetcher для SWR (используется как fallback)
- * В большинстве случаев компоненты будут использовать кастомные fetcher функции
- */
+/** Базовый fetcher для прямых URL запросов. */
 export async function swrFetcher<T>(key: string): Promise<T> {
-  // Для прямых URL запросов
   if (key.startsWith('http://') || key.startsWith('https://')) {
+    assertApiCooldown(key);
     const response = await fetch(key, {
       credentials: 'include',
       headers: {
@@ -19,17 +14,8 @@ export async function swrFetcher<T>(key: string): Promise<T> {
         Accept: 'application/json',
       },
     });
-
-    if (!response.ok) {
-      const error: any = new Error(`Failed to fetch: ${response.statusText}`);
-      error.status = response.status;
-      throw error;
-    }
-
-    return response.json();
+    return parseApiResponse<T>(response, key);
   }
 
-  // Для ключей вида /api/* - это должно обрабатываться в компонентах
-  // с кастомными fetcher функциями
-  throw new Error(`Unsupported SWR key format: ${key}. Use custom fetcher in components.`);
+  throw new Error('Unsupported SWR key format: ' + key + '. Use custom fetcher in components.');
 }
