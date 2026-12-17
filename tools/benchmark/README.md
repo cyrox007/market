@@ -6,7 +6,7 @@ A read-only benchmark for the separated catalog endpoints:
 - `GET /api/v1/products/filters` — facets only;
 - legacy `GET /api/v1/products` — compatibility baseline.
 
-The script verifies that split card IDs/order and split facets match the legacy response. It reports TTFB, total response time, response bytes, Server-Timing stages, parallel pair wall time, and a bounded concurrent GET workload.
+The script verifies that split card IDs/order and split facets match the legacy response. It reports TTFB, total response time, response bytes, Server-Timing stages (including cache miss/hit-or-skip), parallel pair wall time, region switching, sort switching, and a bounded concurrent GET workload. The split response is checked against the legacy response for each sort and region.
 
 ## Isolated CI run
 
