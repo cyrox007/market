@@ -206,21 +206,21 @@ def main() -> None:
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    def params_for(region: int) -> tuple[dict, dict, dict]:
+    def params_for(region: int, sort_by: str = "price", sort_order: str = "asc") -> tuple[dict, dict, dict]:
         base = {"category_slug": category, "shipping_location_id": region}
-        cards = {**base, "sort_by": "price", "sort_order": "asc", "per_page": 20, "page": 1,
+        cards = {**base, "sort_by": sort_by, "sort_order": sort_order, "per_page": 20, "page": 1,
                  "include_filters": "false"}
         legacy = {key: value for key, value in cards.items() if key != "include_filters"}
         return base, cards, legacy
 
-    def request_one(region: int, route: str) -> dict:
-        base, cards, _legacy = params_for(region)
+    def request_one(region: int, route: str, sort_by: str = "price", sort_order: str = "asc") -> dict:
+        base, cards, legacy = params_for(region, sort_by, sort_order)
         if route == "cards":
             return fetch(args.base_url, "products", cards)
         if route == "filters":
             return fetch(args.base_url, "products/filters", base)
         if route == "legacy":
-            return fetch(args.base_url, "products", _legacy)
+            return fetch(args.base_url, "products", legacy)
         raise ValueError(route)
 
     def split_pair(region: int, expected_filter_stage: str | None = None) -> tuple[dict, dict, float]:
@@ -304,19 +304,32 @@ def main() -> None:
     first_region, second_region = regions[:2]
     cards_first, filters_first, _ = split_pair(first_region)
     cards_second, filters_second, cross_wall = split_pair(second_region, 'catalog_filters_miss')
+    legacy_second = request_one(second_region, "legacy")
     validate_cards(cards_first, expected_total)
     validate_filters(filters_first)
-    validate_cards(cards_second, expected_total)
-    validate_filters(filters_second)
+    validate_equivalence(legacy_second, cards_second, filters_second, expected_total)
     samples.extend([
         metric("cards", "cross_region", second_region, cards_second),
         metric("filters", "cross_region", second_region, filters_second),
+        metric("legacy", "cross_region", second_region, legacy_second),
     ])
     pair_samples.append({
         "route": "split_pair", "phase": "cross_region", "region": second_region,
         "wall_ms": cross_wall,
         "response_bytes": cards_second["response_bytes"] + filters_second["response_bytes"],
     })
+
+    # Change sort order without changing the filter context; split output must match legacy.
+    for region in regions:
+        legacy_sorted = request_one(region, "legacy", "name", "asc")
+        cards_sorted = request_one(region, "cards", "name", "asc")
+        filters_sorted = request_one(region, "filters")
+        validate_equivalence(legacy_sorted, cards_sorted, filters_sorted, expected_total)
+        samples.extend([
+            metric("legacy", "sort_switch", region, legacy_sorted),
+            metric("cards", "sort_switch", region, cards_sorted),
+            metric("filters", "sort_switch", region, filters_sorted),
+        ])
 
     # Read-only concurrent load: alternate cards-only and facets requests across VUs.
     for region in regions:
@@ -361,6 +374,8 @@ def main() -> None:
             "legacy_meta_filters_compatible": True,
             "split_facets_match_legacy": True,
             "split_card_ids_match_legacy": True,
+            "region_switch_matches_legacy": True,
+            "sort_switch_matches_legacy": True,
             "concurrent_gets_all_returned_200": True,
             "mutating_requests_sent": 0,
         },
