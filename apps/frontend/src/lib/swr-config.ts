@@ -48,9 +48,12 @@ export const swrConfig: SWRConfiguration = {
     if (retryCount >= (config.errorRetryCount ?? 0)) return;
 
     // 100 мс запаса исключают повтор до истечения клиентского cooldown.
+    const retryAfter = Number(error?.retryAfter);
+    const retryAfterSeconds =
+      Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter : 60;
     const delay =
       error?.status === 429
-        ? Math.max(0, Number(error.retryAfter) || 60) * 1000 + 100
+        ? retryAfterSeconds * 1000 + 100
         : (config.errorRetryInterval ?? 8000);
 
     setTimeout(
