@@ -21,7 +21,7 @@ class LogApiRateLimitExceeded
         $route = $request->route();
         $routeUri = is_object($route) && method_exists($route, 'uri')
             ? (string) $route->uri()
-            : $request->path();
+            : 'unmatched';
         $routeName = is_object($route) && method_exists($route, 'getName')
             ? $route->getName()
             : null;
