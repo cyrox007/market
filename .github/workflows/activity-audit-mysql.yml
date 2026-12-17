@@ -209,13 +209,13 @@ jobs:
           php artisan tinker --execute='
             throw_unless(app()->environment("testing") && config("database.default") === "mysql" && config("database.connections.mysql.host") === "127.0.0.1" && config("database.connections.mysql.database") === "activity_audit_ci" && config("cache.default") === "redis" && config("database.redis.cache.host") === "127.0.0.1", new RuntimeException("Expected isolated CI services"));
           '
-          PHP_CLI_SERVER_WORKERS=4 php artisan serve --host=127.0.0.1 --port=8000 --no-reload >/tmp/catalog-split-benchmark/server.log 2>&1 &
+          PHP_CLI_SERVER_WORKERS=4 php artisan serve --host=127.0.0.1 --port=8001 --no-reload >/tmp/catalog-split-benchmark/server.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8000/up >/dev/null
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8001/up >/dev/null
           python3 -m py_compile ../../tools/benchmark/catalog-split-http.py
           python3 ../../tools/benchmark/catalog-split-http.py \
-            --base-url http://127.0.0.1:8000 \
+            --base-url http://127.0.0.1:8001 \
             --fixture /tmp/catalog-benchmark/fixture.json \
             --clear-cache --cycles 10 --vus 10 --iterations 5 \
             --output-dir /tmp/catalog-split-benchmark
