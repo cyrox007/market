@@ -13,7 +13,7 @@
 | FE-08, BE-07 | Реализованы | API сохраняет исходное описание и отдаёт description_text для HTML; вывод React как текста, раскрытие только при переполнении. Совместное развёртывание фронта и бэка. |
 | FE-09 | Реализована | Мемоизирован массив страниц. React Profiler на стенде. |
 | FE-10 | Реализована диагностика | User Timing catalog:first-products (CSR от начала перехода; SSR от гидрации), не RUM и не LCP. |
-| FE-11 | Реализована в PR #207; frontend CI GREEN | Retry-After для 429, cooldown по rate-limit scope, SWR ждёт срок сервера; browser/SSR и прямой SWR fetcher нормализуют не-JSON ответы без вывода HTML-тела. |
+| FE-11 | Реализована в PR #207; frontend CI GREEN | Retry-After для 429, cooldown по rate-limit scope, SWR ждёт срок сервера, пользователь видит длительность ожидания; browser/SSR и прямой SWR fetcher нормализуют не-JSON ответы без вывода HTML-тела. |
 | BE-01 | Реализована; синтетические CI-замеры завершены | 160 GET, два региона, отчёт и анализ ниже. Репрезентативная стендовая приёмка остаётся отложенной. |
 | BE-02 | Реализована; backend CI зелёный | Региональный кеш хранит упорядоченные ID, total и SQL-проекции; общий кеш моделей по отсортированному набору ID (TTL 300 с) использует ревизии каталога и fulfillment, не содержит рассчитанных для покупателя цен и доступности. Перекрывающиеся, но разные наборы ID не объединяются. |
 | BE-03 | Реализована; backend CI зелёный | Opt-in single-flight для региональной страницы, общего набора карточек и фасетов. Повторное чтение под блокировкой, 2 с ожидания, 120 с lease, release в finally; 503 catalog_cache_busy + Retry-After, без второго тяжёлого запроса. |
@@ -139,8 +139,9 @@ BE-03: предыдущий CI `24549ea4` выявил падение нашег
 - Issue #206. Ветка `fix/frontend-api-retry-after`, база `develop`.
 - Единый парсер Retry-After поддерживает delta-seconds и HTTP-date, JSON `retry_after` и fallback 60 секунд.
 - Browser API и прямой SWR fetcher устанавливают локальный cooldown для rate-limit групп; повторные вызовы внутри окна не отправляются в сеть. Адресные GET и geo POST разделены по группам; прочие маршруты используют отдельный endpoint scope.
+- Общий apiErrorMessage добавляет в пользовательский текст точную длительность ожидания для 429.
 - SWR повторяет 429 не раньше срока сервера. SSR-клиент сохраняет Retry-After в ошибке, но не использует общий межпользовательский cooldown.
 - HTML/не-JSON ответы не копируются в Error.message; HTTP 200 с не-JSON телом нормализуется в 502 `invalid_api_response`.
 - Добавлены тесты парсера, cooldown, SWR scheduling, browser/SSR и прямого SWR fetcher.
-- CI: Frontend tests — success (798 тестов; после исправления mock-response без headers полный набор прошёл); Frontend build — success; canonical-links — success. Последний проверенный head: `d33aa3bd683f0b9f0cc6bf1a9feb5b38146c25fb`.
+- CI: Frontend tests — success (799 тестов); Frontend build — success; canonical-links — success. Последний проверенный head: `ad320e52340e3b4a086be1ce47d2bf578b89c49d`.
 - PR #207 остаётся открытым. Merge, staging и production deployment не выполнялись.
