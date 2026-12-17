@@ -22,7 +22,6 @@ class OneCOrderStatusUpdateTest extends TestCase
 
         config([
             'onec_order_status_write.enabled' => true,
-            'onec_order_status_write.per_minute' => 120,
         ]);
         Mail::fake();
 
@@ -207,13 +206,18 @@ class OneCOrderStatusUpdateTest extends TestCase
         $this->assertSame(0, $order->statusHistory()->where('status', 'assembled')->count());
     }
 
-    public function test_write_rate_limit_is_independent_of_read(): void
+    public function test_machine_routes_have_no_request_throttle(): void
     {
-        config(['onec_order_status_write.per_minute' => 1, 'onec_orders_read.per_minute' => 10]);
         $order = $this->order();
         $response = $this->send($order)->assertOk();
         $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
-        $this->send($order)->assertStatus(429);
+        foreach (app('router')->getRoutes() as $route) {
+            if (str_starts_with($route->uri(), 'api/v1/integration/1c/')) {
+                foreach (app('router')->gatherRouteMiddleware($route) as $middleware) {
+                    $this->assertStringNotContainsString('ThrottleRequests', $middleware);
+                }
+            }
+        }
         $this->withHeader('X-1C-Orders-Token', $this->readToken)
             ->getJson('/api/v1/integration/1c/orders')->assertOk();
     }

@@ -40,17 +40,17 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function () {
     // Machine-only READ endpoint; never use session/customer authentication.
     Route::get('/integration/1c/orders', [\App\Http\Controllers\Api\OneCOrdersReadController::class, 'index'])
-        ->middleware(['throttle:onec-orders-read', \App\Http\Middleware\AuthorizeOneCOrdersRead::class]);
+        ->middleware([\App\Http\Middleware\AuthorizeOneCOrdersRead::class]);
 
     // Same read credentials as orders; catalog access cannot write anything.
     Route::get('/integration/1c/products', [\App\Http\Controllers\Api\OneCProductsReadController::class, 'index'])
-        ->middleware(['throttle:onec-orders-read', \App\Http\Middleware\AuthorizeOneCOrdersRead::class]);
+        ->middleware([\App\Http\Middleware\AuthorizeOneCOrdersRead::class]);
 
     // Machine-only inbound 1C status update. Distinct from the GET/read permission.
     Route::post('/integration/1c/orders/{orderId}/status',
         [\App\Http\Controllers\Api\OneCOrderStatusController::class, 'update'])
         ->whereNumber('orderId')
-        ->middleware(['throttle:onec-order-status-write', \App\Http\Middleware\AuthorizeOneCOrderStatusWrite::class]);
+        ->middleware([\App\Http\Middleware\AuthorizeOneCOrderStatusWrite::class]);
 
     Route::post('/address-directory/detect', [\App\Http\Controllers\Api\AddressDirectoryController::class, 'detect'])->middleware('throttle:address-geo');
     Route::get('/address-directory/status', [\App\Http\Controllers\Api\AddressDirectoryController::class, 'status'])->middleware('throttle:address-read');

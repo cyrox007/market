@@ -20,7 +20,6 @@ class OneCProductsReadTest extends TestCase
         config([
             'onec_orders_read.enabled' => true,
             'onec_orders_read.token' => self::TOKEN,
-            'onec_orders_read.per_minute' => 120,
         ]);
     }
 
