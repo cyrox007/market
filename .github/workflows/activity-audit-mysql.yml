@@ -202,7 +202,7 @@ jobs:
           API_METRICS_ENABLED: 'true'
           API_METRICS_HEADER_RESPONSE_TIME: 'true'
           API_METRICS_STORE_ENABLED: 'true'
-          APP_DEBUG: 'false'
+          APP_DEBUG: 'true'
         run: |
           set -euo pipefail
           mkdir -p /tmp/catalog-split-benchmark
