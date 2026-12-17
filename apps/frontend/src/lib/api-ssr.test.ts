@@ -29,6 +29,7 @@ describe('createSSRApi', () => {
     expect(calledUrl).toContain('sort_order=asc');
     expect(calledUrl).toContain('attributes%5Bmaterial%5D%5B%5D=wood');
     expect(calledUrl).toContain('region_id=10');
+    expect(calledUrl).toContain('include_filters=0');
     expect(calledUrl).not.toContain('&order=');
     expect(calledUrl).not.toContain('attr_material=');
   });

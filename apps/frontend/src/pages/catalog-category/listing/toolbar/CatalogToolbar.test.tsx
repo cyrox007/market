@@ -59,7 +59,7 @@ describe('строка фильтров', () => {
     fireEvent.click(dialog.getByRole('checkbox', { name: 'Серый' }));
     expect(onQueryChange).not.toHaveBeenCalled();
     const applied = parseCatalogQuery('?sort=cheap&colors=grey');
-    await waitFor(() => expect(countProducts).toHaveBeenCalledWith(applied));
+    await waitFor(() => expect(countProducts).toHaveBeenCalledWith(applied, expect.any(AbortSignal)));
     fireEvent.click(await dialog.findByRole('button', { name: 'Показать 42 товара' }));
     expect(onQueryChange).toHaveBeenCalledWith(applied);
   });

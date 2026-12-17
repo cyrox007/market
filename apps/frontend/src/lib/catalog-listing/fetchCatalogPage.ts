@@ -1,26 +1,57 @@
 import { api, type ProductListParams, type ProductListResponse } from '../api';
 
-/** Запросы в полёте: ключ раздела и параметров → общий промис */
-const inFlight = new Map<string, Promise<ProductListResponse>>();
+/** Запросы в полёте: ключ раздела и параметров → общий промис + AbortController */
+interface InFlightRequest {
+  section: string;
+  filterSignature: string;
+  controller: AbortController;
+  promise: Promise<ProductListResponse>;
+}
+
+const inFlight = new Map<string, InFlightRequest>();
+
+const requestKey = (section: string, params: ProductListParams) =>
+  `${section}|${JSON.stringify(params)}`;
+
+const signatureWithoutPage = (params: ProductListParams) => {
+  const filtersAndSort = { ...params };
+  delete filtersAndSort.page;
+  return JSON.stringify(filtersAndSort);
+};
+
+/** Abort requests made obsolete by a changed filter/sort selection. */
+export function abortCatalogPageRequests(section: string, keepSignature: string): void {
+  for (const [key, request] of inFlight) {
+    if (request.section !== section || request.filterSignature === keepSignature) continue;
+    request.controller.abort();
+    inFlight.delete(key);
+  }
+}
 
 /**
  * Страница списка товаров — один поход в API на раздел и параметры.
- *
- * Предзагрузка (`preloadCatalogPage`) и сам список стартуют почти одновременно, но живут
- * в разных кэшах SWR: у списка это `useSWRInfinite` со своим пространством ключей, поэтому
- * его fetcher не видит предзагруженный ответ. До этого выходило два одинаковых запроса
- * по 2–4 с на заход в раздел (замеры — market-docs/62).
+ * Product cards and filter facets are separate requests: a slow facet query
+ * must never hold the first page or SSR hydration.
  */
 export function fetchCatalogPage(
   section: string,
   params: ProductListParams,
 ): Promise<ProductListResponse> {
-  const key = `${section}|${JSON.stringify(params)}`;
+  const key = requestKey(section, params);
   const running = inFlight.get(key);
-  if (running) return running;
+  if (running) return running.promise;
 
-  // Ключ держим только пока запрос в полёте: ответы кэширует SWR, здесь не кэшируем
-  const request = api.products.list(params).finally(() => inFlight.delete(key));
-  inFlight.set(key, request);
-  return request;
+  const controller = new AbortController();
+  const promise = api.products.list({ ...params, include_filters: false }, controller.signal)
+    .finally(() => {
+      if (inFlight.get(key)?.promise === promise) inFlight.delete(key);
+    });
+  inFlight.set(key, {
+    section,
+    filterSignature: signatureWithoutPage(params),
+    controller,
+    promise,
+  });
+
+  return promise;
 }

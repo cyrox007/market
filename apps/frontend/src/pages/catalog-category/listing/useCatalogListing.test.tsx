@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { describe, expect, it, vi } from 'vitest';
-import type { ProductListParams, ProductListResponse } from '../../../lib/api';
+import type { ProductFiltersResponse, ProductListParams, ProductListResponse } from '../../../lib/api';
 import {
   parseCatalogQuery,
   toApiParams,
@@ -36,6 +36,12 @@ function fakeApi() {
   return vi.fn((params: ProductListParams) => Promise.resolve(pageResponse(params.page ?? 1)));
 }
 
+function fakeFilters() {
+  return vi.fn((_params: ProductListParams, _signal?: AbortSignal): Promise<ProductFiltersResponse> =>
+    Promise.resolve({ filters: { price: { min: 1000, max: 9000 }, colors: [], sizes: [], attributes: [] } }),
+  );
+}
+
 interface ListingProps {
   query: CatalogQuery;
   scope?: CatalogScope;
@@ -44,17 +50,65 @@ interface ListingProps {
 
 function renderListing(search: string, options: Partial<CatalogListingOptions> = {}) {
   const fetchPage = options.fetchPage ?? fakeApi();
+  const fetchFilters = options.fetchFilters ?? fakeFilters();
   const onQueryChange = vi.fn<(next: CatalogQuery) => void>();
   const hook = renderHook(
     (props: ListingProps) =>
-      useCatalogListing({ scope, onQueryChange, fetchPage, ...options, ...props }),
+      useCatalogListing({ scope, onQueryChange, fetchPage, fetchFilters, ...options, ...props }),
     { wrapper, initialProps: { query: parseCatalogQuery(search) } as ListingProps },
   );
   const ids = () => hook.result.current.products.map((p) => p.id);
-  return { ...hook, fetchPage, onQueryChange, ids };
+  return { ...hook, fetchPage, fetchFilters, onQueryChange, ids };
 }
 
 describe('useCatalogListing', () => {
+  it('загружает фасеты отдельно, не ожидая карточки товаров', async () => {
+    const slowPage = deferred<ProductListResponse>();
+    const fetchPage = vi.fn(() => slowPage.promise);
+    const fetchFilters = vi.fn((_params: ProductListParams, _signal?: AbortSignal) =>
+      Promise.resolve({ filters: { price: { min: 250, max: 750 }, colors: [], sizes: [], attributes: [] } }),
+    );
+    const { result } = renderListing('', { fetchPage, fetchFilters });
+
+    await waitFor(() => expect(result.current.filtersMeta?.price).toEqual({ min: 250, max: 750 }));
+    expect(result.current.isLoading).toBe(true);
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    expect(fetchFilters).toHaveBeenCalledTimes(1);
+    expect(fetchFilters.mock.calls[0][0]).not.toHaveProperty('page');
+    expect(fetchFilters.mock.calls[0][0]).not.toHaveProperty('sort_by');
+    expect(fetchFilters.mock.calls[0][0]).not.toHaveProperty('per_page');
+  });
+
+  it('не перезапрашивает фасеты при смене страницы или сортировки', async () => {
+    const { fetchFilters, rerender, result } = renderListing('');
+    await waitFor(() => expect(result.current.filtersMeta).not.toBeNull());
+    expect(fetchFilters).toHaveBeenCalledTimes(1);
+
+    rerender({ query: parseCatalogQuery('?page=2') });
+    await waitFor(() => expect(result.current.pages.from).toBe(2));
+    rerender({ query: parseCatalogQuery('?page=2&sort=cheap') });
+    await waitFor(() => expect(result.current.pages.from).toBe(2));
+    expect(fetchFilters).toHaveBeenCalledTimes(1);
+  });
+
+  it('отменяет устаревший запрос фасетов при смене фильтров', async () => {
+    const first = deferred<ProductFiltersResponse>();
+    const signals: AbortSignal[] = [];
+    const fetchFilters = vi.fn((params: ProductListParams, signal?: AbortSignal) => {
+      signals.push(signal!);
+      return params.colors ? Promise.resolve({ filters: { price: { min: 2, max: 3 }, colors: [], sizes: [], attributes: [] } }) : first.promise;
+    });
+    const { rerender, result } = renderListing('', { fetchFilters });
+    await waitFor(() => expect(fetchFilters).toHaveBeenCalledTimes(1));
+
+    rerender({ query: parseCatalogQuery('?colors=grey') });
+    await waitFor(() => expect(fetchFilters).toHaveBeenCalledTimes(2));
+    expect(signals[0].aborted).toBe(true);
+    await act(async () => first.resolve({ filters: { price: { min: 1, max: 9 }, colors: [], sizes: [], attributes: [] } }));
+    expect(result.current.filtersMeta?.price).toEqual({ min: 2, max: 3 });
+  });
+
+
   it.each([500, 503, 504, 'timeout'])('останавливает загрузку при ошибке %s и позволяет повторить запрос', async (status) => {
     const fetchPage = vi.fn<(params: ProductListParams) => Promise<ProductListResponse>>()
       .mockRejectedValueOnce(Object.assign(new Error('API error'), { status }))
@@ -118,7 +172,7 @@ describe('useCatalogListing', () => {
       expect.objectContaining({ category_slug: 'divany', page: 1 }),
     );
     expect(result.current).toMatchObject({ total: 10, lastPage: 5, pages: { from: 1, to: 1 } });
-    expect(result.current.filtersMeta?.price).toEqual({ min: 1000, max: 9000 });
+    await waitFor(() => expect(result.current.filtersMeta?.price).toEqual({ min: 1000, max: 9000 }));
   });
 
   it('«Показать ещё» пишет в адрес следующую страницу и дописывает её к списку', async () => {

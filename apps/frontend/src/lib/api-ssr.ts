@@ -142,7 +142,7 @@ export function createSSRApi(req: IncomingMessage) {
         return fetchAPI<{ product: any; variant_info?: any }>(`/products/${slug}${suffix}`);
       },
       list: (params?: ProductListParams) =>
-        fetchAPI<ProductListResponse>(`/products?${toProductListSearch(params)}`),
+        fetchAPI<ProductListResponse>(`/products?${toProductListSearch({ ...params, include_filters: false })}`),
       featured: (params?: { region_id?: number }) => {
         const query = new URLSearchParams();
         if (params?.region_id) query.append('region_id', params.region_id.toString());

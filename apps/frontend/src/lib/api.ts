@@ -409,14 +409,19 @@ export const api = {
   },
   products: {
     /** Справочник адресов ответил 503 — повтор без пункта (market-docs/15) */
-    list: (params: ProductListParams = {}) =>
+    list: (params: ProductListParams = {}, signal?: AbortSignal) =>
       retryWithoutDirectory(
-        (p) => fetchAPI<ProductListResponse>(`/products?${toProductListSearch(p)}`),
+        (p) => fetchAPI<ProductListResponse>(`/products?${toProductListSearch(p)}`, { signal }),
         (response) => ({ ...response, location_resolved: false, availability_confirmed: false }),
       )(params),
+    /** Только фасеты: не загружает карточки и не зависит от страницы/сортировки */
+    filters: (params: ProductListParams = {}, signal?: AbortSignal) =>
+      retryWithoutDirectory(
+        (p) => fetchAPI<ProductFiltersResponse>(`/products/filters?${toProductListSearch(p)}`, { signal }),
+      )(params),
     /** Только число карточек — те же фильтры, без товаров и meta.filters */
-    count: (params: ProductListParams = {}) =>
-      fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(params)}`),
+    count: (params: ProductListParams = {}, signal?: AbortSignal) =>
+      fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(params)}`, { signal }),
     get: (slug: string, params?: { color?: string; size?: string } & LocationParams) =>
       {
         const query = new URLSearchParams();
@@ -1018,7 +1023,13 @@ export interface ProductListResponse {
   };
 }
 
+export interface ProductFiltersResponse {
+  filters: FiltersMeta;
+}
+
 export interface ProductListParams {
+  /** false — cards only; filter facets are loaded through GET /products/filters */
+  include_filters?: boolean;
   category_id?: number;
   category_slug?: string;
   room_slug?: string;
