@@ -181,6 +181,60 @@ class RateLimitEventLoggingTest extends TestCase
         );
     }
 
+    public function test_numeric_throttle_keeps_ip_identity_for_authenticated_users(): void
+    {
+        config(['app.key' => 'test-app-key']);
+
+        $request = Request::create(
+            '/api/v1/auth/email/change',
+            'POST',
+            [],
+            [],
+            [],
+            ['REMOTE_ADDR' => '203.0.113.22'],
+        );
+        $request->setUserResolver(fn () => new class
+        {
+            public function getAuthIdentifier(): int
+            {
+                return 42;
+            }
+        });
+        $route = new class
+        {
+            public function uri(): string
+            {
+                return 'api/v1/auth/email/change';
+            }
+
+            public function getName(): string
+            {
+                return 'api.auth.email.change';
+            }
+
+            public function gatherMiddleware(): array
+            {
+                return ['Illuminate\\Routing\\Middleware\\ThrottleRequests:6,1'];
+            }
+        };
+        $request->setRouteResolver(fn () => $route);
+
+        $logger = Mockery::mock();
+        Log::shouldReceive('channel')->once()->with('rate_limits')->andReturn($logger);
+        $logger->shouldReceive('warning')
+            ->once()
+            ->with('api.rate_limit.exceeded', Mockery::on(function (array $context): bool {
+                return $context['limiter'] === '6,1'
+                    && $context['client_type'] === 'ip'
+                    && $context['client_hash'] === hash_hmac('sha256', 'ip:203.0.113.22', 'test-app-key');
+            }));
+
+        (new LogApiRateLimitExceeded())->handle(
+            $request,
+            fn () => new Response('Too Many Requests', 429, ['Retry-After' => '20']),
+        );
+    }
+
     public function test_non_429_responses_are_not_logged(): void
     {
         $request = Request::create('/api/v1/products?search=private', 'GET');
