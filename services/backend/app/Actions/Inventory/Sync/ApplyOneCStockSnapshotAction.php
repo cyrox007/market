@@ -18,6 +18,9 @@ class ApplyOneCStockSnapshotAction
     public function execute(Product $product, array $rows): array
     {
         return DB::transaction(function () use ($product, $rows): array {
+            $affectedWarehouseIds = ProductWarehouseStock::query()
+                ->where('product_id', $product->id)->pluck('warehouse_id')
+                ->map(fn ($id) => (int) $id)->all();
             $seenWarehouseIds = [];
             $warehouseRows = 0;
 
@@ -96,8 +99,13 @@ class ApplyOneCStockSnapshotAction
 
             $product->stock = $totalStock;
             $product->saveQuietly();
-            $product->flushCache();
-              \Illuminate\Support\Facades\Cache::forever('fulfillment_revision', (string) \Illuminate\Support\Str::uuid());
+
+            $productId = (int) $product->id;
+            $warehouseIds = array_values(array_unique(array_merge($affectedWarehouseIds, $seenWarehouseIds)));
+            DB::afterCommit(function () use ($productId, $warehouseIds): void {
+                app(\App\Observers\ProductWarehouseStockObserver::class)
+                    ->invalidateFor([$productId], $warehouseIds);
+            });
 
             return [
                 'warehouse_rows' => $warehouseRows,

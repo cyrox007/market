@@ -59,9 +59,6 @@ class CreateProduct extends CreateRecord
 
         $this->record->flushCache();
 
-        if (config('cache.clear_catalog_on_product_change', true)) {
-            Product::flushAllProductCaches();
-        }
     }
 
     protected function getHeaderActions(): array

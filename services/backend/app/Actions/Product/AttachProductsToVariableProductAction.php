@@ -39,7 +39,7 @@ class AttachProductsToVariableProductAction
         DB::transaction(function () use ($parent, $products, $resolvedLabels): void {
             $taxonIds = $products->flatMap(fn (Product $product) => $product->taxons->pluck('id'))->unique()->values()->all();
             if ($taxonIds !== []) {
-                $parent->taxons()->syncWithoutDetaching($taxonIds);
+                $parent->attachTaxons($taxonIds, invalidate: false);
             }
 
             foreach ($products as $product) {
@@ -56,7 +56,6 @@ class AttachProductsToVariableProductAction
         });
 
         $parent->fresh()->flushCache();
-        Product::flushAllProductCaches();
         $products->each(fn (Product $product) => $product->fresh()->flushCache());
 
         Log::info('[AttachProductsToVariableProduct] attached', [

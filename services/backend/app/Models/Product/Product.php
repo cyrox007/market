@@ -85,7 +85,6 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             if ($product->isVariant() && $product->parent_product_id) {
                 $parent = static::find($product->parent_product_id);
                 if ($parent) {
-                    $parent->flushCache();
                     static::syncParentPriceFromVariants($parent);
                 }
             }

@@ -426,9 +426,6 @@ class EditProduct extends EditRecord
 
             $product->flushCache();
 
-            if (config('cache.clear_catalog_on_product_change', true)) {
-                Product::flushAllProductCaches();
-            }
         }
     }
 

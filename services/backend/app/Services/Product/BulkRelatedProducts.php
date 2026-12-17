@@ -158,7 +158,8 @@ class BulkRelatedProducts
         }, 3);
 
         if ($summary['added'] || $summary['removed']) {
-            Product::flushAllProductCaches();
+            Product::query()->whereIn('id', array_merge($sources, $targets))->get()
+                ->each(fn (Product $product) => $product->flushCache());
         }
 
         return $summary;

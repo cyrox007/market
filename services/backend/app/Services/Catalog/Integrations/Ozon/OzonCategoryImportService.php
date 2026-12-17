@@ -207,16 +207,19 @@ final class OzonCategoryImportService
             'errors' => [],
         ];
 
-        foreach ($groups as $group) {
-            if ($group['kind'] === 'variable') {
-                $this->importVariableGroup($group, $headers, $category, $stats);
-                continue;
+        Product::beginCacheInvalidationBatch();
+        try {
+            foreach ($groups as $group) {
+                if ($group['kind'] === 'variable') {
+                    $this->importVariableGroup($group, $headers, $category, $stats);
+                    continue;
+                }
+
+                $this->importSingleRow($group['rows'][0], $headers, $category, $stats);
             }
-
-            $this->importSingleRow($group['rows'][0], $headers, $category, $stats);
+        } finally {
+            Product::endCacheInvalidationBatch();
         }
-
-        Product::flushAllProductCaches();
 
         return $stats;
     }
@@ -242,10 +245,10 @@ final class OzonCategoryImportService
 
             $this->applyRowData($product, $row, $isNew);
             $product->save();
-            $product->taxons()->syncWithoutDetaching([$category->id]);
+            $product->attachTaxons([$category->id], invalidate: false);
 
             if ($product->isVariant() && $product->parentProduct) {
-                $product->parentProduct->taxons()->syncWithoutDetaching([$category->id]);
+                $product->parentProduct->attachTaxons([$category->id], invalidate: false);
             }
 
             $this->syncProductAttributes($product, $row, $headers);
@@ -316,7 +319,7 @@ final class OzonCategoryImportService
                 ])->save();
             }
 
-            $parent->taxons()->syncWithoutDetaching([$category->id]);
+            $parent->attachTaxons([$category->id], invalidate: false);
             $this->syncCommonParentAttributes($parent, $group['rows'], $headers);
 
             $labels = $this->resolveVariantLabels($group['rows']);
@@ -411,7 +414,7 @@ final class OzonCategoryImportService
         }
 
         $parent->save();
-        $parent->taxons()->syncWithoutDetaching([$category->id]);
+        $parent->attachTaxons([$category->id], invalidate: false);
 
         return $parent;
     }
