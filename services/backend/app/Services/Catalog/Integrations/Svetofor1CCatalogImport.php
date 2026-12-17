@@ -12,6 +12,7 @@ use App\Models\Product\Manufacturer;
 use App\Models\Product\Product;
 use App\Services\Catalog\AbstractCatalogImport;
 use App\Services\Product\ProductColorImport;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;

@@ -157,9 +157,9 @@ class CatalogDimensionsFacetsTest extends TestCase
         $this->value($p, $width, '1200');
         $this->getJson('/api/v1/products?width_min=1000')->assertJsonCount(1, 'data');
         $this->getJson('/api/v1/products?width_min=2000')->assertJsonCount(0, 'data');
-        $revision = Cache::get('catalog_filters_revision');
+        $revision = Cache::get('catalog_filters_revision:category:'.$cat->id);
         app(ProductAttributeSyncService::class)->sync($p, [['attribute_id' => $width->id, 'custom_value' => '2500']]);
-        $this->assertNotSame($revision, Cache::get('catalog_filters_revision'));
+        $this->assertNotSame($revision, Cache::get('catalog_filters_revision:category:'.$cat->id));
         $this->getJson('/api/v1/products?width_min=2000')->assertJsonCount(1, 'data');
     }
 

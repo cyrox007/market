@@ -380,7 +380,10 @@ class ProductController extends Controller
         $revisionCategoryIds = array_values(array_unique(array_map('intval', $revisionCategoryIds)));
         sort($revisionCategoryIds);
         $catalogRevision = $this->catalogRevisionForScope($revisionCategoryIds, filled($search), $roomRevisionId);
-        $cacheKey = 'idx:v3:' . md5($cacheKeyPayload . '|room:' . ($roomSlug ?: 'null')
+        $ratingRevision = $sortBy === 'rating' && $revisionCategoryIds === []
+            ? Cache::get('catalog_rating_revision:all', '0')
+            : 'not-applicable';
+        $cacheKey = 'idx:v3:' . md5($cacheKeyPayload . '|rating_revision:'.$ratingRevision.'|room:' . ($roomSlug ?: 'null')
             .'|room_constraints:'.json_encode([$roomEffectiveFilters, $roomCategoryIds])
             .'|dimension_filters:'.json_encode($catalogInput).'|categories:'.json_encode($categorySlugs).'|sale:'.(int) $request->boolean('on_sale')
             .'|revision:'.$catalogRevision

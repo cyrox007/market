@@ -272,21 +272,29 @@ trait Cacheable
     protected function flushDirectCache(): void
     {
         $id = $this->getKey();
-
-        // Сбрасываем кэш конкретной записи
-        Cache::forget(static::cacheKey('show_' . $id));
+        $keys = [
+            static::cacheKey('show_' . $id),
+            static::cacheKey("related_{$id}"),
+            static::cacheKey("bundle_{$id}"),
+        ];
 
         if (isset($this->slug)) {
-            Cache::forget(static::cacheKey('show_' . $this->slug));
+            $keys[] = static::cacheKey('show_' . $this->slug);
         }
-
         if (method_exists($this, 'getSlug')) {
-            Cache::forget(static::cacheKey('show_' . $this->getSlug()));
+            $keys[] = static::cacheKey('show_' . $this->getSlug());
         }
 
-        // Сбрасываем связанные кэши
-        Cache::forget(static::cacheKey("related_{$id}"));
-        Cache::forget(static::cacheKey("bundle_{$id}"));
+        foreach (array_unique($keys) as $key) {
+            Cache::forget($key);
+            if (static::supportsCacheTags()) {
+                try {
+                    Cache::tags(static::getCacheTags())->forget($key);
+                } catch (\Throwable) {
+                    // Plain forget remains available for stores without tag support.
+                }
+            }
+        }
     }
 
     /**
@@ -326,7 +334,7 @@ trait Cacheable
             : array_values(array_diff(array_keys($this->getChanges()), ['updated_at']));
         $staticFields = [
             'name', 'slug', 'sku', 'description', 'excerpt', 'state', 'manufacturer_id',
-            'parent_product_id', 'is_variable', 'is_sellable_bundle', 'sold_only_in_bundle',
+            'parent_product_id', 'is_variable', 'is_sellable_bundle', 'sold_only_in_bundle', 'related_products_mode',
         ];
         $priceFields = ['price', 'original_price', 'bundle_price'];
         $stockFields = ['stock'];

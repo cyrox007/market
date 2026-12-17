@@ -66,11 +66,11 @@ class ProductColorRowsTest extends TestCase
     public function test_icon_change_flushes_catalog_cache(): void
     {
         $solution = ColorSolution::create(['name' => 'Дуб']);
-        $revision = Cache::get('catalog_filters_revision');
+        $revision = Cache::get('catalog_filters_revision:all');
 
         $solution->addMedia(UploadedFile::fake()->image('oak.png', 20, 20))->toMediaCollection('icon');
 
-        $this->assertNotSame($revision, Cache::get('catalog_filters_revision'));
+        $this->assertNotSame($revision, Cache::get('catalog_filters_revision:all'));
     }
 
     public function test_products_list_filters_cards_by_color_solution(): void

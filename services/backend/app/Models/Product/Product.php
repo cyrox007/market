@@ -1630,6 +1630,7 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         $revision = (string) \Illuminate\Support\Str::uuid();
         \Cache::forever('catalog_filters_revision:all', $revision);
         \Cache::forever('catalog_search_revision:all', $revision);
+        \Cache::forever('catalog_rating_revision:all', $revision);
         \Cache::forever('fulfillment_revision:all', $revision);
         foreach (static::pluck('id')->map(fn ($id) => (int) $id)->all() as $productId) {
             \Cache::forever('catalog_product_revision:'.$productId, $revision);
