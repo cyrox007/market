@@ -142,5 +142,5 @@ BE-03: предыдущий CI `24549ea4` выявил падение нашег
 - SWR повторяет 429 не раньше срока сервера. SSR-клиент сохраняет Retry-After в ошибке, но не использует общий межпользовательский cooldown.
 - HTML/не-JSON ответы не копируются в Error.message; HTTP 200 с не-JSON телом нормализуется в 502 `invalid_api_response`.
 - Добавлены тесты парсера, cooldown, SWR scheduling, browser/SSR и прямого SWR fetcher.
-- CI: Frontend tests — success (797+ тестов; после исправления mock-response без headers полный набор прошёл); Frontend build — success; canonical-links — success. Последний проверенный head: `d33aa3bd683f0b9f0cc6bf1a9feb5b38146c25fb`.
+- CI: Frontend tests — success (798 тестов; после исправления mock-response без headers полный набор прошёл); Frontend build — success; canonical-links — success. Последний проверенный head: `d33aa3bd683f0b9f0cc6bf1a9feb5b38146c25fb`.
 - PR #207 остаётся открытым. Merge, staging и production deployment не выполнялись.
