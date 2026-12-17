@@ -8,7 +8,7 @@ use Illuminate\Validation\ValidationException;
 use stdClass;
 
 /**
- * Service credentials for the read-only 1C orders API.
+ * Service credentials for the 1C integration API.
  *
  * Plaintext is returned once on creation; only SHA-256 is persisted.
  * This does not use a customer Sanctum token or the outgoing ONEC_API_KEY.
@@ -16,6 +16,8 @@ use stdClass;
 class OneCOrdersAccessTokens
 {
     public const READ_ABILITY = 'orders:read';
+
+    public const READ_PRODUCTS_ABILITY = 'products:read';
 
     public const WRITE_STATUS_ABILITY = 'orders:status:write';
 
@@ -51,7 +53,7 @@ class OneCOrdersAccessTokens
         }
 
         $abilities = array_values(array_unique($abilities));
-        if ($abilities === [] || array_diff($abilities, [self::READ_ABILITY, self::WRITE_STATUS_ABILITY]) !== []) {
+        if ($abilities === [] || array_diff($abilities, [self::READ_ABILITY, self::READ_PRODUCTS_ABILITY, self::WRITE_STATUS_ABILITY]) !== []) {
             throw ValidationException::withMessages(['abilities' => 'Недопустимые права токена 1С.']);
         }
 

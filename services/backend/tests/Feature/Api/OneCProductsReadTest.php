@@ -40,14 +40,24 @@ class OneCProductsReadTest extends TestCase
 
         $actor = User::factory()->create();
         $tokens = app(OneCOrdersAccessTokens::class);
-        $read = $tokens->issue('Reader', null, [], $actor->id);
+        $read = $tokens->issue('Reader', null, [], $actor->id, null, [OneCOrdersAccessTokens::READ_PRODUCTS_ABILITY]);
         $write = $tokens->issue('Writer', null, [], $actor->id, null, [OneCOrdersAccessTokens::WRITE_STATUS_ABILITY]);
         $this->withHeader('X-1C-Orders-Token', $write['token'])->getJson(self::URL)->assertUnauthorized();
         $response = $this->withHeader('X-1C-Orders-Token', $read['token'])->getJson(self::URL)->assertOk();
         $this->assertTrue($response->headers->hasCacheControlDirective('no-store'));
+        $this->getJson('/api/v1/integration/1c/orders')->assertUnauthorized();
+        $orders = $tokens->issue('Orders only', null, [], $actor->id);
+        $this->withHeader('X-1C-Orders-Token', $orders['token'])->getJson(self::URL)->assertUnauthorized();
+        $this->getJson('/api/v1/integration/1c/orders')->assertOk();
+        $combined = $tokens->issue('Combined', null, [], $actor->id, null, [
+            OneCOrdersAccessTokens::READ_ABILITY,
+            OneCOrdersAccessTokens::READ_PRODUCTS_ABILITY,
+            OneCOrdersAccessTokens::WRITE_STATUS_ABILITY,
+        ]);
+        $this->withHeader('X-1C-Orders-Token', $combined['token'])->getJson(self::URL)->assertOk();
         $this->getJson('/api/v1/integration/1c/orders')->assertOk();
         $tokens->revoke($read['id'], $actor->id);
-        $this->getJson(self::URL)->assertUnauthorized();
+        $this->withHeader('X-1C-Orders-Token', $read['token'])->getJson(self::URL)->assertUnauthorized();
     }
 
     public function test_exports_individual_skus_and_own_prices_and_codes_with_cursor(): void

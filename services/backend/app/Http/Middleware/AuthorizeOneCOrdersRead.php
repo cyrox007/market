@@ -13,7 +13,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class AuthorizeOneCOrdersRead
 {
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next, string $ability = OneCOrdersAccessTokens::READ_ABILITY): Response
     {
         // The proxy must correctly forward HTTPS; do not accept tokens over
         // plaintext transport in production even when the token is invalid.
@@ -35,7 +35,7 @@ class AuthorizeOneCOrdersRead
             && strlen($expected) >= 32
             && hash_equals(hash('sha256', $expected), hash('sha256', $supplied));
 
-        $record = $legacy ? null : app(OneCOrdersAccessTokens::class)->authenticate($supplied, $request->ip());
+        $record = $legacy ? null : app(OneCOrdersAccessTokens::class)->authenticate($supplied, $request->ip(), $ability);
         if (! $legacy && $record === null) {
             return response()->json(['message' => 'Unauthorized'], 401)
                 ->header('Cache-Control', 'private, no-store');
