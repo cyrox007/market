@@ -40,6 +40,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->api(prepend: [
+            \App\Http\Middleware\LogApiRateLimitExceeded::class,
             \Illuminate\Http\Middleware\HandleCors::class,
             \App\Http\Middleware\MeasureApiTiming::class,
             \App\Http\Middleware\PublicReferenceCache::class,
