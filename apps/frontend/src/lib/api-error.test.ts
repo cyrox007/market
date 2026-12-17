@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   apiErrorMessage,
   assertApiCooldown,
@@ -79,9 +79,13 @@ describe('client rate-limit cooldown', () => {
     expect(rateLimitGroupForUrl(directoryUrl)).toBe('address-directory');
     registerApiCooldown(directoryUrl, 45, 1_000, true);
 
-    expect(() => assertApiCooldown(regionsUrl, 2_000, true)).toThrow(
-      expect.objectContaining({ status: 429, retryAfter: 44 }),
-    );
+    let cooldownError: unknown;
+    try {
+      assertApiCooldown(regionsUrl, 2_000, true);
+    } catch (error) {
+      cooldownError = error;
+    }
+    expect(cooldownError).toMatchObject({ status: 429, retryAfter: 44 });
     expect(() => assertApiCooldown(unrelatedUrl, 2_000, true)).not.toThrow();
     expect(() => assertApiCooldown(regionsUrl, 46_000, true)).not.toThrow();
   });
