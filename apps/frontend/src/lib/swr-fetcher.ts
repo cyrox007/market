@@ -33,10 +33,11 @@ export async function swrFetcher<T>(key: string): Promise<T> {
         Accept: 'application/json',
       },
     });
+    const responseHeaders = { get: (name: string) => response.headers?.get?.(name) ?? null };
 
     if (!response.ok) {
       let data: unknown = null;
-      if (isJsonContentType(response.headers.get('content-type'))) {
+      if (isJsonContentType(responseHeaders.get('content-type'))) {
         try {
           data = await response.json();
         } catch {
@@ -45,7 +46,7 @@ export async function swrFetcher<T>(key: string): Promise<T> {
       }
 
       const retryAfterMs =
-        response.status === 429 ? retryAfterMsFromResponse(response.headers, data) : undefined;
+        response.status === 429 ? retryAfterMsFromResponse(responseHeaders, data) : undefined;
       const error = createApiHttpError(
         response.status,
         response.statusText,
@@ -58,7 +59,7 @@ export async function swrFetcher<T>(key: string): Promise<T> {
       throw error;
     }
 
-    const contentType = response.headers.get('content-type');
+    const contentType = responseHeaders.get('content-type');
     if (contentType && !isJsonContentType(contentType)) {
       throw createInvalidApiResponseError();
     }
