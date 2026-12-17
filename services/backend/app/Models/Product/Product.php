@@ -1639,6 +1639,9 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         foreach (Category::pluck('id')->map(fn ($id) => (int) $id)->all() as $categoryId) {
             \Cache::forever('catalog_filters_revision:category:'.$categoryId, $revision);
         }
+        foreach (\App\Models\Product\Room::pluck('id')->map(fn ($id) => (int) $id)->all() as $roomId) {
+            \Cache::forever('catalog_filters_revision:room:'.$roomId, $revision);
+        }
         foreach (\App\Models\Inventory\Warehouse::pluck('id')->map(fn ($id) => (int) $id)->all() as $warehouseId) {
             \Cache::forever('fulfillment_warehouse_revision:'.$warehouseId, $revision);
         }

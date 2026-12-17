@@ -56,6 +56,23 @@ class ProductCatalogCacheInvalidationTest extends TestCase
 
         Cache::forever('catalog_filters_revision:category:'.$oldChild->id, 'old-before');
         Cache::forever('catalog_filters_revision:category:'.$newChild->id, 'new-before');
+        $controller = app(ProductController::class);
+        $revisionMethod = new \ReflectionMethod(ProductController::class, 'catalogRevisionForScope');
+        $revisionMethod->setAccessible(true);
+        $oldParentScope = fn (): string => $revisionMethod->invoke(
+            $controller,
+            Category::getAllDescendantIdsFor($oldParent->id),
+            false,
+            null,
+        );
+        $newParentScope = fn (): string => $revisionMethod->invoke(
+            $controller,
+            Category::getAllDescendantIdsFor($newParent->id),
+            false,
+            null,
+        );
+        $oldParentBefore = $oldParentScope();
+        $newParentBefore = $newParentScope();
 
         $product->syncTaxons([$newChild->id]);
 
@@ -63,6 +80,8 @@ class ProductCatalogCacheInvalidationTest extends TestCase
         $this->assertContains($newChild->id, Category::getAllDescendantIdsFor($newParent->id));
         $this->assertNotSame('old-before', Cache::get('catalog_filters_revision:category:'.$oldChild->id));
         $this->assertNotSame('new-before', Cache::get('catalog_filters_revision:category:'.$newChild->id));
+        $this->assertNotSame($oldParentBefore, $oldParentScope());
+        $this->assertNotSame($newParentBefore, $newParentScope());
     }
 
     public function test_price_and_stock_have_dynamic_revisions_without_invalidating_static_card_revision(): void
@@ -213,6 +232,20 @@ class ProductCatalogCacheInvalidationTest extends TestCase
 
         $this->assertSame(1, $calls);
         $this->assertSame(['sentinel' => 'unrelated-category'], $value);
+    }
+
+    public function test_explicit_full_catalog_reset_also_invalidates_room_scopes(): void
+    {
+        $room = \App\Models\Product\Room::query()->create([
+            'name' => 'Bedroom cache reset test',
+            'slug' => 'bedroom-cache-reset-test',
+            'is_active' => true,
+        ]);
+        Cache::forever('catalog_filters_revision:room:'.$room->id, 'room-before');
+
+        Product::flushAllProductCaches();
+
+        $this->assertNotSame('room-before', Cache::get('catalog_filters_revision:room:'.$room->id));
     }
 
     public function test_bulk_one_c_stock_update_invalidates_product_availability_after_update(): void
