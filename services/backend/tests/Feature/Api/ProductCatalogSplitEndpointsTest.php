@@ -65,6 +65,11 @@ class ProductCatalogSplitEndpointsTest extends TestCase
         $this->assertIsString($serverTiming);
         $this->assertStringContainsString('catalog_filters_miss;dur=', $serverTiming);
         $this->assertStringContainsString('catalog_response;dur=', $serverTiming);
+
+        $cachedResponse = $this->getJson('/api/v1/products/filters?category_slug=catalog-split-timing')->assertOk();
+        $cachedServerTiming = $cachedResponse->headers->get('Server-Timing');
+        $this->assertIsString($cachedServerTiming);
+        $this->assertStringContainsString('catalog_filters_hit_or_skipped;dur=', $cachedServerTiming);
     }
 
     public function test_filters_endpoint_uses_the_same_category_and_filter_context_as_products(): void

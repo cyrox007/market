@@ -635,19 +635,28 @@ class ProductController extends Controller
             .app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location)
         );
 
-        return $this->catalogCacheFill(fn () => app(CatalogFilterMetaCache::class)->remember($cacheKey, function () use (
+        return $this->catalogCacheFill(function () use (
+            $cacheKey,
             $catalogFilters,
             $baseQueryForFilters,
             $catalogInput,
             $roomEffectiveFilters,
             &$cacheMiss,
         ): array {
-            if ($cacheMiss !== null) {
-                $cacheMiss = true;
-            }
+            return app(CatalogFilterMetaCache::class)->remember($cacheKey, function () use (
+                $catalogFilters,
+                $baseQueryForFilters,
+                $catalogInput,
+                $roomEffectiveFilters,
+                &$cacheMiss,
+            ): array {
+                if ($cacheMiss !== null) {
+                    $cacheMiss = true;
+                }
 
-            return $catalogFilters->meta($baseQueryForFilters, $catalogInput, $roomEffectiveFilters);
-        }));
+                return $catalogFilters->meta($baseQueryForFilters, $catalogInput, $roomEffectiveFilters);
+            });
+        });
     }
 
     /** Empty facet payload follows the same public shape as CatalogFilterService::meta(). */
