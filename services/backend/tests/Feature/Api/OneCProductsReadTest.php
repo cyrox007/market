@@ -50,6 +50,14 @@ class OneCProductsReadTest extends TestCase
         $this->getJson(self::URL)->assertUnauthorized();
     }
 
+    public function test_invalid_parameters_return_json_without_an_accept_header(): void
+    {
+        $this->withHeader('X-1C-Orders-Token', self::TOKEN)
+            ->get(self::URL.'?limit=0')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('limit');
+    }
+
     public function test_exports_individual_skus_and_own_prices_and_codes_with_cursor(): void
     {
         $simple = Product::factory()->create(['sku' => '00100', 'external_id' => 'one-100', 'price' => 1200.25, 'original_price' => 1500]);

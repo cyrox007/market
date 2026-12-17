@@ -11548,7 +11548,7 @@
             "description": "HTTPS обязателен на production"
           },
           "422": {
-            "description": "Неверные параметры или курсор",
+            "description": "Некорректные параметры запроса. Возвращается JSON с полями message и errors даже без заголовка Accept.",
             "content": {
               "application/json": {
                 "schema": {

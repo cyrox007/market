@@ -34,7 +34,7 @@ GET /api/v1/integration/1c/products?sku=SKU-001
 | draft | Черновик. Карточка на подготовке. |
 | inactive | Неактивен. Позиция отключена. |
 
-Например, GET /api/v1/integration/1c/products?status=draft&limit=100 выгрузит черновики. Передавайте тот же status на каждой странице. Неизвестный статус возвращает HTTP 422.
+Например, GET /api/v1/integration/1c/products?status=draft&limit=100 выгрузит черновики. Передавайте тот же status на каждой странице. Неизвестный статус и другие невалидные параметры возвращают HTTP 422 с JSON-полями message и errors даже без заголовка Accept.
 
 ### Полная выгрузка
 
