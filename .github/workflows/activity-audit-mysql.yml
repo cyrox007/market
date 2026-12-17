@@ -262,6 +262,11 @@ jobs:
           /usr/sbin/php-fpm8.4 -y "$root/fpm.conf" -F >"$root/server.log" 2>&1 &
           fpm_pid=$!
           trap 'kill "$fpm_pid" 2>/dev/null || true; if test -f "$root/nginx.pid"; then kill "$(cat "$root/nginx.pid")" 2>/dev/null || true; fi' EXIT
+          for attempt in {1..20}; do
+            if test -S "$root/php.sock"; then break; fi
+            sleep 1
+          done
+          test -S "$root/php.sock" || { cat "$root/server.log"; exit 1; }
           /usr/sbin/nginx -c "$root/nginx.conf" -p "$root"
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8001/up >/dev/null
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8001/api/v1/products/count >/dev/null
