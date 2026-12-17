@@ -5,6 +5,7 @@ namespace Tests\Feature\Api;
 use App\Models\Product\Category;
 use App\Models\Product\Product;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Config;
 use Tests\TestCase;
 
 class ProductCatalogSplitEndpointsTest extends TestCase
@@ -39,6 +40,29 @@ class ProductCatalogSplitEndpointsTest extends TestCase
         $this->getJson('/api/v1/products?category_slug=catalog-split-legacy')
             ->assertOk()
             ->assertJsonStructure(['data', 'meta' => ['filters' => ['price', 'colors', 'sizes', 'attributes']]]);
+    }
+
+    public function test_filters_endpoint_reports_filter_and_response_timing(): void
+    {
+        Config::set('api_metrics.enabled', true);
+        Config::set('api_metrics.header_response_time', true);
+        Config::set('api_metrics.store_enabled', false);
+
+        $category = Category::factory()->create(['slug' => 'catalog-split-timing']);
+        $product = Product::factory()->create([
+            'state' => Product::ACTIVE,
+            'parent_product_id' => null,
+        ]);
+        $product->taxons()->attach($category->id);
+
+        $response = $this->getJson('/api/v1/products/filters?category_slug=catalog-split-timing')
+            ->assertOk()
+            ->assertJsonStructure(['filters' => ['price', 'colors', 'sizes', 'attributes']]);
+
+        $serverTiming = $response->headers->get('Server-Timing');
+        $this->assertIsString($serverTiming);
+        $this->assertStringContainsString('catalog_filters_miss;dur=', $serverTiming);
+        $this->assertStringContainsString('catalog_response;dur=', $serverTiming);
     }
 
     public function test_filters_endpoint_uses_the_same_category_and_filter_context_as_products(): void

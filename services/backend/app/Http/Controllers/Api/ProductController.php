@@ -447,12 +447,12 @@ class ProductController extends Controller
 
         $categoryId = $categoryResolved?->id ?? $categoryId;
         if ($filtersOnly) {
-            if ($categoryId && (clone $baseQueryForFilters)->limit(1)->exists() === false) {
-                return response()->json(['filters' => $this->emptyCatalogFiltersMeta()]);
-            }
+            $filtersStarted = hrtime(true);
+            $filtersCacheMiss = false;
 
-            return response()->json([
-                'filters' => $this->resolveCatalogFiltersMeta(
+            $filters = $categoryId && (clone $baseQueryForFilters)->limit(1)->exists() === false
+                ? $this->emptyCatalogFiltersMeta()
+                : ($this->resolveCatalogFiltersMeta(
                     $request,
                     $catalogFilters,
                     $baseQueryForFilters,
@@ -462,8 +462,17 @@ class ProductController extends Controller
                     $categoryId,
                     $categorySlugs,
                     $roomSlug,
-                ) ?? $this->emptyCatalogFiltersMeta(),
-            ]);
+                    $filtersCacheMiss,
+                ) ?? $this->emptyCatalogFiltersMeta());
+
+            $stageStarted = $this->catalogTiming(
+                $request,
+                $filtersCacheMiss ? 'catalog_filters_miss' : 'catalog_filters_hit_or_skipped',
+                $filtersStarted,
+            );
+            $request->attributes->set('catalog_serialization_start_ns', $stageStarted);
+
+            return response()->json(['filters' => $filters]);
         }
 
         $regionalWarehouseIds = app(RegionalAvailability::class)->warehouses($destination)->modelKeys();
