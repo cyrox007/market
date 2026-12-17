@@ -211,6 +211,18 @@ trait Cacheable
     {
         if (static::$cacheInvalidationBatchDepth > 0 && strtolower(class_basename(static::class)) === 'product') {
             $key = (string) $this->getKey();
+            $queued = static::$cacheInvalidationBatchModels[$key] ?? null;
+            if ($queued && $queued !== $this) {
+                $this->cacheInvalidationCategoryIds = array_merge(
+                    $queued->cacheInvalidationCategoryIds,
+                    $this->cacheInvalidationCategoryIds,
+                );
+                $this->cacheInvalidationChangedFields = array_merge(
+                    $queued->cacheInvalidationChangedFields,
+                    $this->cacheInvalidationChangedFields,
+                );
+                $this->cacheInvalidationWasDeleted = $this->cacheInvalidationWasDeleted || $queued->cacheInvalidationWasDeleted;
+            }
             $this->cacheInvalidationCategoryIds = array_values(array_unique(array_merge(
                 $this->cacheInvalidationCategoryIds,
                 $this->getCategoryIds(),
