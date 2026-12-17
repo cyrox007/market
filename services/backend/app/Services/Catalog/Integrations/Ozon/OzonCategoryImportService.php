@@ -345,7 +345,7 @@ final class OzonCategoryImportService
                 $product->is_variable = false;
                 $this->applyRowData($product, $row, $isNew);
                 $product->save();
-                $product->taxons()->syncWithoutDetaching([$category->id]);
+                $product->attachTaxons([$category->id], invalidate: false);
 
                 $this->syncProductAttributes($product, $row, $headers);
                 $this->syncVariationAttributes(

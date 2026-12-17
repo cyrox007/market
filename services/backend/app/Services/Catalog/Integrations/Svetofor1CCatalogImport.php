@@ -1268,10 +1268,32 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      */
     protected function applyStockFromImport(array $items): void
     {
-        foreach ($items as $row) {
-            Product::query()
-                ->where('external_id', $row['external_id'])
-                ->update(['stock' => $row['stock']]);
+        $affectedProductIds = DB::transaction(function () use ($items): array {
+            $externalIds = array_values(array_unique(array_map(
+                fn (array $row): string => (string) $row['external_id'],
+                $items,
+            )));
+            $products = Product::query()->whereIn('external_id', $externalIds)
+                ->get(['id', 'external_id', 'stock'])->keyBy('external_id');
+            $affectedIds = [];
+
+            foreach ($items as $row) {
+                $product = $products->get((string) $row['external_id']);
+                if (! $product || (float) $product->stock === (float) $row['stock']) {
+                    continue;
+                }
+
+                Product::query()->whereKey($product->id)->update(['stock' => $row['stock']]);
+                $affectedIds[] = (int) $product->id;
+                $product->stock = $row['stock'];
+            }
+
+            return array_values(array_unique($affectedIds));
+        });
+
+        if ($affectedProductIds !== []) {
+            app(\App\Observers\ProductWarehouseStockObserver::class)
+                ->invalidateFor($affectedProductIds, []);
         }
     }
 

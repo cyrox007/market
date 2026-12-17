@@ -4,7 +4,10 @@ namespace Tests\Feature\Api;
 
 use App\Models\Product\Category;
 use App\Models\Product\Product;
+use App\Http\Controllers\Api\ProductController;
 use App\Observers\ProductWarehouseStockObserver;
+use App\Services\Catalog\Integrations\Svetofor1CCatalogImport;
+use App\Services\Product\CatalogFilterMetaCache;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
@@ -153,18 +156,86 @@ class ProductCatalogCacheInvalidationTest extends TestCase
         $this->assertNotSame('before-delete', Cache::get('catalog_filters_revision:category:'.$category->id));
     }
 
-    public function test_stock_observer_invalidates_only_product_and_warehouse_dynamic_scopes(): void
+    public function test_stock_observer_invalidates_variant_and_parent_detail_caches_only(): void
     {
-        Cache::forever('catalog_product_revision:101', 'static-before');
-        Cache::forever('fulfillment_product_revision:101', 'product-stock-before');
+        $parent = Product::factory()->create(['is_variable' => true]);
+        $variant = Product::factory()->create([
+            'parent_product_id' => $parent->id,
+            'is_variable' => false,
+        ]);
+        Cache::forever('catalog_product_revision:'.$parent->id, 'static-before');
+        Cache::forever('fulfillment_product_revision:'.$variant->id, 'variant-stock-before');
+        Cache::forever('fulfillment_product_revision:'.$parent->id, 'parent-stock-before');
         Cache::forever('fulfillment_warehouse_revision:11', 'warehouse-before');
         Cache::forever('fulfillment_warehouse_revision:12', 'unrelated-before');
+        Cache::put(Product::cacheKey('show_'.$variant->id), ['cached' => true]);
+        Cache::put(Product::cacheKey('show_'.$parent->id), ['cached' => true]);
 
-        app(ProductWarehouseStockObserver::class)->invalidateFor([101], [11]);
+        app(ProductWarehouseStockObserver::class)->invalidateFor([(int) $variant->id], [11]);
 
-        $this->assertSame('static-before', Cache::get('catalog_product_revision:101'));
-        $this->assertNotSame('product-stock-before', Cache::get('fulfillment_product_revision:101'));
+        $this->assertSame('static-before', Cache::get('catalog_product_revision:'.$parent->id));
+        $this->assertNotSame('variant-stock-before', Cache::get('fulfillment_product_revision:'.$variant->id));
+        $this->assertNotSame('parent-stock-before', Cache::get('fulfillment_product_revision:'.$parent->id));
         $this->assertNotSame('warehouse-before', Cache::get('fulfillment_warehouse_revision:11'));
         $this->assertSame('unrelated-before', Cache::get('fulfillment_warehouse_revision:12'));
+        $this->assertNull(Cache::get(Product::cacheKey('show_'.$variant->id)));
+        $this->assertNull(Cache::get(Product::cacheKey('show_'.$parent->id)));
+    }
+
+    public function test_unrelated_category_filter_cache_remains_a_hit_after_product_change(): void
+    {
+        $affected = Category::factory()->create();
+        $unrelated = Category::factory()->create();
+        $product = Product::factory()->create();
+        $product->attachTaxons([$affected->id], invalidate: false);
+
+        $controller = app(ProductController::class);
+        $revisionMethod = new \ReflectionMethod(ProductController::class, 'catalogRevisionForScope');
+        $revisionMethod->setAccessible(true);
+        $scopeRevision = fn (): string => $revisionMethod->invoke($controller, [(int) $unrelated->id], false, null);
+        $cache = app(CatalogFilterMetaCache::class);
+        $calls = 0;
+        $key = fn (): string => 'product_filters_meta:sku-v3:test:'.$scopeRevision();
+
+        $cache->remember($key(), function () use (&$calls): array {
+            $calls++;
+
+            return ['sentinel' => 'unrelated-category'];
+        });
+
+        $product->forceFill(['description' => 'Changed in a different category'])->save();
+
+        $value = $cache->remember($key(), function () use (&$calls): array {
+            $calls++;
+
+            return ['sentinel' => 'recomputed'];
+        });
+
+        $this->assertSame(1, $calls);
+        $this->assertSame(['sentinel' => 'unrelated-category'], $value);
+    }
+
+    public function test_bulk_one_c_stock_update_invalidates_product_availability_after_update(): void
+    {
+        $product = Product::factory()->create([
+            'external_id' => 'stock-cache-test-1c',
+            'stock' => 1,
+        ]);
+        Cache::forever('fulfillment_revision:all', 'all-before');
+        Cache::forever('fulfillment_product_revision:'.$product->id, 'product-before');
+        Cache::put(Product::cacheKey('show_'.$product->id), ['cached' => true]);
+
+        $service = (new \ReflectionClass(Svetofor1CCatalogImport::class))->newInstanceWithoutConstructor();
+        $method = new \ReflectionMethod(Svetofor1CCatalogImport::class, 'applyStockFromImport');
+        $method->setAccessible(true);
+        $method->invoke($service, [[
+            'external_id' => 'stock-cache-test-1c',
+            'stock' => 9,
+        ]]);
+
+        $this->assertSame(9.0, (float) $product->fresh()->stock);
+        $this->assertNotSame('all-before', Cache::get('fulfillment_revision:all'));
+        $this->assertNotSame('product-before', Cache::get('fulfillment_product_revision:'.$product->id));
+        $this->assertNull(Cache::get(Product::cacheKey('show_'.$product->id)));
     }
 }

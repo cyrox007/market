@@ -53,12 +53,21 @@ class ProductWarehouseStockObserver
     public function invalidateFor(array $productIds, array $warehouseIds): void
     {
         $affectedProductIds = array_values(array_unique(array_filter(array_map('intval', $productIds))));
-        foreach ($affectedProductIds as $productId) {
-            Cache::forever('fulfillment_product_revision:'.$productId, (string) Str::uuid());
-            $product = Product::query()->find($productId);
-            if ($product?->parent_product_id) {
-                Cache::forever('fulfillment_product_revision:'.(int) $product->parent_product_id, (string) Str::uuid());
+        $products = Product::query()->whereKey($affectedProductIds)
+            ->get(['id', 'parent_product_id', 'slug'])->keyBy('id');
+        $cacheProductIds = $affectedProductIds;
+        foreach ($products as $product) {
+            if ($product->parent_product_id) {
+                $cacheProductIds[] = (int) $product->parent_product_id;
             }
+        }
+        $cacheProductIds = array_values(array_unique($cacheProductIds));
+        $cacheProducts = Product::query()->whereKey($cacheProductIds)
+            ->get(['id', 'slug'])->keyBy('id');
+
+        foreach ($cacheProductIds as $productId) {
+            Cache::forever('fulfillment_product_revision:'.$productId, (string) Str::uuid());
+            $product = $cacheProducts->get($productId);
 
             Cache::forget(Product::cacheKey('show_'.$productId));
             if ($product && filled($product->slug)) {
