@@ -205,9 +205,27 @@ export function clearRateLimitCooldowns(): void {
   rateLimitCooldowns.clear();
 }
 
-/** Текст ошибки для покупателя: сообщение API, иначе безопасный запасной текст. */
+/** Текст ошибки для покупателя; при 429 добавляем конкретный срок ожидания. */
 export function apiErrorMessage(err: unknown, fallback: string): string {
-  const fromApi = (err as { data?: { message?: unknown } } | null | undefined)?.data?.message;
-  if (typeof fromApi === 'string' && fromApi) return fromApi;
-  return fallback;
+  const details = err as {
+    status?: unknown;
+    retryAfter?: unknown;
+    data?: { message?: unknown };
+  } | null | undefined;
+  const fromApi = details?.data?.message;
+  const message = typeof fromApi === 'string' && fromApi ? fromApi : fallback;
+  const retryAfter = Number(details?.retryAfter);
+
+  if (Number(details?.status) === 429 && Number.isFinite(retryAfter) && retryAfter > 0) {
+    const seconds = Math.max(1, Math.ceil(retryAfter));
+    const minutes = Math.floor(seconds / 60);
+    const remainder = seconds % 60;
+    const wait = minutes > 0
+      ? (remainder > 0 ? minutes + ' мин. ' + remainder + ' сек.' : minutes + ' мин.')
+      : seconds + ' сек.';
+
+    return message + ' Повторите не раньше чем через ' + wait + '.';
+  }
+
+  return message;
 }
