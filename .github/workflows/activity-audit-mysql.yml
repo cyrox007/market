@@ -202,14 +202,14 @@ jobs:
           API_METRICS_ENABLED: 'true'
           API_METRICS_HEADER_RESPONSE_TIME: 'true'
           API_METRICS_STORE_ENABLED: 'true'
-          APP_DEBUG: 'true'
+          APP_DEBUG: 'false'
         run: |
           set -euo pipefail
           mkdir -p /tmp/catalog-split-benchmark
           php artisan tinker --execute='
             throw_unless(app()->environment("testing") && config("database.default") === "mysql" && config("database.connections.mysql.host") === "127.0.0.1" && config("database.connections.mysql.database") === "activity_audit_ci" && config("cache.default") === "redis" && config("database.redis.cache.host") === "127.0.0.1", new RuntimeException("Expected isolated CI services"));
           '
-          PHP_CLI_SERVER_WORKERS=4 php artisan serve --host=127.0.0.1 --port=8001 --no-reload >/tmp/catalog-split-benchmark/server.log 2>&1 &
+          php artisan serve --host=127.0.0.1 --port=8001 --no-reload >/tmp/catalog-split-benchmark/server.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8001/up >/dev/null
