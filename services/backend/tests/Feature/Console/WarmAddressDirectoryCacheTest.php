@@ -2,7 +2,6 @@
 
 namespace Tests\Feature\Console;
 
-use Illuminate\Support\Facades\Artisan;
 use Tests\TestCase;
 
 class WarmAddressDirectoryCacheTest extends TestCase
