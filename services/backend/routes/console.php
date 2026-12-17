@@ -42,9 +42,9 @@ if (config('cache_segments.warm_schedule', true)) {
     Schedule::command('cache:warm-hot')->hourly()->withoutOverlapping(30);
 }
 
-// Opt-in warm-up for frequently requested regions/cities. Never warms address hierarchies
-// or substitutes expired directory data for checkout address verification.
-if (config('address_directory.warm_schedule', false)) {
+// Hourly warm-up for warehouse cities (enabled by default; set ADDRESS_DIRECTORY_WARM_SCHEDULE=false to opt out).
+// Never warms address hierarchies or substitutes expired data for checkout address verification.
+if (config('address_directory.warm_schedule', true)) {
     Schedule::command('address-directory:warm-cache')->hourly()->withoutOverlapping(10);
 }
 
