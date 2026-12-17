@@ -16,15 +16,17 @@ class OneCProductsReadController extends Controller
         $filters = $request->validate([
             'product_id' => 'sometimes|integer|min:1',
             'external_id' => 'sometimes|string|max:255',
+            'status' => 'sometimes|in:active,draft,inactive',
             'sku' => 'sometimes|string|max:255',
             'after_id' => 'sometimes|integer|min:0',
             'snapshot_max_id' => 'sometimes|integer|min:0',
             'limit' => 'sometimes|integer|min:1|max:100',
         ]);
 
-        // Use the same individual-position scope as the catalog: never count
-        // a variant parent as a separate SKU or borrow a sibling's identifiers.
-        $query = Product::query()->catalogItems();
+        $query = Product::query();
+        if (isset($filters['status'])) {
+            $query->where('state', $filters['status']);
+        }
         if (isset($filters['product_id'])) {
             $query->whereKey((int) $filters['product_id']);
         }
@@ -44,6 +46,7 @@ class OneCProductsReadController extends Controller
 
         $limit = (int) ($filters['limit'] ?? 50);
         $products = $query->where('id', '>', $afterId)->where('id', '<=', $maxId)
+            ->withExists('variants')
             ->with(['parentProduct:id,is_sellable_bundle,sold_only_in_bundle',
                 'warehouseStocks' => fn ($stocks) => $stocks
                     ->whereHas('warehouse', fn ($warehouse) => $warehouse
