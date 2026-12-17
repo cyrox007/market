@@ -87,11 +87,13 @@ class RateLimitEventLoggingTest extends TestCase
         $logger->shouldReceive('warning')
             ->once()
             ->with('api.rate_limit.exceeded', Mockery::on(function (array $context): bool {
-                $serialized = json_encode($context);
+                $publicFields = array_diff_key($context, ['client_hash' => true]);
 
                 return $context['client_type'] === 'user'
                     && $context['client_hash'] === hash_hmac('sha256', 'user:42', 'test-app-key')
-                    && ! str_contains((string) $serialized, '42');
+                    && ! array_key_exists('user_id', $context)
+                    && ! array_key_exists('ip', $context)
+                    && ! str_contains((string) json_encode($publicFields), '42');
             }));
 
         (new LogApiRateLimitExceeded())->handle(
