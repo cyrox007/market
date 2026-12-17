@@ -73,7 +73,14 @@ class RateLimitEventLoggingTest extends TestCase
     {
         config(['app.key' => 'test-app-key']);
 
-        $request = Request::create('/api/v1/orders', 'POST');
+        $request = Request::create(
+            '/api/v1/address-directory/regions',
+            'GET',
+            [],
+            [],
+            [],
+            ['REMOTE_ADDR' => '203.0.113.20'],
+        );
         $request->setUserResolver(fn () => new class
         {
             public function getAuthIdentifier(): int
@@ -81,6 +88,24 @@ class RateLimitEventLoggingTest extends TestCase
                 return 42;
             }
         });
+        $route = new class
+        {
+            public function uri(): string
+            {
+                return 'api/v1/address-directory/regions';
+            }
+
+            public function getName(): string
+            {
+                return 'api.address-directory.regions';
+            }
+
+            public function gatherMiddleware(): array
+            {
+                return ['throttle:address-read'];
+            }
+        };
+        $request->setRouteResolver(fn () => $route);
 
         $logger = Mockery::mock();
         Log::shouldReceive('channel')->once()->with('rate_limits')->andReturn($logger);
@@ -94,6 +119,60 @@ class RateLimitEventLoggingTest extends TestCase
                     && ! array_key_exists('user_id', $context)
                     && ! array_key_exists('ip', $context)
                     && ! str_contains((string) json_encode($publicFields), '42');
+            }));
+
+        (new LogApiRateLimitExceeded())->handle(
+            $request,
+            fn () => new Response('Too Many Requests', 429, ['Retry-After' => '20']),
+        );
+    }
+
+    public function test_ip_scoped_limiter_keeps_ip_identity_for_authenticated_users(): void
+    {
+        config(['app.key' => 'test-app-key']);
+
+        $request = Request::create(
+            '/api/v1/orders',
+            'POST',
+            [],
+            [],
+            [],
+            ['REMOTE_ADDR' => '203.0.113.21'],
+        );
+        $request->setUserResolver(fn () => new class
+        {
+            public function getAuthIdentifier(): int
+            {
+                return 42;
+            }
+        });
+        $route = new class
+        {
+            public function uri(): string
+            {
+                return 'api/v1/orders';
+            }
+
+            public function getName(): string
+            {
+                return 'api.orders.store';
+            }
+
+            public function gatherMiddleware(): array
+            {
+                return ['throttle:orders'];
+            }
+        };
+        $request->setRouteResolver(fn () => $route);
+
+        $logger = Mockery::mock();
+        Log::shouldReceive('channel')->once()->with('rate_limits')->andReturn($logger);
+        $logger->shouldReceive('warning')
+            ->once()
+            ->with('api.rate_limit.exceeded', Mockery::on(function (array $context): bool {
+                return $context['limiter'] === 'orders'
+                    && $context['client_type'] === 'ip'
+                    && $context['client_hash'] === hash_hmac('sha256', 'ip:203.0.113.21', 'test-app-key');
             }));
 
         (new LogApiRateLimitExceeded())->handle(
