@@ -293,7 +293,14 @@ jobs:
           awk '$2 == "GET" && $3 ~ /^\/api\/v1\/products(\/filters|\/count)?(\?|$)/ && $4 == 200 {print $1}' \
             "$root/fpm-access.log" | sort | uniq -c | tee "$root/fpm-workers.txt"
           test "$(wc -l < "$root/fpm-workers.txt")" -eq 4
-          if grep -E '\b(ERROR|WARNING|ALERT)\b' "$root/fpm-error.log" "$root/nginx-error.log"; then
+          # FPM wraps PHP stderr in WARNING, including vendor deprecation notices.
+          # Keep the complete logs, but gate on runtime failures.
+          if grep -E 'ERROR:|ALERT:|WARNING:|\[error\]|\[crit\]|\[alert\]|\[emerg\]' \
+              "$root/fpm-error.log" "$root/nginx-error.log" |
+              grep -vE 'WARNING: \[pool catalog\] child [0-9]+ said into stderr: "NOTICE: PHP message: PHP Deprecated:'; then
+            exit 1
+          fi
+          if awk '$4 >= 500 { print; failed=1 } END { exit !failed }' "$root/fpm-access.log"; then
             exit 1
           fi
       - name: Upload split catalog benchmark report
