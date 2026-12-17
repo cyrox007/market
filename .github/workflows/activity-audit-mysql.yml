@@ -193,7 +193,12 @@ jobs:
             /tmp/catalog-benchmark/server.log
           if-no-files-found: ignore
           retention-days: 7
-      - name: BE-01 split catalog HTTP benchmark
+      - name: Install PHP-FPM and nginx
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends php8.4-fpm nginx
+
+      - name: Split catalog acceptance with four PHP-FPM workers
         env:
           CACHE_STORE: redis
           REDIS_CLIENT: predis
@@ -209,9 +214,50 @@ jobs:
           php artisan tinker --execute='
             throw_unless(app()->environment("testing") && config("database.default") === "mysql" && config("database.connections.mysql.host") === "127.0.0.1" && config("database.connections.mysql.database") === "activity_audit_ci" && config("cache.default") === "redis" && config("database.redis.cache.host") === "127.0.0.1", new RuntimeException("Expected isolated CI services"));
           '
-          php artisan serve --host=127.0.0.1 --port=8001 --no-reload >/tmp/catalog-split-benchmark/server.log 2>&1 &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          root=/tmp/catalog-split-benchmark
+          cat >"$root/fpm.conf" <<EOF
+          [global]
+          pid = $root/fpm.pid
+          error_log = $root/fpm-error.log
+          daemonize = no
+
+          [catalog]
+          listen = $root/php.sock
+          pm = static
+          pm.max_children = 4
+          clear_env = no
+          catch_workers_output = yes
+          access.log = $root/fpm-access.log
+          access.format = "%p %m %r %s"
+          EOF
+
+          cat >"$root/nginx.conf" <<EOF
+          pid $root/nginx.pid;
+          error_log $root/nginx-error.log;
+          events {}
+          http {
+              access_log off;
+              client_body_temp_path $root/client-body;
+              proxy_temp_path $root/proxy;
+              fastcgi_temp_path $root/fastcgi;
+              uwsgi_temp_path $root/uwsgi;
+              scgi_temp_path $root/scgi;
+              server {
+                  listen 127.0.0.1:8001;
+                  root "$PWD/public";
+                  location / {
+                      include /etc/nginx/fastcgi_params;
+                      fastcgi_param SCRIPT_FILENAME "$PWD/public/index.php";
+                      fastcgi_pass unix:$root/php.sock;
+                  }
+              }
+          }
+          EOF
+
+          /usr/sbin/php-fpm8.4 -y "$root/fpm.conf" -F >"$root/server.log" 2>&1 &
+          fpm_pid=$!
+          trap 'kill "$fpm_pid" 2>/dev/null || true; if test -f "$root/nginx.pid"; then kill "$(cat "$root/nginx.pid")" 2>/dev/null || true; fi' EXIT
+          /usr/sbin/nginx -c "$root/nginx.conf" -p "$root"
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8001/up >/dev/null
           python3 -m py_compile ../../tools/benchmark/catalog-split-http.py
           python3 ../../tools/benchmark/catalog-split-http.py \
@@ -219,6 +265,31 @@ jobs:
             --fixture /tmp/catalog-benchmark/fixture.json \
             --clear-cache --cycles 10 --vus 10 --iterations 5 \
             --output-dir /tmp/catalog-split-benchmark
+          python3 - <<'PY'
+          import json
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          from urllib.parse import urlencode
+          from urllib.request import urlopen
+
+          fixture = json.loads(Path("/tmp/catalog-benchmark/fixture.json").read_text())
+
+          def check_count(region):
+              query = urlencode({"category_slug": fixture["category"], "shipping_location_id": region})
+              with urlopen(f"http://127.0.0.1:8001/api/v1/products/count?{query}", timeout=15) as response:
+                  result = json.load(response)
+                  assert response.status == 200 and result["total"] == fixture["expected_skus"], result
+
+          with ThreadPoolExecutor(max_workers=8) as pool:
+              list(pool.map(check_count, fixture["regions"] * 8))
+          PY
+
+          awk '$2 == "GET" && $3 ~ /^\/api\/v1\/products(\/filters|\/count)?(\?|$)/ && $4 == 200 {print $1}' \
+            "$root/fpm-access.log" | sort | uniq -c | tee "$root/fpm-workers.txt"
+          test "$(wc -l < "$root/fpm-workers.txt")" -eq 4
+          if grep -E '\b(ERROR|WARNING|ALERT)\b' "$root/fpm-error.log" "$root/nginx-error.log"; then
+            exit 1
+          fi
       - name: Upload split catalog benchmark report
         if: always()
         uses: actions/upload-artifact@v4
@@ -228,5 +299,8 @@ jobs:
             /tmp/catalog-split-benchmark/report.json
             /tmp/catalog-split-benchmark/samples.json
             /tmp/catalog-split-benchmark/server.log
+            /tmp/catalog-split-benchmark/fpm-*.log
+            /tmp/catalog-split-benchmark/nginx-error.log
+            /tmp/catalog-split-benchmark/fpm-workers.txt
           if-no-files-found: ignore
           retention-days: 7
