@@ -346,6 +346,7 @@ trait Cacheable
         }
         if (array_intersect($changedFields, $stockFields) !== []) {
             Cache::forever('fulfillment_product_revision:'.$productId, (string) \Illuminate\Support\Str::uuid());
+            Cache::forever('fulfillment_revision:all', (string) \Illuminate\Support\Str::uuid());
         }
         if ($this->cacheInvalidationWasDeleted || $this->getCategoryIds() === []
             || array_intersect($changedFields, $catalogFields) !== []) {

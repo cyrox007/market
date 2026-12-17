@@ -869,7 +869,7 @@ class ProductController extends Controller
                 ]])->all();
         });
         $stockRows = $ids !== []
-            ? Product::query()->select(['id'])->whereKey($ids)->with('warehouseStocks.warehouse')->get()->keyBy('id')
+            ? Product::query()->select(['id', 'stock'])->whereKey($ids)->with('warehouseStocks.warehouse')->get()->keyBy('id')
             : collect();
 
         $items = collect($pageData['rows'])->map(function (array $row) use ($cards, $prices, $stockRows) {
@@ -894,6 +894,9 @@ class ProductController extends Controller
                 $product->setRelation('parentProduct', $parent);
             }
             $stockProduct = $stockRows->get((int) $row['id']);
+            if ($stockProduct) {
+                $product->setAttribute('stock', $stockProduct->stock);
+            }
             $product->setRelation(
                 'warehouseStocks',
                 $stockProduct?->warehouseStocks ?? new \Illuminate\Database\Eloquent\Collection(),
