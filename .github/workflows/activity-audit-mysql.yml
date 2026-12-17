@@ -196,7 +196,12 @@ jobs:
       - name: Install PHP-FPM and nginx
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends php8.4-fpm nginx
+          sudo apt-get install -y --no-install-recommends nginx
+          if ! test -x /usr/sbin/php-fpm8.4; then
+            sudo add-apt-repository --yes ppa:ondrej/php
+            sudo apt-get install -y --no-install-recommends php8.4-fpm php8.4-mysql php8.4-mbstring php8.4-xml php8.4-curl php8.4-intl php8.4-bcmath
+          fi
+          /usr/sbin/php-fpm8.4 -v
 
       - name: Split catalog acceptance with four PHP-FPM workers
         env:
