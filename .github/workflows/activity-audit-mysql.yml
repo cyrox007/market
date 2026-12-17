@@ -284,7 +284,7 @@ jobs:
               query = urlencode({"category_slug": fixture["category"], "shipping_location_id": region})
               with urlopen(f"http://127.0.0.1:8001/api/v1/products/count?{query}", timeout=15) as response:
                   result = json.load(response)
-                  assert response.status == 200 and result["total"] == fixture["expected_skus"], result
+                  assert response.status == 200 and int(result["total"]) == int(fixture["expected_skus"]), result
 
           with ThreadPoolExecutor(max_workers=8) as pool:
               list(pool.map(check_count, fixture["regions"] * 8))
