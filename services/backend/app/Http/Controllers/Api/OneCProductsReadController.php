@@ -20,7 +20,7 @@ class OneCProductsReadController extends Controller
             'sku' => 'sometimes|string|max:255',
             'after_id' => 'sometimes|integer|min:0',
             'snapshot_max_id' => 'sometimes|integer|min:0',
-            'limit' => 'sometimes|integer|min:1|max:100',
+            'limit' => 'sometimes|integer|min:1',
         ]);
 
         $query = Product::query();
@@ -53,7 +53,7 @@ class OneCProductsReadController extends Controller
                         ->where('is_active', true)->where('stock_mode', 'quantity'))
                     ->with('warehouse:id,external_id,name')
                     ->orderBy('warehouse_id')])
-            ->orderBy('id')->limit($limit + 1)->get();
+            ->orderBy('id')->limit($limit < PHP_INT_MAX ? $limit + 1 : $limit)->get();
 
         $hasMore = $products->count() > $limit;
         $page = $products->take($limit)->values();

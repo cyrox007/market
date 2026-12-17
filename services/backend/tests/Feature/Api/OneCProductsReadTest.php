@@ -86,7 +86,8 @@ class OneCProductsReadTest extends TestCase
             ->assertJsonPath('data.0.id', $parent->id);
         $this->listProducts()->assertOk()->assertJsonCount(5, 'data');
         $this->listProducts(['status' => 'unknown'])->assertUnprocessable()->assertJsonValidationErrors('status');
-        $this->listProducts(['limit' => 101])->assertUnprocessable();
+        $this->listProducts(['limit' => 200])->assertOk()->assertJsonPath('meta.limit', 200);
+        $this->listProducts(['limit' => 0])->assertUnprocessable();
         $this->listProducts(['after_id' => 3, 'snapshot_max_id' => 2])->assertUnprocessable();
     }
 

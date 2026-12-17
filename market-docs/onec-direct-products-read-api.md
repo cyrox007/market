@@ -11,7 +11,7 @@
 ```bash
 curl --fail-with-body -H 'Accept: application/json' \
   -H "X-1C-Orders-Token: $ONEC_READ_TOKEN" \
-  "${MARKET_URL}/api/v1/integration/1c/products?limit=100"
+  "${MARKET_URL}/api/v1/integration/1c/products?limit=200"
 ```
 
 `MARKET_URL` задаётся без завершающего `/`. Храните секрет в защищённых настройках 1С, не в URL. Общий лимит чтения заказов и товаров — 30 запросов в минуту на IP по умолчанию (`ONEC_ORDERS_READ_PER_MINUTE`, 1..120). При 429 используйте `Retry-After`.
@@ -19,12 +19,12 @@ curl --fail-with-body -H 'Accept: application/json' \
 ### Фильтры
 
 ```http
-GET /api/v1/integration/1c/products?limit=100
+GET /api/v1/integration/1c/products?limit=200
 GET /api/v1/integration/1c/products?external_id=1c-001
 GET /api/v1/integration/1c/products?sku=SKU-001
 ```
 
-Фильтры: `product_id` (внутренний ID), `external_id`, `sku` (точное равенство по правилам БД; комбинируются через И). `limit` — 1..100 (50 по умолчанию). `after_id`, `snapshot_max_id` работают как в API заказов: пока `next_after_id` не равен `null` передайте `next_after_id` как `after_id` и прежний `snapshot_max_id`, сохранив остальные фильтры. Ошибки: 401 — токен, 403 — HTTP на production, 422 — параметры, 429 — лимит.
+Фильтры: `product_id` (внутренний ID), `external_id`, `sku` (точное равенство по правилам БД; комбинируются через И). `limit` — целое число от 1 (50 по умолчанию). `after_id`, `snapshot_max_id` работают как в API заказов: пока `next_after_id` не равен `null` передайте `next_after_id` как `after_id` и прежний `snapshot_max_id`, сохранив остальные фильтры. Ошибки: 401 — токен, 403 — HTTP на production, 422 — параметры, 429 — лимит.
 
 Без параметра status выдаются все товары, включая родительские карточки, торговые предложения и комплекты. Фильтр применяется к собственному статусу позиции. Внешний код и SKU не наследуются от родителя. Нельзя считать внешний код уникальным без проверки в БД.
 
