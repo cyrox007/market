@@ -2,7 +2,7 @@
 """Read-only HTTP benchmark for the split catalog API.
 
 The optional --clear-cache switch is intentionally restricted to loopback hosts.
-It runs php artisan cache:clear against the isolated CI Redis service only.
+It flushes the isolated CI Redis cache without removing generated PHP facades.
 """
 from __future__ import annotations
 
@@ -233,7 +233,16 @@ def main() -> None:
         return cards, filters, wall_ms
 
     def clear_local_cache() -> None:
-        subprocess.run(["php", "artisan", "cache:clear"], check=True,
+        # Laravel's cache:clear also deletes generated PHP facades. On PHP-FPM
+        # several workers can then race while recreating them.
+        command = (
+            'throw_unless(app()->environment("testing") && '
+            'config("cache.default") === "redis" && '
+            'config("database.redis.cache.host") === "127.0.0.1", '
+            'new RuntimeException("Expected isolated CI Redis")); '
+            'throw_unless(cache()->flush(), new RuntimeException("Redis flush failed"));'
+        )
+        subprocess.run(["php", "artisan", "tinker", "--execute=" + command], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
     samples: list[dict] = []
