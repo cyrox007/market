@@ -3829,13 +3829,7 @@
             "required": [
               "limit",
               "snapshot_max_id",
-              "next_after_id",
-              "has_more",
-              "as_of",
-              "mode",
-              "currency",
-              "price_scope",
-              "stock_scope"
+              "next_after_id"
             ],
             "properties": {
               "limit": {
@@ -3849,38 +3843,8 @@
               },
               "next_after_id": {
                 "type": "integer",
-                "nullable": true
-              },
-              "has_more": {
-                "type": "boolean"
-              },
-              "as_of": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "mode": {
-                "type": "string",
-                "enum": [
-                  "list"
-                ]
-              },
-              "currency": {
-                "type": "string",
-                "enum": [
-                  "RUB"
-                ]
-              },
-              "price_scope": {
-                "type": "string",
-                "enum": [
-                  "catalog_base"
-                ]
-              },
-              "stock_scope": {
-                "type": "string",
-                "enum": [
-                  "global"
-                ]
+                "nullable": true,
+                "description": "Курсор следующей страницы. Null означает конец выгрузки."
               }
             }
           }
@@ -10723,7 +10687,9 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["directory_external_id"],
+                "required": [
+                  "directory_external_id"
+                ],
                 "properties": {
                   "directory_external_id": {
                     "type": "string",
@@ -11469,7 +11435,7 @@
           "Integration 1C"
         ],
         "summary": "Прямое чтение товаров, цен, кодов и складских остатков для 1С",
-        "description": "READ-only из первичной БД Laravel. Тот же X-1C-Orders-Token с orders:read, что и у списка заказов; токен записи статусов не подходит. Активные простые товары и отдельные активные SKU активного родителя. Цены каталожные, остатки глобальные по активным количественным складам; виртуальные комплекты не имеют собственного физического остатка. Общий лимит с чтением заказов. ID-пагинация не является журналом изменений или транзакционным снимком. Полный контракт: market-docs/onec-direct-products-read-api.md.",
+        "description": "READ-only из первичной БД Laravel. Тот же X-1C-Orders-Token с orders:read, что и у списка заказов; токен записи статусов не подходит. Активные простые товары и отдельные активные SKU активного родителя. Цены каталожные, остатки глобальные по активным количественным складам; виртуальные комплекты не имеют собственного физического остатка. Общий лимит с чтением заказов. ID-пагинация не является журналом изменений или транзакционным снимком. Полный контракт: market-docs/onec-direct-products-read-api.md. Для обхода начните с limit=100. Передавайте meta.next_after_id как after_id и сохраняйте snapshot_max_id из первой страницы. Завершите обход при next_after_id=null.\n\n### Пример пагинации\n\nПервая страница: `?limit=2`. Если пришли `snapshot_max_id=120` и `next_after_id=102`, следующий запрос: `?limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `next_after_id=null`.",
         "security": [
           {
             "oneCOrdersToken": []
@@ -11582,7 +11548,7 @@
           "Integration 1C"
         ],
         "summary": "Защищённое прямое чтение заказов после периода охлаждения",
-        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включается отдельно. GET не предоставляет запись статусов.",
+        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включается отдельно. GET не предоставляет запись статусов.\n\n### Пример пагинации\n\nПервая страница: `?status=accepted,assembling&limit=2`. Если пришли `snapshot_max_id=120`, `next_after_id=102` и `has_more=true`, следующий запрос: `?status=accepted,assembling&limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `has_more=false`.",
         "security": [
           {
             "oneCOrdersToken": []
@@ -11613,10 +11579,24 @@
             "name": "status",
             "in": "query",
             "required": false,
-            "description": "Коды статусов через запятую, например assembling,assembled",
+            "description": "Один или несколько кодов через запятую. Совпадение с любым из них. Фильтр применяется только к допущенным заказам. Неизвестный код возвращает 422.\n\n| Код | Значение | Выдаётся после охлаждения |\n| --- | --- | --- |\n| `new` | Новый заказ | Нет |\n| `manager_processing` | В обработке у менеджера | Нет |\n| `awaiting_payment` | Ожидает оплаты | Нет |\n| `accepted` | Принят к исполнению | Да |\n| `assembling` | Собирается | Да |\n| `assembled` | Собран | Да |\n| `shipped` | Отправлен | Да |\n| `in_transit` | В пути | Да |\n| `delivered` | Доставлен | Да |\n| `cancelled` | Отменён | Только если ранее прошёл допуск |",
             "schema": {
               "type": "string",
               "maxLength": 255
+            },
+            "examples": {
+              "accepted": {
+                "summary": "Принятые",
+                "value": "accepted"
+              },
+              "inProgress": {
+                "summary": "Принятые или в сборке",
+                "value": "accepted,assembling"
+              },
+              "cancelled": {
+                "summary": "Допущенные ранее отменённые заказы",
+                "value": "cancelled"
+              }
             }
           },
           {

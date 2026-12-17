@@ -64,16 +64,18 @@ class OneCProductsReadTest extends TestCase
             ->assertJsonPath('data.0.external_id', 'one-100')
             ->assertJsonPath('data.0.price', '1200.25')
             ->assertJsonPath('data.0.original_price', '1500.00')
-            ->assertJsonPath('meta.has_more', true);
+            ->assertJsonPath('meta.next_after_id', $simple->id)
+            ->assertJsonCount(3, 'meta');
 
         Product::factory()->create();
-        $this->listProducts(['limit' => 1, 'after_id' => $simple->id, 'snapshot_max_id' => $first->json('meta.snapshot_max_id')])
+        $this->listProducts(['limit' => 1, 'after_id' => $first->json('meta.next_after_id'), 'snapshot_max_id' => $first->json('meta.snapshot_max_id')])
             ->assertOk()->assertJsonPath('data.0.id', $variant->id)
             ->assertJsonPath('data.0.parent_id', $parent->id)
             ->assertJsonPath('data.0.external_id', null)
             ->assertJsonPath('data.0.sku', '00200')
             ->assertJsonPath('data.0.price', '2400.00')
-            ->assertJsonPath('meta.has_more', false);
+            ->assertJsonPath('meta.next_after_id', null)
+            ->assertJsonCount(3, 'meta');
 
         $this->listProducts(['sku' => '00100', 'external_id' => 'one-100'])->assertOk()->assertJsonCount(1, 'data');
         $this->listProducts(['sku' => '00100', 'external_id' => 'wrong'])->assertOk()->assertJsonCount(0, 'data');

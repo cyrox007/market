@@ -61,12 +61,6 @@ class OneCProductsReadController extends Controller
                 'limit' => $limit,
                 'snapshot_max_id' => $maxId,
                 'next_after_id' => $hasMore ? (int) $page->last()->id : null,
-                'has_more' => $hasMore,
-                'as_of' => now()->toISOString(),
-                'mode' => 'list',
-                'currency' => 'RUB',
-                'price_scope' => 'catalog_base',
-                'stock_scope' => 'global',
             ],
         ]);
     }
