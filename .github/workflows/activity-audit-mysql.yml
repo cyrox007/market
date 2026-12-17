@@ -232,6 +232,8 @@ jobs:
           pm.max_children = 4
           clear_env = no
           catch_workers_output = yes
+          php_admin_flag[log_errors] = on
+          php_admin_value[error_log] = $root/php-runtime.log
           access.log = $root/fpm-access.log
           access.format = "%p %m %r %s"
           EOF
@@ -305,6 +307,9 @@ jobs:
               grep -vE 'WARNING: \[pool catalog\] child [0-9]+ said into stderr: "NOTICE: PHP message: PHP Deprecated:'; then
             exit 1
           fi
+          if test -f "$root/php-runtime.log" && grep -E 'PHP (Fatal error|Parse error|Warning):' "$root/php-runtime.log"; then
+            exit 1
+          fi
           if awk '$4 >= 500 { print; failed=1 } END { exit !failed }' "$root/fpm-access.log"; then
             exit 1
           fi
@@ -319,6 +324,7 @@ jobs:
             /tmp/catalog-split-benchmark/server.log
             /tmp/catalog-split-benchmark/fpm-*.log
             /tmp/catalog-split-benchmark/nginx-error.log
+            /tmp/catalog-split-benchmark/php-runtime.log
             /tmp/catalog-split-benchmark/fpm-workers.txt
           if-no-files-found: ignore
           retention-days: 7
