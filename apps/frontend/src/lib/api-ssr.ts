@@ -83,9 +83,11 @@ export function createSSRFetch(req: IncomingMessage) {
       clearTimeout(timeoutId);
     }
 
+    const responseHeaders = { get: (name: string) => response.headers?.get?.(name) ?? null };
+
     if (!response.ok) {
       let errorData: any = null;
-      const contentType = response.headers?.get?.('content-type');
+      const contentType = responseHeaders.get('content-type');
       if (isJsonContentType(contentType)) {
         try {
           errorData = await response.json();
@@ -96,7 +98,7 @@ export function createSSRFetch(req: IncomingMessage) {
 
       const retryAfterMs =
         response.status === 429
-          ? retryAfterMsFromResponse(response.headers, errorData)
+          ? retryAfterMsFromResponse(responseHeaders, errorData)
           : undefined;
       throw createApiHttpError(
         response.status,
@@ -106,7 +108,7 @@ export function createSSRFetch(req: IncomingMessage) {
       );
     }
 
-    const contentType = response.headers?.get?.('content-type');
+    const contentType = responseHeaders.get('content-type');
     if (contentType && !isJsonContentType(contentType)) {
       throw createInvalidApiResponseError();
     }
