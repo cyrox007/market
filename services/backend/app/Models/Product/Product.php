@@ -185,7 +185,7 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
     {
         $this->cacheInvalidationCategoryIds = array_values(array_unique(array_merge(
             $this->cacheInvalidationCategoryIds,
-            $this->taxons()->pluck('taxons.id')->map(fn ($id) => (int) $id)->all(),
+            $this->taxons()->pluck('id')->map(fn ($id) => (int) $id)->all(),
         )));
         $this->taxons()->syncWithoutDetaching($taxonIds);
         if ($invalidate) {
@@ -197,7 +197,7 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
     {
         $this->cacheInvalidationCategoryIds = array_values(array_unique(array_merge(
             $this->cacheInvalidationCategoryIds,
-            $this->taxons()->pluck('taxons.id')->map(fn ($id) => (int) $id)->all(),
+            $this->taxons()->pluck('id')->map(fn ($id) => (int) $id)->all(),
         )));
         $changes = $this->taxons()->sync($taxonIds);
         if ($invalidate) {
@@ -1627,10 +1627,20 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
      */
     public static function flushAllProductCaches(): void
     {
-        \Cache::forever('catalog_filters_revision:all', (string) \Illuminate\Support\Str::uuid());
-        \Cache::forever('catalog_search_revision:all', (string) \Illuminate\Support\Str::uuid());
+        $revision = (string) \Illuminate\Support\Str::uuid();
+        \Cache::forever('catalog_filters_revision:all', $revision);
+        \Cache::forever('catalog_search_revision:all', $revision);
+        \Cache::forever('fulfillment_revision:all', $revision);
+        foreach (static::pluck('id')->map(fn ($id) => (int) $id)->all() as $productId) {
+            \Cache::forever('catalog_product_revision:'.$productId, $revision);
+            \Cache::forever('catalog_price_revision:'.$productId, $revision);
+            \Cache::forever('fulfillment_product_revision:'.$productId, $revision);
+        }
         foreach (Category::pluck('id')->map(fn ($id) => (int) $id)->all() as $categoryId) {
-            \Cache::forever('catalog_filters_revision:category:'.$categoryId, (string) \Illuminate\Support\Str::uuid());
+            \Cache::forever('catalog_filters_revision:category:'.$categoryId, $revision);
+        }
+        foreach (\App\Models\Inventory\Warehouse::pluck('id')->map(fn ($id) => (int) $id)->all() as $warehouseId) {
+            \Cache::forever('fulfillment_warehouse_revision:'.$warehouseId, $revision);
         }
         // Сбрасываем мета-фильтры категорий (ключи без тегов, поэтому сбрасываем явно)
         $keys = Category::pluck('id')->map(fn ($id) => 'product_filters_meta:cat:'.$id)

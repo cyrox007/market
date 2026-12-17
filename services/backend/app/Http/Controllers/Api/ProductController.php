@@ -681,7 +681,7 @@ class ProductController extends Controller
         }
 
         $taxonIds = DB::table('model_taxons')
-            ->where('model_type', Product::class)
+            ->where('model_type', (new Product)->getMorphClass())
             ->whereIn('model_id', $revisionProductIds)
             ->pluck('taxon_id')->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
         $categoryRevisions = [];
