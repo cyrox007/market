@@ -20,7 +20,7 @@ python3 tools/benchmark/catalog-split-http.py \
   --output-dir /tmp/catalog-split-benchmark
 ```
 
-`--clear-cache` is deliberately restricted to loopback hosts and runs `php artisan cache:clear` only against the isolated CI Redis service. Never point it at a deployed environment.
+`--clear-cache` is deliberately restricted to loopback hosts and runs `php artisan cache:clear` only against the isolated CI Redis service. Never point it at a deployed environment. The CI HTTP server uses a single PHP CLI worker; the 10-VU phase is a concurrency/error smoke test, not a production-capacity benchmark. Use the staging PHP-FPM/web-server stack for capacity conclusions.
 
 ## Staging copy
 
