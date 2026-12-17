@@ -28,11 +28,10 @@ class LogApiRateLimitExceeded
 
         $limiter = $this->limiterName($route);
         $userId = $request->user()?->getAuthIdentifier();
-        $usesUserIdentity = $userId !== null && (
-            in_array($limiter, ['address-read', 'address-geo'], true)
-            || $limiter === null
-            || ($limiter !== null && preg_match('/^\d+,\d+$/', $limiter) === 1)
-        );
+        // Only these named limiters use the authenticated user as their key.
+        // Laravel's numeric throttle:attempts,minutes middleware is IP-scoped.
+        $usesUserIdentity = $userId !== null
+            && in_array($limiter, ['address-read', 'address-geo'], true);
         $clientType = $usesUserIdentity ? 'user' : 'ip';
         $identifier = $usesUserIdentity
             ? (string) $userId
