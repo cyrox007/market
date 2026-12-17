@@ -224,7 +224,7 @@ export function apiErrorMessage(err: unknown, fallback: string): string {
       ? (remainder > 0 ? minutes + ' мин. ' + remainder + ' сек.' : minutes + ' мин.')
       : seconds + ' сек.';
 
-    return message.replace(/[.!?]+$/, '') + '. Время ожидания: ' + wait + '.';
+    return message.replace(/[.!?]+$/, '') + '. Время ожидания: ' + wait;
   }
 
   return message;
