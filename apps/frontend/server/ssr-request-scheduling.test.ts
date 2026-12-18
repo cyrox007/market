@@ -2,10 +2,10 @@
 import { createServer as createHttpServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createServer } from '../../server/index';
-import { ssrCache } from '../../server/ssr-cache';
-import type { SSRContext } from '../types/ssr';
-import { deferred } from './deferred';
+import { createServer } from './index';
+import { ssrCache } from './ssr-cache';
+import type { SSRContext } from '../src/types/ssr';
+import { deferred } from '../src/test/deferred';
 
 // Express and the API client use real loopback HTTP; only the Vite transform and React render are stubbed.
 vi.mock('vite', () => ({
@@ -13,7 +13,7 @@ vi.mock('vite', () => ({
     middlewares: (_req: unknown, _res: unknown, next: () => void) => next(),
     ssrLoadModule: (path: string) =>
       path === '/src/lib/api-ssr.ts'
-        ? import('../lib/api-ssr')
+        ? import('../src/lib/api-ssr')
         : { render: async () => '<main></main>', isUnknownRoute: () => false },
     transformIndexHtml: (_url: string, template: string) => template,
   }),
