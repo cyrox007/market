@@ -25,6 +25,23 @@ describe('пункт справочника в карточке и на глав
     expect(urls(fetchMock)[0]).toContain('/products/divan?region_id=7&directory_external_id=eacb5f15');
   });
 
+  it('binds product request headers to the selected offer even if the URL changes', async () => {
+    const originalUrl = window.location.href;
+    window.history.replaceState(null, '', '?offer=99');
+    const fetchMock = vi.fn().mockResolvedValue(ok({ product: {} }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await api.products.get('divan', { region_id: 7 }, '42');
+      await api.products.get('divan', { region_id: 7 });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(new Headers(fetchMock.mock.calls[0][1].headers).get('X-Private-Price-Context')).toBe('42');
+      expect(new Headers(fetchMock.mock.calls[1][1].headers).has('X-Private-Price-Context')).toBe(false);
+      expect(urls(fetchMock)).toEqual([expect.stringContaining('/products/divan?region_id=7'), expect.stringContaining('/products/divan?region_id=7')]);
+    } finally {
+      window.history.replaceState(null, '', originalUrl);
+    }
+  });
+
   it('хиты на главной — region_id и directory_external_id', async () => {
     const fetchMock = vi.fn().mockResolvedValue(ok({ data: [] }));
     vi.stubGlobal('fetch', fetchMock);

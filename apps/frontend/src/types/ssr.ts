@@ -15,6 +15,8 @@ export interface SeoMetaSSR {
 export interface SSRContext {
   documents?: DocumentsPageResponse;
   privateOfferContext?: string | null;
+  /** Client provider mount time for the initial product snapshot. */
+  productSnapshotReceivedAt?: number;
   /** SEO текущей страницы (для подстановки в head при SSR) */
   seo?: SeoMetaSSR | null;
   user?: any;

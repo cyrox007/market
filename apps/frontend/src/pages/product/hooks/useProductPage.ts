@@ -1,4 +1,5 @@
-import { useSearchParams } from 'react-router-dom';
+import { useMemo } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import { api } from '../../../lib/api';
 import type { ProductPagePayload } from '../../../lib/api';
@@ -10,24 +11,32 @@ import { isDirectoryUnavailable } from '../../../lib/product-list-search';
 
 export type ProductPageStatus = 'ready' | 'loading' | 'not-found' | 'error';
 
+const PRODUCT_DEDUPING_INTERVAL_MS = 60_000;
+
 /** Товар по адресу: с сервера, если он прислал этот же товар, иначе из API; при смене региона — перезапрос */
 export function useProductPage(slug: string | undefined) {
   const ssrContext = useSSR();
   const ssr = ssrContext?.product;
   const { params, ready } = useLocationParams();
-  // Закрытая цена по ссылке: заголовок X-Private-Price-Context подставляет сам клиент API
-  // из ?offer, а здесь он разделяет кэш — обычная карточка не наследует цену предложения
-  // (market-docs/pilot-checkout-implementation.md)
-  const offer = useSearchParams()[0].get('offer');
-  const ssrOffer = ssrContext?.privateOfferContext ?? null;
+  // Один и тот же ID закрытого предложения используется в ключе и в заголовке запроса.
+  const rawOffer = useSearchParams()[0].get('offer');
+  const offer = rawOffer && /^\d+$/.test(rawOffer) ? rawOffer : null;
+  const rawSsrOffer = ssrContext?.privateOfferContext;
+  const ssrOffer = rawSsrOffer && /^\d+$/.test(rawSsrOffer) ? rawSsrOffer : null;
   const { user, isLoading: authPending, sessionRevision } = useAuth();
   const buyer = user?.id ?? null;
-  const matchesBuyer = !offer || (
-    !authPending && ssrContext?.authChecked === true && sessionRevision === 0 && buyer === (ssrContext?.user?.id ?? null)
+  // Normal product prices may also depend on the buyer (registered/user/group rules).
+  const matchesBuyer = !authPending && ssrContext?.authChecked === true &&
+    sessionRevision === 0 && buyer === (ssrContext.user?.id ?? null);
+  const navigationKey = useLocation().key;
+  const snapshotReceivedAt = ssrContext?.productSnapshotReceivedAt;
+  const snapshotIsFresh = useMemo(
+    () => snapshotReceivedAt === undefined || Date.now() - snapshotReceivedAt < PRODUCT_DEDUPING_INTERVAL_MS,
+    [snapshotReceivedAt, navigationKey, params.region_id, params.directory_external_id],
   );
 
   const ssrPayload: ProductPagePayload | undefined =
-    ssr?.product && ssr.product.slug === slug && ssrOffer === offer && matchesBuyer &&
+    ssr?.product && ssr.product.slug === slug && ssrOffer === offer && matchesBuyer && snapshotIsFresh &&
       !params.directory_external_id && params.region_id === ssrContext?.region?.id
       ? {
           product: ssr.product,
@@ -39,15 +48,16 @@ export function useProductPage(slug: string | undefined) {
 
   // Без SSR ждём сохранённый пункт, иначе первый запрос уйдёт без него (market-docs/44)
   const key =
-    slug && (!offer || !authPending) && (ready || ssrPayload)
-      ? `${getProductKey(slug, params)}${offer ? `|offer:${offer}|buyer:${buyer ?? 'guest'}|session:${sessionRevision}` : ''}`
+    slug && !authPending && (ready || ssrPayload)
+      ? `${getProductKey(slug, params)}|pricing:${JSON.stringify([offer, buyer, sessionRevision])}`
       : null;
-  const { data, error, isLoading, isValidating, mutate } = useSWR(key, () => api.products.get(slug!, params), {
+  const { data, error, isLoading, isValidating, mutate } = useSWR(key, () =>
+    offer ? api.products.get(slug!, params, offer) : api.products.get(slug!, params), {
     fallbackData: ssrPayload,
     // SSR пункт не знает (он в localStorage): с пунктом ответ сервера перезапрашиваем
     revalidateOnMount: !ssrPayload || Boolean(params.directory_external_id),
     revalidateOnFocus: false,
-    dedupingInterval: 60_000,
+    dedupingInterval: PRODUCT_DEDUPING_INTERVAL_MS,
     // С закрытой ценой прошлый ответ не держим: иначе при смене предложения на экране
     // на мгновение останется цена другого контекста
     keepPreviousData: false,

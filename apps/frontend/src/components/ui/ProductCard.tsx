@@ -22,8 +22,6 @@ interface ProductCardProps {
   isFavorite?: boolean;
   isInCompare?: boolean;
   className?: string;
-  onMouseEnter?: () => void;
-  onMouseLeave?: () => void;
   /** Первый ряд карточек — загрузка изображения с высоким приоритетом для быстрого LCP */
   priority?: boolean;
   availabilityUnconfirmed?: boolean;
@@ -83,8 +81,6 @@ function ProductCard({
   isFavorite = false,
   isInCompare = false,
   className = '',
-  onMouseEnter,
-  onMouseLeave,
   priority = false,
   availabilityUnconfirmed = false,
 }: ProductCardProps) {
@@ -169,8 +165,6 @@ function ProductCard({
         '[@media(hover:hover)]:hover:z-10',
         className,
       )}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
     >
       {/* Под курсором карточка приподнимается целиком — вместе с названием и ценой.
           Двигаем обёртку, а не корень: место карточки в сетке остаётся на месте, соседние

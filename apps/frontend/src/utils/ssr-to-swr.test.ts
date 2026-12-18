@@ -60,9 +60,13 @@ describe('ssr-to-swr utilities', () => {
     expect(fallback['/api/interior-ideas']).toBeUndefined();
   });
 
-  it('never hydrates a normal product cache key with the private offer price', () => {
-    const fallback = ssrToSwrFallback({ privateOfferContext: '7', product: { product: { slug: 'chair', price: 1000 } } });
-    expect(fallback['/api/products/chair|offer:7']).toBeUndefined();
-    expect(fallback['/api/products/chair']).toBeUndefined();
+  it.each([null, '7'])('does not put product snapshots in the global fallback, offer %s', (offer) => {
+    const fallback = ssrToSwrFallback({
+      privateOfferContext: offer, product: { product: { slug: 'chair', price: 1000 } },
+      region: { id: 3 },
+    });
+    expect(Object.keys(fallback)).not.toContain('/api/products/chair');
+    expect(Object.keys(fallback)).not.toContain(getProductKey('chair', { region_id: 3 }));
+    expect(Object.keys(fallback).some(key => key.startsWith('/api/products/chair'))).toBe(false);
   });
 });

@@ -80,12 +80,4 @@ describe('ProductCardConnected', () => {
     expect(api.wishlist.remove).toHaveBeenCalledWith(5);
   });
 
-  it('starts loading the product page on hover', async () => {
-    api.products.get.mockResolvedValue({});
-
-    render(<ProductCardConnected product={sofa} />, { wrapper });
-    fireEvent.mouseEnter(screen.getByRole('link', { name: 'Диван «Классик»' }).closest('.group')!);
-
-    expect(api.products.get).toHaveBeenCalledWith('klassik', expect.anything());
-  });
 });
