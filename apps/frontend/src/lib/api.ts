@@ -3,6 +3,15 @@ import { checkoutIdempotencyKey } from './checkout-idempotency';
 import { guestOrderHeaders, saveGuestOrderToken } from './guest-order-access';
 import { retryWithoutDirectory, toProductListSearch } from './product-list-search';
 import { markSessionChanged } from './session-queue';
+import {
+  createApiHttpError,
+  createInvalidApiResponseError,
+  createRateLimitCooldownError,
+  getRateLimitCooldownMs,
+  isJsonContentType,
+  rememberRateLimitCooldown,
+  retryAfterMsFromResponse,
+} from './api-error';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 
@@ -22,12 +31,17 @@ async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> 
   const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const cleanBaseUrl = API_BASE_URL.endsWith('/') ? API_BASE_URL.slice(0, -1) : API_BASE_URL;
   const url = endpoint.startsWith('http') ? endpoint : `${cleanBaseUrl}${cleanEndpoint}`;
+  const method = options?.method?.toUpperCase() ?? 'GET';
+
+  if (typeof window !== 'undefined') {
+    const cooldownMs = getRateLimitCooldownMs(cleanEndpoint, method);
+    if (cooldownMs > 0) throw createRateLimitCooldownError(cooldownMs);
+  }
 
   const controller = !options?.signal && needsTimeout(cleanEndpoint) ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), API_TIMEOUT_MS) : undefined;
   try {
-    const result = await request<T>(url, { ...options, signal: controller?.signal ?? options?.signal });
-    const method = options?.method?.toUpperCase() ?? 'GET';
+    const result = await request<T>(url, { ...options, signal: controller?.signal ?? options?.signal }, cleanEndpoint, method);
     if (method !== 'GET' && method !== 'HEAD') {
       const path = cleanEndpoint.split('?')[0];
       if (/^\/cart(?:\/|$)/.test(path) || path === '/orders') markSessionChanged('cart');
@@ -46,7 +60,12 @@ async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> 
   }
 }
 
-async function request<T>(url: string, options: RequestInit): Promise<T> {
+async function request<T>(
+  url: string,
+  options: RequestInit,
+  endpoint: string,
+  method: string,
+): Promise<T> {
   const response = await fetch(url, {
     ...options,
     headers: {
@@ -58,35 +77,43 @@ async function request<T>(url: string, options: RequestInit): Promise<T> {
     },
     credentials: 'include', // Для поддержки Sanctum cookie-based auth
   });
+  const responseHeaders = { get: (name: string) => response.headers?.get?.(name) ?? null };
 
   if (!response.ok) {
-    let errorMessage = response.statusText;
     let errorData: any = null;
-
-    try {
-      const contentType = response.headers.get('content-type');
-      if (contentType && contentType.includes('application/json')) {
+    if (isJsonContentType(responseHeaders.get('content-type'))) {
+      try {
         errorData = await response.json();
-        errorMessage = errorData.message || errorData.error || errorMessage;
-      } else {
-        const errorText = await response.text().catch(() => response.statusText);
-        errorMessage = errorText || errorMessage;
+      } catch {
+        // Некорректное JSON-тело не должно скрывать HTTP-статус.
       }
-    } catch {
-      // Если не удалось распарсить, используем статус текст
     }
 
-    const error = new Error(`API Error: ${response.status} ${errorMessage}`) as any;
-    error.status = response.status;
-    error.retryAfter = Math.max(
-      1,
-      Number(response.headers.get('Retry-After')) || Number(errorData?.retry_after) || 60,
+    const retryAfterMs =
+      response.status === 429 ? retryAfterMsFromResponse(responseHeaders, errorData) : undefined;
+    const error = createApiHttpError(
+      response.status,
+      response.statusText,
+      errorData,
+      retryAfterMs,
     );
-    error.data = errorData;
+
+    if (response.status === 429 && typeof window !== 'undefined') {
+      rememberRateLimitCooldown(endpoint, method, error.retryAfterMs ?? 60_000);
+    }
     throw error;
   }
 
-  return response.json();
+  const contentType = responseHeaders.get('content-type');
+  if (contentType && !isJsonContentType(contentType)) {
+    throw createInvalidApiResponseError();
+  }
+
+  try {
+    return await response.json();
+  } catch {
+    throw createInvalidApiResponseError();
+  }
 }
 
 /** Местоположение покупателя: регион цен и пункт справочника для складов (market-docs/44) */
