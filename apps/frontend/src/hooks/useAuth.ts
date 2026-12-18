@@ -5,6 +5,7 @@ import { AuthContext } from '../contexts/auth-context';
 const defaultAuthValue = {
   user: null,
   isLoading: true,
+  sessionRevision: 0,
   isAuthenticated: false,
   login: async (_email: string, _password: string) => {
     throw new Error('AuthProvider not initialized');

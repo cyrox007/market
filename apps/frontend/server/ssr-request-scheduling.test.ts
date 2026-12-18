@@ -1,0 +1,269 @@
+// @vitest-environment node
+import { createServer as createHttpServer, type IncomingMessage, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createServer } from './index';
+import { ssrCache } from './ssr-cache';
+import type { SSRContext } from '../src/types/ssr';
+import { deferred } from '../src/test/deferred';
+
+// Express and the API client use real loopback HTTP; only the Vite transform and React render are stubbed.
+vi.mock('vite', () => ({
+  createServer: async () => ({
+    middlewares: (_req: unknown, _res: unknown, next: () => void) => next(),
+    ssrLoadModule: (path: string) =>
+      path === '/src/lib/api-ssr.ts'
+        ? import('../src/lib/api-ssr')
+        : { render: async () => '<main></main>', isUnknownRoute: () => false },
+    transformIndexHtml: (_url: string, template: string) => template,
+  }),
+}));
+
+async function listen(server: Server) {
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+function close(server: Server | undefined) {
+  if (!server) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    server.close(() => resolve());
+    server.closeAllConnections();
+  });
+}
+
+function readInitialState(html: string): SSRContext {
+  const state = html.match(/window\.__INITIAL_STATE__ = (.*?)<\/script>/s)?.[1];
+  expect(state).toBeDefined();
+  return JSON.parse(state!);
+}
+
+function serverTiming(response: Response) {
+  const header = response.headers.get('server-timing') ?? '';
+  return {
+    duration(name: string) {
+      const value = header.match(new RegExp(`(?:^|, )${name};dur=([0-9.]+)`))?.[1];
+      return value === undefined ? undefined : Number(value);
+    },
+    requests: Number(header.match(/ssr_api_requests;desc="([0-9]+)"/)?.[1] ?? NaN),
+  };
+}
+
+interface RecordedRequest {
+  path: string;
+  params: URLSearchParams;
+  cookie?: string;
+  offer?: string | string[];
+}
+
+const isMenu = (r: RecordedRequest) =>
+  r.params.get('view') === 'menu' && ['/categories/tree', '/rooms/tree'].includes(r.path);
+const isSummary = (r: RecordedRequest) => r.path === '/storefront/bootstrap';
+let menuGate: ReturnType<typeof deferred<void>> | undefined;
+let productGate: ReturnType<typeof deferred<void>> | undefined;
+let publicApiError: string | undefined;
+let received: RecordedRequest[] = [];
+let upstream: Server | undefined;
+let frontend: Server | undefined;
+let origin: string;
+
+async function apiReply(req: IncomingMessage) {
+  const url = new URL(req.url!, 'http://127.0.0.1');
+  const hit = {
+    path: url.pathname.replace(/^\/api\/v1/, ''),
+    params: url.searchParams,
+    cookie: req.headers.cookie,
+    offer: req.headers['x-private-price-context'],
+  };
+  received.push(hit);
+  if (isMenu(hit) || isSummary(hit)) await menuGate?.promise;
+  if (hit.path === '/products/chair') await productGate?.promise;
+
+  if (hit.path === publicApiError) return { status: 503, body: {} };
+  if (isMenu(hit)) return { status: 200, body: { tree: [] } };
+  if (isSummary(hit)) {
+    return {
+      status: 200,
+      body: { user: { id: 7 }, counters: { cart: 2, wishlist: 3, compare: 4 } },
+    };
+  }
+  if (hit.path === '/products/chair') {
+    const price = hit.cookie?.includes('=buyer-a') && hit.offer === '42' ? 42 : 120;
+    return { status: 200, body: { product: { id: 19, slug: 'chair', reviews_count: 1, price } } };
+  }
+  if (hit.path === '/categories/chairs') {
+    return { status: 200, body: { category: { slug: 'chairs', id: 4, seo: {
+      title: 'Fixture category SEO',
+      description: 'Fixture description',
+      canonical_url: 'https://shop.example.invalid/catalog/chairs',
+    } } } };
+  }
+  if (hit.path === '/categories/missing') return { status: 404, body: {} };
+  if (hit.path === '/contact') {
+    return { status: 200, body: { contact: { home_meta_title: 'Market', social_networks: [] } } };
+  }
+  if (hit.path === '/sliders/home') {
+    return { status: 200, body: { data: { top: { main: [] }, bottom: [] } } };
+  }
+  if (hit.path === '/products/19/reviews') return { status: 200, body: { data: [{ id: 1 }] } };
+  return { status: 200, body: { data: [], meta: { current_page: 2 } } };
+}
+
+beforeAll(async () => {
+  upstream = createHttpServer(async (req, res) => {
+    const result = await apiReply(req);
+    res.writeHead(result.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(result.body));
+  });
+  vi.stubEnv('API_SSR_BASE_URL', `${await listen(upstream)}/api/v1`);
+  vi.stubEnv('SSR_API_TIMEOUT_MS', '3000');
+  frontend = createHttpServer(await createServer());
+  origin = await listen(frontend);
+});
+
+beforeEach(() => {
+  ssrCache.clear();
+  menuGate = undefined;
+  productGate = undefined;
+  publicApiError = undefined;
+  received = [];
+});
+
+afterAll(async () => {
+  menuGate?.resolve();
+  productGate?.resolve();
+  await close(frontend);
+  await close(upstream);
+  vi.unstubAllEnvs();
+});
+
+describe('SSR request scheduling', () => {
+  it.each([
+    { route: '/', endpoint: '/products/featured', stateKey: 'home' },
+    { route: '/search?q=chair&page=2', endpoint: '/products/search', stateKey: 'search' },
+    { route: '/catalog', endpoint: '/categories', stateKey: 'home' },
+    { route: '/catalog/furniture/chairs?page=2', endpoint: '/products', stateKey: 'category' },
+    { route: '/product/chair', endpoint: '/products/chair', stateKey: 'product' },
+  ] as const)('starts $endpoint before the menu or summary unblocks on $route', async ({
+    route, endpoint, stateKey,
+  }) => {
+    menuGate = deferred<void>();
+    if (stateKey === 'product') productGate = deferred<void>();
+    let sent = false;
+    const navigation = fetch(origin + route, {
+      headers: { Cookie: 'laravel-session=synthetic' },
+    }).then((response) => { sent = true; return response; });
+    try {
+      await vi.waitFor(() => {
+        expect(received.filter(isMenu)).toHaveLength(2);
+        expect(received.filter(isSummary)).toHaveLength(1);
+        expect(received.some(({ path }) => path === endpoint)).toBe(true);
+      });
+      expect(sent).toBe(false);
+      if (productGate) {
+        expect(received.some(({ path }) => path.includes('/reviews'))).toBe(false);
+        productGate.resolve();
+        await vi.waitFor(() => expect(received.some(({ path }) => path === '/products/19/reviews')).toBe(true));
+        expect(sent).toBe(false);
+      }
+      if (stateKey === 'category') {
+        expect(received.find(({ path }) => path === '/products')?.params.get('include_filters')).toBe('0');
+        expect(received.some(({ path }) => path.endsWith('/filters'))).toBe(false);
+      }
+    } finally {
+      menuGate.resolve();
+      productGate?.resolve();
+      await navigation;
+    }
+
+    const response = await navigation;
+    expect(response.status).toBe(200);
+    for (const span of ['ssr_shared', 'ssr_page', 'ssr_render', 'ssr_total']) {
+      expect(response.headers.get('server-timing')).toMatch(new RegExp(`${span};dur=\\d+(?:\\.\\d+)?`));
+    }
+    const timing = serverTiming(response);
+    expect(timing.requests).toBe(received.length);
+    expect(timing.duration('ssr_buyer_context')).toBeGreaterThanOrEqual(0);
+    expect(timing.duration('ssr_first_page_request')).toBeGreaterThanOrEqual(0);
+    expect(timing.duration('ssr_first_page_request')).toBeLessThanOrEqual(timing.duration('ssr_total')!);
+    const ssr = readInitialState(await response.text());
+    expect(ssr[stateKey]).toBeDefined();
+    expect(ssr.categoryTree).toEqual([]);
+    expect(ssr.roomTree).toEqual([]);
+    expect(ssr.user).toEqual({ id: 7 });
+    expect(ssr.authChecked).toBe(true);
+    expect(ssr.counters).toEqual({ cartCount: 2, wishlistCount: 3, compareCount: 4 });
+
+    // A second anonymous navigation keeps the existing warm SSR cache and doesn't read a summary.
+    received = [];
+    const warm = await fetch(origin + route);
+    expect(readInitialState(await warm.text())[stateKey]).toEqual(ssr[stateKey]);
+    expect(received.some(isMenu)).toBe(false);
+    expect(received.some(isSummary)).toBe(false);
+    expect(received.some(({ path }) => path === endpoint)).toBe(false);
+    expect(serverTiming(warm).requests).toBe(received.length);
+    if (route !== '/') {
+      expect(serverTiming(warm).requests).toBe(0);
+      expect(serverTiming(warm).duration('ssr_first_page_request')).toBeUndefined();
+    }
+  });
+
+  it('keeps private offer prices and headers isolated between requests for the same SKU', async () => {
+    const request = async (session: string, suffix: string) => {
+      const response = await fetch(`${origin}/product/chair${suffix}`, {
+        headers: { Cookie: `laravel-session=${session}` },
+      });
+      return { headers: response.headers, state: readInitialState(await response.text()) };
+    };
+    const [a, b, guest] = await Promise.all([
+      request('buyer-a', '?offer=42'),
+      request('buyer-b', '?offer=42'),
+      request('', ''),
+    ]);
+    expect(a.state.product?.product.price).toBe(42);
+    expect(b.state.product?.product.price).toBe(120);
+    expect(guest.state.product?.product.price).toBe(120);
+    expect(a.headers.get('cache-control')).toContain('no-store');
+    expect(b.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(guest.headers.has('x-robots-tag')).toBe(false);
+    expect(received.filter(({ path }) => path === '/products/chair').map(r => r.offer).sort())
+      .toEqual(['42', '42', undefined]);
+  });
+
+  it('does not count cache hits or share counters between concurrent requests', async () => {
+    await (await fetch(origin + '/catalog/chairs')).text();
+    received = [];
+    productGate = deferred<void>();
+    const cold = fetch(origin + '/product/chair', { headers: { Cookie: 'laravel-session=buyer-a' } });
+    try {
+      await vi.waitFor(() => expect(received.some(({ path }) => path === '/products/chair')).toBe(true));
+      const warm = await fetch(origin + '/catalog/chairs');
+      expect(serverTiming(warm).requests).toBe(0);
+      expect(serverTiming(warm).duration('ssr_first_page_request')).toBeUndefined();
+      await warm.text();
+    } finally {
+      productGate.resolve();
+    }
+    const product = await cold;
+    expect(serverTiming(product).requests).toBe(3); // summary, product and reviews
+    expect(readInitialState(await product.text()).product?.product.price).toBe(120);
+  });
+
+  it('keeps a valid listing when a menu fails and preserves category 404', async () => {
+    publicApiError = '/categories/tree';
+    const valid = await fetch(origin + '/catalog/chairs');
+    const html = await valid.text();
+    const ssr = readInitialState(html);
+    expect(serverTiming(valid).requests).toBe(received.length);
+    expect(html).toContain('<title>Fixture category SEO</title>');
+    expect(html).toContain('https://shop.example.invalid/catalog/chairs');
+    expect(valid.status).toBe(200);
+    expect(ssr.category?.products?.data).toEqual([]);
+    expect(ssr.categoryTree).toBeUndefined();
+    const missing = await fetch(origin + '/catalog/missing');
+    expect(missing.status).toBe(404);
+    expect(readInitialState(await missing.text()).category?.notFoundSlug).toBe('missing');
+  });
+});

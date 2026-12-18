@@ -17,18 +17,19 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
   if (ssrContext.documents) fallback['/api/documents'] = ssrContext.documents;
 
   // Шапка: дерево категорий есть на любом маршруте
-  if (ssrContext.categoryTree?.length) {
+  if (ssrContext.categoryTree !== undefined) {
     fallback['/api/categories/tree?view=menu'] = { tree: ssrContext.categoryTree };
   }
 
   // Шапка: дерево комнат — вторая таксономия, тоже на любом маршруте
-  if (ssrContext.roomTree?.length) {
+  if (ssrContext.roomTree !== undefined) {
     fallback['/api/rooms/tree?view=menu'] = { tree: ssrContext.roomTree };
   }
 
   // Главная страница
   if (ssrContext.home) {
     const regionId = ssrContext.region?.id;
+    if (ssrContext.home.contact) fallback['/contact'] = ssrContext.home.contact;
     if (ssrContext.home.categories) {
       fallback['/api/categories'] = { data: ssrContext.home.categories };
     }
@@ -58,14 +59,11 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
   if (ssrContext.product) {
     const productSlug = ssrContext.product.product?.slug;
     const regionId = ssrContext.region?.id;
-    if (productSlug) {
+    // Private snapshots are validated by useProductPage (offer + buyer), not a global fallback.
+    if (productSlug && !ssrContext.privateOfferContext) {
       const productKey = getProductKey(productSlug, { region_id: regionId });
-      if (ssrContext.privateOfferContext) {
-        fallback[`${productKey}|offer:${ssrContext.privateOfferContext}`] = ssrContext.product;
-      } else {
-        fallback[productKey] = ssrContext.product;
-        fallback[`/api/products/${productSlug}`] = ssrContext.product;
-      }
+      fallback[productKey] = ssrContext.product;
+      fallback[`/api/products/${productSlug}`] = ssrContext.product;
     }
   }
 

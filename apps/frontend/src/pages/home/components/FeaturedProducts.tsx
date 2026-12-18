@@ -12,10 +12,13 @@ import { isDirectoryUnavailable } from '../../../lib/product-list-search';
 
 export default function FeaturedProducts() {
   const ssrData = useSSR();
-  const initialFeaturedProducts = ssrData?.home?.featuredProducts || [];
+  const initialFeaturedProducts = ssrData?.home?.featuredProducts;
 
   const { params, ready } = useLocationParams();
-  const fromServer = initialFeaturedProducts.length > 0 && !params.directory_external_id && params.region_id === ssrData?.region?.id;
+  const fromServer =
+    initialFeaturedProducts !== undefined &&
+    !params.directory_external_id &&
+    params.region_id === ssrData?.region?.id;
 
   // SSR не знает пункт покупателя: с пунктом ответ сервера перезапрашиваем
   const { data: featuredProductsData, isLoading: isLoadingFeatured, error, mutate, isValidating } = useSWR(

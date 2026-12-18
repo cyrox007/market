@@ -11,6 +11,7 @@ const location = { params: {}, ready: true } as { params: object; ready: boolean
 vi.mock('../../../lib/api', () => ({ api: { products: { get: (...a: unknown[]) => get(...a) } } }));
 const ssr: { value: unknown } = { value: null };
 vi.mock('../../../contexts/ssr-context', () => ({ useSSR: () => ssr.value }));
+vi.mock('../../../hooks/useAuth', () => ({ useAuth: () => ({ user: null, isLoading: false, sessionRevision: 0 }) }));
 vi.mock('../../../hooks/useLocationParams', () => ({ useLocationParams: () => location }));
 
 /** Хук читает ?offer из адреса, поэтому живёт внутри роутера */
@@ -66,12 +67,19 @@ describe('useProductPage: закрытая цена по ссылке', () => {
   });
 
   it('ответ сервера берётся, когда предложение в адресе и на сервере одно и то же', () => {
-    ssr.value = { product: { product: { slug: 'tumba' } }, privateOfferContext: '5' };
+    ssr.value = { product: { product: { slug: 'tumba' } }, privateOfferContext: '5', authChecked: true };
     const { result } = renderHook(() => useProductPage('tumba'), {
       wrapper: routerAt('/product/tumba?offer=5'),
     });
     expect(result.current.status).toBe('ready');
     expect(get).not.toHaveBeenCalled();
+  });
+
+  it('does not reuse a private offer when SSR could not establish the buyer', async () => {
+    ssr.value = { product: { product: { slug: 'tumba', price: 42 } }, privateOfferContext: '5' };
+    const { result } = renderHook(() => useProductPage('tumba'), { wrapper: routerAt('/product/tumba?offer=5') });
+    expect(result.current.product).toBeNull();
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
   });
 
   it('обычный ответ сервера не подставляется под ссылку с предложением — цена запрашивается заново', async () => {
@@ -84,7 +92,7 @@ describe('useProductPage: закрытая цена по ссылке', () => {
   });
 
   it('ответ по закрытой ссылке не подставляется на обычную карточку', async () => {
-    ssr.value = { product: { product: { slug: 'tumba' } }, privateOfferContext: '5' };
+    ssr.value = { product: { product: { slug: 'tumba' } }, privateOfferContext: '5', authChecked: true };
     renderHook(() => useProductPage('tumba'), { wrapper: routerAt('/product/tumba') });
     await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
   });

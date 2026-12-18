@@ -1,4 +1,5 @@
 import useSWR from 'swr';
+import { useSSR } from '../../../contexts/ssr-context';
 import { Link } from 'react-router-dom';
 import { Clock, Mail, Phone, Users } from 'lucide-react';
 import { VkIcon, WhatsAppIcon } from '../../ui/icons/brands';
@@ -88,7 +89,9 @@ function requisiteLines() {
  * в первом ряду, часы и соцсети во втором. Ниже 550 — снова столбец.
  */
 function Contacts() {
+  const initial = useSSR()?.home?.contact;
   const { data } = useSWR('/contact', () => api.contact.get(), {
+    revalidateIfStale: initial === undefined,
     revalidateOnFocus: false,
     dedupingInterval: 300_000,
   });

@@ -17,7 +17,7 @@ export default function Catalog() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const ssrData = useSSR();
-  const initialCategories = ssrData?.home?.categories || [];
+  const initialCategories = ssrData?.home?.categories;
   const prefetchCategory = usePrefetchCategory();
 
   usePageSeo({
@@ -41,8 +41,8 @@ export default function Catalog() {
     CATEGORIES_KEY,
     () => api.categories.list(),
     {
-      fallbackData: initialCategories.length > 0 ? { data: initialCategories } : undefined,
-      revalidateOnMount: initialCategories.length === 0,
+      fallbackData: initialCategories !== undefined ? { data: initialCategories } : undefined,
+      revalidateOnMount: initialCategories === undefined,
       revalidateIfStale: true,
       revalidateOnFocus: false,
       dedupingInterval: 60_000,
