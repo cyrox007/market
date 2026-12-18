@@ -212,7 +212,7 @@ describe('A01 storefront hydration', () => {
   });
 
   it('reuses the product snapshot without re-fetching its price or stock', async () => {
-    await hydrate({ product: { product: product('Chair', 120, 9) } }, <ProductProbe />, (target) => {
+    await hydrate({ authChecked: true, product: { product: product('Chair', 120, 9) } }, <ProductProbe />, (target) => {
       expect(within(target).getByTestId('product')).toHaveTextContent('120 / 9');
       expect(fakes.api.products.get).not.toHaveBeenCalled();
     }, '/product/chair');
@@ -247,7 +247,7 @@ describe('A01 storefront hydration', () => {
 
   it('updates a mounted product for the new delivery point without refetching the old point', async () => {
     fakes.api.products.get.mockResolvedValueOnce({ product: product('Chair', 145, 2) });
-    await hydrate({ product: { product: product('Chair', 120, 9) } }, <ProductProbe />, async (target) => {
+    await hydrate({ authChecked: true, product: { product: product('Chair', 120, 9) } }, <ProductProbe />, async (target) => {
       const page = within(target);
       expect(page.getByTestId('product')).toHaveTextContent('120 / 9');
       fireEvent.click(page.getByRole('button', { name: 'Change location' }));
@@ -315,12 +315,12 @@ describe('A01 storefront hydration', () => {
 
 const privateProductPath = '/product/chair?offer=42';
 
-function PrivateOfferNavigation() {
+function PrivateOfferNavigation({ productPath = privateProductPath }: { productPath?: string } = {}) {
   const { user, isLoading, login, logout } = useAuth();
   return <>
     <nav>
       <Link to="/catalog">Open catalog</Link>
-      <Link to={privateProductPath}>Open private offer</Link>
+      <Link to={productPath}>Open private offer</Link>
     </nav>
     <output data-testid="buyer">{isLoading ? 'checking' : user?.id ?? 'guest'}</output>
     <Routes>
@@ -454,4 +454,32 @@ describe('A01 offer session survives route unmount', () => {
       await waitFor(() => expect(price).toHaveTextContent('103 / 4'));
     });
   });
+});
+
+it('keeps the logged-in price of a regular product out of a later guest session', async () => {
+  fakes.api.auth.logout.mockResolvedValueOnce(undefined);
+  fakes.api.auth.login.mockResolvedValueOnce({ user: { id: 1 } });
+  fakes.api.products.get
+    .mockResolvedValueOnce({ product: product('Chair', 120, 9) })
+    .mockResolvedValueOnce({ product: product('Chair', 103, 4) });
+  const path = '/product/chair';
+  await hydrate({
+    product: { product: product('Chair', 95, 7) },
+    user: { id: 1 } as User, authChecked: true,
+  }, <PrivateOfferNavigation productPath={path} />, async (target) => {
+    const page = within(target);
+    expect(page.getByTestId('product')).toHaveTextContent('95 / 7');
+    expect(fakes.api.products.get).not.toHaveBeenCalled();
+    openCatalog(page);
+    await signOutFromCatalog(page);
+    const guest = openOffer(page);
+    expect(guest).toHaveTextContent('pending');
+    await waitFor(() => expect(guest).toHaveTextContent('120 / 9'));
+    openCatalog(page);
+    await signInFromCatalog(page, 'A');
+    const member = openOffer(page);
+    expect(member).toHaveTextContent('pending');
+    await waitFor(() => expect(member).toHaveTextContent('103 / 4'));
+    expect(fakes.api.products.get).toHaveBeenCalledTimes(2);
+  }, path);
 });

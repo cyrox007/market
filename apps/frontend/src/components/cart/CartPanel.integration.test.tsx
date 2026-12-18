@@ -18,7 +18,6 @@ vi.mock('../../hooks/useRegion', () => ({ useRegion: () => ({ getRegionId: () =>
 vi.mock('../../hooks/useWishlistAndCompare', () => ({
   useWishlistAndCompare: () => ({ wishlistProductIds: [], toggleWishlist: vi.fn() }),
 }));
-vi.mock('../../hooks/usePrefetchProduct', () => ({ usePrefetchProduct: () => vi.fn() }));
 vi.mock('../../hooks/useMediaQuery', () => ({ useMediaQuery: () => false }));
 vi.mock('../../contexts/cart-toast-context', () => ({
   useCartToast: () => ({ showCartToast: vi.fn() }),

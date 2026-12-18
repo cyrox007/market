@@ -6,7 +6,6 @@ import {
   productIdForWishlist,
   useWishlistAndCompare,
 } from '../../hooks/useWishlistAndCompare';
-import { usePrefetchProduct } from '../../hooks/usePrefetchProduct';
 import { getCartQuantityForProduct } from '../../utils/cartProduct';
 
 interface ProductCardConnectedProps {
@@ -26,7 +25,6 @@ export default function ProductCardConnected({ product, priority, className, ava
   const { wishlistProductIds, compareProductIds, toggleWishlist, toggleCompare } = useWishlistAndCompare();
   const wishlistId = productIdForWishlist(product);
   const compareId = productIdForCompare(product);
-  const prefetchProduct = usePrefetchProduct();
 
   return (
     <ProductCard
@@ -34,7 +32,6 @@ export default function ProductCardConnected({ product, priority, className, ava
       priority={priority}
       availabilityUnconfirmed={availabilityUnconfirmed}
       className={className}
-      onMouseEnter={() => prefetchProduct(product.slug)}
       cartQuantity={getCartQuantityForProduct(cart?.items, product)}
       onAddToCart={() => void addProductToCart(product, 1)}
       onIncreaseCart={() => changeProductQuantity(product, 1)}

@@ -269,11 +269,15 @@ export async function createServer() {
         if (productMatch) {
           const productSlug = decodeURIComponent(productMatch[1]);
           try {
-            ssrContext.product = await withCacheSWR(
-              createCacheKey(`/products/${productSlug}`, { region_id: regionId }),
-              () => ssrApi.products.get(productSlug, { region_id: regionId }),
-              { ttl: 300 },
-            );
+            const loadProduct = () => ssrApi.products.get(productSlug, { region_id: regionId });
+            // Even without ?offer, a session may qualify for customer-specific price rules.
+            ssrContext.product = requestHasAuthSession(req.cookies)
+              ? await loadProduct()
+              : await withCacheSWR(
+                  createCacheKey(`/products/${productSlug}`, { region_id: regionId }),
+                  loadProduct,
+                  { ttl: 300 },
+                );
             // Отзывы — в HTML вместе с товаром (market-docs/57-задачи/10)
             const productId = ssrContext.product?.product?.id;
             if (productId && ssrContext.product.product.reviews_count > 0) {

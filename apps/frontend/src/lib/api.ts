@@ -26,7 +26,7 @@ const needsTimeout = (endpoint: string) =>
       endpoint === prefix || endpoint.startsWith(`${prefix}/`) || endpoint.startsWith(`${prefix}?`),
   );
 
-async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> {
+async function fetchAPI<T>(endpoint: string, options?: RequestInit, privateOffer?: string | null): Promise<T> {
   // Убеждаемся, что endpoint начинается с /, а API_BASE_URL не заканчивается на /
   const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const cleanBaseUrl = API_BASE_URL.endsWith('/') ? API_BASE_URL.slice(0, -1) : API_BASE_URL;
@@ -41,7 +41,7 @@ async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> 
   const controller = !options?.signal && needsTimeout(cleanEndpoint) ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), API_TIMEOUT_MS) : undefined;
   try {
-    const result = await request<T>(url, { ...options, signal: controller?.signal ?? options?.signal }, cleanEndpoint, method);
+    const result = await request<T>(url, { ...options, signal: controller?.signal ?? options?.signal }, cleanEndpoint, method, privateOffer);
     if (method !== 'GET' && method !== 'HEAD') {
       const path = cleanEndpoint.split('?')[0];
       if (/^\/cart(?:\/|$)/.test(path) || path === '/orders') markSessionChanged('cart');
@@ -65,14 +65,18 @@ async function request<T>(
   options: RequestInit,
   endpoint: string,
   method: string,
+  privateOffer?: string | null,
 ): Promise<T> {
+  // Product reads bind the offer to their SWR key rather than a later browser location.
+  const offer = privateOffer === undefined && typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('offer')
+    : privateOffer;
   const response = await fetch(url, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      ...(typeof window !== 'undefined' && /^\d+$/.test(new URLSearchParams(window.location.search).get('offer') || '')
-        ? { 'X-Private-Price-Context': new URLSearchParams(window.location.search).get('offer')! } : {}),
+      ...(offer && /^\d+$/.test(offer) ? { 'X-Private-Price-Context': offer } : {}),
       ...options?.headers,
     },
     credentials: 'include', // Для поддержки Sanctum cookie-based auth
@@ -449,12 +453,12 @@ export const api = {
     /** Только число карточек — те же фильтры, без товаров и meta.filters */
     count: (params: ProductListParams = {}, signal?: AbortSignal) =>
       fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(params)}`, { signal }),
-    get: (slug: string, params?: { color?: string; size?: string } & LocationParams) =>
+    get: (slug: string, params?: { color?: string; size?: string } & LocationParams, offer: string | null = null) =>
       {
         const query = new URLSearchParams();
         if (params?.color) query.append('color', params.color);
         if (params?.size) query.append('size', params.size);
-        return fetchAPI<ProductPagePayload>(`/products/${slug}${locationSearch(params, query)}`);
+        return fetchAPI<ProductPagePayload>(`/products/${slug}${locationSearch(params, query)}`, undefined, offer);
       },
     featured: (params?: LocationParams) => productList('/products/featured', params),
     new: (params?: LocationParams) => productList('/products/new', params),

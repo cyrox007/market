@@ -55,17 +55,7 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
     }
   }
 
-  // Страница товара
-  if (ssrContext.product) {
-    const productSlug = ssrContext.product.product?.slug;
-    const regionId = ssrContext.region?.id;
-    // Private snapshots are validated by useProductPage (offer + buyer), not a global fallback.
-    if (productSlug && !ssrContext.privateOfferContext) {
-      const productKey = getProductKey(productSlug, { region_id: regionId });
-      fallback[productKey] = ssrContext.product;
-      fallback[`/api/products/${productSlug}`] = ssrContext.product;
-    }
-  }
+  // Product snapshots are matched to the current pricing context in useProductPage.
 
   // Страница категории
   if (ssrContext.category) {

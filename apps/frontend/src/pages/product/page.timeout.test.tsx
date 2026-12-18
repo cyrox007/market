@@ -3,6 +3,7 @@ import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
 import ProductPage from './page';
+import { AuthProvider } from '../../contexts/AuthContext';
 
 // Сервер принял соединение и молчит: fetchAPI обрывает запрос через 20 с, страница показывает ошибку.
 // lib/api НЕ мокается: идём через настоящий fetchAPI, подменён только глобальный fetch.
@@ -89,7 +90,7 @@ describe('Product page — сервер принял соединение и м�
     const { container } = render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
         <MemoryRouter>
-          <ProductPage />
+          <AuthProvider authChecked><ProductPage /></AuthProvider>
         </MemoryRouter>
       </SWRConfig>,
     );

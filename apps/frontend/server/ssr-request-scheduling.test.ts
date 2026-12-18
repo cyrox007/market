@@ -91,7 +91,9 @@ async function apiReply(req: IncomingMessage) {
     };
   }
   if (hit.path === '/products/chair') {
-    const price = hit.cookie?.includes('=buyer-a') && hit.offer === '42' ? 42 : 120;
+    const price = hit.cookie?.includes('=buyer-a')
+      ? hit.offer === '42' ? 42 : 95
+      : hit.cookie?.includes('=buyer-b') && !hit.offer ? 108 : 120;
     return { status: 200, body: { product: { id: 19, slug: 'chair', reviews_count: 1, price } } };
   }
   if (hit.path === '/categories/chairs') {
@@ -196,7 +198,9 @@ describe('SSR request scheduling', () => {
     expect(ssr.authChecked).toBe(true);
     expect(ssr.counters).toEqual({ cartCount: 2, wishlistCount: 3, compareCount: 4 });
 
-    // A second anonymous navigation keeps the existing warm SSR cache and doesn't read a summary.
+    // Session-specific product HTML must not seed the guest cache. Warm it as an
+    // anonymous visitor, then retain the original warm-cache assertions.
+    if (stateKey === 'product') await (await fetch(origin + route)).text();
     received = [];
     const warm = await fetch(origin + route);
     expect(readInitialState(await warm.text())[stateKey]).toEqual(ssr[stateKey]);
@@ -232,6 +236,20 @@ describe('SSR request scheduling', () => {
       .toEqual(['42', '42', undefined]);
   });
 
+  it('keeps regular buyer prices out of the shared guest product cache', async () => {
+    const request = async (session?: string) => {
+      const response = await fetch(origin + '/product/chair', {
+        headers: session ? { Cookie: `laravel-session=${session}` } : undefined,
+      });
+      expect(response.headers.get('cache-control')).toContain('no-store');
+      return readInitialState(await response.text()).product?.product.price;
+    };
+    expect(await Promise.all([request('buyer-a'), request('buyer-b'), request()]))
+      .toEqual([95, 108, 120]);
+    expect(await request()).toBe(120);
+    expect(received.filter(({ path }) => path === '/products/chair')).toHaveLength(3);
+  });
+
   it('does not count cache hits or share counters between concurrent requests', async () => {
     await (await fetch(origin + '/catalog/chairs')).text();
     received = [];
@@ -248,7 +266,7 @@ describe('SSR request scheduling', () => {
     }
     const product = await cold;
     expect(serverTiming(product).requests).toBe(3); // summary, product and reviews
-    expect(readInitialState(await product.text()).product?.product.price).toBe(120);
+    expect(readInitialState(await product.text()).product?.product.price).toBe(95);
   });
 
   it('keeps a valid listing when a menu fails and preserves category 404', async () => {

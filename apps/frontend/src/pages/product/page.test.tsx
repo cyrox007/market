@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
 import ProductPage from './page';
+import { AuthProvider } from '../../contexts/AuthContext';
 
 // Управляем поведением запроса из каждого теста отдельно.
 const productsGet = vi.hoisted(() => vi.fn());
@@ -62,7 +63,8 @@ vi.mock('../../hooks/useWishlistAndCompare', async (importOriginal) => ({
   }),
 }));
 
-vi.mock('../../contexts/ssr-context', () => ({
+vi.mock('../../contexts/ssr-context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../contexts/ssr-context')>()),
   useSSR: () => ({}),
 }));
 
@@ -111,7 +113,7 @@ const renderPage = () =>
   render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <MemoryRouter>
-        <ProductPage />
+        <AuthProvider authChecked><ProductPage /></AuthProvider>
       </MemoryRouter>
     </SWRConfig>,
   );

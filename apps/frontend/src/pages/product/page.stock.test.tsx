@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
 import ProductPage from './page';
+import { AuthProvider } from '../../contexts/AuthContext';
 
 // Плашка наличия у вариативной карточки: productUtils настоящий, чтобы страница отрисовалась целиком.
 const productsGet = vi.hoisted(() => vi.fn());
@@ -103,7 +104,7 @@ const renderPage = () =>
   render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <MemoryRouter>
-        <ProductPage />
+        <AuthProvider authChecked><ProductPage /></AuthProvider>
       </MemoryRouter>
     </SWRConfig>,
   );
