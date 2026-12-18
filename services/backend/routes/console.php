@@ -39,7 +39,7 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 if (config('cache_segments.warm_schedule', true)) {
-    Schedule::command('cache:warm-hot')->hourly()->withoutOverlapping(30);
+    Schedule::command('cache:warm-hot')->everyFiveMinutes()->withoutOverlapping(30)->runInBackground();
 }
 
 // Hourly warm-up for warehouse cities (enabled by default; set ADDRESS_DIRECTORY_WARM_SCHEDULE=false to opt out).

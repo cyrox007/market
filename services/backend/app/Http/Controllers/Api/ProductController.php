@@ -536,7 +536,7 @@ class ProductController extends Controller
 
         // Пустая категория: по кэшу или один exists() — сразу отдаём пустой список без загрузки карточек и построения фасетов
         if ($categoryId) {
-            $emptyCategoryKey = 'empty_category:v3:'.sha1($baseQueryForFilters->toSql().json_encode($baseQueryForFilters->getBindings()).$catalogRevision);
+            $emptyCategoryKey = 'empty_category:v3:'.sha1($this->canonicalCatalogSql($baseQueryForFilters).json_encode($baseQueryForFilters->getBindings()).$catalogRevision);
             if (Cache::get($emptyCategoryKey)) {
                 return $emptyFiltersResponse();
             }
@@ -695,6 +695,20 @@ class ProductController extends Controller
         return ['products' => $productRevisions, 'categories' => $categoryRevisions];
     }
 
+    /**
+     * Eloquent assigns process-wide sequential aliases to self-referencing
+     * subqueries. Map them by first occurrence before hashing SQL so console
+     * warm-up and each HTTP request produce identical keys.
+     */
+    private function canonicalCatalogSql(\Illuminate\Database\Eloquent\Builder $query): string
+    {
+        $aliases = [];
+
+        return preg_replace_callback('/\blaravel_reserved_\d+\b/', function (array $match) use (&$aliases): string {
+            return $aliases[$match[0]] ??= 'laravel_reserved_'.count($aliases);
+        }, $query->toSql());
+    }
+
     /** Stable count cache: independent of page and sort, but scoped to all membership/price context. */
     private function catalogCountCacheKey(\Illuminate\Database\Eloquent\Builder $query, Request $request, ?ShippingLocation $location, string $catalogRevision): string
     {
@@ -702,7 +716,7 @@ class ProductController extends Controller
         $destination = $request->attributes->get('warehouse_destination');
 
         return 'catalog_count:v1:'.sha1(
-            $countQuery->toSql()
+            $this->canonicalCatalogSql($countQuery)
             .json_encode($countQuery->getBindings())
             .$catalogRevision
             .json_encode($destination)
@@ -729,7 +743,7 @@ class ProductController extends Controller
         }
 
         $cacheKey = 'product_filters_meta:sku-v3:'.sha1(
-            $baseQueryForFilters->toSql()
+            $this->canonicalCatalogSql($baseQueryForFilters)
             .json_encode([$baseQueryForFilters->getBindings(), $catalogInput, $roomEffectiveFilters, $location?->id])
             .$catalogRevision
             .app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location)
