@@ -62,6 +62,15 @@ return [
             'locking' => true,
         ],
 
+        'rate_limits' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/rate-limits.log'),
+            'level' => 'warning',
+            'days' => 14,
+            'permission' => 0600,
+            'locking' => true,
+        ],
+
         'payments' => [
             'driver' => 'custom',
             'via' => PaymentsLogger::class,
