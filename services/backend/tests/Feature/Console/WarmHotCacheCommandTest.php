@@ -85,7 +85,7 @@ class WarmHotCacheCommandTest extends TestCase
         }
 
         foreach ([Category::class, Room::class] as $model) {
-            $this->assertTrue(Cache::tags($model::getCacheTags())->has($model::cacheKey('menu_tree_v1')));
+            $this->assertTrue(Cache::has($model::cacheKey('menu_tree_v1')));
         }
     }
 
