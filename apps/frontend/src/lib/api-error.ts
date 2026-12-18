@@ -35,12 +35,12 @@ export function parseRetryAfter(
 
     const seconds = Number(value);
     if (Number.isFinite(seconds)) {
-      return Math.max(MIN_RETRY_AFTER_MS, Math.ceil(Math.max(0, seconds) * 1000));
+      return Math.max(0, Math.ceil(seconds * 1000));
     }
 
     const timestamp = Date.parse(value);
     if (Number.isFinite(timestamp)) {
-      return Math.max(MIN_RETRY_AFTER_MS, timestamp - now);
+      return Math.max(0, timestamp - now);
     }
   }
 
@@ -75,7 +75,7 @@ export function createApiHttpError(
   error.status = status;
   error.data = data ?? null;
   if (status === 429) {
-    const waitMs = Math.max(MIN_RETRY_AFTER_MS, retryAfterMs ?? DEFAULT_RETRY_AFTER_MS);
+    const waitMs = Math.max(0, retryAfterMs ?? DEFAULT_RETRY_AFTER_MS);
     error.retryAfterMs = waitMs;
     error.retryAfter = Math.ceil(waitMs / 1000);
   }
@@ -168,7 +168,8 @@ export function rememberRateLimitCooldown(
   now = Date.now(),
 ): void {
   const scope = rateLimitScope(endpoint, method);
-  const expiresAt = now + Math.max(MIN_RETRY_AFTER_MS, retryAfterMs);
+  if (retryAfterMs <= 0) return;
+  const expiresAt = now + retryAfterMs;
   rateLimitCooldowns.set(scope, Math.max(rateLimitCooldowns.get(scope) ?? 0, expiresAt));
 }
 

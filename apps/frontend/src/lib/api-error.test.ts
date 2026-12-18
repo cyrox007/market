@@ -45,7 +45,7 @@ describe('Retry-After', () => {
 
   it('разбирает HTTP-date и ограничивает нулевое ожидание минимумом в секунду', () => {
     expect(parseRetryAfter(new Date(46_000).toUTCString(), null, 1_000)).toBe(45_000);
-    expect(parseRetryAfter('0', null, 1_000)).toBe(1_000);
+    expect(parseRetryAfter('0', null, 1_000)).toBe(0);
   });
 
   it('использует безопасный fallback, если сервер не передал время ожидания', () => {
