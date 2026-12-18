@@ -19,6 +19,7 @@ export function AuthProvider({
 }: AuthProviderProps) {
   const storefrontRead = useStorefrontReader();
   const { mutate } = useSWRConfig();
+  const [sessionRevision, setSessionRevision] = useState(0);
   const [user, setUser] = useState<User | null>(initialUser);
   const [isLoading, setIsLoading] = useState(!initialUser && !authChecked);
   const isRefreshingRef = useRef(false);
@@ -74,6 +75,7 @@ export function AuthProvider({
 
   const refreshSessionData = useCallback(() => {
     // Session-changing operations supersede any read started for the previous buyer.
+    setSessionRevision((revision) => revision + 1);
     authReadRevision.current += 1;
     isRefreshingRef.current = false;
     storefrontRead?.restart();
@@ -146,6 +148,7 @@ export function AuthProvider({
     () => ({
       user,
       isLoading,
+      sessionRevision,
       isAuthenticated: !!user,
       login,
       register,
@@ -153,7 +156,7 @@ export function AuthProvider({
       updateProfile,
       refreshUser,
     }),
-    [user, isLoading, login, register, logout, updateProfile, refreshUser],
+    [user, isLoading, sessionRevision, login, register, logout, updateProfile, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -2,7 +2,7 @@ import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Footer from '../components/layout/Footer/Footer';
@@ -98,6 +98,10 @@ const sliders = { top: { main: [], right_top: null, right_bottom: null }, bottom
 
 beforeEach(() => {
   vi.clearAllMocks();
+  fakes.api.products.get.mockReset();
+  fakes.api.auth.me.mockReset();
+  fakes.api.auth.login.mockReset();
+  fakes.api.auth.logout.mockReset();
   window.localStorage.clear();
   vi.stubGlobal('matchMedia', vi.fn(() => ({
     matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -306,5 +310,148 @@ describe('A01 storefront hydration', () => {
       await act(async () => guestReply({ product: product('Chair', 120, 9) }));
       expect(price).toHaveTextContent('91 / 2');
     }, '/product/chair?offer=42');
+  });
+});
+
+const privateProductPath = '/product/chair?offer=42';
+
+function PrivateOfferNavigation() {
+  const { user, isLoading, login, logout } = useAuth();
+  return <>
+    <nav>
+      <Link to="/catalog">Open catalog</Link>
+      <Link to={privateProductPath}>Open private offer</Link>
+    </nav>
+    <output data-testid="buyer">{isLoading ? 'checking' : user?.id ?? 'guest'}</output>
+    <Routes>
+      <Route path="/product/:slug" element={<ProductProbe />} />
+      <Route path="/catalog" element={<main>
+        <h1>Catalog fixture</h1>
+        <button onClick={() => void logout()}>Catalog sign out</button>
+        <button onClick={() => void login('buyer-a@example.invalid', 'fixture-password')}>Catalog sign in as A</button>
+        <button onClick={() => void login('buyer-b@example.invalid', 'fixture-password')}>Catalog sign in as B</button>
+      </main>} />
+    </Routes>
+  </>;
+}
+
+type PageQueries = ReturnType<typeof within>;
+function openCatalog(page: PageQueries) {
+  fireEvent.click(page.getByRole('link', { name: 'Open catalog' }));
+  expect(page.getByRole('heading', { name: 'Catalog fixture' })).toBeInTheDocument();
+  expect(page.queryByTestId('product')).not.toBeInTheDocument();
+}
+function openOffer(page: PageQueries) {
+  fireEvent.click(page.getByRole('link', { name: 'Open private offer' }));
+  return page.getByTestId('product');
+}
+function signInFromCatalog(page: PageQueries, buyer: 'A' | 'B') {
+  fireEvent.click(page.getByRole('button', { name: `Catalog sign in as ${buyer}` }));
+  return waitFor(() => expect(page.getByTestId('buyer')).toHaveTextContent(buyer === 'A' ? /^1$/ : /^2$/));
+}
+function signOutFromCatalog(page: PageQueries) {
+  fireEvent.click(page.getByRole('button', { name: 'Catalog sign out' }));
+  return waitFor(() => expect(page.getByTestId('buyer')).toHaveTextContent('guest'));
+}
+function holdFirstOfferRequest() {
+  const reply = deferred<{ product: Product }>();
+  fakes.api.products.get.mockReturnValueOnce(reply.promise);
+  return reply;
+}
+function hydratePrivateNavigation(run: (page: PageQueries) => Promise<void>) {
+  return hydrate({
+    product: { product: product('Chair', 42, 9) },
+    user: { id: 1 } as User, authChecked: true, privateOfferContext: '42',
+  }, <PrivateOfferNavigation />, async (target) => {
+    const page = within(target);
+    expect(page.getByTestId('product')).toHaveTextContent('42 / 9');
+    expect(fakes.api.products.get).not.toHaveBeenCalled();
+    await run(page);
+  }, privateProductPath);
+}
+
+describe('A01 offer session survives route unmount', () => {
+  it('does not reuse SSR after product → catalog → logout → login → product', async () => {
+    fakes.api.auth.logout.mockResolvedValueOnce(undefined);
+    fakes.api.auth.login.mockResolvedValueOnce({ user: { id: 1 } });
+    const reply = holdFirstOfferRequest();
+
+    await hydratePrivateNavigation(async (page) => {
+      openCatalog(page);
+      await signOutFromCatalog(page);
+      await signInFromCatalog(page, 'A');
+      expect(fakes.api.products.get).not.toHaveBeenCalled();
+      const price = openOffer(page);
+      expect(price).toHaveTextContent('pending');
+      await waitFor(() => expect(fakes.api.products.get).toHaveBeenCalledTimes(1));
+      await act(async () => reply.resolve({ product: product('Chair', 49, 8) }));
+      await waitFor(() => expect(price).toHaveTextContent('49 / 8'));
+    });
+  });
+
+  it('isolates buyer B on product → catalog → change buyer → product', async () => {
+    fakes.api.auth.login.mockResolvedValueOnce({ user: { id: 2 } });
+    const reply = holdFirstOfferRequest();
+
+    await hydratePrivateNavigation(async (page) => {
+      openCatalog(page);
+      await signInFromCatalog(page, 'B');
+      expect(fakes.api.products.get).not.toHaveBeenCalled();
+      const price = openOffer(page);
+      expect(price).toHaveTextContent('pending');
+      await waitFor(() => expect(fakes.api.products.get).toHaveBeenCalledTimes(1));
+      await act(async () => reply.resolve({ product: product('Chair', 91, 2) }));
+      await waitFor(() => expect(price).toHaveTextContent('91 / 2'));
+    });
+  });
+
+  it('invalidates the offer when another tab changes the session while the product is unmounted', async () => {
+    const session = deferred<{ user: { id: number } }>();
+    fakes.api.auth.me.mockReturnValueOnce(session.promise);
+    const reply = holdFirstOfferRequest();
+
+    await hydratePrivateNavigation(async (page) => {
+      openCatalog(page);
+      await act(async () => window.dispatchEvent(new StorageEvent('storage', {
+        key: SESSION_CHANGE_KEY,
+        newValue: JSON.stringify({ scopes: ['auth'], nonce: 'fixture-new-session-on-catalog' }),
+      })));
+      await waitFor(() => expect(fakes.api.auth.me).toHaveBeenCalledTimes(1));
+      expect(page.getByTestId('buyer')).toHaveTextContent('checking');
+      await act(async () => session.resolve({ user: { id: 1 } }));
+      expect(page.getByTestId('buyer')).toHaveTextContent(/^1$/);
+      expect(fakes.api.products.get).not.toHaveBeenCalled();
+      const price = openOffer(page);
+      expect(price).toHaveTextContent('pending');
+      await waitFor(() => expect(fakes.api.products.get).toHaveBeenCalledTimes(1));
+      await act(async () => reply.resolve({ product: product('Chair', 67, 6) }));
+      await waitFor(() => expect(price).toHaveTextContent('67 / 6'));
+    });
+  });
+
+  it('does not reuse the SWR entry of the same buyer from the prior login', async () => {
+    fakes.api.auth.logout.mockResolvedValueOnce(undefined);
+    fakes.api.auth.login.mockResolvedValueOnce({ user: { id: 2 } }).mockResolvedValueOnce({ user: { id: 2 } });
+    fakes.api.products.get.mockResolvedValueOnce({ product: product('Chair', 91, 2) });
+    const newPrice = deferred<{ product: Product }>();
+    fakes.api.products.get.mockReturnValueOnce(newPrice.promise);
+
+    await hydratePrivateNavigation(async (page) => {
+      openCatalog(page);
+      await signInFromCatalog(page, 'B');
+      const oldPrice = openOffer(page);
+      await waitFor(() => expect(oldPrice).toHaveTextContent('91 / 2'));
+      expect(fakes.api.products.get).toHaveBeenCalledTimes(1);
+
+      openCatalog(page);
+      await signOutFromCatalog(page);
+      await signInFromCatalog(page, 'B');
+      expect(fakes.api.products.get).toHaveBeenCalledTimes(1);
+      const price = openOffer(page);
+      expect(price).toHaveTextContent('pending');
+      await waitFor(() => expect(fakes.api.products.get).toHaveBeenCalledTimes(2));
+      await act(async () => newPrice.resolve({ product: product('Chair', 103, 4) }));
+      await waitFor(() => expect(price).toHaveTextContent('103 / 4'));
+    });
   });
 });

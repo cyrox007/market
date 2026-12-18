@@ -1,11 +1,9 @@
-import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import { api } from '../../../lib/api';
 import type { ProductPagePayload } from '../../../lib/api';
 import { useSSR } from '../../../contexts/ssr-context';
 import { useAuth } from '../../../hooks/useAuth';
-import { STOREFRONT_SESSION_CHANGED } from '../../../lib/session-queue';
 import { useLocationParams } from '../../../hooks/useLocationParams';
 import { getProductKey } from '../../../utils/ssr-to-swr';
 import { isDirectoryUnavailable } from '../../../lib/product-list-search';
@@ -22,15 +20,8 @@ export function useProductPage(slug: string | undefined) {
   // (market-docs/pilot-checkout-implementation.md)
   const offer = useSearchParams()[0].get('offer');
   const ssrOffer = ssrContext?.privateOfferContext ?? null;
-  const { user, isLoading: authPending } = useAuth();
+  const { user, isLoading: authPending, sessionRevision } = useAuth();
   const buyer = user?.id ?? null;
-  const [sessionRevision, setSessionRevision] = useState(0);
-  useEffect(() => {
-    if (!offer) return;
-    const invalidateOffer = () => setSessionRevision((revision) => revision + 1);
-    window.addEventListener(STOREFRONT_SESSION_CHANGED, invalidateOffer);
-    return () => window.removeEventListener(STOREFRONT_SESSION_CHANGED, invalidateOffer);
-  }, [offer]);
   const matchesBuyer = !offer || (
     !authPending && ssrContext?.authChecked === true && sessionRevision === 0 && buyer === (ssrContext?.user?.id ?? null)
   );

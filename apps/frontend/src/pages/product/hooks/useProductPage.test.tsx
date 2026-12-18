@@ -11,7 +11,7 @@ const location = { params: {}, ready: true } as { params: object; ready: boolean
 vi.mock('../../../lib/api', () => ({ api: { products: { get: (...a: unknown[]) => get(...a) } } }));
 const ssr: { value: unknown } = { value: null };
 vi.mock('../../../contexts/ssr-context', () => ({ useSSR: () => ssr.value }));
-vi.mock('../../../hooks/useAuth', () => ({ useAuth: () => ({ user: null, isLoading: false }) }));
+vi.mock('../../../hooks/useAuth', () => ({ useAuth: () => ({ user: null, isLoading: false, sessionRevision: 0 }) }));
 vi.mock('../../../hooks/useLocationParams', () => ({ useLocationParams: () => location }));
 
 /** Хук читает ?offer из адреса, поэтому живёт внутри роутера */

@@ -4,6 +4,8 @@ import type { User, RegistrationData, VerifiedRegistrationData, ProfileUpdateDat
 export interface AuthContextType {
   user: User | null;
   isLoading: boolean;
+  /** Zero identifies the initial auth snapshot; changes persist across storefront routes. */
+  sessionRevision: number;
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (data: RegistrationData | VerifiedRegistrationData) => Promise<boolean | void>;
