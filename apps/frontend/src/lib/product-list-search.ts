@@ -1,4 +1,4 @@
-import type { ProductListParams } from './api';
+import type { LocationParams, ProductListParams } from './api';
 import { writeElementColors } from './catalog-query/lists';
 import { SORT_TO_API } from './catalog-query/sort';
 import { DEFAULT_SORT } from './catalog-query/types';
@@ -85,3 +85,25 @@ export const retryWithoutDirectory =
       return markFallback(await fetch((rest.sort_by === 'distance' ? { ...rest, ...SORT_TO_API[DEFAULT_SORT] } : rest) as P));
     }
   };
+
+/** Optional editorial lists are not part of the detail view's critical product response. */
+export const PRODUCT_CORE_PARAMS = { include_related: false, include_bundle: false } as const;
+
+export interface ProductDetailReadParams extends LocationParams {
+  color?: string;
+  size?: string;
+  include_related?: boolean;
+  include_bundle?: boolean;
+}
+
+export function toProductDetailSearch(params?: ProductDetailReadParams): string {
+  const query = new URLSearchParams();
+  if (params?.color) query.append('color', params.color);
+  if (params?.size) query.append('size', params.size);
+  if (params?.region_id) query.append('region_id', params.region_id.toString());
+  if (params?.directory_external_id) query.append('directory_external_id', params.directory_external_id);
+  if (params?.include_related === false) query.append('include_related', '0');
+  if (params?.include_bundle === false) query.append('include_bundle', '0');
+  const serialized = query.toString();
+  return serialized ? `?${serialized}` : '';
+}

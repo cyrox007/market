@@ -4,7 +4,7 @@
  */
 
 import type { ContactInfo, DocumentsPageResponse, HomeSliders, ProductListParams, ProductListResponse, Review, StorefrontSummary } from './api';
-import { toProductListSearch } from './product-list-search';
+import { toProductDetailSearch, toProductListSearch, type ProductDetailReadParams } from './product-list-search';
 import {
   createApiHttpError,
   createInvalidApiResponseError,
@@ -151,14 +151,8 @@ export function createSSRApi(req: IncomingMessage, onRequest?: () => void) {
       count: () => fetchAPI<{ count: number }>('/compare/count'),
     },
     products: {
-      get: (slug: string, params?: { color?: string; size?: string; region_id?: number }) => {
-        const query = new URLSearchParams();
-        if (params?.color) query.append('color', params.color);
-        if (params?.size) query.append('size', params.size);
-        if (params?.region_id) query.append('region_id', params.region_id.toString());
-        const suffix = query.toString() ? `?${query.toString()}` : '';
-        return fetchAPI<{ product: any; variant_info?: any }>(`/products/${slug}${suffix}`);
-      },
+      get: (slug: string, params?: ProductDetailReadParams) =>
+        fetchAPI<{ product: any; variant_info?: any }>(`/products/${slug}${toProductDetailSearch(params)}`),
       list: (params?: ProductListParams) =>
         fetchAPI<ProductListResponse>(`/products?${toProductListSearch({ ...params, include_filters: false })}`),
       featured: (params?: { region_id?: number }) => {

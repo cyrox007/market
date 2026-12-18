@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { prefersReducedMotion } from '../../lib/motion';
-import type { Product, ProductDetail } from '../../lib/api';
+import type { ProductDetail } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
 import { useRegion } from '../../hooks/useRegion';
 import BuyBlock from './components/BuyBlock';
@@ -14,7 +14,7 @@ import { ReviewsEmpty } from './components/ProductEmptyState';
 import ReviewModal from './components/ReviewModal';
 import ReviewsSection from './components/ReviewsSection';
 import ProductTabs, { PRODUCT_DETAILS_ID, type ProductTabId } from './components/ProductTabs';
-import RelatedProducts from './components/RelatedProducts';
+import { ProductRecommendations } from './components/RelatedProducts';
 import WishlistCompareButtons from './components/WishlistCompareButtons';
 import { useDeliveryQuote } from './hooks/useDeliveryQuote';
 import { useProductContacts } from './hooks/useProductContacts';
@@ -28,12 +28,11 @@ import { getSpecificationsArray } from './lib/productText';
 
 interface Props {
   product: ProductDetail;
-  related: Product[];
   isRefreshing: boolean;
 }
 
 /** Страница одного товара; на другой товар — новый экземпляр (key), состояние не переносится */
-export default function ProductContent({ product, related, isRefreshing }: Props) {
+export default function ProductContent({ product, isRefreshing }: Props) {
   const selection = useVariantSelection(product);
   const { selectedVariant } = selection;
   const cart = useProductCartActions({
@@ -183,7 +182,7 @@ export default function ProductContent({ product, related, isRefreshing }: Props
         )}
 
         <div className="space-y-16">
-          <RelatedProducts products={related} />
+          <ProductRecommendations productId={product.id} />
         </div>
       </div>
     </div>

@@ -1,4 +1,5 @@
-import type { SeoMeta } from './api';
+import type { ProductDetail, SeoMeta } from './api';
+import { availabilityOf } from './availability';
 import { canonicalForPage } from './canonical';
 
 const escapeHtml = (s: string) =>
@@ -81,4 +82,40 @@ export function applySeoToHead(
     );
   }
   return head;
+}
+
+
+/** Public-only product metadata from the same SKU payload as the HTML. */
+export function applyProductJsonLd(template: string, product: ProductDetail, pageUrl: string): string {
+  if (!product.name || !Number.isFinite(product.price) || product.price < 0) return template;
+  const toHttpUrl = (value: string | null | undefined) => {
+    if (!value) return undefined;
+    try {
+      const url = new URL(value, pageUrl);
+      return ['https:', 'http:'].includes(url.protocol) ? url.href : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const url = toHttpUrl(product.seo?.canonical_url) ?? toHttpUrl(pageUrl);
+  const pictures = product.images?.length ? product.images : [product.image_hd ?? product.image];
+  const images = pictures.map(toHttpUrl).filter((value): value is string => Boolean(value));
+  const stock = availabilityOf(product).status;
+  const availability = stock === 'in_stock' ? 'InStock' : stock === 'backorder' ? 'BackOrder' : 'OutOfStock';
+  const reviewCount = product.reviews_count ?? 0;
+  const rating = Number(product.rating);
+  const enriched = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: product.name,
+    sku: product.sku ?? undefined,
+    description: product.seo?.description ?? undefined,
+    image: images.length ? images : undefined,
+    offers: { '@type': 'Offer', url, price: product.price, priceCurrency: 'RUB', availability: `https://schema.org/${availability}` },
+    aggregateRating: reviewCount > 0 && rating >= 1 && rating <= 5
+      ? { '@type': 'AggregateRating', ratingValue: rating, reviewCount }
+      : undefined,
+  };
+  const json = JSON.stringify(enriched).replace(/</g, '\\u003c');
+  return template.replace('</head>', () => `<script type="application/ld+json">${json}</script></head>`);
 }

@@ -17,6 +17,7 @@ export interface SSRContext {
   privateOfferContext?: string | null;
   /** Client provider mount time for the initial product snapshot. */
   productSnapshotReceivedAt?: number;
+  productNotFoundSlug?: string;
   /** SEO текущей страницы (для подстановки в head при SSR) */
   seo?: SeoMetaSSR | null;
   user?: any;

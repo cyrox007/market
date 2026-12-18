@@ -94,7 +94,7 @@ async function apiReply(req: IncomingMessage) {
     const price = hit.cookie?.includes('=buyer-a')
       ? hit.offer === '42' ? 42 : 95
       : hit.cookie?.includes('=buyer-b') && !hit.offer ? 108 : 120;
-    return { status: 200, body: { product: { id: 19, slug: 'chair', reviews_count: 1, price } } };
+    return { status: 200, body: { product: { id: 19, slug: 'chair', name: 'Fixture Chair', images: ['/chair.jpg'], rating: 4.5, reviews_count: 1, in_stock: true, price } } };
   }
   if (hit.path === '/categories/chairs') {
     return { status: 200, body: { category: { slug: 'chairs', id: 4, seo: {
@@ -103,7 +103,7 @@ async function apiReply(req: IncomingMessage) {
       canonical_url: 'https://shop.example.invalid/catalog/chairs',
     } } } };
   }
-  if (hit.path === '/categories/missing') return { status: 404, body: {} };
+  if (hit.path === '/categories/missing' || hit.path === '/products/missing') return { status: 404, body: {} };
   if (hit.path === '/contact') {
     return { status: 200, body: { contact: { home_meta_title: 'Market', social_networks: [] } } };
   }
@@ -267,6 +267,48 @@ describe('SSR request scheduling', () => {
     const product = await cold;
     expect(serverTiming(product).requests).toBe(3); // summary, product and reviews
     expect(readInitialState(await product.text()).product?.product.price).toBe(95);
+  });
+
+  it('only asks the product endpoint for core fields and preserves review data for the SSR render', async () => {
+    const response = await fetch(origin + '/product/chair');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('server-timing')).toContain('ssr_product_core;dur=');
+    expect(response.headers.get('server-timing')).toContain('ssr_product_reviews;dur=');
+    const hits = received.filter(({ path }) => path.startsWith('/products/'));
+    expect(hits.map(hit => hit.path)).toEqual(['/products/chair', '/products/19/reviews']);
+    expect(hits[0].params.get('include_related')).toBe('0');
+    expect(hits[0].params.get('include_bundle')).toBe('0');
+    const html = await response.text();
+    const data = readInitialState(html);
+    expect(data.productReviews).toEqual({ productId: 19, data: [{ id: 1 }] });
+    const schema = JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)![1]);
+    expect(schema).toMatchObject({
+      '@type': 'Product', name: 'Fixture Chair', aggregateRating: { reviewCount: 1, ratingValue: 4.5 },
+      offers: { price: 120, priceCurrency: 'RUB' },
+    });
+  });
+
+  it('does not publish the session price as structured product metadata', async () => {
+    const response = await fetch(origin + '/product/chair?offer=42', { headers: { Cookie: 'laravel-session=buyer-a' } });
+    const html = await response.text();
+    expect(readInitialState(html).product?.product.price).toBe(42);
+    expect(html).not.toContain('application/ld+json');
+  });
+
+  it('preserves product HTTP 404 and does not request secondary data for an absent product', async () => {
+    const response = await fetch(origin + '/product/missing');
+    expect(response.status).toBe(404);
+    expect(readInitialState(await response.text()).productNotFoundSlug).toBe('missing');
+    expect(received.filter(({ path }) => path.startsWith('/products/')).map(hit => hit.path)).toEqual(['/products/missing']);
+  });
+
+  it('renders the product when the SSR reviews service fails', async () => {
+    publicApiError = '/products/19/reviews';
+    const response = await fetch(origin + '/product/chair');
+    expect(response.status).toBe(200);
+    const data = readInitialState(await response.text());
+    expect(data.product?.product.slug).toBe('chair');
+    expect(data.productReviews).toBeUndefined();
   });
 
   it('keeps a valid listing when a menu fails and preserves category 404', async () => {

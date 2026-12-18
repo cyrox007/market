@@ -14,8 +14,9 @@ import {
   toApiParams,
   type CatalogScope,
 } from '../src/lib/catalog-query';
-import { applySeoToHead } from '../src/lib/seo-head';
+import { applyProductJsonLd, applySeoToHead } from '../src/lib/seo-head';
 import { hasAuthSession as requestHasAuthSession } from '../src/lib/ssr-session-cookies';
+import { PRODUCT_CORE_PARAMS, toProductDetailSearch } from '../src/lib/product-list-search';
 import { SEARCH_SEO } from '../src/pages/search/seo';
 
 const isNotFound = (reason: unknown) => (reason as { status?: number } | null)?.status === 404;
@@ -126,6 +127,7 @@ export async function createServer() {
 
     const ssrStart = performance.now();
     const serverTiming: string[] = [];
+    let productNotFound = false;
     let apiRequests = 0;
     let firstPageRequest: number | undefined;
     const countApiRequest = () => { apiRequests += 1; };
@@ -264,36 +266,40 @@ export async function createServer() {
           }
         }
 
-        // Страница товара /product/:slug — один запрос (товар + набор + сопутствующие)
+        // Основные данные товара без редакционных подборок; отзывы остаются в HTML.
         const productMatch = url.match(/^\/product\/([^/?#]+)/);
         if (productMatch) {
           const productSlug = decodeURIComponent(productMatch[1]);
           try {
-            const loadProduct = () => ssrApi.products.get(productSlug, { region_id: regionId });
+            const params = { region_id: regionId, ...PRODUCT_CORE_PARAMS };
+            const loadProduct = () => ssrApi.products.get(productSlug, params);
             // Even without ?offer, a session may qualify for customer-specific price rules.
-            ssrContext.product = requestHasAuthSession(req.cookies)
-              ? await loadProduct()
-              : await withCacheSWR(
-                  createCacheKey(`/products/${productSlug}`, { region_id: regionId }),
+            ssrContext.product = await time('ssr_product_core', () => requestHasAuthSession(req.cookies)
+              ? loadProduct()
+              : withCacheSWR(
+                  createCacheKey(`/products/${productSlug}${toProductDetailSearch(params)}`),
                   loadProduct,
                   { ttl: 300 },
-                );
+                ));
             // Отзывы — в HTML вместе с товаром (market-docs/57-задачи/10)
             const productId = ssrContext.product?.product?.id;
             if (productId && ssrContext.product.product.reviews_count > 0) {
               try {
-                const reviews = await withCacheSWR(
+                const reviews = await time('ssr_product_reviews', () => withCacheSWR(
                   createCacheKey(`/products/${productId}/reviews`),
                   () => ssrApi.reviews.list(productId),
                   { ttl: 300 },
-                );
+                ));
                 ssrContext.productReviews = { productId, data: reviews.data ?? [] };
               } catch (reviewsError) {
                 console.error('SSR reviews loading error:', reviewsError);
               }
             }
           } catch (productError: any) {
-            if (productError.status !== 404) {
+            if (isNotFound(productError)) {
+              productNotFound = true;
+              ssrContext.productNotFoundSlug = productSlug;
+            } else {
               console.error('SSR product loading error:', productError);
             }
           }
@@ -547,11 +553,12 @@ export async function createServer() {
       const proto = req.get('x-forwarded-proto')?.split(',')[0] || req.protocol;
       // У товара canonical без ?variant — один адрес на все варианты (market-docs/57)
       const pagePath = ssrContext.product ? req.path : req.originalUrl;
-      template = applySeoToHead(
-        template,
-        ssrContext.seo,
-        `${proto}://${req.get('host')}${pagePath}`,
-      );
+      const pageUrl = `${proto}://${req.get('host')}${pagePath}`;
+      template = applySeoToHead(template, ssrContext.seo, pageUrl);
+      // Do not publish personalized price or availability as public structured data.
+      if (ssrContext.product?.product && !privateOffer && !requestHasAuthSession(req.cookies)) {
+        template = applyProductJsonLd(template, ssrContext.product.product, pageUrl);
+      }
 
       // Вставляем рендеренный HTML и initial state
       const initialState = JSON.stringify(ssrContext).replace(/</g, '\\u003c');
@@ -566,7 +573,7 @@ export async function createServer() {
       serverTiming.push(`ssr_api_requests;desc="${apiRequests}"`);
       serverTiming.push(`ssr_total;dur=${(performance.now() - ssrStart).toFixed(1)}`);
       res
-        .status(unknownRoute || ssrContext.category?.notFoundSlug ? 404 : 200)
+        .status(unknownRoute || productNotFound || ssrContext.category?.notFoundSlug ? 404 : 200)
         .set({
           'Content-Type': 'text/html; charset=utf-8',
           'Server-Timing': serverTiming.join(', '),

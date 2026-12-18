@@ -1,3 +1,4 @@
+import { PRODUCT_CORE_PARAMS } from '../lib/product-list-search';
 import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { hydrateRoot } from 'react-dom/client';
@@ -253,7 +254,7 @@ describe('A01 storefront hydration', () => {
       fireEvent.click(page.getByRole('button', { name: 'Change location' }));
       await waitFor(() => expect(page.getByTestId('product')).toHaveTextContent('145 / 2'));
       expect(fakes.api.products.get).toHaveBeenCalledExactlyOnceWith('chair', {
-        region_id: 7, directory_external_id: 'fixture-directory',
+        ...PRODUCT_CORE_PARAMS, region_id: 7, directory_external_id: 'fixture-directory',
       });
     }, '/product/chair');
   });

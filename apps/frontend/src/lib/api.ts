@@ -1,7 +1,7 @@
 import type { DimensionKey } from './catalog-query';
 import { checkoutIdempotencyKey } from './checkout-idempotency';
 import { guestOrderHeaders, saveGuestOrderToken } from './guest-order-access';
-import { retryWithoutDirectory, toProductListSearch } from './product-list-search';
+import { retryWithoutDirectory, toProductDetailSearch, toProductListSearch, type ProductDetailReadParams } from './product-list-search';
 import { markSessionChanged } from './session-queue';
 import {
   createApiHttpError,
@@ -453,13 +453,8 @@ export const api = {
     /** Только число карточек — те же фильтры, без товаров и meta.filters */
     count: (params: ProductListParams = {}, signal?: AbortSignal) =>
       fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(params)}`, { signal }),
-    get: (slug: string, params?: { color?: string; size?: string } & LocationParams, offer: string | null = null) =>
-      {
-        const query = new URLSearchParams();
-        if (params?.color) query.append('color', params.color);
-        if (params?.size) query.append('size', params.size);
-        return fetchAPI<ProductPagePayload>(`/products/${slug}${locationSearch(params, query)}`, undefined, offer);
-      },
+    get: (slug: string, params?: ProductDetailReadParams, offer: string | null = null) =>
+      fetchAPI<ProductPagePayload>(`/products/${slug}${toProductDetailSearch(params)}`, undefined, offer),
     featured: (params?: LocationParams) => productList('/products/featured', params),
     new: (params?: LocationParams) => productList('/products/new', params),
     sale: (params?: LocationParams) => productList('/products/sale', params),
@@ -469,12 +464,8 @@ export const api = {
         `/products/collections/${slug}${suffix}`,
       );
     },
-    related: (id: number, params?: { region_id?: number }) => {
-      const query = new URLSearchParams();
-      if (params?.region_id) query.append('region_id', params.region_id.toString());
-      const suffix = query.toString() ? `?${query.toString()}` : '';
-      return fetchAPI<{ data: Product[] }>(`/products/${id}/related${suffix}`);
-    },
+    related: (id: number, params?: LocationParams, offer: string | null = null) =>
+      fetchAPI<{ data: Product[] }>(`/products/${id}/related${locationSearch(params)}`, undefined, offer),
     bundle: (id: number, params?: { region_id?: number }) => {
       const query = new URLSearchParams();
       if (params?.region_id) query.append('region_id', params.region_id.toString());

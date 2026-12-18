@@ -4,6 +4,8 @@
 
 import { DEFAULT_SORT, SORT_TO_API } from '../lib/catalog-query';
 import type { SSRContext } from '../types/ssr';
+import { toProductDetailSearch, type ProductDetailReadParams } from '../lib/product-list-search';
+import type { LocationParams } from '../lib/api';
 
 /**
  * Преобразует SSR контекст в объект fallback данных для SWR
@@ -109,15 +111,9 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
  */
 export function getProductKey(
   slug: string,
-  options?: { color?: string; size?: string; region_id?: number; directory_external_id?: string },
+  options?: ProductDetailReadParams,
 ): string {
-  const params = new URLSearchParams();
-  if (options?.color) params.append('color', options.color);
-  if (options?.size) params.append('size', options.size);
-  if (options?.region_id) params.append('region_id', options.region_id.toString());
-  if (options?.directory_external_id) params.append('directory_external_id', options.directory_external_id);
-  const query = params.toString();
-  return `/api/products/${slug}${query ? `?${query}` : ''}`;
+  return `/api/products/${slug}${toProductDetailSearch(options)}`;
 }
 
 export function getProductBundleKey(productId: number, regionId?: number): string {
@@ -127,11 +123,8 @@ export function getProductBundleKey(productId: number, regionId?: number): strin
   return `/api/products/${productId}/bundle${query ? `?${query}` : ''}`;
 }
 
-export function getProductRelatedKey(productId: number, regionId?: number): string {
-  const params = new URLSearchParams();
-  if (regionId) params.append('region_id', regionId.toString());
-  const query = params.toString();
-  return `/api/products/${productId}/related${query ? `?${query}` : ''}`;
+export function getProductRelatedKey(productId: number, params?: LocationParams): string {
+  return `/api/products/${productId}/related${toProductDetailSearch(params)}`;
 }
 
 /**
