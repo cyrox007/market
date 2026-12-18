@@ -41,6 +41,17 @@ function readInitialState(html: string): SSRContext {
   return JSON.parse(state!);
 }
 
+function serverTiming(response: Response) {
+  const header = response.headers.get('server-timing') ?? '';
+  return {
+    duration(name: string) {
+      const value = header.match(new RegExp(`(?:^|, )${name};dur=([0-9.]+)`))?.[1];
+      return value === undefined ? undefined : Number(value);
+    },
+    requests: Number(header.match(/ssr_api_requests;desc="([0-9]+)"/)?.[1] ?? NaN),
+  };
+}
+
 interface RecordedRequest {
   path: string;
   params: URLSearchParams;
@@ -84,7 +95,11 @@ async function apiReply(req: IncomingMessage) {
     return { status: 200, body: { product: { id: 19, slug: 'chair', reviews_count: 1, price } } };
   }
   if (hit.path === '/categories/chairs') {
-    return { status: 200, body: { category: { slug: 'chairs', id: 4 } } };
+    return { status: 200, body: { category: { slug: 'chairs', id: 4, seo: {
+      title: 'Fixture category SEO',
+      description: 'Fixture description',
+      canonical_url: 'https://shop.example.invalid/catalog/chairs',
+    } } } };
   }
   if (hit.path === '/categories/missing') return { status: 404, body: {} };
   if (hit.path === '/contact') {
@@ -168,6 +183,11 @@ describe('SSR request scheduling', () => {
     for (const span of ['ssr_shared', 'ssr_page', 'ssr_render', 'ssr_total']) {
       expect(response.headers.get('server-timing')).toMatch(new RegExp(`${span};dur=\\d+(?:\\.\\d+)?`));
     }
+    const timing = serverTiming(response);
+    expect(timing.requests).toBe(received.length);
+    expect(timing.duration('ssr_buyer_context')).toBeGreaterThanOrEqual(0);
+    expect(timing.duration('ssr_first_page_request')).toBeGreaterThanOrEqual(0);
+    expect(timing.duration('ssr_first_page_request')).toBeLessThanOrEqual(timing.duration('ssr_total')!);
     const ssr = readInitialState(await response.text());
     expect(ssr[stateKey]).toBeDefined();
     expect(ssr.categoryTree).toEqual([]);
@@ -183,6 +203,11 @@ describe('SSR request scheduling', () => {
     expect(received.some(isMenu)).toBe(false);
     expect(received.some(isSummary)).toBe(false);
     expect(received.some(({ path }) => path === endpoint)).toBe(false);
+    expect(serverTiming(warm).requests).toBe(received.length);
+    if (route !== '/') {
+      expect(serverTiming(warm).requests).toBe(0);
+      expect(serverTiming(warm).duration('ssr_first_page_request')).toBeUndefined();
+    }
   });
 
   it('keeps private offer prices and headers isolated between requests for the same SKU', async () => {
@@ -207,10 +232,33 @@ describe('SSR request scheduling', () => {
       .toEqual(['42', '42', undefined]);
   });
 
+  it('does not count cache hits or share counters between concurrent requests', async () => {
+    await (await fetch(origin + '/catalog/chairs')).text();
+    received = [];
+    productGate = deferred<void>();
+    const cold = fetch(origin + '/product/chair', { headers: { Cookie: 'laravel-session=buyer-a' } });
+    try {
+      await vi.waitFor(() => expect(received.some(({ path }) => path === '/products/chair')).toBe(true));
+      const warm = await fetch(origin + '/catalog/chairs');
+      expect(serverTiming(warm).requests).toBe(0);
+      expect(serverTiming(warm).duration('ssr_first_page_request')).toBeUndefined();
+      await warm.text();
+    } finally {
+      productGate.resolve();
+    }
+    const product = await cold;
+    expect(serverTiming(product).requests).toBe(3); // summary, product and reviews
+    expect(readInitialState(await product.text()).product?.product.price).toBe(120);
+  });
+
   it('keeps a valid listing when a menu fails and preserves category 404', async () => {
     publicApiError = '/categories/tree';
     const valid = await fetch(origin + '/catalog/chairs');
-    const ssr = readInitialState(await valid.text());
+    const html = await valid.text();
+    const ssr = readInitialState(html);
+    expect(serverTiming(valid).requests).toBe(received.length);
+    expect(html).toContain('<title>Fixture category SEO</title>');
+    expect(html).toContain('https://shop.example.invalid/catalog/chairs');
     expect(valid.status).toBe(200);
     expect(ssr.category?.products?.data).toEqual([]);
     expect(ssr.categoryTree).toBeUndefined();

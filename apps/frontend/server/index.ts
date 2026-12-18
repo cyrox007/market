@@ -126,6 +126,9 @@ export async function createServer() {
 
     const ssrStart = performance.now();
     const serverTiming: string[] = [];
+    let apiRequests = 0;
+    let firstPageRequest: number | undefined;
+    const countApiRequest = () => { apiRequests += 1; };
     async function time<T>(name: string, load: () => Promise<T>): Promise<T> {
       const start = performance.now();
       try {
@@ -142,23 +145,15 @@ export async function createServer() {
       let sharedData: Promise<void> | undefined;
       let pageStart: number | undefined;
       try {
-        // Загружаем API клиент для SSR
-        let ssrApi: ReturnType<typeof import('../src/lib/api-ssr').createSSRApi>;
-        if (!isProduction && vite) {
-          try {
-            const apiModule = await vite.ssrLoadModule('/src/lib/api-ssr.ts');
-            ssrApi = apiModule.createSSRApi(req);
-          } catch (apiError: any) {
-            console.error('Error loading api-ssr:', apiError);
-            throw apiError;
-          }
-        } else {
-          // В production используем собранный модуль
-          // Путь относительно текущего файла (server/index.ts)
-          // api-ssr.ts собирается в dist/server/lib/api-ssr.js
-          const apiModule = await import('../dist/server/lib/api-ssr.js');
-          ssrApi = apiModule.createSSRApi(req);
-        }
+        // И общие, и страничные загрузчики используют тот же клиент и общий счётчик.
+        const apiModule: typeof import('../src/lib/api-ssr') = !isProduction && vite
+          ? await vite.ssrLoadModule('/src/lib/api-ssr.ts')
+          : await import('../dist/server/lib/api-ssr.js');
+        const sharedApi = apiModule.createSSRApi(req, countApiRequest);
+        const ssrApi = apiModule.createSSRApi(req, () => {
+          firstPageRequest ??= performance.now();
+          countApiRequest();
+        });
 
         // Summary and menu do not supply the page's API parameters.
         // Both groups must be settled before serializing the shared request context.
@@ -166,34 +161,38 @@ export async function createServer() {
           // Персональные данные читаем только для текущего запроса.
           // Общий кеш ниже используется для публичных деревьев каталога.
 
-          const hasAuthSession = requestHasAuthSession(req.cookies);
-
-          // Private summary for existing sessions only. Fresh visitors
-          // establish a session in the browser's bootstrap request.
-          const [summary, categoryTreeResponse, roomTreeResponse] = await Promise.allSettled([
-            hasAuthSession ? ssrApi.storefront.summary() : Promise.resolve(null),
+          const [buyerContext, categoryTreeResponse, roomTreeResponse] = await Promise.allSettled([
+            time('ssr_buyer_context', async () => {
+              // Fresh visitors establish a session in the browser's bootstrap request.
+              const hasSession = requestHasAuthSession(req.cookies);
+              const summary = hasSession ? await sharedApi.storefront.summary() : null;
+              return { hasSession, summary };
+            }),
             withCacheSWR(
               createCacheKey('/categories/tree?view=menu', undefined, undefined),
-              () => ssrApi.categories.menuTree(),
+              () => sharedApi.categories.menuTree(),
               { ttl: 300 },
             ),
             withCacheSWR(
               createCacheKey('/rooms/tree?view=menu', undefined, undefined),
-              () => ssrApi.rooms.menuTree(),
+              () => sharedApi.rooms.menuTree(),
               { ttl: 300 },
             ),
           ] as const);
 
-          if (summary.status === 'fulfilled' && summary.value) {
-            ssrContext.user = summary.value.user;
-            ssrContext.authChecked = true;
-            ssrContext.counters = {
-              cartCount: summary.value.counters.cart,
-              wishlistCount: summary.value.counters.wishlist,
-              compareCount: summary.value.counters.compare,
-            };
-          } else if (!hasAuthSession) {
-            ssrContext.authChecked = true;
+          if (buyerContext.status === 'fulfilled') {
+            const { hasSession, summary } = buyerContext.value;
+            if (summary) {
+              ssrContext.user = summary.user;
+              ssrContext.authChecked = true;
+              ssrContext.counters = {
+                cartCount: summary.counters.cart,
+                wishlistCount: summary.counters.wishlist,
+                compareCount: summary.counters.compare,
+              };
+            } else if (!hasSession) {
+              ssrContext.authChecked = true;
+            }
           }
 
           if (categoryTreeResponse.status === 'fulfilled' && Array.isArray(categoryTreeResponse.value?.tree)) {
@@ -556,6 +555,11 @@ export async function createServer() {
         .replace(`<!--ssr-outlet-->`, html)
         .replace('</head>', `<script>window.__INITIAL_STATE__ = ${initialState}</script></head>`);
 
+      // Кэш-попадание не является исходящим запросом; попытки со сбоем учитываются.
+      if (firstPageRequest !== undefined) {
+        serverTiming.push(`ssr_first_page_request;dur=${(firstPageRequest - ssrStart).toFixed(1)}`);
+      }
+      serverTiming.push(`ssr_api_requests;desc="${apiRequests}"`);
       serverTiming.push(`ssr_total;dur=${(performance.now() - ssrStart).toFixed(1)}`);
       res
         .status(unknownRoute || ssrContext.category?.notFoundSlug ? 404 : 200)

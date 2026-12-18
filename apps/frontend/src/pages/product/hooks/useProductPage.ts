@@ -4,6 +4,8 @@ import useSWR from 'swr';
 import { api } from '../../../lib/api';
 import type { ProductPagePayload } from '../../../lib/api';
 import { useSSR } from '../../../contexts/ssr-context';
+import { useAuth } from '../../../hooks/useAuth';
+import { STOREFRONT_SESSION_CHANGED } from '../../../lib/session-queue';
 import { useLocationParams } from '../../../hooks/useLocationParams';
 import { getProductKey } from '../../../utils/ssr-to-swr';
 import { isDirectoryUnavailable } from '../../../lib/product-list-search';
@@ -20,9 +22,21 @@ export function useProductPage(slug: string | undefined) {
   // (market-docs/pilot-checkout-implementation.md)
   const offer = useSearchParams()[0].get('offer');
   const ssrOffer = ssrContext?.privateOfferContext ?? null;
+  const { user, isLoading: authPending } = useAuth();
+  const buyer = user?.id ?? null;
+  const [sessionRevision, setSessionRevision] = useState(0);
+  useEffect(() => {
+    if (!offer) return;
+    const invalidateOffer = () => setSessionRevision((revision) => revision + 1);
+    window.addEventListener(STOREFRONT_SESSION_CHANGED, invalidateOffer);
+    return () => window.removeEventListener(STOREFRONT_SESSION_CHANGED, invalidateOffer);
+  }, [offer]);
+  const matchesBuyer = !offer || (
+    !authPending && ssrContext?.authChecked === true && sessionRevision === 0 && buyer === (ssrContext?.user?.id ?? null)
+  );
 
   const ssrPayload: ProductPagePayload | undefined =
-    ssr?.product && ssr.product.slug === slug && ssrOffer === offer &&
+    ssr?.product && ssr.product.slug === slug && ssrOffer === offer && matchesBuyer &&
       !params.directory_external_id && params.region_id === ssrContext?.region?.id
       ? {
           product: ssr.product,
@@ -34,10 +48,10 @@ export function useProductPage(slug: string | undefined) {
 
   // Без SSR ждём сохранённый пункт, иначе первый запрос уйдёт без него (market-docs/44)
   const key =
-    slug && (ready || ssrPayload)
-      ? `${getProductKey(slug, params)}${offer ? `|offer:${offer}` : ''}`
+    slug && (!offer || !authPending) && (ready || ssrPayload)
+      ? `${getProductKey(slug, params)}${offer ? `|offer:${offer}|buyer:${buyer ?? 'guest'}|session:${sessionRevision}` : ''}`
       : null;
-  const { data, error, isLoading, mutate } = useSWR(key, () => api.products.get(slug!, params), {
+  const { data, error, isLoading, isValidating, mutate } = useSWR(key, () => api.products.get(slug!, params), {
     fallbackData: ssrPayload,
     // SSR пункт не знает (он в localStorage): с пунктом ответ сервера перезапрашиваем
     revalidateOnMount: !ssrPayload || Boolean(params.directory_external_id),
@@ -49,20 +63,10 @@ export function useProductPage(slug: string | undefined) {
     shouldRetryOnError: false,
   });
 
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  useEffect(() => {
-    if (!slug) return;
-    const reload = () => {
-      setIsRefreshing(true);
-      mutate()
-        .catch((err) => console.error('Failed to reload product:', err))
-        .finally(() => setIsRefreshing(false));
-    };
-    window.addEventListener('region-changed', reload);
-    return () => window.removeEventListener('region-changed', reload);
-  }, [slug, mutate]);
+  // The location is part of the key. Do not also mutate: the region event fires
+  // before the new key renders and would refetch the previous location.
+  const isRefreshing = Boolean(key && isValidating && !ssrPayload);
 
-  // keepPreviousData держит прошлый товар, пока грузится новый, — его не показываем
   const product = data?.product && data.product.slug === slug ? data.product : null;
 
   let status: ProductPageStatus;

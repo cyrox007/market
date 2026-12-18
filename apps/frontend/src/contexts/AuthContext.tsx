@@ -22,6 +22,7 @@ export function AuthProvider({
   const [user, setUser] = useState<User | null>(initialUser);
   const [isLoading, setIsLoading] = useState(!initialUser && !authChecked);
   const isRefreshingRef = useRef(false);
+  const authReadRevision = useRef(0);
 
   const refreshUser = useCallback(async (force = false, initial = false) => {
     // Предотвращаем параллельные запросы
@@ -30,16 +31,17 @@ export function AuthProvider({
     }
 
     isRefreshingRef.current = true;
+    const revision = ++authReadRevision.current;
     try {
       const fallback = () => runSessionRead(() => api.auth.me(), '/api/auth/me').then((response) => response.user);
       const current = await (initial && storefrontRead ? storefrontRead('user', (value) => value, fallback) : fallback());
-      setUser(current);
+      if (revision === authReadRevision.current) setUser(current);
     } catch (error: any) {
-      if (error?.status === 401) {
+      if (revision === authReadRevision.current && error?.status === 401) {
         setUser(null);
       }
     } finally {
-      isRefreshingRef.current = false;
+      if (revision === authReadRevision.current) isRefreshingRef.current = false;
     }
   }, [storefrontRead]);
 
@@ -71,6 +73,9 @@ export function AuthProvider({
   }, [refreshUser, initialUser, authChecked]);
 
   const refreshSessionData = useCallback(() => {
+    // Session-changing operations supersede any read started for the previous buyer.
+    authReadRevision.current += 1;
+    isRefreshingRef.current = false;
     storefrontRead?.restart();
     void mutate((key) => typeof key === 'string' &&
       (key === '/api/wishlist' || key === '/api/compare' || key === '/api/cart' || key.startsWith('/api/cart?')),
@@ -82,8 +87,13 @@ export function AuthProvider({
     if (changed.has('auth')) {
       // Clear previous-account data before requesting the new snapshot.
       setUser(null);
+      setIsLoading(true);
       refreshSessionData();
-      void refreshUser(true, true);
+      const refresh = refreshUser(true, true);
+      const revision = authReadRevision.current;
+      void refresh.finally(() => {
+        if (revision === authReadRevision.current) setIsLoading(false);
+      });
       return;
     }
     void mutate((key) => typeof key === 'string' && (
@@ -107,6 +117,7 @@ export function AuthProvider({
       const response = await runSessionTask(() => api.auth.register(data));
       const authenticated = response.authenticated !== false;
       setUser(authenticated ? response.user : null);
+      setIsLoading(false);
       refreshSessionData();
       return authenticated;
     },
@@ -116,6 +127,7 @@ export function AuthProvider({
   const logout = useCallback(async () => {
     try {
       await runSessionTask(() => api.auth.logout());
+      setIsLoading(false);
       refreshSessionData();
     } catch (error) {
       // Игнорируем ошибки при выходе

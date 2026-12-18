@@ -40,7 +40,7 @@ const SSR_API_TIMEOUT_MS = process.env.SSR_API_TIMEOUT_MS
 /**
  * Создает fetch функцию для SSR, которая передает cookies из запроса
  */
-export function createSSRFetch(req: IncomingMessage) {
+export function createSSRFetch(req: IncomingMessage, onRequest?: () => void) {
   return async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> {
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
     const cleanBaseUrl = API_BASE_URL.endsWith('/') ? API_BASE_URL.slice(0, -1) : API_BASE_URL;
@@ -54,6 +54,7 @@ export function createSSRFetch(req: IncomingMessage) {
 
     let response: Response;
     try {
+      onRequest?.();
       response = await fetch(url, {
         ...options,
         headers: {
@@ -125,8 +126,8 @@ export function createSSRFetch(req: IncomingMessage) {
  * Создает API клиент для SSR с передачей cookies
  * Использует тот же интерфейс, что и обычный api.ts
  */
-export function createSSRApi(req: IncomingMessage) {
-  const fetchAPI = createSSRFetch(req);
+export function createSSRApi(req: IncomingMessage, onRequest?: () => void) {
+  const fetchAPI = createSSRFetch(req, onRequest);
 
   return {
     storefront: { summary: () => fetchAPI<StorefrontSummary>('/storefront/bootstrap?summary=1') },

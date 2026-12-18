@@ -59,14 +59,11 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
   if (ssrContext.product) {
     const productSlug = ssrContext.product.product?.slug;
     const regionId = ssrContext.region?.id;
-    if (productSlug) {
+    // Private snapshots are validated by useProductPage (offer + buyer), not a global fallback.
+    if (productSlug && !ssrContext.privateOfferContext) {
       const productKey = getProductKey(productSlug, { region_id: regionId });
-      if (ssrContext.privateOfferContext) {
-        fallback[`${productKey}|offer:${ssrContext.privateOfferContext}`] = ssrContext.product;
-      } else {
-        fallback[productKey] = ssrContext.product;
-        fallback[`/api/products/${productSlug}`] = ssrContext.product;
-      }
+      fallback[productKey] = ssrContext.product;
+      fallback[`/api/products/${productSlug}`] = ssrContext.product;
     }
   }
 
