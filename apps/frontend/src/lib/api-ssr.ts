@@ -3,7 +3,7 @@
  * Передает cookies из Express request в Laravel API
  */
 
-import type { DocumentsPageResponse, HomeSliders, ProductListParams, ProductListResponse, Review, StorefrontSummary } from './api';
+import type { ContactInfo, DocumentsPageResponse, HomeSliders, ProductListParams, ProductListResponse, Review, StorefrontSummary } from './api';
 import { toProductListSearch } from './product-list-search';
 import {
   createApiHttpError,
@@ -132,7 +132,7 @@ export function createSSRApi(req: IncomingMessage) {
     storefront: { summary: () => fetchAPI<StorefrontSummary>('/storefront/bootstrap?summary=1') },
     documents: { get: () => fetchAPI<DocumentsPageResponse>('/documents') },
     contact: {
-      get: () => fetchAPI<{ contact: { home_meta_title?: string | null } }>('/contact'),
+      get: () => fetchAPI<{ contact: ContactInfo }>('/contact'),
     },
     auth: {
       me: () => fetchAPI<{ user: any }>('/auth/me'),

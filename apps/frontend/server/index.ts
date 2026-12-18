@@ -1,7 +1,7 @@
 import { config as loadEnv } from 'dotenv';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import cookieParser from 'cookie-parser';
 import { createServer as createViteServer } from 'vite';
@@ -32,7 +32,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 const port = process.env.PORT || 3000;
 const base = process.env.BASE_PATH || '/';
 
-async function createServer() {
+export async function createServer() {
   const app = express();
 
   app.use(express.json());
@@ -124,10 +124,23 @@ async function createServer() {
       // ignore malformed URL
     }
 
+    const ssrStart = performance.now();
+    const serverTiming: string[] = [];
+    async function time<T>(name: string, load: () => Promise<T>): Promise<T> {
+      const start = performance.now();
+      try {
+        return await load();
+      } finally {
+        serverTiming.push(`${name};dur=${(performance.now() - start).toFixed(1)}`);
+      }
+    }
+
     try {
       // Создаем SSR контекст с данными пользователя и счетчиков
       const ssrContext: SSRContext = { privateOfferContext: new URL(req.originalUrl, 'http://ssr.local').searchParams.get('offer') };
 
+      let sharedData: Promise<void> | undefined;
+      let pageStart: number | undefined;
       try {
         // Загружаем API клиент для SSR
         let ssrApi: ReturnType<typeof import('../src/lib/api-ssr').createSSRApi>;
@@ -147,46 +160,51 @@ async function createServer() {
           ssrApi = apiModule.createSSRApi(req);
         }
 
-        // Персональные данные читаем только для текущего запроса.
-        // Общий кеш ниже используется для публичных деревьев каталога.
+        // Summary and menu do not supply the page's API parameters.
+        // Both groups must be settled before serializing the shared request context.
+        sharedData = time('ssr_shared', async () => {
+          // Персональные данные читаем только для текущего запроса.
+          // Общий кеш ниже используется для публичных деревьев каталога.
 
-        const hasAuthSession = requestHasAuthSession(req.cookies);
+          const hasAuthSession = requestHasAuthSession(req.cookies);
 
-        // Private summary for existing sessions only. Fresh visitors
-        // establish a session in the browser's bootstrap request.
-        const [summary, categoryTreeResponse, roomTreeResponse] = await Promise.allSettled([
-          hasAuthSession ? ssrApi.storefront.summary() : Promise.resolve(null),
-          withCacheSWR(
-            createCacheKey('/categories/tree?view=menu', undefined, undefined),
-            () => ssrApi.categories.menuTree(),
-            { ttl: 300 },
-          ),
-          withCacheSWR(
-            createCacheKey('/rooms/tree?view=menu', undefined, undefined),
-            () => ssrApi.rooms.menuTree(),
-            { ttl: 300 },
-          ),
-        ] as const);
+          // Private summary for existing sessions only. Fresh visitors
+          // establish a session in the browser's bootstrap request.
+          const [summary, categoryTreeResponse, roomTreeResponse] = await Promise.allSettled([
+            hasAuthSession ? ssrApi.storefront.summary() : Promise.resolve(null),
+            withCacheSWR(
+              createCacheKey('/categories/tree?view=menu', undefined, undefined),
+              () => ssrApi.categories.menuTree(),
+              { ttl: 300 },
+            ),
+            withCacheSWR(
+              createCacheKey('/rooms/tree?view=menu', undefined, undefined),
+              () => ssrApi.rooms.menuTree(),
+              { ttl: 300 },
+            ),
+          ] as const);
 
-        if (summary.status === 'fulfilled' && summary.value) {
-          ssrContext.user = summary.value.user;
-          ssrContext.authChecked = true;
-          ssrContext.counters = {
-            cartCount: summary.value.counters.cart,
-            wishlistCount: summary.value.counters.wishlist,
-            compareCount: summary.value.counters.compare,
-          };
-        } else if (!hasAuthSession) {
-          ssrContext.authChecked = true;
-        }
+          if (summary.status === 'fulfilled' && summary.value) {
+            ssrContext.user = summary.value.user;
+            ssrContext.authChecked = true;
+            ssrContext.counters = {
+              cartCount: summary.value.counters.cart,
+              wishlistCount: summary.value.counters.wishlist,
+              compareCount: summary.value.counters.compare,
+            };
+          } else if (!hasAuthSession) {
+            ssrContext.authChecked = true;
+          }
 
-        if (categoryTreeResponse.status === 'fulfilled' && categoryTreeResponse.value?.tree?.length) {
-          ssrContext.categoryTree = categoryTreeResponse.value.tree;
-        }
-        if (roomTreeResponse.status === 'fulfilled' && roomTreeResponse.value?.tree?.length) {
-          ssrContext.roomTree = roomTreeResponse.value.tree;
-        }
+          if (categoryTreeResponse.status === 'fulfilled' && Array.isArray(categoryTreeResponse.value?.tree)) {
+            ssrContext.categoryTree = categoryTreeResponse.value.tree;
+          }
+          if (roomTreeResponse.status === 'fulfilled' && Array.isArray(roomTreeResponse.value?.tree)) {
+            ssrContext.roomTree = roomTreeResponse.value.tree;
+          }
+        }).catch((error) => console.error('SSR shared data loading error:', error));
 
+        pageStart = performance.now();
         const regionId = ssrContext.region?.id;
 
         // Загружаем данные в зависимости от URL
@@ -230,6 +248,9 @@ async function createServer() {
               };
             }
             ssrContext.home = {};
+            if (contactResponse.status === 'fulfilled') {
+              ssrContext.home.contact = contactResponse.value;
+            }
             if (categoriesResponse.status === 'fulfilled') {
               ssrContext.home.categories = categoriesResponse.value.data;
             }
@@ -284,7 +305,7 @@ async function createServer() {
               () => ssrApi.categories.list(),
               { ttl: 300 }, // 5 минут — структура категорий стабильна, обновляются в основном products_count
             );
-            if (categoriesResponse?.data) {
+            if (Array.isArray(categoriesResponse?.data)) {
               ssrContext.home = ssrContext.home || {};
               ssrContext.home.categories = categoriesResponse.data;
             }
@@ -459,6 +480,11 @@ async function createServer() {
       } catch (error) {
         // Игнорируем ошибки загрузки данных - приложение все равно должно работать
         console.error('SSR data loading error:', error);
+      } finally {
+        if (pageStart !== undefined) {
+          serverTiming.push(`ssr_page;dur=${(performance.now() - pageStart).toFixed(1)}`);
+        }
+        await sharedData;
       }
 
       // SEO текущей страницы для подстановки в <head>
@@ -469,6 +495,7 @@ async function createServer() {
       }
 
       // Рендерим React приложение
+      const renderStart = performance.now();
       let html: string;
       let unknownRoute = false;
       if (!isProduction && vite) {
@@ -488,6 +515,8 @@ async function createServer() {
         unknownRoute = isUnknownRoute(req.originalUrl);
         html = await renderApp(req.originalUrl, ssrContext);
       }
+
+      serverTiming.push(`ssr_render;dur=${(performance.now() - renderStart).toFixed(1)}`);
 
       // Читаем index.html
       let template: string;
@@ -527,10 +556,12 @@ async function createServer() {
         .replace(`<!--ssr-outlet-->`, html)
         .replace('</head>', `<script>window.__INITIAL_STATE__ = ${initialState}</script></head>`);
 
+      serverTiming.push(`ssr_total;dur=${(performance.now() - ssrStart).toFixed(1)}`);
       res
         .status(unknownRoute || ssrContext.category?.notFoundSlug ? 404 : 200)
         .set({
           'Content-Type': 'text/html; charset=utf-8',
+          'Server-Timing': serverTiming.join(', '),
           'Cache-Control': 'private, no-cache, no-store, must-revalidate',
           Pragma: 'no-cache',
           Expires: '0',
@@ -561,8 +592,10 @@ async function createServer() {
   return app;
 }
 
-createServer().then((app) => {
-  app.listen(port, () => {
-    console.log(`SSR Server running at http://localhost:${port}`);
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  createServer().then((app) => {
+    app.listen(port, () => {
+      console.log(`SSR Server running at http://localhost:${port}`);
+    });
   });
-});
+}

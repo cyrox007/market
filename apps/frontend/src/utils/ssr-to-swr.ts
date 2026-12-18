@@ -17,18 +17,19 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
   if (ssrContext.documents) fallback['/api/documents'] = ssrContext.documents;
 
   // Шапка: дерево категорий есть на любом маршруте
-  if (ssrContext.categoryTree?.length) {
+  if (ssrContext.categoryTree !== undefined) {
     fallback['/api/categories/tree?view=menu'] = { tree: ssrContext.categoryTree };
   }
 
   // Шапка: дерево комнат — вторая таксономия, тоже на любом маршруте
-  if (ssrContext.roomTree?.length) {
+  if (ssrContext.roomTree !== undefined) {
     fallback['/api/rooms/tree?view=menu'] = { tree: ssrContext.roomTree };
   }
 
   // Главная страница
   if (ssrContext.home) {
     const regionId = ssrContext.region?.id;
+    if (ssrContext.home.contact) fallback['/contact'] = ssrContext.home.contact;
     if (ssrContext.home.categories) {
       fallback['/api/categories'] = { data: ssrContext.home.categories };
     }
