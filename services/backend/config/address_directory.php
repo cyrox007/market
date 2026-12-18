@@ -30,8 +30,11 @@ return [
     'search_stale_ttl' => (int) env('ADDRESS_DIRECTORY_SEARCH_STALE_TTL', 86400), // 1 day
     // After an upstream failure, serve known lists immediately while probing no more than once per key in this window.
     'failure_cooldown' => (int) env('ADDRESS_DIRECTORY_FAILURE_COOLDOWN', 30),
-    // Optional hourly warm-up of popular city queries, configured by operator.
-    'warm_schedule' => (bool) env('ADDRESS_DIRECTORY_WARM_SCHEDULE', false),
-    'warm_localities' => (string) env('ADDRESS_DIRECTORY_WARM_LOCALITIES', ''),
+    // Hourly warm-up of warehouse-city queries; operators can disable it explicitly.
+    'warm_schedule' => (bool) env('ADDRESS_DIRECTORY_WARM_SCHEDULE', true),
+    'warm_localities' => (string) env(
+        'ADDRESS_DIRECTORY_WARM_LOCALITIES',
+        'Липецк,Воронеж,Белгород,Краснодар,Пятигорск,Тула,Ярославль',
+    ),
 
 ];
