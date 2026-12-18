@@ -145,7 +145,7 @@ class OneCProductSyncService extends Svetofor1CCatalogImport
         if (!empty($row['category_external_ids'])) {
             $taxonIds = $this->resolveCategoryIds($row['category_external_ids']);
             if (!empty($taxonIds)) {
-                $product->taxons()->syncWithoutDetaching($taxonIds);
+                $product->attachTaxons($taxonIds);
             }
         }
 

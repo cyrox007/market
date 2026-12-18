@@ -11,6 +11,22 @@ class ProductWarehouseStock extends Model
 {
     use HasFactory;
 
+    protected array $cacheInvalidationOriginal = [];
+
+    public function rememberCacheInvalidationOriginal(): void
+    {
+        $this->cacheInvalidationOriginal = [
+            'product_id' => (int) $this->product_id,
+            'warehouse_id' => (int) $this->warehouse_id,
+        ];
+    }
+
+    /** @return array{product_id?:int,warehouse_id?:int} */
+    public function cacheInvalidationOriginal(): array
+    {
+        return $this->cacheInvalidationOriginal;
+    }
+
     protected $fillable = [
         'product_id',
         'warehouse_id',

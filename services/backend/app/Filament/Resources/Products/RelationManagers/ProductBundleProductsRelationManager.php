@@ -154,7 +154,6 @@ class ProductBundleProductsRelationManager extends RelationManager
                             'sort_order' => (int) ($data['sort_order'] ?? 0),
                         ]);
                         $owner->flushCache();
-                        Product::flushAllProductCaches();
                     }),
                 Action::make('detach')
                     ->label('Убрать из набора')

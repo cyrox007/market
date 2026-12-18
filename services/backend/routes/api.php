@@ -89,6 +89,7 @@ Route::prefix('v1')->group(function () {
     Route::middleware(['api-session', \App\Http\Middleware\PricingCustomerContext::class])->prefix('products')->group(function () {
         Route::get('/', [ProductController::class, 'index']);
         Route::get('/count', [ProductController::class, 'count']);
+        Route::get('/filters', [ProductController::class, 'filters']);
         Route::get('/featured', [ProductController::class, 'featured']);
         Route::get('/new', [ProductController::class, 'new']);
         Route::get('/sale', [ProductController::class, 'sale']);

@@ -46,6 +46,8 @@ function append(query: URLSearchParams, name: string, value: unknown) {
 export function toProductListSearch(params: ProductListParams = {}): string {
   const query = new URLSearchParams();
   for (const name of SCALARS) append(query, name, params[name]);
+  if (params.include_filters === false) query.set('include_filters', '0');
+  else if (params.include_filters === true) query.set('include_filters', '1');
   for (const name of LISTS) append(query, name, params[name]);
   if (params.element_colors) writeElementColors(query, params.element_colors);
   for (const [slug, values] of Object.entries(params.attributes ?? {})) {

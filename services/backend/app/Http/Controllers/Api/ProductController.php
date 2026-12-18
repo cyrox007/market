@@ -13,6 +13,7 @@ use App\Models\Shipping\ShippingLocation;
 use App\Services\Inventory\RegionalAvailability;
 use App\Services\Product\ProductRegionRuleService;
 use App\Services\Product\ProductVariantSelector;
+use App\Services\Product\CatalogFilterMetaCache;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -140,6 +141,12 @@ class ProductController extends Controller
         return $this->index($request, countOnly: true);
     }
 
+    /** Filter facets are independent from the paginated product-card response. */
+    public function filters(Request $request): JsonResponse
+    {
+        return $this->index($request, filtersOnly: true);
+    }
+
     /**
      * @OA\Get(
      *     path="/api/v1/products",
@@ -229,13 +236,21 @@ class ProductController extends Controller
      *     )
      * )
      */
-    public function index(Request $request, bool $countOnly = false): AnonymousResourceCollection|JsonResponse
+    public function index(Request $request, bool $countOnly = false, bool $filtersOnly = false): AnonymousResourceCollection|JsonResponse
     {
         $stageStarted = hrtime(true);
         $request->attributes->set('catalog_timing', []);
         $request->attributes->remove('catalog_serialization_start_ns');
+        if (is_string($request->input('include_filters'))) {
+            $includeFiltersInput = strtolower(trim($request->input('include_filters')));
+            if (in_array($includeFiltersInput, ['true', 'false'], true)) {
+                $request->merge(['include_filters' => $includeFiltersInput === 'true']);
+            }
+        }
+
         $request->validate([
             'on_sale' => 'sometimes|boolean',
+            'include_filters' => 'sometimes|boolean',
             'price_min' => 'sometimes|numeric|min:0|max:100000000000',
             'price_max' => 'sometimes|numeric|min:0|max:100000000000',
             'sort_by' => 'sometimes|in:created_at,price,name,units_sold,rating,distance',
@@ -250,6 +265,7 @@ class ProductController extends Controller
             }
         }
         $request->validate($dimensionRules);
+        $includeFilters = $request->boolean('include_filters', true);
         $categorySlugs = $request->input('category_slugs', []);
         if (is_string($categorySlugs)) {
             $categorySlugs = explode(',', $categorySlugs);
@@ -261,11 +277,13 @@ class ProductController extends Controller
         sort($categorySlugs);
         // Комната (вторая таксономия): сводим к продуктовым категориям + базовый фильтр из комнаты.
         $roomSlug = $request->get('room_slug') ?? $request->get('room_id');
+        $roomRevisionId = null;
         $roomCategoryIds = null;
         $roomEffectiveFilters = null;
         if ($roomSlug) {
             $room = Room::where('slug', $roomSlug)->orWhere('id', $roomSlug)->first();
             if ($room) {
+                $roomRevisionId = (int) $room->id;
                 // Ограничения комнаты (с наследованием) применим ниже — сузив ими фильтр пользователя.
                 $roomEffectiveFilters = $room->effectiveFilters();
                 // productCategories самой комнаты И всех подкомнат (родитель = товары подкомнат).
@@ -344,8 +362,28 @@ class ProductController extends Controller
             json_encode($attributes),
             $manufacturerId ?: $manufacturerSlug ?: 'null'
         );
-        $catalogRevision = Cache::get('catalog_filters_revision', '0');
-        $cacheKey = 'idx:v3:' . md5($cacheKeyPayload . '|room:' . ($roomSlug ?: 'null')
+        $revisionCategoryIds = array_map('intval', $roomCategoryIds ?? []);
+        if ($categoryId) {
+            $revisionCategoryIds = array_merge($revisionCategoryIds, Category::getAllDescendantIdsFor((int) $categoryId));
+        }
+        if ($categorySlug) {
+            $resolvedCategoryId = Category::where('slug', $categorySlug)->value('id');
+            if ($resolvedCategoryId) {
+                $revisionCategoryIds = array_merge($revisionCategoryIds, Category::getAllDescendantIdsFor((int) $resolvedCategoryId));
+            }
+        }
+        if ($categorySlugs !== []) {
+            foreach (Category::whereIn('slug', $categorySlugs)->pluck('id') as $resolvedCategoryId) {
+                $revisionCategoryIds = array_merge($revisionCategoryIds, Category::getAllDescendantIdsFor((int) $resolvedCategoryId));
+            }
+        }
+        $revisionCategoryIds = array_values(array_unique(array_map('intval', $revisionCategoryIds)));
+        sort($revisionCategoryIds);
+        $catalogRevision = $this->catalogRevisionForScope($revisionCategoryIds, filled($search), $roomRevisionId);
+        $ratingRevision = $sortBy === 'rating' && $revisionCategoryIds === []
+            ? Cache::get('catalog_rating_revision:all', '0')
+            : 'not-applicable';
+        $cacheKey = 'idx:v3:' . md5($cacheKeyPayload . '|rating_revision:'.$ratingRevision.'|room:' . ($roomSlug ?: 'null')
             .'|room_constraints:'.json_encode([$roomEffectiveFilters, $roomCategoryIds])
             .'|dimension_filters:'.json_encode($catalogInput).'|categories:'.json_encode($categorySlugs).'|sale:'.(int) $request->boolean('on_sale')
             .'|revision:'.$catalogRevision
@@ -356,7 +394,10 @@ class ProductController extends Controller
         $location = $this->getRegionFromRequest($request);
         $destination = app(\App\Services\Shipping\CatalogDestination::class)->resolve($request, $location);
         $request->attributes->set('warehouse_destination', $destination);
-        $fulfillmentRevision = Cache::get('fulfillment_revision', '0');
+        $regionalWarehouseIds = (! $countOnly && ! $filtersOnly)
+            ? app(RegionalAvailability::class)->warehouses($destination)->modelKeys()
+            : [];
+        $fulfillmentRevision = $this->fulfillmentRevisionForWarehouses($regionalWarehouseIds);
         $cacheKey = 'idx:sku-page-v3:'.sha1($cacheKey.json_encode($destination).$fulfillmentRevision.app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
         if ($location) {
             $request->merge(['_region_id' => $location->id, '_region' => $location]);
@@ -422,11 +463,44 @@ class ProductController extends Controller
         $baseQueryForFilters = clone $query;
         $catalogFilters = app(\App\Services\Product\CatalogFilterService::class)->forLocation($location);
         $catalogFilters->apply($query, $catalogFilters->filters($catalogInput, $roomEffectiveFilters ?? []));
+        $countCacheKey = $this->catalogCountCacheKey($query, $request, $location, $catalogRevision);
         if ($countOnly) {
-            return response()->json(['total' => (clone $query)->reorder()->count('products.id')]);
+            $total = Cache::remember($countCacheKey, 60, fn () => (clone $query)->reorder()->count('products.id'));
+
+            return response()->json(['total' => $total]);
         }
 
-        $regionalWarehouseIds = app(RegionalAvailability::class)->warehouses($destination)->modelKeys();
+        $categoryId = $categoryResolved?->id ?? $categoryId;
+        if ($filtersOnly) {
+            $filtersStarted = hrtime(true);
+            $filtersCacheMiss = false;
+
+            $filters = $categoryId && (clone $baseQueryForFilters)->limit(1)->exists() === false
+                ? $this->emptyCatalogFiltersMeta()
+                : ($this->resolveCatalogFiltersMeta(
+                    $request,
+                    $catalogFilters,
+                    $baseQueryForFilters,
+                    $catalogInput,
+                    $roomEffectiveFilters ?? [],
+                    $location,
+                    $categoryId,
+                    $categorySlugs,
+                    $roomSlug,
+                    $catalogRevision,
+                    $filtersCacheMiss,
+                ) ?? $this->emptyCatalogFiltersMeta());
+
+            $stageStarted = $this->catalogTiming(
+                $request,
+                $filtersCacheMiss ? 'catalog_filters_miss' : 'catalog_filters_hit_or_skipped',
+                $filtersStarted,
+            );
+            $request->attributes->set('catalog_serialization_start_ns', $stageStarted);
+
+            return response()->json(['filters' => $filters]);
+        }
+
         if ($sortBy !== 'distance') {
             app(RegionalAvailability::class)->orderFirst($query, $regionalWarehouseIds);
         }
@@ -446,35 +520,23 @@ class ProductController extends Controller
         }
 
         $stageStarted = $this->catalogTiming($request, 'catalog_query', $stageStarted);
-        $categoryId = $categoryResolved?->id ?? $categoryId;
         $indexTtl = $this->isHotIndexRequest($request) ? (int) config('cache_segments.hot_ttl', 86400) : (int) config('cache_segments.cold_ttl', 36000);
 
-        $emptyFiltersResponse = function () use ($request, $perPage, $page) {
+        $emptyFiltersResponse = function () use ($request, $perPage, $page, $includeFilters) {
             $location = $this->getRegionFromRequest($request);
             if ($location) {
                 $request->merge(['_region_id' => $location->id, '_region' => $location]);
             }
             $request->merge(['_list_view' => true]);
             $emptyPaginator = new LengthAwarePaginator([], 0, $perPage, $page, ['path' => $request->url(), 'query' => $request->query()]);
-            $emptyFilters = [
-                'price' => ['min' => 0, 'max' => 0],
-                'colors' => [],
-                'sizes' => [],
-                'attributes' => [],
-                'manufacturers' => [],
-                'has_on_sale' => false,
-                'has_sale' => false,
-                'facet_mode' => 'excluding_self',
-                'dimensions' => array_fill_keys(['width', 'depth', 'height'], ['min' => null, 'max' => null, 'unit' => 'mm']),
-            ];
             return ProductResource::collection($emptyPaginator)->additional([
-                'meta' => ['filters' => $emptyFilters, 'fulfillment' => ['delivery_quote_endpoint' => '/api/v1/shipping/quote', 'delivery_days_source' => 'warehouse_fulfillment']],
+                'meta' => ['filters' => $includeFilters ? $this->emptyCatalogFiltersMeta() : null, 'fulfillment' => ['delivery_quote_endpoint' => '/api/v1/shipping/quote', 'delivery_days_source' => 'warehouse_fulfillment']],
             ]);
         };
 
         // Пустая категория: по кэшу или один exists() — сразу отдаём пустой список без загрузки карточек и построения фасетов
         if ($categoryId) {
-            $emptyCategoryKey = 'empty_category:v2:'.sha1($baseQueryForFilters->toSql().json_encode($baseQueryForFilters->getBindings()).Cache::get('catalog_filters_revision', '0'));
+            $emptyCategoryKey = 'empty_category:v3:'.sha1($baseQueryForFilters->toSql().json_encode($baseQueryForFilters->getBindings()).$catalogRevision);
             if (Cache::get($emptyCategoryKey)) {
                 return $emptyFiltersResponse();
             }
@@ -485,19 +547,18 @@ class ProductController extends Controller
         }
 
         $pageCacheMiss = false;
-        $tags = ['product_index_cache'];
-        if ($categoryId) {
-            $tags[] = "category_{$categoryId}_products";
-        }
+        $tags = $revisionCategoryIds !== []
+            ? array_map(fn (int $id): string => "category_{$id}_products", $revisionCategoryIds)
+            : ['product_index_cache'];
         // Keep the contextual ordering, membership and SQL-derived values separate
         // from the region-independent product models and their relations.
-        $pageData = $this->catalogCacheFill(function () use ($tags, $cacheKey, $query, $perPage, $page, &$pageCacheMiss, $indexTtl) {
+        $pageData = $this->catalogCacheFill(function () use ($tags, $cacheKey, $query, $perPage, $page, &$pageCacheMiss, $indexTtl, $countCacheKey) {
             return Product::cachedWithTags(
                 $tags,
                 $cacheKey,
-                function () use ($query, $perPage, $page, &$pageCacheMiss) {
+                function () use ($query, $perPage, $page, &$pageCacheMiss, $countCacheKey) {
                     $pageCacheMiss = true;
-                    return $this->fetchProductsForCache($query, $perPage, $page);
+                    return $this->fetchProductsForCache($query, $perPage, $page, $countCacheKey);
                 },
                 $indexTtl,
                 singleFlight: true
@@ -506,7 +567,7 @@ class ProductController extends Controller
 
         $stageStarted = $this->catalogTiming($request, $pageCacheMiss ? 'catalog_page_miss' : 'catalog_page_hit', $stageStarted);
         $cardsCacheMiss = false;
-        $products = $this->hydrateCatalogPage($pageData, $perPage, $page, $catalogRevision, $fulfillmentRevision, $cardsCacheMiss);
+        $products = $this->hydrateCatalogPage($pageData, $perPage, $page, $cardsCacheMiss);
         $stageStarted = $this->catalogTiming($request, $cardsCacheMiss ? 'catalog_cards_miss' : 'catalog_cards_hit_or_empty', $stageStarted);
 
         // Передаём локацию в request для ProductResource (избегаем N+1)
@@ -515,22 +576,23 @@ class ProductController extends Controller
             $request->merge(['_region_id' => $location->id, '_region' => $location]);
         }
 
-        // Мета-данные фильтров: кэшируем по категории (одни и те же для всех запросов категории), TTL 5 мин.
-        // Если категория не задана, фильтрацию по атрибутам/цветам/размерам не строим — это сильно нагружает БД
-        // и в реальном фронте каталог всегда фильтруется по категории.
+        // Фасеты не блокируют получение карточек при include_filters=false.
         $filtersMeta = null;
         $filtersCacheMiss = false;
-        if ($categoryId || $categorySlugs || $roomSlug) {
-            $filtersMetaCacheKey = 'product_filters_meta:sku-v2:'.sha1($baseQueryForFilters->toSql()
-                .json_encode([$baseQueryForFilters->getBindings(), $catalogInput, $roomEffectiveFilters, $location?->id])
-                .Cache::get('catalog_filters_revision', '0').Cache::get('fulfillment_revision', '0').app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
-            $filtersMeta = $this->catalogCacheFill(function () use ($filtersMetaCacheKey, $catalogFilters, $baseQueryForFilters, $catalogInput, $roomEffectiveFilters, &$filtersCacheMiss) {
-                return Product::rememberSingleFlight(Cache::store(), $filtersMetaCacheKey, 300,
-                function () use ($catalogFilters, $baseQueryForFilters, $catalogInput, $roomEffectiveFilters, &$filtersCacheMiss) {
-                    $filtersCacheMiss = true;
-                    return $catalogFilters->meta($baseQueryForFilters, $catalogInput, $roomEffectiveFilters ?? []);
-                });
-            });
+        if ($includeFilters) {
+            $filtersMeta = $this->resolveCatalogFiltersMeta(
+                $request,
+                $catalogFilters,
+                $baseQueryForFilters,
+                $catalogInput,
+                $roomEffectiveFilters ?? [],
+                $location,
+                $categoryId,
+                $categorySlugs,
+                $roomSlug,
+                $catalogRevision,
+                $filtersCacheMiss,
+            );
         }
 
         $stageStarted = $this->catalogTiming($request, $filtersCacheMiss ? 'catalog_filters_miss' : 'catalog_filters_hit_or_skipped', $stageStarted);
@@ -555,6 +617,163 @@ class ProductController extends Controller
                 'fulfillment' => ['delivery_quote_endpoint' => '/api/v1/shipping/quote', 'delivery_days_source' => 'warehouse_fulfillment'],
             ],
         ]);
+    }
+
+    private function catalogRevisionForScope(array $categoryIds, bool $search, ?int $roomId): string
+    {
+        $revisions = [];
+        if ($categoryIds === []) {
+            $revisions['all'] = Cache::get('catalog_filters_revision:all', '0');
+            if ($search) {
+                $revisions['search'] = Cache::get('catalog_search_revision:all', '0');
+            }
+        } else {
+            foreach ($categoryIds as $categoryId) {
+                $revisions['category:'.$categoryId] = Cache::get('catalog_filters_revision:category:'.$categoryId, '0');
+            }
+        }
+        if ($roomId !== null) {
+            $revisions['room:'.$roomId] = Cache::get('catalog_filters_revision:room:'.$roomId, '0');
+        }
+
+        return sha1(json_encode($revisions));
+    }
+
+    private function fulfillmentRevisionForWarehouses(array $warehouseIds): string
+    {
+        $warehouseIds = array_values(array_unique(array_map('intval', $warehouseIds)));
+        sort($warehouseIds);
+        if ($warehouseIds === []) {
+            return (string) Cache::get('fulfillment_revision:all', '0');
+        }
+        $revisions = [];
+        foreach ($warehouseIds as $warehouseId) {
+            $revisions[$warehouseId] = Cache::get('fulfillment_warehouse_revision:'.$warehouseId, '0');
+        }
+
+        return sha1(json_encode($revisions));
+    }
+
+    private function catalogRelatedProductIds(array $productIds): array
+    {
+        $parentIds = Product::query()->whereIn('id', $productIds)
+            ->whereNotNull('parent_product_id')->pluck('parent_product_id')
+            ->map(fn ($id) => (int) $id)->all();
+        $ids = array_values(array_unique(array_merge(array_map('intval', $productIds), $parentIds)));
+        sort($ids);
+
+        return $ids;
+    }
+
+    private function catalogPriceRevision(array $productIds): array
+    {
+        $revisions = [];
+        foreach ($productIds as $id) {
+            $revisions[$id] = Cache::get('catalog_price_revision:'.$id, '0');
+        }
+
+        return $revisions;
+    }
+
+    private function catalogCardRevision(array $productIds): array
+    {
+        $revisionProductIds = $this->catalogRelatedProductIds($productIds);
+        $productRevisions = [];
+        foreach ($revisionProductIds as $id) {
+            $productRevisions[$id] = Cache::get('catalog_product_revision:'.$id, '0');
+        }
+
+        $taxonIds = DB::table('model_taxons')
+            ->where('model_type', (new Product)->getMorphClass())
+            ->whereIn('model_id', $revisionProductIds)
+            ->pluck('taxon_id')->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+        $categoryRevisions = [];
+        foreach ($taxonIds as $taxonId) {
+            $categoryRevisions[$taxonId] = Cache::get('catalog_filters_revision:category:'.$taxonId, '0');
+        }
+
+        return ['products' => $productRevisions, 'categories' => $categoryRevisions];
+    }
+
+    /** Stable count cache: independent of page and sort, but scoped to all membership/price context. */
+    private function catalogCountCacheKey(\Illuminate\Database\Eloquent\Builder $query, Request $request, ?ShippingLocation $location, string $catalogRevision): string
+    {
+        $countQuery = (clone $query)->reorder();
+        $destination = $request->attributes->get('warehouse_destination');
+
+        return 'catalog_count:v1:'.sha1(
+            $countQuery->toSql()
+            .json_encode($countQuery->getBindings())
+            .$catalogRevision
+            .json_encode($destination)
+            .app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location)
+        );
+    }
+
+    /** Build facets through the same query context as products/count. */
+    private function resolveCatalogFiltersMeta(
+        Request $request,
+        \App\Services\Product\CatalogFilterService $catalogFilters,
+        \Illuminate\Database\Eloquent\Builder $baseQueryForFilters,
+        array $catalogInput,
+        array $roomEffectiveFilters,
+        ?ShippingLocation $location,
+        mixed $categoryId,
+        array $categorySlugs,
+        ?string $roomSlug,
+        string $catalogRevision,
+        ?bool &$cacheMiss = null,
+    ): ?array {
+        if (! ($categoryId || $categorySlugs || $roomSlug)) {
+            return null;
+        }
+
+        $cacheKey = 'product_filters_meta:sku-v3:'.sha1(
+            $baseQueryForFilters->toSql()
+            .json_encode([$baseQueryForFilters->getBindings(), $catalogInput, $roomEffectiveFilters, $location?->id])
+            .$catalogRevision
+            .app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location)
+        );
+
+        return $this->catalogCacheFill(function () use (
+            $cacheKey,
+            $catalogFilters,
+            $baseQueryForFilters,
+            $catalogInput,
+            $roomEffectiveFilters,
+            &$cacheMiss,
+        ): array {
+            return app(CatalogFilterMetaCache::class)->remember($cacheKey, function () use (
+                $catalogFilters,
+                $baseQueryForFilters,
+                $catalogInput,
+                $roomEffectiveFilters,
+                &$cacheMiss,
+            ): array {
+                if ($cacheMiss !== null) {
+                    $cacheMiss = true;
+                }
+
+                return $catalogFilters->meta($baseQueryForFilters, $catalogInput, $roomEffectiveFilters);
+            });
+        });
+    }
+
+    /** Empty facet payload follows the same public shape as CatalogFilterService::meta(). */
+    private function emptyCatalogFiltersMeta(): array
+    {
+        return [
+            'price' => ['min' => 0, 'max' => 0],
+            'colors' => [],
+            'color_elements' => [],
+            'sizes' => [],
+            'attributes' => [],
+            'manufacturers' => [],
+            'has_on_sale' => false,
+            'has_sale' => false,
+            'facet_mode' => 'excluding_self',
+            'dimensions' => array_fill_keys(['width', 'depth', 'height'], ['min' => null, 'max' => null, 'unit' => 'mm']),
+        ];
     }
 
     /** Busy cache fills must not fall through to a second expensive query. */
@@ -596,13 +815,14 @@ class ProductController extends Controller
     }
 
     /** Cache only the ordered SKU IDs, pagination total and query-specific projections. */
-    protected function fetchProductsForCache(\Illuminate\Database\Eloquent\Builder $query, int $perPage, int $page): array
+    protected function fetchProductsForCache(\Illuminate\Database\Eloquent\Builder $query, int $perPage, int $page, string $countCacheKey): array
     {
-        $selection = (clone $query)->setEagerLoads([])->paginate($perPage, ['products.*'], 'page', $page);
+        $total = Cache::remember($countCacheKey, 60, fn () => (clone $query)->reorder()->count('products.id'));
+        $rows = (clone $query)->setEagerLoads([])->forPage($page, $perPage)->get();
 
         return [
-            'total' => $selection->total(),
-            'rows' => $selection->getCollection()->map(fn (Product $product) => [
+            'total' => $total,
+            'rows' => $rows->map(fn (Product $product) => [
                 'id' => $product->id,
                 'projections' => array_intersect_key($product->getAttributes(), array_flip(['rating', 'nearest_distance_km'])),
             ])->all(),
@@ -614,17 +834,16 @@ class ProductController extends Controller
      * of region, filters, order or customer. Never cache resolved prices,
      * availability, request-specific palettes or response resources here.
      */
-    private function hydrateCatalogPage(array $pageData, int $perPage, int $page, string $catalogRevision, string $fulfillmentRevision, bool &$cacheMiss): LengthAwarePaginator
+    private function hydrateCatalogPage(array $pageData, int $perPage, int $page, bool &$cacheMiss): LengthAwarePaginator
     {
         $ids = array_values(array_unique(array_map('intval', array_column($pageData['rows'], 'id'))));
         sort($ids, SORT_NUMERIC);
         $cards = collect();
         if ($ids !== []) {
-            // Global fulfillment revision also protects the eager-loaded stock relations.
-            // Use a fixed, short TTL; the regional hot/cold TTL does not control these cards.
-            $key = 'idx:sku-cards-v1:'.sha1(json_encode([$catalogRevision, $fulfillmentRevision, $ids]));
+            // Static card payloads do not contain regional stock or current prices.
+            $key = 'idx:sku-cards-v2:'.sha1(json_encode([$ids, $this->catalogCardRevision($ids)]));
             $cards = $this->catalogCacheFill(function () use ($key, $ids, &$cacheMiss) {
-                return Product::cachedWithTags(['product_index_cache'], $key, function () use ($ids, &$cacheMiss) {
+                return Product::cachedWithTags([], $key, function () use ($ids, &$cacheMiss) {
                     $cacheMiss = true;
 
                     return Product::query()->catalogItems()->soldSeparately()->whereKey($ids)->with([
@@ -636,21 +855,55 @@ class ProductController extends Controller
                         'parentProduct.media',
                         'parentProduct.taxons',
                         'parentProduct.manufacturer',
-                        'warehouseStocks.warehouse',
                         'media',
                     ])->get()->keyBy('id');
                 }, 300, singleFlight: true);
             });
         }
 
-        $items = collect($pageData['rows'])->map(function (array $row) use ($cards) {
+        $priceProductIds = $this->catalogRelatedProductIds($ids);
+        $priceRevision = $this->catalogPriceRevision($priceProductIds);
+        $priceKey = 'idx:sku-prices-v1:'.sha1(json_encode([$priceProductIds, $priceRevision]));
+        $prices = Cache::remember($priceKey, 300, function () use ($priceProductIds): array {
+            return Product::query()->whereKey($priceProductIds)->get(['id', 'price', 'original_price'])
+                ->mapWithKeys(fn (Product $product): array => [(int) $product->id => [
+                    'price' => (float) $product->price,
+                    'original_price' => $product->original_price !== null ? (float) $product->original_price : null,
+                ]])->all();
+        });
+        $stockRows = $ids !== []
+            ? Product::query()->select(['id', 'stock'])->whereKey($ids)->with('warehouseStocks.warehouse')->get()->keyBy('id')
+            : collect();
+
+        $items = collect($pageData['rows'])->map(function (array $row) use ($cards, $prices, $stockRows) {
             $card = $cards->get($row['id']);
             if ($card === null) {
                 return null;
             }
-            // Do not write distance or other contextual projections into the shared cache.
             $product = clone $card;
             $product->setRawAttributes(array_replace($product->getAttributes(), $row['projections']), true);
+            $price = $prices[(int) $row['id']] ?? null;
+            if ($price !== null) {
+                $product->setAttribute('price', $price['price']);
+                $product->setAttribute('original_price', $price['original_price']);
+            }
+            if ($product->relationLoaded('parentProduct') && $product->parentProduct) {
+                $parent = clone $product->parentProduct;
+                $parentPrice = $prices[(int) $parent->id] ?? null;
+                if ($parentPrice !== null) {
+                    $parent->setAttribute('price', $parentPrice['price']);
+                    $parent->setAttribute('original_price', $parentPrice['original_price']);
+                }
+                $product->setRelation('parentProduct', $parent);
+            }
+            $stockProduct = $stockRows->get((int) $row['id']);
+            if ($stockProduct) {
+                $product->setAttribute('stock', $stockProduct->stock);
+            }
+            $product->setRelation(
+                'warehouseStocks',
+                $stockProduct?->warehouseStocks ?? new \Illuminate\Database\Eloquent\Collection(),
+            );
 
             return $product;
         })->filter()->values();
@@ -993,8 +1246,8 @@ class ProductController extends Controller
         $id = (int) $parentProduct->id;
         // Both the public API and the established admin "Related products"
         // section must resolve the SAME effective recommendations.
-        $revision = (string) Cache::get('catalog_filters_revision', '0');
-        return Product::cached("related_v4_{$id}_{$revision}", function () use ($parentProduct) {
+        $revision = (string) Cache::get('catalog_product_revision:'.$id, '0');
+        return Product::cached("related_v5_{$id}_{$revision}", function () use ($parentProduct) {
             return app(\App\Services\Product\RelatedProductsResolver::class)
                 ->forProduct($parentProduct, $this->relatedListEagerLoad())
                 ->pluck('product')->values();

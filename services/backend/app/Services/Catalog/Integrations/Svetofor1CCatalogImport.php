@@ -12,6 +12,7 @@ use App\Models\Product\Manufacturer;
 use App\Models\Product\Product;
 use App\Services\Catalog\AbstractCatalogImport;
 use App\Services\Product\ProductColorImport;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -94,7 +95,9 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         $rowsForFullCreate = [];
 
         $externalIds = [];
-        foreach ($mapped as $row) {
+        Product::beginCacheInvalidationBatch();
+        try {
+            foreach ($mapped as $row) {
             $externalId = (string) ($row['external_id'] ?? '');
             if ($externalId !== '') {
                 $externalIds[] = $externalId;
@@ -112,10 +115,13 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             $updated++;
         }
 
-        if ($rowsForFullCreate !== []) {
-            [$createdFromCreateFlow, $updatedFromCreateFlow] = $this->persistProducts($rowsForFullCreate);
-            $created += $createdFromCreateFlow;
-            $updated += $updatedFromCreateFlow;
+            if ($rowsForFullCreate !== []) {
+                [$createdFromCreateFlow, $updatedFromCreateFlow] = $this->persistProducts($rowsForFullCreate);
+                $created += $createdFromCreateFlow;
+                $updated += $updatedFromCreateFlow;
+            }
+        } finally {
+            Product::endCacheInvalidationBatch();
         }
 
         $externalIds = array_values(array_unique($externalIds));
@@ -146,6 +152,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         if ($incomingExternalId !== '' && ($product->external_id === null || $product->external_id === '')) {
             $product->external_id = $incomingExternalId;
             $product->saveQuietly();
+            $product->flushCache();
             Log::info('Catalog import: minute sync backfilled product external_id by SKU match', [
                 'product_id' => $product->id,
                 'external_id' => $incomingExternalId,
@@ -172,6 +179,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             $product->price = (float) $row['price'];
             $product->saveQuietly();
             $this->syncParentPriceIfVariant($product);
+            $product->flushCache();
 
             Log::info('Catalog import: minute sync updated existing product price', [
                 'product_id' => $product->id,
@@ -754,8 +762,9 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         ]);
 
         $this->ensureManufacturersLoaded();
-
-        foreach ($mapped as $row) {
+        Product::beginCacheInvalidationBatch();
+        try {
+            foreach ($mapped as $row) {
             if (! empty($row['external_id'])) {
                 $this->enrichRowFromProductDetail($row);
             }
@@ -792,7 +801,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             // Для уже существующих товаров не меняем категории из импорта,
             // чтобы не затирать ручные правки в админке.
             if (! empty($taxonIds) && $product->wasRecentlyCreated) {
-                $product->taxons()->syncWithoutDetaching($taxonIds);
+                $product->attachTaxons($taxonIds, invalidate: false);
             }
 
             $this->syncProductManufacturer($product, $row);
@@ -817,14 +826,17 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         }
 
         // Синхронизация остатков из 1С (syncStockItemsBulkFrom1C и аналогичные эндпоинты)
-        if ($this->stockPath !== '') {
-            try {
-                $this->fetchAndApplyStock();
-            } catch (\Throwable $e) {
-                Log::warning('Catalog import: stock sync failed', [
-                    'error' => $e->getMessage(),
-                ]);
+            if ($this->stockPath !== '') {
+                try {
+                    $this->fetchAndApplyStock();
+                } catch (\Throwable $e) {
+                    Log::warning('Catalog import: stock sync failed', [
+                        'error' => $e->getMessage(),
+                    ]);
+                }
             }
+        } finally {
+            Product::endCacheInvalidationBatch();
         }
 
         Log::info('Catalog import: persistProducts finished', [
@@ -952,6 +964,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         $product->price = $price;
         $product->saveQuietly();
         $this->syncParentPriceIfVariant($product);
+        $product->flushCache();
 
         return true;
     }
@@ -982,6 +995,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             'external_id' => $externalId,
             'rows' => $rows,
         ]);
+        $warehouseIds = [];
         foreach ($rows as $row) {
             $stockId = (string) ($row['stockId'] ?? '');
             if ($stockId === '') {
@@ -994,6 +1008,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
                 ['name' => (string) ($row['stockName'] ?? $stockId), 'is_active' => true]
             );
 
+            $warehouseIds[] = (int) $warehouse->id;
             ProductWarehouseStock::withoutEvents(function () use ($product, $warehouse, $count): void {
                 ProductWarehouseStock::updateOrCreate(
                     ['product_id' => $product->id, 'warehouse_id' => $warehouse->id],
@@ -1010,6 +1025,8 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             'total_stock' => $totalStock,
         ]);
         $product->saveQuietly();
+        app(\App\Observers\ProductWarehouseStockObserver::class)
+            ->invalidateFor([(int) $product->id], $warehouseIds);
 
         Log::info('Catalog import: product stock updated', [
             'product_id' => $product->id,
@@ -1252,10 +1269,32 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      */
     protected function applyStockFromImport(array $items): void
     {
-        foreach ($items as $row) {
-            Product::query()
-                ->where('external_id', $row['external_id'])
-                ->update(['stock' => $row['stock']]);
+        $affectedProductIds = DB::transaction(function () use ($items): array {
+            $externalIds = array_values(array_unique(array_map(
+                fn (array $row): string => (string) $row['external_id'],
+                $items,
+            )));
+            $products = Product::query()->whereIn('external_id', $externalIds)
+                ->get(['id', 'external_id', 'stock'])->keyBy('external_id');
+            $affectedIds = [];
+
+            foreach ($items as $row) {
+                $product = $products->get((string) $row['external_id']);
+                if (! $product || (float) $product->stock === (float) $row['stock']) {
+                    continue;
+                }
+
+                Product::query()->whereKey($product->id)->update(['stock' => $row['stock']]);
+                $affectedIds[] = (int) $product->id;
+                $product->stock = $row['stock'];
+            }
+
+            return array_values(array_unique($affectedIds));
+        });
+
+        if ($affectedProductIds !== []) {
+            app(\App\Observers\ProductWarehouseStockObserver::class)
+                ->invalidateFor($affectedProductIds, []);
         }
     }
 

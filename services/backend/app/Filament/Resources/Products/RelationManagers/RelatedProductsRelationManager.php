@@ -205,7 +205,6 @@ class RelatedProductsRelationManager extends RelationManager
                             // Vanilo Product mass-assignment does not include this
                             // extension attribute; update() silently discards it.
                             $owner->forceFill(['related_products_mode' => $mode])->save();
-                            Product::flushAllProductCaches();
                             Notification::make()->title('Режим рекомендаций сохранён')->success()->send();
                         }),
                 ])->label('Настройки')->icon('heroicon-o-cog-6-tooth')->button(),
@@ -226,7 +225,7 @@ class RelatedProductsRelationManager extends RelationManager
                         $this->getOwnerRecord()->relatedProducts()->updateExistingPivot($record->id, [
                             'sort_order' => (int) $data['sort_order'],
                         ]);
-                        Product::flushAllProductCaches();
+                        $this->getOwnerRecord()->flushCache();
                         $this->editorRows = null;
                     }),
                 Action::make('detach')

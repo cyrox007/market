@@ -26,6 +26,23 @@ function getSSRFallback(): Record<string, any> {
   return fallback;
 }
 
+/** 429 повторяем только после срока, указанного сервером. */
+export function swrRetryDelay(error: any, fallbackIntervalMs = 8000): number {
+  if (error?.status !== 429) return fallbackIntervalMs;
+
+  const retryAfterMs = Number(error.retryAfterMs);
+  if (Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+    return Math.max(1000, Math.ceil(retryAfterMs));
+  }
+
+  const retryAfterSeconds = Number(error.retryAfter);
+  if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) {
+    return Math.max(1000, Math.ceil(retryAfterSeconds * 1000));
+  }
+
+  return 60_000;
+}
+
 export const swrConfig: SWRConfiguration = {
   fetcher: swrFetcher,
   fallback: typeof window !== 'undefined' ? getSSRFallback() : {},
@@ -42,6 +59,15 @@ export const swrConfig: SWRConfiguration = {
       return error?.status === 408 || error?.status === 429;
     }
     return true;
+  },
+  onErrorRetry: (error, _key, config, revalidate, { retryCount }) => {
+    const maxRetries = typeof config.errorRetryCount === 'number' ? config.errorRetryCount : 0;
+    if (retryCount >= maxRetries) return;
+
+    const fallbackInterval =
+      typeof config.errorRetryInterval === 'number' ? config.errorRetryInterval : 8000;
+    const delay = swrRetryDelay(error, fallbackInterval);
+    setTimeout(() => revalidate({ retryCount }), delay);
   },
 };
 

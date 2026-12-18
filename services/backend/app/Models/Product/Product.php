@@ -59,17 +59,6 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
 
         static::bootCacheable();
 
-        // Сбрасываем кэш при любом изменении/создании товара (flushCache также вызывается из трейта Cacheable)
-        static::saved(function ($product) {
-            if ($product->wasChanged() || $product->wasRecentlyCreated) {
-                \Cache::forever('catalog_filters_revision', (string) \Illuminate\Support\Str::uuid());
-                $product->flushCategoryCaches();
-                // Сбрасываем кэш товара и списков при любом изменении
-                $product->flushCache();
-            }
-        });
-        static::deleted(fn () => \Cache::forever('catalog_filters_revision', (string) \Illuminate\Support\Str::uuid()));
-
         // Базовая цена виртуального предложения зависит от цен физических SKU.
         // Точную региональную цену оформления всё равно рассчитывает PricingEngine.
         static::saved(function (self $product): void {
@@ -85,7 +74,6 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             if ($product->isVariant() && $product->parent_product_id) {
                 $parent = static::find($product->parent_product_id);
                 if ($parent) {
-                    $parent->flushCache();
                     static::syncParentPriceFromVariants($parent);
                 }
             }
@@ -191,6 +179,32 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             'model_id',
             'taxon_id'
         );
+    }
+
+    public function attachTaxons(array $taxonIds, bool $invalidate = true): void
+    {
+        $this->cacheInvalidationCategoryIds = array_values(array_unique(array_merge(
+            $this->cacheInvalidationCategoryIds,
+            $this->taxons()->pluck('id')->map(fn ($id) => (int) $id)->all(),
+        )));
+        $this->taxons()->syncWithoutDetaching($taxonIds);
+        if ($invalidate) {
+            $this->flushCache();
+        }
+    }
+
+    public function syncTaxons(array $taxonIds, bool $invalidate = true): array
+    {
+        $this->cacheInvalidationCategoryIds = array_values(array_unique(array_merge(
+            $this->cacheInvalidationCategoryIds,
+            $this->taxons()->pluck('id')->map(fn ($id) => (int) $id)->all(),
+        )));
+        $changes = $this->taxons()->sync($taxonIds);
+        if ($invalidate) {
+            $this->flushCache();
+        }
+
+        return $changes;
     }
 
     /**
@@ -480,8 +494,8 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             $source->relatedProducts()->attach($destination->getKey(), ['sort_order' => $last + 1]);
         }
 
-        // Сбрасываем кэши, чтобы блок "С этим товаром покупают" обновился
-        static::flushAllProductCaches();
+        $this->flushCache();
+        $related->flushCache();
     }
 
     /**
@@ -496,7 +510,8 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         $this->relatedProducts()->detach($related->getKey());
         $related->relatedProducts()->detach($this->getKey());
 
-        static::flushAllProductCaches();
+        $this->flushCache();
+        $related->flushCache();
     }
 
     /**
@@ -577,7 +592,6 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
 
         if ($attached !== []) {
             $this->flushCache();
-            static::flushAllProductCaches();
         }
 
         \Illuminate\Support\Facades\Log::info('[Product.attachBundleProducts]', [
@@ -624,7 +638,6 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
 
         $this->bundleProducts()->detach($bundleProduct->getKey());
         $this->flushCache();
-        static::flushAllProductCaches();
 
         \Illuminate\Support\Facades\Log::info('[Product.detachBundleProduct]', [
             'owner_id' => $this->getKey(),
@@ -1614,7 +1627,25 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
      */
     public static function flushAllProductCaches(): void
     {
-        \Cache::forever('catalog_filters_revision', (string) \Illuminate\Support\Str::uuid());
+        $revision = (string) \Illuminate\Support\Str::uuid();
+        \Cache::forever('catalog_filters_revision:all', $revision);
+        \Cache::forever('catalog_search_revision:all', $revision);
+        \Cache::forever('catalog_rating_revision:all', $revision);
+        \Cache::forever('fulfillment_revision:all', $revision);
+        foreach (static::pluck('id')->map(fn ($id) => (int) $id)->all() as $productId) {
+            \Cache::forever('catalog_product_revision:'.$productId, $revision);
+            \Cache::forever('catalog_price_revision:'.$productId, $revision);
+            \Cache::forever('fulfillment_product_revision:'.$productId, $revision);
+        }
+        foreach (Category::pluck('id')->map(fn ($id) => (int) $id)->all() as $categoryId) {
+            \Cache::forever('catalog_filters_revision:category:'.$categoryId, $revision);
+        }
+        foreach (\App\Models\Product\Room::pluck('id')->map(fn ($id) => (int) $id)->all() as $roomId) {
+            \Cache::forever('catalog_filters_revision:room:'.$roomId, $revision);
+        }
+        foreach (\App\Models\Inventory\Warehouse::pluck('id')->map(fn ($id) => (int) $id)->all() as $warehouseId) {
+            \Cache::forever('fulfillment_warehouse_revision:'.$warehouseId, $revision);
+        }
         // Сбрасываем мета-фильтры категорий (ключи без тегов, поэтому сбрасываем явно)
         $keys = Category::pluck('id')->map(fn ($id) => 'product_filters_meta:cat:'.$id)
             ->push('product_filters_meta:cat:0')->all();

@@ -127,7 +127,18 @@ export default function CatalogListing({
           </div>
         )}
 
-        <div className="mt-6 max-vsm:mt-5">
+        <div className="mt-6 max-vsm:mt-5" aria-busy={listing.isLoadingFilters || listing.isRefreshingFilters}>
+          {listing.isLoadingFilters && (
+            <p className="mb-3 text-sm text-ink-secondary" role="status">Загружаем параметры фильтрации…</p>
+          )}
+          {listing.filtersError && (
+            <div className="mb-3 flex items-center gap-3 text-sm" role="alert">
+              <span>Не удалось загрузить параметры фильтрации.</span>
+              <Button shape="rounded" isLoading={listing.isRefreshingFilters} onClick={listing.retryFilters}>
+                Повторить
+              </Button>
+            </div>
+          )}
           <CatalogToolbar
             compact={compact}
             query={query}

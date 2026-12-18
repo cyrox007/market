@@ -289,6 +289,64 @@ class CatalogFilterService
         return array_map(fn (array $list) => collect($list)->sortBy('name')->values()->all(), $values);
     }
 
+    /**
+     * Aggregate all numeric dimension facets in one SQL round-trip. Each facet
+     * keeps its own excluding_self SKU scope, so active dimension filters do
+     * not suppress their own alternative values.
+     *
+     * @return array<string, array{min: ?float, max: ?float, unit: string}>
+     */
+    private function dimensionRanges(Builder $roots, array $input, array $mandatory): array
+    {
+        $ranges = [];
+        $parts = [];
+        $scopes = [];
+
+        foreach (self::DIMENSIONS as $key => $slug) {
+            $ranges[$key] = ['min' => null, 'max' => null, 'unit' => 'mm'];
+            $attribute = $this->attribute($slug);
+            if (! $attribute) {
+                continue;
+            }
+
+            $parts[] = DB::query()->fromSub($this->numericRows($attribute), 'numeric_dimension')
+                ->selectRaw('? as dimension_key, numeric_dimension.sku_id, numeric_dimension.mm', [$key]);
+            $scopes[$key] = $this->facetIds($roots, $this->filters($input, $mandatory, $key));
+        }
+
+        if ($parts === []) {
+            return $ranges;
+        }
+
+        $union = array_shift($parts);
+        foreach ($parts as $part) {
+            $union->unionAll($part);
+        }
+
+        $bounds = DB::query()->fromSub($union, 'dimension_facets')
+            ->where(function ($query) use ($scopes): void {
+                foreach ($scopes as $key => $skus) {
+                    $query->orWhere(function ($scope) use ($key, $skus): void {
+                        $scope->where('dimension_key', $key)
+                            ->whereIn('sku_id', is_array($skus) ? $skus : clone $skus);
+                    });
+                }
+            })
+            ->groupBy('dimension_key')
+            ->selectRaw('dimension_key, MIN(mm) as min_mm, MAX(mm) as max_mm')
+            ->get()
+            ->keyBy('dimension_key');
+
+        foreach ($ranges as $key => &$range) {
+            $row = $bounds->get($key);
+            $range['min'] = $row?->min_mm === null ? null : (float) $row->min_mm;
+            $range['max'] = $row?->max_mm === null ? null : (float) $row->max_mm;
+        }
+        unset($range);
+
+        return $ranges;
+    }
+
     private function facetIds(Builder $roots, array $filters): array|Builder
     {
         $filtered = $this->hasPredicates($filters);
@@ -315,21 +373,7 @@ class CatalogFilterService
         $meta['has_on_sale'] = $this->skus($roots, $this->filters($input, $mandatory, 'on_sale'))
             ->whereColumn('catalog_prices.reference_price', '>', 'catalog_prices.effective_price')->exists();
         $meta['has_sale'] = $meta['has_on_sale'];
-        foreach (self::DIMENSIONS as $key => $slug) {
-            $attribute = $this->attribute($slug);
-            $range = ['min' => null, 'max' => null, 'unit' => 'mm'];
-            if ($attribute) {
-                $skus = $this->facetIds($roots, $this->filters($input, $mandatory, $key));
-                $numbers = DB::query()->fromSub($this->numericRows($attribute), 'numbers')->whereIn('sku_id', $skus);
-                $bounds = $numbers->selectRaw('MIN(mm) AS min_mm, MAX(mm) AS max_mm')->first();
-                $range['min'] = $bounds?->min_mm;
-                $range['max'] = $bounds?->max_mm;
-                foreach (['min', 'max'] as $bound) {
-                    $range[$bound] = $range[$bound] === null ? null : (float) $range[$bound];
-                }
-            }
-            $meta['dimensions'][$key] = $range;
-        }
+        $meta['dimensions'] = $this->dimensionRanges($roots, $input, $mandatory);
         $meta = array_replace($meta, $this->colors->meta(fn (string $except) => $this->facetIds($roots, $this->filters($input, $mandatory, $except))));
         $rootIds = (clone $roots)->reorder()->select('products.id');
         $parentIds = (clone $roots)->reorder()->select('products.parent_product_id');

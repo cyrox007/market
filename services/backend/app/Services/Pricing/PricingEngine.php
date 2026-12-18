@@ -23,7 +23,7 @@ class PricingEngine
 
     public function eligible(?ShippingLocation $location, ?User $customer): Collection
     {
-        $key = 'pricing:eligible:'.sha1(json_encode([$location?->id, $customer?->id, Cache::get('fulfillment_revision', '0'), now()->format('Y-m-d H:i:s')]));
+        $key = 'pricing:eligible:'.sha1(json_encode([$location?->id, $customer?->id, Cache::get('pricing_revision:all', '0'), now()->format('Y-m-d H:i:s')]));
         if (request()->attributes->has($key)) {
             return request()->attributes->get($key);
         }
@@ -70,7 +70,8 @@ class PricingEngine
         // Include currently eligible windows, not a coarse time bucket: starts/ends act immediately.
         return sha1(json_encode([app(PrivateOfferAccess::class)->grants()->map(fn ($g) => [$g->id, $g->price, $g->updated_at]), $customer?->id, $this->eligible($location, $customer)->pluck('updated_at', 'id'),
             PricingRule::where('is_active', true)->get(['id', 'starts_at', 'ends_at'])->map(fn ($r) => [$r->id, $r->starts_at?->lte(now()), ! $r->ends_at || $r->ends_at->gt(now())]),
-            Cache::get('fulfillment_revision', '0')]));
+            Cache::get('pricing_revision:all', '0'),
+        ]));
     }
 
     public function rows(Builder $base, ?ShippingLocation $location, ?User $customer, ?PricingRule $candidate = null): Builder
@@ -135,7 +136,7 @@ class PricingEngine
 
     private function priceKey(?ShippingLocation $location): string
     {
-        return 'pricing:sku_prices:'.sha1(json_encode([app(PrivateOfferAccess::class)->grants()->pluck('id'), $location?->id, $this->customer()?->id, Cache::get('fulfillment_revision', '0'), now()->format('Y-m-d H:i:s')]));
+        return 'pricing:sku_prices:'.sha1(json_encode([app(PrivateOfferAccess::class)->grants()->pluck('id'), $location?->id, $this->customer()?->id, Cache::get('pricing_revision:all', '0'), now()->format('Y-m-d H:i:s')]));
     }
 
     public function preload(array $skuIds, ?ShippingLocation $location): void

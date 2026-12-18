@@ -6,7 +6,7 @@ export interface FilterDraftOptions {
   /** Сколько товаров по применённым фильтрам — без запроса, пока черновик не менялся; null — список грузится */
   appliedTotal: number | null;
   onApply: (next: CatalogQuery) => void;
-  countProducts: (query: CatalogQuery) => Promise<number>;
+  countProducts: (query: CatalogQuery, signal?: AbortSignal) => Promise<number>;
   delayMs?: number;
   /** Окно открыто сразу — панель, которую монтируют только открытой */
   initialSurface?: string;
@@ -31,16 +31,18 @@ export function useFilterDraft({
   useEffect(() => {
     if (surface === null || isApplied) return;
     let cancelled = false;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      countProducts(draft)
+      countProducts(draft, controller.signal)
         .catch(() => null)
         .then((value) => {
-          if (!cancelled) setCounted({ signature: draftSignature, value });
+          if (!cancelled && !controller.signal.aborted) setCounted({ signature: draftSignature, value });
         });
     }, delayMs);
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      controller.abort();
     };
     // draft входит в draftSignature
     // eslint-disable-next-line react-hooks/exhaustive-deps

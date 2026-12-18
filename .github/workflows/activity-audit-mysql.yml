@@ -193,3 +193,138 @@ jobs:
             /tmp/catalog-benchmark/server.log
           if-no-files-found: ignore
           retention-days: 7
+      - name: Install PHP-FPM and nginx
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends nginx
+          if ! test -x /usr/sbin/php-fpm8.4; then
+            sudo add-apt-repository --yes ppa:ondrej/php
+            sudo apt-get install -y --no-install-recommends php8.4-fpm php8.4-mysql php8.4-mbstring php8.4-xml php8.4-curl php8.4-intl php8.4-bcmath
+          fi
+          /usr/sbin/php-fpm8.4 -v
+
+      - name: Split catalog acceptance with four PHP-FPM workers
+        env:
+          CACHE_STORE: redis
+          REDIS_CLIENT: predis
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: '6379'
+          API_METRICS_ENABLED: 'true'
+          API_METRICS_HEADER_RESPONSE_TIME: 'true'
+          API_METRICS_STORE_ENABLED: 'true'
+          APP_DEBUG: 'false'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/catalog-split-benchmark
+          php artisan tinker --execute='
+            throw_unless(app()->environment("testing") && config("database.default") === "mysql" && config("database.connections.mysql.host") === "127.0.0.1" && config("database.connections.mysql.database") === "activity_audit_ci" && config("cache.default") === "redis" && config("database.redis.cache.host") === "127.0.0.1", new RuntimeException("Expected isolated CI services"));
+          '
+          root=/tmp/catalog-split-benchmark
+          cat >"$root/fpm.conf" <<EOF
+          [global]
+          pid = $root/fpm.pid
+          error_log = $root/fpm-error.log
+          daemonize = no
+
+          [catalog]
+          listen = $root/php.sock
+          pm = static
+          pm.max_children = 4
+          clear_env = no
+          catch_workers_output = yes
+          php_admin_flag[log_errors] = on
+          php_admin_value[error_log] = $root/php-runtime.log
+          access.log = $root/fpm-access.log
+          access.format = "%p %m %r %s"
+          EOF
+
+          cat >"$root/nginx.conf" <<EOF
+          pid $root/nginx.pid;
+          error_log $root/nginx-error.log;
+          events {}
+          http {
+              access_log off;
+              client_body_temp_path $root/client-body;
+              proxy_temp_path $root/proxy;
+              fastcgi_temp_path $root/fastcgi;
+              uwsgi_temp_path $root/uwsgi;
+              scgi_temp_path $root/scgi;
+              server {
+                  listen 127.0.0.1:8001;
+                  root "$PWD/public";
+                  location / {
+                      include /etc/nginx/fastcgi_params;
+                      fastcgi_param SCRIPT_FILENAME "$PWD/public/index.php";
+                      fastcgi_pass unix:$root/php.sock;
+                  }
+              }
+          }
+          EOF
+
+          /usr/sbin/php-fpm8.4 -y "$root/fpm.conf" -F >"$root/server.log" 2>&1 &
+          fpm_pid=$!
+          trap 'kill "$fpm_pid" 2>/dev/null || true; if test -f "$root/nginx.pid"; then kill "$(cat "$root/nginx.pid")" 2>/dev/null || true; fi' EXIT
+          for attempt in {1..20}; do
+            if test -S "$root/php.sock"; then break; fi
+            sleep 1
+          done
+          test -S "$root/php.sock" || { cat "$root/server.log"; exit 1; }
+          /usr/sbin/nginx -c "$root/nginx.conf" -p "$root"
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8001/up >/dev/null
+          curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8001/api/v1/products/count >/dev/null
+          python3 -m py_compile ../../tools/benchmark/catalog-split-http.py
+          python3 ../../tools/benchmark/catalog-split-http.py \
+            --base-url http://127.0.0.1:8001 \
+            --fixture /tmp/catalog-benchmark/fixture.json \
+            --clear-cache --cycles 10 --vus 10 --iterations 5 \
+            --output-dir /tmp/catalog-split-benchmark
+          python3 - <<'PY'
+          import json
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          from urllib.parse import urlencode
+          from urllib.request import urlopen
+
+          fixture = json.loads(Path("/tmp/catalog-benchmark/fixture.json").read_text())
+
+          def check_count(region):
+              query = urlencode({"category_slug": fixture["category"], "shipping_location_id": region})
+              with urlopen(f"http://127.0.0.1:8001/api/v1/products/count?{query}", timeout=15) as response:
+                  result = json.load(response)
+                  assert response.status == 200 and int(result["total"]) == int(fixture["expected_skus"]), result
+
+          with ThreadPoolExecutor(max_workers=8) as pool:
+              list(pool.map(check_count, fixture["regions"] * 8))
+          PY
+
+          awk '$2 == "GET" && $3 ~ /^\/api\/v1\/products(\/filters|\/count)?(\?|$)/ && $4 == 200 {print $1}' \
+            "$root/fpm-access.log" | sort | uniq -c | tee "$root/fpm-workers.txt"
+          test "$(wc -l < "$root/fpm-workers.txt")" -eq 4
+          # FPM wraps PHP stderr in WARNING, including vendor deprecation notices.
+          # Keep the complete logs, but gate on runtime failures.
+          if grep -E 'ERROR:|ALERT:|WARNING:|\[error\]|\[crit\]|\[alert\]|\[emerg\]' \
+              "$root/fpm-error.log" "$root/nginx-error.log" |
+              grep -vE 'WARNING: \[pool catalog\] child [0-9]+ said into stderr: "NOTICE: PHP message: PHP Deprecated:'; then
+            exit 1
+          fi
+          if test -f "$root/php-runtime.log" && grep -E 'PHP (Fatal error|Parse error|Warning):' "$root/php-runtime.log"; then
+            exit 1
+          fi
+          if awk '$4 >= 500 { print; failed=1 } END { exit !failed }' "$root/fpm-access.log"; then
+            exit 1
+          fi
+      - name: Upload split catalog benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-split-http-benchmark
+          path: |
+            /tmp/catalog-split-benchmark/report.json
+            /tmp/catalog-split-benchmark/samples.json
+            /tmp/catalog-split-benchmark/server.log
+            /tmp/catalog-split-benchmark/fpm-*.log
+            /tmp/catalog-split-benchmark/nginx-error.log
+            /tmp/catalog-split-benchmark/php-runtime.log
+            /tmp/catalog-split-benchmark/fpm-workers.txt
+          if-no-files-found: ignore
+          retention-days: 7

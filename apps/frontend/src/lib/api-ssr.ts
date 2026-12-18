@@ -5,6 +5,12 @@
 
 import type { DocumentsPageResponse, HomeSliders, ProductListParams, ProductListResponse, Review, StorefrontSummary } from './api';
 import { toProductListSearch } from './product-list-search';
+import {
+  createApiHttpError,
+  createInvalidApiResponseError,
+  isJsonContentType,
+  retryAfterMsFromResponse,
+} from './api-error';
 import type { IncomingMessage } from 'http';
 
 /** Браузер использует относительный /api/v1; SSR ходит на upstream напрямую с cookies клиента */
@@ -77,30 +83,41 @@ export function createSSRFetch(req: IncomingMessage) {
       clearTimeout(timeoutId);
     }
 
-    if (!response.ok) {
-      let errorMessage = response.statusText;
-      let errorData: any = null;
+    const responseHeaders = { get: (name: string) => response.headers?.get?.(name) ?? null };
 
-      try {
-        const contentType = response.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
+    if (!response.ok) {
+      let errorData: any = null;
+      const contentType = responseHeaders.get('content-type');
+      if (isJsonContentType(contentType)) {
+        try {
           errorData = await response.json();
-          errorMessage = errorData.message || errorData.error || errorMessage;
-        } else {
-          const errorText = await response.text().catch(() => response.statusText);
-          errorMessage = errorText || errorMessage;
+        } catch {
+          // Сохраняем HTTP-статус, даже если JSON-тело повреждено.
         }
-      } catch {
-        // Если не удалось распарсить, используем статус текст
       }
 
-      const error = new Error(`API Error: ${response.status} ${errorMessage}`) as any;
-      error.status = response.status;
-      error.data = errorData;
-      throw error;
+      const retryAfterMs =
+        response.status === 429
+          ? retryAfterMsFromResponse(responseHeaders, errorData)
+          : undefined;
+      throw createApiHttpError(
+        response.status,
+        response.statusText,
+        errorData,
+        retryAfterMs,
+      );
     }
 
-    return response.json();
+    const contentType = responseHeaders.get('content-type');
+    if (contentType && !isJsonContentType(contentType)) {
+      throw createInvalidApiResponseError();
+    }
+
+    try {
+      return await response.json();
+    } catch {
+      throw createInvalidApiResponseError();
+    }
   };
 }
 
@@ -142,7 +159,7 @@ export function createSSRApi(req: IncomingMessage) {
         return fetchAPI<{ product: any; variant_info?: any }>(`/products/${slug}${suffix}`);
       },
       list: (params?: ProductListParams) =>
-        fetchAPI<ProductListResponse>(`/products?${toProductListSearch(params)}`),
+        fetchAPI<ProductListResponse>(`/products?${toProductListSearch({ ...params, include_filters: false })}`),
       featured: (params?: { region_id?: number }) => {
         const query = new URLSearchParams();
         if (params?.region_id) query.append('region_id', params.region_id.toString());

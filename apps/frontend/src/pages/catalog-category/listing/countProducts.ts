@@ -4,5 +4,5 @@ import { toApiParams, type CatalogQuery, type CatalogScope } from '../../../lib/
 /** Число товаров для «Показать N» — лёгкий GET /products/count (market-docs/44, develop 14.10) */
 export const countProductsIn =
   (scope: CatalogScope) =>
-  (query: CatalogQuery): Promise<number> =>
-    api.products.count(toApiParams(query, scope)).then((response) => response.total);
+  (query: CatalogQuery, signal?: AbortSignal): Promise<number> =>
+    api.products.count(toApiParams(query, scope), signal).then((response) => response.total);

@@ -9,7 +9,11 @@ trait InvalidatesFulfillment
 {
     public static function bootInvalidatesFulfillment(): void
     {
-        $invalidate = fn () => Cache::forever('fulfillment_revision', (string) Str::uuid());
+        $invalidate = function (): void {
+            $revision = (string) Str::uuid();
+            Cache::forever('pricing_revision:all', $revision);
+            Cache::forever('fulfillment_revision', $revision); // Legacy consumers.
+        };
         static::saved($invalidate);
         static::deleted($invalidate);
     }

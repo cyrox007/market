@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useSWR from 'swr';
 import useSWRInfinite from 'swr/infinite';
 import {
+  api,
   type FiltersMeta,
+  type ProductFiltersResponse,
   type ProductListParams,
   type ProductListResponse,
 } from '../../../lib/api';
-import { fetchCatalogPage } from '../../../lib/catalog-listing/fetchCatalogPage';
+import { abortCatalogPageRequests, fetchCatalogPage } from '../../../lib/catalog-listing/fetchCatalogPage';
 import {
   filtersSignature,
   toApiParams,
@@ -28,6 +31,8 @@ export interface CatalogListingOptions {
   /** Записать запрос в адрес */
   onQueryChange: (next: CatalogQuery) => void;
   fetchPage?: (params: ProductListParams) => Promise<ProductListResponse>;
+  /** Отдельный запрос фасетов — тестируемый аналог GET /products/filters. */
+  fetchFilters?: (params: ProductListParams, signal?: AbortSignal) => Promise<ProductFiltersResponse>;
   /** Ответ серверного рендеринга и запрос, которым он получен */
   initial?: { params: ProductListParams; response: ProductListResponse } | null;
   /** Сохранённый пункт ещё не прочитан — не запрашивать, иначе лишний запрос без него */
@@ -39,6 +44,7 @@ export function useCatalogListing({
   query,
   onQueryChange,
   fetchPage,
+  fetchFilters,
   initial,
   paused = false,
 }: CatalogListingOptions) {
@@ -46,6 +52,28 @@ export function useCatalogListing({
   const filters = useMemo(() => JSON.stringify([scope, filtersSignature(query)]), [scope, query]);
 
   const section = sectionOf(scope);
+  const filtersParams = useMemo(() => {
+    const params = { ...base };
+    delete params.page;
+    delete params.per_page;
+    delete params.sort_by;
+    delete params.sort_order;
+    return params;
+  }, [base]);
+  const pageRequestParams = { ...base };
+  delete pageRequestParams.page;
+  const pageRequestSignature = JSON.stringify(pageRequestParams);
+  const previousSection = useRef(section);
+  const filterController = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (previousSection.current !== section) {
+      abortCatalogPageRequests(previousSection.current, '__section_changed__');
+    }
+    abortCatalogPageRequests(section, pageRequestSignature);
+    previousSection.current = section;
+  }, [section, pageRequestSignature]);
+
   const [appending, setAppending] = useState<number | null>(null);
   const [storedRange, setStoredRange] = useState<PageRange>(() => ({
     from: query.page,
@@ -90,6 +118,46 @@ export function useCatalogListing({
     },
   );
 
+  const filtersKey = paused ? null : ['catalog-filters', section, filtersParams] as const;
+  const {
+    data: loadedFilters,
+    error: filtersError,
+    isLoading: filtersLoading,
+    isValidating: filtersValidating,
+    mutate: mutateFilters,
+  } = useSWR(
+    filtersKey,
+    async ([, filterSection, params]) => {
+      filterController.current?.abort();
+      const controller = new AbortController();
+      filterController.current = controller;
+      const response = await (fetchFilters
+        ? fetchFilters(params, controller.signal)
+        : api.products.filters(params, controller.signal));
+
+      return { section: filterSection, response };
+    },
+    {
+      keepPreviousData: true,
+      revalidateOnFocus: false,
+      shouldRetryOnError: false,
+    },
+  );
+
+  useEffect(() => {
+    if (paused) filterController.current?.abort();
+  }, [paused]);
+
+  useEffect(() => () => filterController.current?.abort(), []);
+
+  const currentFilters = !paused && loadedFilters?.section === section
+    ? loadedFilters.response
+    : undefined;
+  const filtersMeta: FiltersMeta | null = currentFilters?.filters ?? null;
+  const retryFilters = useCallback(() => {
+    void mutateFilters().catch(() => {});
+  }, [mutateFilters]);
+
   const wantedSize = range.to - range.from + 1;
   useEffect(() => {
     if (size !== wantedSize) void setSize(wantedSize).catch(() => {});
@@ -110,7 +178,6 @@ export function useCatalogListing({
   );
 
   const first = data?.[0];
-  const filtersMeta: FiltersMeta | null = first?.meta?.filters ?? null;
   const lastPage = first?.meta?.last_page ?? 1;
 
   const loadMore = useCallback(() => {
@@ -142,6 +209,10 @@ export function useCatalogListing({
     /** Новый запрос грузится, на экране — прежний список */
     isRefreshing: !error && isValidating && Boolean(data) && !isLoadingMore,
     filtersMeta,
+    filtersError,
+    isLoadingFilters: !paused && !currentFilters && !filtersError && filtersLoading,
+    isRefreshingFilters: filtersValidating,
+    retryFilters,
     loadMore,
     goToPage,
   };
