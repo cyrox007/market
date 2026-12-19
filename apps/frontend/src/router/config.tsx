@@ -1,4 +1,4 @@
-import { lazy } from 'react';
+import { lazy, useState, type ComponentType } from 'react';
 import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 import type { RouteObject } from 'react-router';
 import RootLayout from '../components/layout/RootLayout';
@@ -8,7 +8,27 @@ import CatalogCategory from '../pages/catalog-category/page';
 import Product from '../pages/product/page';
 import PrivateOfferRedirect from './PrivateOfferRedirect';
 
-const Home = lazy(() => import('../pages/home/page'));
+// The initial client route can synchronously render its already loaded module.
+// Other navigations still use the existing lazy boundary.
+function preloadablePage(load: () => Promise<{ default: ComponentType }>) {
+  let resolved: ComponentType | undefined;
+  let request: ReturnType<typeof load> | undefined;
+  const preload = () => {
+    request ??= load().then((module) => {
+      resolved = module.default;
+      return module;
+    });
+    return request;
+  };
+  const LazyPage = lazy(preload);
+  const Page = () => {
+    const [Component] = useState(() => resolved ?? LazyPage);
+    return <Component />;
+  };
+  return { Page, preload };
+}
+
+const { Page: Home, preload: preloadHome } = preloadablePage(() => import('../pages/home/page'));
 const Sets = lazy(() => import('../pages/sets/page'));
 const SetPage = lazy(() => import('../pages/set/page'));
 const Stores = lazy(() => import('../pages/stores/page'));
@@ -33,7 +53,7 @@ const Favorites = lazy(() => import('../pages/favorites/page'));
 const Compare = lazy(() => import('../pages/compare/page'));
 const Orders = lazy(() => import('../pages/orders/page'));
 const OrderDetail = lazy(() => import('../pages/orders/order-detail/page'));
-const Search = lazy(() => import('../pages/search/page'));
+const { Page: Search, preload: preloadSearch } = preloadablePage(() => import('../pages/search/page'));
 const Collection = lazy(() => import('../pages/collection/page.tsx'));
 const NotFound = lazy(() => import('../pages/NotFound'));
 
@@ -123,5 +143,13 @@ const routes: RouteObject[] = [
     ],
   },
 ];
+
+export function preloadInitialStorefrontPage(pathname: string) {
+  const path = pathname.replace(/\/+$/, '');
+  const base = __BASE_PATH__.replace(/\/+$/, '');
+  if (path === base) return preloadHome();
+  if (path === `${base}/search`) return preloadSearch();
+  return undefined;
+}
 
 export default routes;

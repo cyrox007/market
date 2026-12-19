@@ -135,6 +135,17 @@ describe('SSR snapshots are reused during hydration', () => {
     );
   });
 
+  it('reserves one featured section when SSR has no product response and the client is waiting', async () => {
+    const pending = deferred<ProductListResponse>();
+    fakes.api.products.featured.mockReturnValueOnce(pending.promise);
+    await hydrate({ home: { contact, sliders } }, <FeaturedProducts />, (target) => {
+      const section = target.querySelector('section[aria-busy="true"]');
+      expect(section).not.toBeNull();
+      expect(within(target).getAllByRole('heading', { name: 'Хит продаж' })).toHaveLength(1);
+      expect(section?.querySelectorAll('.grid > [aria-hidden]')).toHaveLength(8);
+    });
+  });
+
   it('does not refetch a successful empty catalog snapshot', async () => {
     await hydrate({ home: { categories: [] } }, <Catalog />, () => {
       expect(fakes.api.categories.list).not.toHaveBeenCalled();
@@ -224,6 +235,22 @@ describe('A01 storefront hydration', () => {
       await waitFor(() => expect(fakes.api.products.filters).toHaveBeenCalledTimes(1));
       expect(within(target).getByText('SSR chair: 120 / 9')).toBeInTheDocument();
       expect(fakes.api.categories.get).not.toHaveBeenCalled();
+      expect(fakes.api.products.list).not.toHaveBeenCalled();
+    }, '/catalog/chairs');
+  });
+
+  it('keeps already rendered cards available while late facets are announced outside the layout', async () => {
+    const pending = deferred<{ filters: { colors: []; sizes: []; attributes: [] } }>();
+    fakes.api.products.filters.mockReturnValueOnce(pending.promise);
+    await hydrate({ category: categoryState }, <CategoryPage />, async (target) => {
+      const view = within(target);
+      const status = await view.findByText('Загружаем параметры фильтрации…');
+      const card = view.getByText('SSR chair: 120 / 9');
+      expect(status).toHaveClass('sr-only');
+      expect(status).toHaveAttribute('role', 'status');
+      await act(async () => pending.resolve({ filters: { colors: [], sizes: [], attributes: [] } }));
+      expect(status).not.toBeInTheDocument();
+      expect(view.getByText('SSR chair: 120 / 9')).toBe(card);
       expect(fakes.api.products.list).not.toHaveBeenCalled();
     }, '/catalog/chairs');
   });

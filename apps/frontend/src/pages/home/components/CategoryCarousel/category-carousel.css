@@ -1,0 +1,50 @@
+/* Swiper reads these widths on init and resize. Keep the same grid in SSR. */
+.category-carousel-layout {
+  --category-offset: var(--category-offset-mobile);
+  --category-slide: 150px;
+}
+
+.category-carousel-layout .swiper-slide {
+  width: var(--category-slide);
+}
+
+.category-carousel:not(.swiper-initialized) .swiper-wrapper {
+  gap: var(--category-gap);
+  transform: translateX(var(--category-offset));
+}
+
+/* The fade spans two cards, including before Swiper's first measurement.
+   Use the carousel width, not the width of the whole viewport. */
+.category-carousel-layout .category-carousel-fade {
+  width: calc(2 * var(--category-slide));
+}
+
+/* Swipe remains inside Swiper; the decorative edge must not widen the page in WebKit. */
+.category-carousel-layout .category-carousel-fade-end {
+  right: 0;
+}
+
+@media (min-width: 550px) {
+  .category-carousel-layout {
+    --category-per-view: var(--category-cards-small);
+    --category-offset: var(--category-offset-tablet);
+    /* Swiper's numeric slidesPerView uses its width minus both edge offsets. */
+    --category-slide: calc(
+      (100% - 2 * var(--category-offset) + var(--category-gap)) / var(--category-per-view) -
+        var(--category-gap)
+    );
+  }
+}
+
+@media (min-width: 769px) {
+  .category-carousel-layout {
+    --category-per-view: var(--category-cards-medium);
+  }
+}
+
+@media (min-width: 980px) {
+  .category-carousel-layout {
+    --category-per-view: var(--category-cards-large);
+    --category-offset: var(--category-offset-desktop);
+  }
+}
