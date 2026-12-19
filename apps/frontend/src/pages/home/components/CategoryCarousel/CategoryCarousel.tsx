@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import CategoryCard from './CategoryCard';
 import type { CategoryCardItem } from './CategoryCard';
@@ -14,6 +15,7 @@ interface CategoryCarouselProps {
 
 /** Дробное число карточек — намеренно: край следующей подсказывает, что список едет */
 const PER_VIEW = { base: 7.14, md: 4.2, sm: 3.2 };
+const GAP = 16;
 
 /** Карусель идёт от края до края: боковых отступов страницы у неё нет */
 const FULL_WIDTH = 'mx-auto w-full max-w-[1440px]';
@@ -32,35 +34,40 @@ const EDGE = {
   base: { before: 100, after: 100 },
 };
 
+const geometry = {
+  '--category-gap': `${GAP}px`,
+  '--category-offset-mobile': `${EDGE.vsm.before}px`,
+  '--category-offset-tablet': `${EDGE.sm.before}px`,
+  '--category-offset-desktop': `${EDGE.base.before}px`,
+  '--category-cards-small': PER_VIEW.sm,
+  '--category-cards-medium': PER_VIEW.md,
+  '--category-cards-large': PER_VIEW.base,
+} as CSSProperties;
+
 export default function CategoryCarousel({ items = [], className }: CategoryCarouselProps) {
-  const { isBeginning, isEnd, slideWidth, swiperProps, prev, next } = useCarouselEdges();
+  const { isBeginning, isEnd, swiperProps, prev, next } = useCarouselEdges();
 
   if (!items.length) return null;
 
-  // Полоса вдвое шире карточки: узкой не хватает, чтобы увести край в белый
-  const fadeWidth = slideWidth * 2;
-
   return (
     <section className={cn(FULL_WIDTH, 'relative pt-[54px] max-md:pt-8', className)}>
-      <div className="relative">
+      <div className="category-carousel-layout relative" style={geometry}>
         <Swiper
-          spaceBetween={16}
+          className="category-carousel"
+          spaceBetween={GAP}
           slidesPerView="auto"
           slidesOffsetBefore={EDGE.vsm.before}
           slidesOffsetAfter={EDGE.vsm.after}
           breakpoints={{
             550: {
-              slidesPerView: PER_VIEW.sm,
               slidesOffsetBefore: EDGE.sm.before,
               slidesOffsetAfter: EDGE.sm.after,
             },
             769: {
-              slidesPerView: PER_VIEW.md,
               slidesOffsetBefore: EDGE.md.before,
               slidesOffsetAfter: EDGE.md.after,
             },
             980: {
-              slidesPerView: PER_VIEW.base,
               slidesOffsetBefore: EDGE.base.before,
               slidesOffsetAfter: EDGE.base.after,
             },
@@ -68,7 +75,7 @@ export default function CategoryCarousel({ items = [], className }: CategoryCaro
           {...swiperProps}
         >
           {items.map((item) => (
-            <SwiperSlide key={item.id} className="max-vsm:!w-[150px]">
+            <SwiperSlide key={item.id}>
               <CategoryCard item={item} />
             </SwiperSlide>
           ))}
@@ -77,10 +84,9 @@ export default function CategoryCarousel({ items = [], className }: CategoryCaro
         <CarouselFade
           side="left"
           hidden={isBeginning}
-          width={fadeWidth}
-          className="max-md:hidden"
+          className="category-carousel-fade max-md:hidden"
         />
-        <CarouselFade side="right" hidden={isEnd} width={fadeWidth} className="max-md:hidden" />
+        <CarouselFade side="right" hidden={isEnd} className="category-carousel-fade max-md:hidden" />
 
         <CarouselArrow
           side="prev"

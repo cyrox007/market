@@ -1,3 +1,5 @@
+@import './pages/home/components/CategoryCarousel/category-carousel.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
