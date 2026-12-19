@@ -1,13 +1,12 @@
-import { useRef, useState } from 'react';
 import { SmartLink } from '../../../../../components/ui/primitives';
 import { SliderArrowIcon } from '../../../../../components/ui/icons/slider-arrow';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import { Autoplay } from 'swiper/modules';
-import type { Swiper as SwiperType } from 'swiper';
 import { Badge } from '../../../../../components/ui/primitives';
 import { cn } from '../../../../../lib/cn';
 import type { PromoItem } from '../lib/promo-types';
 import SlideImage from '../../SlideImage';
+import { PROMO_AUTOPLAY, usePromoCarousel } from '../../../lib/use-promo-carousel';
 
 import 'swiper/css';
 
@@ -16,16 +15,15 @@ interface PromoSliderProps {
   className?: string;
 }
 
-const AUTOPLAY_DELAY = 6000;
-
 const ARROW =
   'absolute top-1/2 z-10 h-[37px] w-[17px] -translate-y-1/2 text-ink-inverse outline-none transition-opacity hover:opacity-70 focus-visible:opacity-70 max-vsm:hidden';
 
 /** Большая карточка блока: карусель промо. Замеры из Figma — market-docs/17-promo-board.md */
 export default function PromoSlider({ slides, className }: PromoSliderProps) {
-  const swiperRef = useRef<SwiperType | null>(null);
-  const progressRef = useRef<HTMLSpanElement>(null);
-  const [active, setActive] = useState(0);
+  const carousel = usePromoCarousel(slides, { critical: true });
+  const { active, swiperRef, progressRef } = carousel;
+
+  if (!slides.length) return null;
 
   return (
     <div className={cn('relative isolate overflow-hidden rounded-card bg-surface-grey', className)}>
@@ -33,17 +31,16 @@ export default function PromoSlider({ slides, className }: PromoSliderProps) {
         modules={[Autoplay]}
         onSwiper={(instance) => (swiperRef.current = instance)}
         loop={slides.length > 1}
-        autoplay={{ delay: AUTOPLAY_DELAY, disableOnInteraction: false, pauseOnMouseEnter: true }}
-        onSlideChange={(instance) => setActive(instance.realIndex)}
-        // Событие Swiper, а не свой таймер: оно замирает вместе с автопрокруткой на паузе
-        onAutoplayTimeLeft={(_instance, _timeLeft, progress) => {
-          if (progressRef.current) progressRef.current.style.width = `${(1 - progress) * 100}%`;
-        }}
+        autoplay={slides.length > 1 ? PROMO_AUTOPLAY : false}
+        onSlideChange={carousel.onSlideChange}
+        onSlideChangeTransitionStart={carousel.onSlideChangeTransitionStart}
+        onSlideChangeTransitionEnd={carousel.onSlideChangeTransitionEnd}
+        onAutoplayTimeLeft={carousel.onAutoplayTimeLeft}
         className="size-full"
       >
-        {slides.map((slide) => (
+        {slides.map((slide, index) => (
           <SwiperSlide key={slide.id}>
-            <PromoSlide slide={slide} />
+            <PromoSlide slide={slide} imageProps={carousel.imageProps(slide, index)} />
           </SwiperSlide>
         ))}
       </Swiper>
@@ -101,12 +98,18 @@ export default function PromoSlider({ slides, className }: PromoSliderProps) {
   );
 }
 
-function PromoSlide({ slide }: { slide: PromoItem }) {
+function PromoSlide({
+  slide,
+  imageProps,
+}: {
+  slide: PromoItem;
+  imageProps: Pick<React.ComponentProps<typeof SlideImage>, 'mode' | 'onSettled'>;
+}) {
   const { title, description, badge, image, imageMobile, to } = slide;
 
   const content = (
     <>
-      <SlideImage image={image} imageMobile={imageMobile} />
+      <SlideImage image={image} imageMobile={imageMobile} {...imageProps} />
 
       {/* Тень из макета: чёрный 60% слева, к правому краю сходит на нет */}
       <div className="absolute inset-0 -z-10 bg-gradient-to-r from-black/60 to-transparent" />
