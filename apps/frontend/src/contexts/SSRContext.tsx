@@ -14,7 +14,7 @@ export function SSRProvider({ children, data }: SSRProviderProps) {
   const [storefrontRead] = useState(() => createStorefrontReader((regionId) => api.storefront.bootstrap(regionId)));
   const [receivedAt] = useState(() => Date.now());
   const value = useMemo(() => ({
-    data: data.product ? { ...data, productSnapshotReceivedAt: receivedAt } : data,
+    data: data.product || data.productNotFoundSlug ? { ...data, productSnapshotReceivedAt: receivedAt } : data,
     storefrontRead,
   }), [data, receivedAt, storefrontRead]);
   return <SSRContext.Provider value={value}>{children}</SSRContext.Provider>;

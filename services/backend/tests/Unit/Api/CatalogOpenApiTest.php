@@ -21,6 +21,27 @@ class CatalogOpenApiTest extends TestCase
         }
     }
 
+    public function test_product_progressive_loading_documents_optional_lists_and_delivery_context(): void
+    {
+        $spec = json_decode(file_get_contents(__DIR__.'/../../../public/api-docs/openapi.json'), true, 512, JSON_THROW_ON_ERROR);
+        $show = $spec['paths']['/api/v1/products/{slug}']['get'];
+        $parameters = array_column($show['parameters'], null, 'name');
+        $response = $show['responses']['200']['content']['application/json']['schema'];
+        foreach (['related', 'bundle'] as $field) {
+            $flag = $parameters['include_'.$field];
+            $this->assertFalse($flag['required']);
+            $this->assertTrue($flag['schema']['default']);
+            $this->assertSame('array', $response['properties'][$field]['properties']['data']['type']);
+            $this->assertNotContains($field, $response['required'] ?? []);
+        }
+
+        $related = $spec['paths']['/api/v1/products/{id}/related']['get'];
+        $context = array_column($related['parameters'], 'name');
+        foreach (['shipping_location_id', 'region_id', 'directory_external_id', 'latitude', 'longitude'] as $field) {
+            $this->assertContains($field, $context);
+        }
+    }
+
     public function test_catalog_and_count_document_shared_filters_and_facet_semantics(): void
     {
         $spec = json_decode(file_get_contents(__DIR__.'/../../../public/api-docs/openapi.json'), true, 512, JSON_THROW_ON_ERROR);

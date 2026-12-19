@@ -1,8 +1,8 @@
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import type { ProductDetail, ProductVariant, ColorSolution } from '../../../lib/api';
-import { chooseValue, defaultVariant, isValueAvailable, variantFromParam } from '../lib/variants';
+import type { ProductDetail, ColorSolution } from '../../../lib/api';
+import { chooseValue, isValueAvailable, resolveProductVariant, VARIANT_PARAM } from '../lib/variants';
 
-export const VARIANT_PARAM = 'variant';
+export { VARIANT_PARAM };
 
 export interface VariantAttributeView {
   slug: string;
@@ -24,10 +24,11 @@ export interface VariantAttributeView {
 export function useVariantSelection(product: ProductDetail) {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  // Страницу открывают и на родителе, и на самом предложении: каталог отдаёт
-  // отдельные позиции и ведёт прямо на них (market-docs/61)
   const groups = product.color_options ?? [];
-  const variants = (product.is_variable || product.is_variant ? (product.variants ?? []) : []).map(
+  const { variants: rawVariants, selectedVariant: selected } = resolveProductVariant(
+    product, params.get(VARIANT_PARAM),
+  );
+  const variants = rawVariants.map(
     (variant) =>
       groups.length
         ? {
@@ -52,12 +53,8 @@ export function useVariantSelection(product: ProductDetail) {
           }
         : variant,
   );
+  const selectedVariant = variants.find((variant) => variant.id === selected?.id) ?? null;
   const isKit = Boolean(product.is_sellable_bundle);
-
-  const selectedVariant: ProductVariant | null =
-    variantFromParam(variants, params.get(VARIANT_PARAM)) ??
-    (product.is_variant ? variants.find((v) => v.id === product.id) : undefined) ??
-    defaultVariant(variants, isKit);
 
   const attributes: VariantAttributeView[] = selectedVariant
     ? [

@@ -965,6 +965,8 @@ class ProductController extends Controller
      *         required=false,
      *         @OA\Schema(type="integer")
      *     ),
+     *     @OA\Parameter(name="include_related", in="query", description="0 — не вычислять и не возвращать похожие товары", @OA\Schema(type="boolean", default=true)),
+     *     @OA\Parameter(name="include_bundle", in="query", description="0 — не вычислять редакционную подборку; продаваемые комплекты по-прежнему описаны в product", @OA\Schema(type="boolean", default=true)),
      *     @OA\Response(
      *         response=200,
      *         description="Детальная информация о товаре",
@@ -1047,21 +1049,27 @@ class ProductController extends Controller
             }
         }
 
-        $parentForLists = $this->resolveParentProductForLists($product);
         $request->merge(['_list_view' => true]);
-        $bundleItems = $this->fetchBundleProducts($parentForLists);
-        $relatedItems = $this->fetchRelatedProducts($parentForLists);
+        // Omitted flags preserve the original response for existing consumers.
+        $includeBundle = $request->boolean('include_bundle', true);
+        $includeRelated = $request->boolean('include_related', true);
+        $payload = ['product' => new ProductDetailResource($product), 'variant_info' => null];
 
-        return response()->json([
-            'product' => new ProductDetailResource($product),
-            'variant_info' => null,
-            'bundle' => [
-                'data' => ProductResource::collection($bundleItems)->resolve($request),
-            ],
-            'related' => [
-                'data' => ProductResource::collection($relatedItems)->resolve($request),
-            ],
-        ]);
+        if ($includeBundle || $includeRelated) {
+            $parentForLists = $this->resolveParentProductForLists($product);
+            if ($includeBundle) {
+                $payload['bundle'] = [
+                    'data' => ProductResource::collection($this->fetchBundleProducts($parentForLists))->resolve($request),
+                ];
+            }
+            if ($includeRelated) {
+                $payload['related'] = [
+                    'data' => ProductResource::collection($this->fetchRelatedProducts($parentForLists))->resolve($request),
+                ];
+            }
+        }
+
+        return response()->json($payload);
     }
 
     /**
@@ -1574,7 +1582,7 @@ class ProductController extends Controller
             $this->regionRuleService->preloadRulesForLocation($location);
         }
 
-        $product = Product::with(['parentProduct', 'taxons', 'relatedProducts', 'manufacturer'])->active()->findOrFail($id);
+        $product = Product::with('parentProduct')->active()->findOrFail($id);
         $product = $this->resolveParentProductForLists($product);
         abort_unless($this->productHasActiveState($product), 404);
 

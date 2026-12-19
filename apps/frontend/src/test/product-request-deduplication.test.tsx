@@ -1,3 +1,4 @@
+import { PRODUCT_CORE_PARAMS } from '../lib/product-list-search';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Link, Route, Routes, useParams } from 'react-router-dom';
 import { SWRConfig } from 'swr';
@@ -111,7 +112,7 @@ describe('A02 product requests through shared cards and SWR', () => {
     fireEvent.click(chairLink());
     metric('hover/pointer/open pending', get.mock.calls);
     try {
-      expect(get).toHaveBeenCalledExactlyOnceWith('chair', {});
+      expect(get).toHaveBeenCalledExactlyOnceWith('chair', PRODUCT_CORE_PARAMS);
     } finally {
       await act(async () => slow.resolve(reply()));
     }
@@ -125,7 +126,7 @@ describe('A02 product requests through shared cards and SWR', () => {
     expect(get).not.toHaveBeenCalled();
     fireEvent.click(chairLink());
     expect(await screen.findByText('120 / 9')).toBeInTheDocument();
-    expect(get).toHaveBeenCalledExactlyOnceWith('chair', {});
+    expect(get).toHaveBeenCalledExactlyOnceWith('chair', PRODUCT_CORE_PARAMS);
   });
 
   it('requests once without preloading, then reuses the warm cache on return', async () => {
@@ -135,7 +136,7 @@ describe('A02 product requests through shared cards and SWR', () => {
     fireEvent.click(chairLink());
     expect(await screen.findByText('120 / 9')).toBeInTheDocument();
     const coldMs = performance.now() - cold;
-    expect(get).toHaveBeenCalledExactlyOnceWith('chair', {});
+    expect(get).toHaveBeenCalledExactlyOnceWith('chair', PRODUCT_CORE_PARAMS);
     fireEvent.click(screen.getByRole('link', { name: 'Catalog' }));
     const warm = performance.now();
     fireEvent.click(chairLink());
@@ -156,7 +157,7 @@ describe('A02 product requests through shared cards and SWR', () => {
     const slow = deferred<ProductPagePayload>();
     get.mockReturnValue(slow.promise);
     mount({ path: '/product/chair', consumers: 2 });
-    expect(get).toHaveBeenCalledExactlyOnceWith('chair', {});
+    expect(get).toHaveBeenCalledExactlyOnceWith('chair', PRODUCT_CORE_PARAMS);
     await act(async () => slow.resolve(reply()));
     expect(screen.getAllByText('120 / 9')).toHaveLength(2);
   });
@@ -171,7 +172,7 @@ describe('A02 product requests through shared cards and SWR', () => {
       </SWRConfig>
     </MemoryRouter>;
     const { rerender } = render(tree(true));
-    expect(get).toHaveBeenCalledExactlyOnceWith('chair', {});
+    expect(get).toHaveBeenCalledExactlyOnceWith('chair', PRODUCT_CORE_PARAMS);
     rerender(tree(false));
     await act(async () => slow.resolve(reply()));
     expect(within(screen.getByRole('region', { name: 'second' })).getByText('120 / 9')).toBeInTheDocument();
@@ -200,8 +201,8 @@ describe('A02 product requests through shared cards and SWR', () => {
     const { rerender } = render(tree('lipetsk'));
     rerender(tree('voronezh'));
     expect(get.mock.calls).toEqual([
-      ['chair', { region_id: 7, directory_external_id: 'lipetsk' }],
-      ['chair', { region_id: 7, directory_external_id: 'voronezh' }],
+      ['chair', { ...PRODUCT_CORE_PARAMS, region_id: 7, directory_external_id: 'lipetsk' }],
+      ['chair', { ...PRODUCT_CORE_PARAMS, region_id: 7, directory_external_id: 'voronezh' }],
     ]);
     await act(async () => fresh.resolve(reply(145, 3)));
     await act(async () => old.resolve(reply(111, 8)));
@@ -237,7 +238,7 @@ describe('A02 product requests through shared cards and SWR', () => {
     clock.mockReturnValue(initial + 60_001);
     fireEvent.click(chairLink());
     expect(await screen.findByText('120 / 9')).toBeInTheDocument();
-    expect(get).toHaveBeenCalledExactlyOnceWith('chair', {});
+    expect(get).toHaveBeenCalledExactlyOnceWith('chair', PRODUCT_CORE_PARAMS);
   });
 });
 

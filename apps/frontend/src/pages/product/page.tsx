@@ -10,7 +10,7 @@ import { useProductPage } from './hooks/useProductPage';
 
 export default function ProductPage() {
   const { slug } = useParams<{ slug: string }>();
-  const { product, status, related, isRefreshing, retry, directoryUnavailable } = useProductPage(slug);
+  const { product, status, isRefreshing, retry, directoryUnavailable } = useProductPage(slug);
   // canonical без ?variant, если бэк его не прислал; эффект — только в браузере
   const seo = product?.seo;
   usePageSeo(
@@ -32,7 +32,6 @@ export default function ProductPage() {
     <ProductContent
       key={product.slug}
       product={product}
-      related={related}
       isRefreshing={isRefreshing}
     />
   );
