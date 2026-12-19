@@ -86,7 +86,7 @@ export default function CategoryCarousel({ items = [], className }: CategoryCaro
           hidden={isBeginning}
           className="category-carousel-fade max-md:hidden"
         />
-        <CarouselFade side="right" hidden={isEnd} className="category-carousel-fade max-md:hidden" />
+        <CarouselFade side="right" hidden={isEnd} className="category-carousel-fade category-carousel-fade-end max-md:hidden" />
 
         <CarouselArrow
           side="prev"

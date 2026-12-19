@@ -71,9 +71,9 @@ export default {
 
       fontFamily: {
         // Переопределяет дефолтный стек Tailwind: Inter становится шрифтом всего сайта
-        sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Arial', 'sans-serif'],
+        sans: ['Inter', 'Storefront Inter Fallback', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Arial', 'sans-serif'],
         // Только крупные заголовки
-        display: ['Onest', 'Inter', 'system-ui', 'sans-serif'],
+        display: ['Onest', 'Storefront Onest Fallback', 'Inter', 'system-ui', 'sans-serif'],
       },
 
       /**

@@ -19,6 +19,11 @@
   width: calc(2 * var(--category-slide));
 }
 
+/* Swipe remains inside Swiper; the decorative edge must not widen the page in WebKit. */
+.category-carousel-layout .category-carousel-fade-end {
+  right: 0;
+}
+
 @media (min-width: 550px) {
   .category-carousel-layout {
     --category-per-view: var(--category-cards-small);
