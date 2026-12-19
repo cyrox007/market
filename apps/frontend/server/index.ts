@@ -90,7 +90,8 @@ export async function createServer() {
   app.use('*', async (req: Request, res: Response, next: NextFunction) => {
     if (requestHasAuthSession(req.cookies)) res.setHeader('Cache-Control', 'private, no-store');
     // Never put session-specific private-offer prices into the shared SSR cache.
-    const privateOffer = /^\d+$/.test(new URL(req.originalUrl, 'http://ssr.local').searchParams.get('offer') || '');
+    const originalRequest = new URL(req.originalUrl, 'http://ssr.local');
+    const privateOffer = /^\d+$/.test(originalRequest.searchParams.get('offer') || '');
     if (privateOffer || /\/offer\//.test(req.path)) {
       res.setHeader('Cache-Control', 'private, no-store');
       res.setHeader('Referrer-Policy', 'no-referrer');
@@ -142,7 +143,7 @@ export async function createServer() {
 
     try {
       // Создаем SSR контекст с данными пользователя и счетчиков
-      const ssrContext: SSRContext = { privateOfferContext: new URL(req.originalUrl, 'http://ssr.local').searchParams.get('offer') };
+      const ssrContext: SSRContext = { privateOfferContext: originalRequest.searchParams.get('offer') };
 
       let sharedData: Promise<void> | undefined;
       let pageStart: number | undefined;
@@ -281,7 +282,8 @@ export async function createServer() {
                   loadProduct,
                   { ttl: 300 },
                 ));
-            // Отзывы — в HTML вместе с товаром (market-docs/57-задачи/10)
+            // Ограничение SSR: ждём отзывы для HTML/SEO (market-docs/57-задачи/10).
+            // Оптимизация этого ожидания требует сохранения SEO-контракта.
             const productId = ssrContext.product?.product?.id;
             if (productId && ssrContext.product.product.reviews_count > 0) {
               try {
@@ -552,12 +554,13 @@ export async function createServer() {
       // SEO в <head>; нет canonical — адрес страницы (market-docs/55)
       const proto = req.get('x-forwarded-proto')?.split(',')[0] || req.protocol;
       // У товара canonical без ?variant — один адрес на все варианты (market-docs/57)
-      const pagePath = ssrContext.product ? req.path : req.originalUrl;
+      const pagePath = ssrContext.product ? originalRequest.pathname : req.originalUrl;
       const pageUrl = `${proto}://${req.get('host')}${pagePath}`;
       template = applySeoToHead(template, ssrContext.seo, pageUrl);
       // Do not publish personalized price or availability as public structured data.
       if (ssrContext.product?.product && !privateOffer && !requestHasAuthSession(req.cookies)) {
-        template = applyProductJsonLd(template, ssrContext.product.product, pageUrl);
+        // Read the same query as StaticRouter without adding it to the canonical URL.
+        template = applyProductJsonLd(template, ssrContext.product.product, pageUrl, originalRequest.search);
       }
 
       // Вставляем рендеренный HTML и initial state

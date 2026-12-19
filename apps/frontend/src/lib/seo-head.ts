@@ -1,6 +1,14 @@
 import type { ProductDetail, SeoMeta } from './api';
 import { availabilityOf } from './availability';
 import { canonicalForPage } from './canonical';
+import {
+  isVariableParent,
+  productOfferArticle,
+  productOfferImages,
+  productOfferNeedsPriceConfirmation,
+  resolveProductVariant,
+  VARIANT_PARAM,
+} from '../pages/product/lib/variants';
 
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -86,8 +94,18 @@ export function applySeoToHead(
 
 
 /** Public-only product metadata from the same SKU payload as the HTML. */
-export function applyProductJsonLd(template: string, product: ProductDetail, pageUrl: string): string {
-  if (!product.name || !Number.isFinite(product.price) || product.price < 0) return template;
+export function applyProductJsonLd(
+  template: string, product: ProductDetail, pageUrl: string, search: string,
+): string {
+  const { selectedVariant } = resolveProductVariant(product, new URLSearchParams(search).get(VARIANT_PARAM));
+  const item = selectedVariant ?? product;
+  if (
+    !product.name ||
+    (!selectedVariant && isVariableParent(product)) ||
+    productOfferNeedsPriceConfirmation(product, selectedVariant) ||
+    !Number.isFinite(item.price) ||
+    item.price < 0
+  ) return template;
   const toHttpUrl = (value: string | null | undefined) => {
     if (!value) return undefined;
     try {
@@ -98,9 +116,9 @@ export function applyProductJsonLd(template: string, product: ProductDetail, pag
     }
   };
   const url = toHttpUrl(product.seo?.canonical_url) ?? toHttpUrl(pageUrl);
-  const pictures = product.images?.length ? product.images : [product.image_hd ?? product.image];
+  const pictures = productOfferImages(product, selectedVariant);
   const images = pictures.map(toHttpUrl).filter((value): value is string => Boolean(value));
-  const stock = availabilityOf(product).status;
+  const stock = availabilityOf(item).status;
   const availability = stock === 'in_stock' ? 'InStock' : stock === 'backorder' ? 'BackOrder' : 'OutOfStock';
   const reviewCount = product.reviews_count ?? 0;
   const rating = Number(product.rating);
@@ -108,10 +126,10 @@ export function applyProductJsonLd(template: string, product: ProductDetail, pag
     '@context': 'https://schema.org',
     '@type': 'Product',
     name: product.name,
-    sku: product.sku ?? undefined,
+    sku: productOfferArticle(product, selectedVariant) || item.sku || undefined,
     description: product.seo?.description ?? undefined,
     image: images.length ? images : undefined,
-    offers: { '@type': 'Offer', url, price: product.price, priceCurrency: 'RUB', availability: `https://schema.org/${availability}` },
+    offers: { '@type': 'Offer', url, price: item.price, priceCurrency: 'RUB', availability: `https://schema.org/${availability}` },
     aggregateRating: reviewCount > 0 && rating >= 1 && rating <= 5
       ? { '@type': 'AggregateRating', ratingValue: rating, reviewCount }
       : undefined,

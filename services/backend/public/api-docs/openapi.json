@@ -5547,7 +5547,7 @@
       "get": {
         "operationId": "getProduct",
         "summary": "Получить детальную информацию о товаре",
-        "description": "Возвращает детальную информацию о товаре по slug. Поддерживает получение конкретной вариации по параметрам color_options и size.",
+        "description": "Возвращает детальную информацию о товаре по slug. Поддерживает получение конкретной вариации по параметрам color_options и size. Без флагов ответ сохраняет прежний формат с подборками related и bundle. Значение 0 или false отключает только соответствующую подборку; состав продаваемого комплекта остаётся в product.",
         "tags": [
           "Products"
         ],
@@ -5602,6 +5602,26 @@
               "type": "object"
             },
             "description": "Выбор вариации по атрибутам: attributes[slug]=value"
+          },
+          {
+            "name": "include_related",
+            "in": "query",
+            "required": false,
+            "description": "Отключить вычисление и поле related: 0 или false.",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "include_bundle",
+            "in": "query",
+            "required": false,
+            "description": "Отключить вычисление и поле bundle: 0 или false. Не влияет на состав продаваемого комплекта в product.",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
           }
         ],
         "responses": {
@@ -5618,6 +5638,30 @@
                     "variant_info": {
                       "type": "object",
                       "nullable": true
+                    },
+                    "related": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        }
+                      },
+                      "description": "Поле отсутствует при include_related=0 или false."
+                    },
+                    "bundle": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        }
+                      },
+                      "description": "Поле отсутствует при include_bundle=0 или false."
                     }
                   }
                 }
@@ -6083,7 +6127,7 @@
       "get": {
         "operationId": "getRelatedProducts",
         "summary": "Получить похожие товары",
-        "description": "Возвращает список похожих товаров из той же категории (до 4 штук)",
+        "description": "Возвращает ту же редакционную подборку, что и related в полном ответе карточки. Для предложения используется подборка его родителя. Контекст доставки применяется к цене и наличию возвращаемых товаров.",
         "tags": [
           "Products"
         ],
@@ -6100,12 +6144,49 @@
           {
             "name": "region_id",
             "in": "query",
-            "description": "ID региона доставки для расчета цен",
+            "description": "Устаревший параметр локации доставки; используется, если shipping_location_id не задан.",
             "required": false,
             "schema": {
               "type": "integer"
             },
             "example": 558
+          },
+          {
+            "name": "shipping_location_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Приоритетный параметр локации (региональные цены/видимость)"
+          },
+          {
+            "name": "directory_external_id",
+            "in": "query",
+            "description": "GUID объекта справочника: регион, населённый пункт или здание. Определяет покрытие складов; не равен бизнес region_id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "latitude",
+            "in": "query",
+            "description": "Широта для расстояния; передаётся парой с longitude.",
+            "schema": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            }
+          },
+          {
+            "name": "longitude",
+            "in": "query",
+            "description": "Долгота для расстояния; передаётся парой с latitude.",
+            "schema": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
           }
         ],
         "responses": {
@@ -6129,6 +6210,12 @@
           },
           "404": {
             "description": "Товар не найден"
+          },
+          "422": {
+            "description": "Локация не найдена или отключена либо параметры адреса некорректны"
+          },
+          "503": {
+            "description": "Временно недоступен справочник адресов при запросе directory_external_id"
           }
         }
       }

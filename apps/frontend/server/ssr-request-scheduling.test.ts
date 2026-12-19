@@ -96,6 +96,24 @@ async function apiReply(req: IncomingMessage) {
       : hit.cookie?.includes('=buyer-b') && !hit.offer ? 108 : 120;
     return { status: 200, body: { product: { id: 19, slug: 'chair', name: 'Fixture Chair', images: ['/chair.jpg'], rating: 4.5, reviews_count: 1, in_stock: true, price } } };
   }
+  if (hit.path === '/products/sofa' || hit.path === '/products/sofa-blue' || hit.path === '/products/kit') {
+    const isOffer = hit.path.endsWith('-blue');
+    const isKit = hit.path.endsWith('/kit');
+    const blue = {
+      id: 21, slug: 'sofa-blue', sku: 'BLUE', external_id: '0021',
+      price: hit.cookie?.includes('=buyer-a') ? 250 : 300,
+      in_stock: false, available_to_order: true, images: ['/blue.jpg'], is_bundle_configured: false,
+    };
+    const green = {
+      id: 22, slug: 'sofa-green', sku: 'GREEN', external_id: '0022', price: isKit ? 800 : 400,
+      in_stock: true, images: [], is_bundle_configured: true,
+    };
+    return { status: 200, body: { product: {
+      id: 20, slug: 'sofa', price: 999, ...(isOffer ? blue : {}), name: 'Fixture Sofa',
+      is_variable: !isOffer, is_variant: isOffer, is_sellable_bundle: isKit,
+      images: ['/parent.jpg'], variants: [blue, green],
+    } } };
+  }
   if (hit.path === '/categories/chairs') {
     return { status: 200, body: { category: { slug: 'chairs', id: 4, seo: {
       title: 'Fixture category SEO',
@@ -288,11 +306,53 @@ describe('SSR request scheduling', () => {
     });
   });
 
-  it('does not publish the session price as structured product metadata', async () => {
-    const response = await fetch(origin + '/product/chair?offer=42', { headers: { Cookie: 'laravel-session=buyer-a' } });
+  it.each([
+    ['/product/sofa', 400, '0022', '/parent.jpg', 'InStock'],
+    ['/product/sofa-blue', 300, '0021', '/blue.jpg', 'BackOrder'],
+    ['/product/sofa?variant=21', 300, '0021', '/blue.jpg', 'BackOrder'],
+    ['/product/sofa?variant=999', 400, '0022', '/parent.jpg', 'InStock'],
+    ['/product/kit', 800, '0022', '/parent.jpg', 'InStock'],
+  ])('publishes the visible offer in structured data at %s', async (path, price, sku, image, stock) => {
+    const response = await fetch(origin + path);
+    expect(response.status).toBe(200);
     const html = await response.text();
-    expect(readInitialState(html).product?.product.price).toBe(42);
+    const schema = JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)![1]);
+    expect(schema).toMatchObject({
+      sku, image: [origin + image],
+      offers: { price, availability: 'https://schema.org/' + stock },
+    });
+    expect(schema.offers.url).toBe(origin + path.split('?')[0]);
+    expect(html).toContain(`<link rel="canonical" href="${origin + path.split('?')[0]}">`);
+  });
+
+  it('does not advertise a kit offer whose price must be confirmed', async () => {
+    const response = await fetch(origin + '/product/kit?variant=21');
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain('application/ld+json');
+  });
+
+  it.each([
+    ['?offer=42', 'laravel-session=buyer-a', 42],
+    ['', 'laravel-session=buyer-a', 95],
+    ['?offer=42', '', 120],
+  ])('does not publish structured metadata for private context %s / %s', async (query, cookie, price) => {
+    const response = await fetch(origin + '/product/chair' + query, {
+      headers: cookie ? { Cookie: cookie } : {},
+    });
+    const html = await response.text();
+    expect(readInitialState(html).product?.product.price).toBe(price);
     expect(html).not.toContain('application/ld+json');
+  });
+
+  it('does not expose a personalized variant price in JSON-LD or cache it for guests', async () => {
+    const path = '/product/sofa?variant=21';
+    const privateResponse = await fetch(origin + path, { headers: { Cookie: 'laravel-session=buyer-a' } });
+    const privateHtml = await privateResponse.text();
+    expect(readInitialState(privateHtml).product?.product.variants?.[0].price).toBe(250);
+    expect(privateHtml).not.toContain('application/ld+json');
+    const publicHtml = await (await fetch(origin + path)).text();
+    const schema = JSON.parse(publicHtml.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)![1]);
+    expect(schema.offers.price).toBe(300);
   });
 
   it('preserves product HTTP 404 and does not request secondary data for an absent product', async () => {
