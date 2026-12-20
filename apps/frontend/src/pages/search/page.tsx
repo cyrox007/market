@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import useSWR, { unstable_serialize, useSWRConfig } from 'swr';
 import { isSheetHistoryEntry, SearchInput } from '../../components/ui/primitives';
 import SortControl from '../../components/catalog/SortControl';
@@ -35,6 +35,7 @@ import ProductGrid from '../../components/catalog/ProductGrid';
 export default function Search() {
   const [searchParams, setSearchParams] = useSearchParams();
   const ssrData = useSSR();
+  const entryKey = useLocation().key;
   const pricing = useListingPricingContext();
   const { cache } = useSWRConfig();
   const { region, locality, locationReady } = useRegion();
@@ -109,8 +110,7 @@ export default function Search() {
       : null,
     {
       fallbackData: fallback,
-      revalidateOnMount: fallback ? false : undefined,
-      revalidateIfStale: !listingCacheIsFresh(cached),
+      revalidateIfStale: !listingCacheIsFresh(cached ?? fallback),
       revalidateOnFocus: false,
       shouldRetryOnError: false,
     },
@@ -120,6 +120,17 @@ export default function Search() {
       void mutate(fallback, { revalidate: false }).catch(() => {});
     }
   }, [cache, fallback, mutate, serializedKey]);
+  const previousVisit = useRef({ key: serializedKey, entryKey });
+  useEffect(() => {
+    const previous = previousVisit.current;
+    previousVisit.current = { key: serializedKey, entryKey };
+    // A same-key browser navigation keeps SWR mounted. Recheck only on entry
+    // transitions; do not make timestamp expiry a new polling mechanism.
+    if (serializedKey && previous.key === serializedKey && previous.entryKey !== entryKey &&
+      !listingCacheIsFresh(cache.get(serializedKey)?.data ?? fallback)) {
+      void mutate().catch(() => {});
+    }
+  }, [cache, entryKey, fallback, mutate, serializedKey]);
   const searchData = activeKey ? result?.response : undefined;
 
   const searchMeta = searchData?.meta;
@@ -137,6 +148,7 @@ export default function Search() {
       const newParams = new URLSearchParams();
       newParams.set('q', value);
       newParams.set('page', '1');
+      if (pricing.offer) newParams.set('offer', pricing.offer);
       setSearchParams(newParams);
     }
   };

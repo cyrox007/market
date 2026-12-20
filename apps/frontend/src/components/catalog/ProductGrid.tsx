@@ -6,6 +6,7 @@ import ProductCardSkeleton from '../ui/ProductCardSkeleton';
 
 interface ProductGridProps {
   products: Product[];
+  productPages?: ReadonlyMap<number, number>;
   isLoading: boolean;
   isLoadingMore: boolean;
   /** На экране прежний список, новый грузится */
@@ -22,6 +23,7 @@ const skeletons = (count: number) =>
 
 export default function ProductGrid({
   products,
+  productPages,
   isLoading,
   isLoadingMore,
   isRefreshing,
@@ -41,7 +43,7 @@ export default function ProductGrid({
       data-product-shop
     >
       {products.map((product, index) => (
-        <ProductCardConnected key={product.id} product={product} priority={index < 4} availabilityUnconfirmed={availabilityUnconfirmed} />
+        <ProductCardConnected key={product.id} product={product} listingPage={productPages?.get(product.id)} priority={index < 4} availabilityUnconfirmed={availabilityUnconfirmed} />
       ))}
       {isLoadingMore && skeletons(4)}
     </div>

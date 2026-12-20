@@ -35,8 +35,9 @@ const place={externalId:'1234567890123',name:region.name,label:'Сахалинс
 const kinds=['regular','variable','bundle'];
 const customerPath=(process.env.AUTH_MODE||'restored')==='restored';
 let cartCount=0, items=[], buyer=false, listFailure=0;
-const applyContext=(v,params)=> {
+const applyContext=(v,params,offer)=> {
   const local=params.get('directory_external_id')===place.externalId||params.get('region_id')==='47';
+  if(buyer===1&&offer==='42') return {...v,price:420000+v.id,old_price:null,stock:5};
   const prefix=buyer===2?'Цена второго покупателя':buyer?'Личная цена':local?'Цена в городе':'Общая цена';
   return {...v,name:prefix+' / '+v.name,price:(buyer===2?415000:buyer?325000:local?270000:180000)+v.id,old_price:null,stock:local?2:8};
 };
@@ -101,6 +102,7 @@ const api = createServer((req,res)=>{
     return delayImage?setTimeout(send,delayImage):send();
   }
   const hit={path, query:parsed.search, via: req.headers.origin ? 'browser' : 'SSR', at:Date.now(), method:req.method}; apiRequests.push(hit);
+  hit.offer=req.headers['x-private-price-context']??null;
   let body={data:[]};
   hit.buyer=buyer; hit.destination=parsed.searchParams.get('directory_external_id');
   if(path.endsWith('/auth/login')&&req.method==='POST') {
@@ -175,12 +177,12 @@ const api = createServer((req,res)=>{
     const source=parsed.searchParams.get('on_sale')==='1' ? products.filter(p=>p.on_sale) : products;
     const list=sort==='price'?[...source].sort((a,b)=>(direction==='desc'?-1:1)*(a.price-b.price)):source;
     if(listFailure) { const status=listFailure;return res.writeHead(status,{'Content-Type':'application/json','Retry-After':'1'}).end('{"error":"fixture response"}'); }
-    body={data:list.slice((p-1)*per,p*per).map(v=>applyContext(v,parsed.searchParams)),meta:{current_page:p,last_page:Math.ceil(list.length/per),per_page:per,total:list.length}};
+    body={data:list.slice((p-1)*per,p*per).map(v=>applyContext(v,parsed.searchParams,hit.offer)),meta:{current_page:p,last_page:Math.ceil(list.length/per),per_page:per,total:list.length}};
   }
   if(/\/products\/fixture-chair-\d+$/.test(path)) {
     const i=Number(path.split('-').at(-1));
     const p=products[i];
-    body={product:p?{...applyContext(p,parsed.searchParams),
+    body={product:p?{...applyContext(p,parsed.searchParams,hit.offer),
       ...(p.slug==='fixture-chair-0'?{is_variable:true,variants,variation_attributes:[{attribute_slug:'variant',attribute_name:'Цвет',type:'string',values:[
         {slug:'pine',name:'Сосна'},{slug:'oak',name:'Дуб'}]}]}:{})}:null};
 
@@ -256,6 +258,39 @@ try {
       await p.getByRole('button',{name:'Кабинет',exact:true}).filter({visible:true}).first().waitFor();
     };
     try{
+      if(id==='r06-offer'){
+        buyer=1;
+        await c.addCookies([{name:'laravel-session',value:'fixture-a06-auth',url:origin}]);
+        const catalog=await p.goto(origin+'/catalog/chairs?offer=42',{waitUntil:'domcontentloaded'});
+        assert.equal(catalog.status(),200);
+        assert.match((await catalog.allHeaders())['cache-control'],/no-store/);
+        await findPrice(420100);
+        await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+        const second=p.getByRole('link',{name:'Страница 2',exact:true});
+        assert.equal(new URL(await second.getAttribute('href'),origin).searchParams.get('offer'),'42');
+        await second.click();
+        await p.waitForURL(u=>u.searchParams.get('offer')==='42'&&u.searchParams.get('page')==='2');
+        await findPrice(420112);
+        const search=await p.goto(origin+'/search?q=chair&offer=42',{waitUntil:'domcontentloaded'});
+        assert.equal(search.status(),200);
+        await findPrice(420100);
+        const input=p.getByRole('searchbox',{name:'Поиск по каталогу'});
+        await input.fill('oak chair');
+        await input.press('Enter');
+        await p.waitForURL(u=>u.searchParams.get('q')==='oak chair'&&u.searchParams.get('offer')==='42');
+        await findPrice(420100);
+        const offerHits=apiRequests.slice(start).filter(r=>/\/products(?:\/search|\/filters)?$/.test(r.path));
+        assert(offerHits.some(r=>r.path.endsWith('/products/filters')&&r.via==='browser'));
+        assert(offerHits.some(r=>r.path.endsWith('/search')&&r.via==='SSR'));
+        assert(offerHits.length>=4&&offerHits.every(r=>r.offer==='42'),JSON.stringify(offerHits));
+        const guestStart=apiRequests.length;
+        buyer=false;
+        await c.clearCookies();
+        await p.goto(origin+'/catalog/chairs',{waitUntil:'domcontentloaded'});
+        await findPrice(180100);
+        assert(apiRequests.slice(guestStart).some(r=>r.path.endsWith('/products')&&r.offer===null));
+        changes.push({firstPrice:420100,secondPagePrice:420112,publicPrice:180100,offerRequests:offerHits.length});
+      }else{
       assert.equal((await p.goto(origin+'/catalog/chairs',{waitUntil:'domcontentloaded'})).status(),200);
       await findPrice(180100);
       await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
@@ -344,6 +379,7 @@ try {
         await findPrice(180100);
         await p.getByRole('alert').getByText('Не удалось загрузить товары').waitFor({state:'hidden'});
         changes.push({fault,retryRestored:true});
+      }
       }
       assert.equal(errors.length,0);
       if(process.env.SHOTS==='1')await p.screenshot({path:join(output,tag+'-'+id+'.png')});

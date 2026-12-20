@@ -115,7 +115,9 @@ async function apiReply(req: IncomingMessage) {
     } } };
   }
   if ((hit.path === '/products' || hit.path === '/products/search') && hit.params.get('page') === '3') {
-    const price = hit.cookie?.includes('=buyer-a') ? 95 : hit.cookie?.includes('=buyer-b') ? 108 : 120;
+    const price = hit.cookie?.includes('=buyer-a')
+      ? hit.offer === '42' ? 42 : 95
+      : hit.cookie?.includes('=buyer-b') ? 108 : 120;
     return { status: 200, body: { data: [{ id: 19, slug: 'chair', price }], meta: { current_page: 1 } } };
   }
   if (hit.path === '/categories/chairs' || hit.path === '/rooms/chairs') {
@@ -289,6 +291,26 @@ describe('SSR request scheduling', () => {
     expect(await Promise.all([readPrice('buyer-a'), readPrice('buyer-b'), readPrice()]))
       .toEqual([95, 108, 120]);
     expect(received.filter(({ path }) => path === endpoint)).toHaveLength(3);
+  });
+
+  it.each([
+    ['/catalog/chairs?page=3', '/products'],
+    ['/rooms/chairs?page=3', '/products'],
+    ['/search?q=chair&page=3', '/products/search'],
+  ])('forwards a private offer on %s without caching it as a guest result', async (route, endpoint) => {
+    const read = async (tail = '', session?: string) => {
+      const response = await fetch(origin + route + tail, {
+        headers: session ? { Cookie: `laravel-session=${session}` } : undefined,
+      });
+      const state = readInitialState(await response.text());
+      if (tail) expect(response.headers.get('cache-control')).toContain('no-store');
+      return (state.search?.products ?? state.category?.products)?.data[0]?.price;
+    };
+    expect(await read('&offer=42', 'buyer-a')).toBe(42);
+    expect(await read('&offer=42', 'buyer-b')).toBe(108);
+    expect(await read()).toBe(120);
+    expect(await read()).toBe(120);
+    expect(received.filter(({ path }) => path === endpoint).map(r => r.offer)).toEqual(['42', '42', undefined]);
   });
 
   it('does not count cache hits or share counters between concurrent requests', async () => {

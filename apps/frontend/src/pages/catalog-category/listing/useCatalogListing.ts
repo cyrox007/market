@@ -15,7 +15,7 @@ import {
   type CatalogQuery,
   type CatalogScope,
 } from '../../../lib/catalog-query';
-import { resolvePageRange, type PageRange } from './pageRange';
+import { rangeForHistoryPop, resolvePageRange, type PageRange } from './pageRange';
 import {
   listingCacheIsFresh,
   pageKey,
@@ -24,10 +24,9 @@ import {
   type PageKey,
 } from '../../../lib/catalog-listing/pageKey';
 import { sameParams } from './sameParams';
-import { readListingRange, writeListingRange } from '../../../lib/catalog-listing/historyRestoration';
+import { readListingAnchorPage, readListingRange, writeListingRange } from '../../../lib/catalog-listing/historyRestoration';
 import { snapshotTime } from '../../../lib/catalog-listing/viewFreshness';
-
-const MAX_RESTORED_PAGES = 20;
+import { subscribeToRevalidate } from '../../../lib/revalidate-cache';
 
 export interface ListingNavigation {
   key: string;
@@ -95,16 +94,22 @@ export function useCatalogListing({
     range: { from: query.page, to: query.page, filters },
     entryKey,
   }));
-  const remembered = canRememberRange && navigation?.pop ? readListingRange(navigation.key, navigation.url) : undefined;
-  const rememberedFrom = remembered && remembered.signature === filters && remembered.to === query.page &&
-    remembered.from > 0 && remembered.from <= remembered.to &&
-    remembered.to - remembered.from < MAX_RESTORED_PAGES ? remembered.from : undefined;
+  const restoreRange = useMemo(() => {
+    if (!canRememberRange || !navigation?.pop) return;
+    const saved = readListingRange(navigation.key, navigation.url);
+    if (!saved || saved.signature !== filters || saved.to !== query.page ||
+      saved.from <= 0 || saved.from > saved.to) return;
+    return {
+      saved,
+      window: rangeForHistoryPop(saved, readListingAnchorPage(navigation.key, navigation.url)),
+    };
+  }, [canRememberRange, filters, navigation?.key, navigation?.pop, navigation?.url, query.page]);
   const entryChanged = entryKey !== stored.entryKey;
   const append = navigation?.pop ? null : appending;
   const prior = stored.range;
-  const range = rememberedFrom !== undefined
-    ? prior.from === rememberedFrom && prior.to === query.page && prior.filters === filters
-      ? prior : { from: rememberedFrom, to: query.page, filters }
+  const range = restoreRange
+    ? prior.from === restoreRange.window.from && prior.to === restoreRange.window.to && prior.filters === filters
+      ? prior : { ...restoreRange.window, filters }
     : entryChanged && append !== query.page
       ? { from: query.page, to: query.page, filters }
       : resolvePageRange(prior, query.page, filters, append);
@@ -126,6 +131,12 @@ export function useCatalogListing({
   };
   const aggregateKey = serializeInfinite(getKey);
   const firstPageKey = getKey(0);
+  const cachedFirst = firstPageKey
+    ? cache.get(unstable_serialize(firstPageKey))?.data as LoadedPage | undefined
+    : undefined;
+  // A speculative load or previous visit may already have the updated page even
+  // if the aggregate is gone. Never rebuild it with the older document snapshot.
+  const fallback = fromServer && cachedFirst ? [cachedFirst] : fromServer;
 
   const {
     data: loaded,
@@ -143,12 +154,13 @@ export function useCatalogListing({
       loadedAt: Date.now(),
     }),
     {
-      fallbackData: fromServer,
+      fallbackData: fallback,
       initialSize,
       revalidateOnMount: fromServer ? false : undefined,
       revalidateIfStale: false,
       revalidateFirstPage: false,
       revalidateOnFocus: false,
+      revalidateOnReconnect: false, // The catalog reconnect below explicitly refreshes each visible page.
       keepPreviousData: !navigation?.pop,
       refreshInterval: 0,
       shouldRetryOnError: false,
@@ -157,12 +169,25 @@ export function useCatalogListing({
 
   // Seed the ordinary SWR page & aggregate rather than retaining private SSR responses on history entries.
   useEffect(() => {
-    if (!fromServer || !firstPageKey || cache.get(aggregateKey)?.data !== undefined) return;
+    if (!fallback || !firstPageKey || cache.get(aggregateKey)?.data !== undefined) return;
     if (cache.get(unstable_serialize(firstPageKey))?.data === undefined) {
-      void mutateCache(firstPageKey, fromServer[0], { revalidate: false }).catch(() => {});
+      void mutateCache(firstPageKey, fallback[0], { revalidate: false }).catch(() => {});
     }
-    void mutate(fromServer, { revalidate: false }).catch(() => {});
-  }, [aggregateKey, cache, firstPageKey, fromServer, mutate, mutateCache]);
+    void mutate(fallback, { revalidate: false }).catch(() => {});
+  }, [aggregateKey, cache, firstPageKey, fallback, mutate, mutateCache]);
+
+  useEffect(() => {
+    if (!aggregateKey || paused) return;
+    // The global SWR predicate intentionally ignores infinite aggregate keys.
+    // Forward whole-cache invalidation to the mounted list via its scoped mutate.
+    const revalidate = () => { void mutate().catch(() => {}); };
+    const unsubscribe = subscribeToRevalidate((keys) => { if (!keys) revalidate(); });
+    window.addEventListener('online', revalidate);
+    return () => {
+      window.removeEventListener('online', revalidate);
+      unsubscribe();
+    };
+  }, [aggregateKey, paused, mutate]);
 
   const filtersKey = paused ? null : ['catalog-filters', section, filtersParams, scope.offer] as const;
   const {
@@ -212,10 +237,11 @@ export function useCatalogListing({
   }, [size, wantedSize, setSize]);
 
   const checkedRange = useRef<string | null>(null);
-  const rangeKey = aggregateKey + ':' + wantedSize;
+  const rangeKey = JSON.stringify([aggregateKey, wantedSize, entryKey]);
+  useEffect(() => { checkedRange.current = null; }, [rangeKey]);
   useEffect(() => {
     if (!aggregateKey || paused || isValidating || error || !loaded?.length ||
-      loaded[0]?.section !== section || checkedRange.current === rangeKey || fromServer) return;
+      loaded[0]?.section !== section || checkedRange.current === rangeKey) return;
     if (size !== wantedSize) return;
     const availablePageCount = Math.min(wantedSize, Math.max(1,
       (loaded[0].response.meta?.last_page ?? range.to) - range.from + 1));
@@ -246,22 +272,27 @@ export function useCatalogListing({
   useEffect(() => {
     if (!canRememberRange || !navigation || paused || !data?.length || error || data.length < requestedPages ||
       data.some((page, index) => page.meta?.current_page != null && page.meta.current_page !== range.from + index)) return;
+    if (restoreRange && (range.from !== restoreRange.saved.from || range.to !== restoreRange.saved.to)) return;
     writeListingRange(navigation.key, navigation.url, { from: range.from, to: range.to, signature: filters });
-  }, [canRememberRange, navigation, paused, data, error, requestedPages, range.from, range.to, filters]);
+  }, [canRememberRange, navigation, paused, data, error, requestedPages, range.from, range.to, filters, restoreRange]);
 
   const retry = useCallback(() => {
     void mutate().catch(() => {});
   }, [mutate]);
 
-  const products = useMemo(() => {
+  const { products, productPages } = useMemo(() => {
     const byId = new Map<number, ProductListResponse['data'][number]>();
-    for (const page of data ?? []) {
+    const pages = new Map<number, number>();
+    for (const [index, page] of (data ?? []).entries()) {
       for (const p of page.data) {
-        if (p.is_visible_in_region !== false && !byId.has(p.id)) byId.set(p.id, p);
+        if (p.is_visible_in_region !== false && !byId.has(p.id)) {
+          byId.set(p.id, p);
+          pages.set(p.id, page.meta?.current_page ?? range.from + index);
+        }
       }
     }
-    return [...byId.values()];
-  }, [data]);
+    return { products: [...byId.values()], productPages: pages };
+  }, [data, range.from]);
 
   const loadMore = useCallback(() => {
     const page = range.to + 1;
@@ -279,6 +310,7 @@ export function useCatalogListing({
 
   return {
     products,
+    productPages,
     total: first?.meta?.total ?? 0,
     lastPage,
     pages: { from: range.from, to: Math.min(range.to, Math.max(range.from, lastPage)) },

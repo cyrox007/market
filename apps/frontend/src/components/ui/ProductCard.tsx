@@ -14,6 +14,7 @@ import { PRODUCT_CARD_LAYOUT } from './product-card-layout';
 
 interface ProductCardProps {
   product: Product;
+  listingPage?: number;
   onAddToCart?: (productId: number) => void | Promise<void>;
   onIncreaseCart?: (productId: number) => void | Promise<void>;
   onDecreaseCart?: (productId: number) => void | Promise<void>;
@@ -73,6 +74,7 @@ function toSwatches(product: Product): ColorSwatch[] {
 }
 function ProductCard({
   product,
+  listingPage,
   onAddToCart,
   onIncreaseCart,
   onDecreaseCart,
@@ -160,6 +162,7 @@ function ProductCard({
 
   return (
     <div
+      data-listing-page={listingPage}
       className={cn(
         'group relative isolate',
         // Приподнятая карточка идёт поверх соседних — иначе её тень подрезает следующая

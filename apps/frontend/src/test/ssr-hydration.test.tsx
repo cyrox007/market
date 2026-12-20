@@ -3,8 +3,8 @@ import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
-import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
-import { SWRConfig } from 'swr';
+import { Link, MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import { SWRConfig, useSWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Footer from '../components/layout/Footer/Footer';
 import { AuthProvider } from '../contexts/AuthContext';
@@ -511,4 +511,74 @@ it('keeps the logged-in price of a regular product out of a later guest session'
     await waitFor(() => expect(member).toHaveTextContent('103 / 4'));
     expect(fakes.api.products.get).toHaveBeenCalledTimes(2);
   }, path);
+});
+
+function ListingReturnProbe() {
+  const navigate = useNavigate();
+  const { mutate } = useSWRConfig();
+  return <>
+    <button onClick={() => navigate('/product/chair')}>Open item</button>
+    <button onClick={() => navigate(-1)}>Back to results</button>
+    <button onClick={() => {
+      // The application listener handles ordinary SWR; the mounted infinite
+      // listing receives this same global event for its aggregate.
+      void mutate(() => true);
+      window.dispatchEvent(new Event('swr-revalidate'));
+    }}>Invalidate storefront data</button>
+    <Routes>
+      <Route path="/catalog/:category" element={<CatalogCategory />} />
+      <Route path="/search" element={<Search />} />
+      <Route path="/product/:slug" element={<p>Item page</p>} />
+    </Routes>
+  </>;
+}
+
+describe('A06 listing SSR and client cache precedence', () => {
+  it.each([
+    ['catalog', null, null], ['catalog', 7, null], ['catalog', 7, '42'],
+    ['search', null, null], ['search', 7, null], ['search', 7, '42'],
+  ] as const)('hydrates %s, reuses fresh API data, then refreshes expired data (buyer %s, offer %s)',
+    async (kind, buyer, offer) => {
+      const isSearch = kind === 'search';
+      const base = isSearch ? '/search?q=chair' : '/catalog/chairs';
+      const path = offer ? base + (isSearch ? '&' : '?') + 'offer=' + offer : base;
+      const snapshot = listing('Fixture chair', 120, 9);
+      const request = isSearch ? fakes.api.products.search : fakes.api.products.list;
+      request.mockResolvedValueOnce(listing('Fixture chair', 94, 4))
+        .mockResolvedValueOnce(listing('Fixture chair', 87, 2));
+      // Without a cached category context a client-only revisit may need taxonomy,
+      // but it must not make an extra commercial request while the result is fresh.
+      fakes.api.categories.get.mockResolvedValue({ category });
+      let now = Date.now();
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+      try {
+        await hydrate({
+          authChecked: true,
+          ...(buyer ? { user: { id: buyer } as User } : {}),
+          privateOfferContext: offer,
+          ...(isSearch ? { search: { query: 'chair', products: { ...snapshot, meta: snapshot.meta } } }
+            : { category: { ...categoryState, products: snapshot } }),
+        }, <ListingReturnProbe />, async (target) => {
+          const ui = within(target);
+          expect(ui.getByText('Fixture chair: 120 / 9')).toBeInTheDocument();
+          expect(request).not.toHaveBeenCalled();
+          now += 1_000;
+          fireEvent.click(ui.getByRole('button', { name: 'Invalidate storefront data' }));
+          await waitFor(() => expect(ui.getByText('Fixture chair: 94 / 4')).toBeInTheDocument());
+          fireEvent.click(ui.getByRole('button', { name: 'Open item' }));
+          expect(ui.getByText('Item page')).toBeInTheDocument();
+          fireEvent.click(ui.getByRole('button', { name: 'Back to results' }));
+          expect(ui.getByText('Fixture chair: 94 / 4')).toBeInTheDocument();
+          expect(request).toHaveBeenCalledTimes(1);
+
+          fireEvent.click(ui.getByRole('button', { name: 'Open item' }));
+          now += 16_000;
+          fireEvent.click(ui.getByRole('button', { name: 'Back to results' }));
+          expect(ui.queryByText('Fixture chair: 120 / 9')).not.toBeInTheDocument();
+          await waitFor(() => expect(ui.getByText('Fixture chair: 87 / 2')).toBeInTheDocument());
+          expect(request).toHaveBeenCalledTimes(2);
+          expect(request.mock.calls.map((call) => call[2])).toEqual([offer, offer]);
+        }, path);
+      } finally { clock.mockRestore(); }
+    });
 });

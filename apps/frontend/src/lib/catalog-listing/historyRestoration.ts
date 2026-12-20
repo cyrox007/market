@@ -3,7 +3,7 @@ import { useLocation, useNavigationType } from 'react-router-dom';
 import { isSheetHistoryEntry } from '../../components/ui/primitives/sheetHistory';
 
 type Range = { from: number; to: number; signature: string };
-type Anchor = { pathname: string; top: number };
+type Anchor = { pathname: string; top: number; page?: number };
 type Position = { y: number; anchor?: Anchor };
 type Entry = { url: string; range?: Range; position?: Position };
 type Location = ReturnType<typeof useLocation>;
@@ -11,6 +11,17 @@ type Location = ReturnType<typeof useLocation>;
 const entries = new Map<string, Entry>();
 const LIMIT = 40;
 const links = '[data-product-shop] a[href]';
+// Only the active POP entry is protected against the browser clamping the scroll
+// to the height of a loading shell, including while its lazy route chunk arrives.
+let protectedEntry: { key: string; url: string; cancelled: boolean } | undefined;
+
+function protectedFor(key: string, url: string) {
+  return protectedEntry?.key === key && protectedEntry.url === url ? protectedEntry : undefined;
+}
+
+export function readListingAnchorPage(key: string, url: string) {
+  return read(key, url)?.position?.anchor?.page;
+}
 
 function read(key: string, url: string) {
   const entry = entries.get(key);
@@ -77,8 +88,16 @@ function cardFor(link: HTMLAnchorElement) {
 
 function anchorFrom(link: HTMLAnchorElement): Anchor | undefined {
   if (link.origin !== window.location.origin || !isProduct(link.pathname)) return;
-  const { top, bottom } = cardFor(link).getBoundingClientRect();
-  if (top < window.innerHeight && bottom > 0) return { pathname: link.pathname, top };
+  const card = cardFor(link);
+  const { top, bottom } = card.getBoundingClientRect();
+  const page = Number(card.getAttribute('data-listing-page'));
+  if (top < window.innerHeight && bottom > 0) {
+    return {
+      pathname: link.pathname,
+      top,
+      page: Number.isSafeInteger(page) && page > 0 ? page : undefined,
+    };
+  }
 }
 
 function visibleAnchor() {
@@ -102,12 +121,11 @@ export function useRouteHistoryScroll() {
     previous.current = location;
     // Sheet history entries copy the same React Router key and URL.
     if (!prior || (prior.key === key && urlOf(prior) === url) || isSheetHistoryEntry()) return;
-    if (navigationType === 'POP') {
-      // Listing restores after its data is ready, not from a pending route shell.
-      const saved = isProduct(pathname) ? read(key, url)?.position : undefined;
-      if (saved && !isLocked()) jump(saved.y);
-      return;
-    }
+    protectedEntry =
+      navigationType === 'POP' && read(key, url)?.position
+        ? { key, url, cancelled: false }
+        : undefined;
+    if (navigationType === 'POP') return;
     const newSearch =
       /^\/search\/?$/.test(pathname) &&
       new URLSearchParams(prior.search).get('q') !== new URLSearchParams(location.search).get('q');
@@ -118,12 +136,32 @@ export function useRouteHistoryScroll() {
     const listing = isListing(pathname);
     if (!listing && !isProduct(pathname)) return;
     const save = (anchor?: Anchor) => {
-      if (!isLocked() && urlOf(window.location) === url) {
+      if (
+        !isLocked() &&
+        urlOf(window.location) === url &&
+        (window.history.state?.key ?? 'default') === key
+      ) {
         write(key, url, { position: { y: window.scrollY, anchor } });
       }
     };
-    const onScroll = () => save();
-    const onScrollEnd = () => save(listing ? visibleAnchor() : undefined);
+    const canCapture = () => {
+      const restore = protectedFor(key, url);
+      return !restore || restore.cancelled;
+    };
+    const onScroll = () => {
+      if (canCapture()) save();
+    };
+    const onScrollEnd = () => {
+      if (canCapture()) save(listing ? visibleAnchor() : undefined);
+    };
+    const onIntent = () => {
+      if (isLocked()) return;
+      const restore = protectedFor(key, url);
+      if (restore) restore.cancelled = true;
+    };
+    const onScrollKey = (event: KeyboardEvent) => {
+      if (/^(?:ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Tab| )$/.test(event.key)) onIntent();
+    };
     const onClick = (event: MouseEvent) => {
       if (
         event.button !== 0 ||
@@ -141,10 +179,18 @@ export function useRouteHistoryScroll() {
       }
     };
 
+    window.addEventListener('wheel', onIntent, { passive: true });
+    window.addEventListener('touchmove', onIntent, { passive: true });
+    window.addEventListener('pointerdown', onIntent, { passive: true });
+    window.addEventListener('keydown', onScrollKey);
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('scrollend', onScrollEnd);
     if (listing) document.addEventListener('click', onClick, true);
     return () => {
+      window.removeEventListener('wheel', onIntent);
+      window.removeEventListener('touchmove', onIntent);
+      window.removeEventListener('pointerdown', onIntent);
+      window.removeEventListener('keydown', onScrollKey);
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('scrollend', onScrollEnd);
       if (listing) document.removeEventListener('click', onClick, true);
@@ -152,7 +198,10 @@ export function useRouteHistoryScroll() {
   }, [key, pathname, url]);
 }
 
-export function useListingScrollRestoration(ready: boolean) {
+export function useListingScrollRestoration(
+  ready: boolean,
+  route: 'listing' | 'product' = 'listing',
+) {
   const location = useLocation();
   const navigationType = useNavigationType();
   const { key } = location;
@@ -168,45 +217,29 @@ export function useListingScrollRestoration(ready: boolean) {
     pendingRef.current = {
       key,
       url,
-      position: navigationType === 'POP' ? read(key, url)?.position : undefined,
+      position:
+        navigationType === 'POP' &&
+        (route === 'product' ? isProduct(location.pathname) : isListing(location.pathname))
+          ? read(key, url)?.position
+          : undefined,
       done: false,
     };
   }
   const pending = pendingRef.current;
 
   useLayoutEffect(() => {
-    if (!pending.position || pending.done) return;
-    const stop = () => {
-      pending.done = true;
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (/^(?:ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test(event.key)) stop();
-    };
-    window.addEventListener('wheel', stop, { passive: true });
-    window.addEventListener('touchmove', stop, { passive: true });
-    window.addEventListener('pointerdown', stop, { passive: true });
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('wheel', stop);
-      window.removeEventListener('touchmove', stop);
-      window.removeEventListener('pointerdown', stop);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [pending]);
-
-  useLayoutEffect(() => {
     const position = pending.position;
     if (!ready || !position || pending.done) return;
     let frame = 0;
     let marked = false;
-    let stableFrames = 0;
-    const deadline = performance.now() + 750;
+    let remainingCorrections = 16;
     const anchor = position.anchor;
     let anchorLink: HTMLAnchorElement | undefined;
     const restore = () => {
-      if (pending.done || urlOf(window.location) !== url) return;
-      if (performance.now() > deadline) {
+      frame = 0;
+      if (protectedFor(key, url)?.cancelled || urlOf(window.location) !== url) {
         pending.done = true;
+        dispose();
         return;
       }
       if (!isLocked()) {
@@ -231,22 +264,41 @@ export function useListingScrollRestoration(ready: boolean) {
         const scroll = Math.min(max, Math.max(0, target));
         if (Math.abs(window.scrollY - scroll) > 1) {
           jump(scroll);
-          stableFrames = 0;
-        } else {
-          stableFrames++;
+          if (--remainingCorrections === 0) {
+            pending.done = true;
+            dispose();
+          }
         }
         if (!marked) {
           performance.mark('a06:restored');
           marked = true;
         }
-        if (stableFrames >= 2) {
-          pending.done = true;
-          return;
-        }
       }
-      frame = requestAnimationFrame(restore);
     };
-    frame = requestAnimationFrame(restore);
-    return () => cancelAnimationFrame(frame);
-  }, [pending, ready, url]);
+    const schedule = () => {
+      if (!frame && !pending.done) frame = requestAnimationFrame(restore);
+    };
+    // Observe real geometry/content changes after the route is ready. This does
+    // not poll for stability or guess how long facets, fonts or images may take.
+    const shell = document.querySelector('.page-transition-wrapper') ?? document.body;
+    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
+    resize?.observe(shell);
+    const mutations = new MutationObserver(schedule);
+    mutations.observe(shell, { childList: true, subtree: true });
+    window.addEventListener('resize', schedule);
+    window.addEventListener('load', schedule, true);
+    document.fonts?.addEventListener('loadingdone', schedule);
+    document.fonts?.addEventListener('loadingerror', schedule);
+    function dispose() {
+      if (frame) cancelAnimationFrame(frame);
+      resize?.disconnect();
+      mutations.disconnect();
+      window.removeEventListener('resize', schedule);
+      window.removeEventListener('load', schedule, true);
+      document.fonts?.removeEventListener('loadingdone', schedule);
+      document.fonts?.removeEventListener('loadingerror', schedule);
+    }
+    schedule();
+    return dispose;
+  }, [key, pending, ready, url]);
 }

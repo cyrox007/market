@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { usePageSeo } from '../../hooks/usePageSeo';
+import { useListingScrollRestoration } from '../../lib/catalog-listing/historyRestoration';
 import ProductContent from './ProductContent';
 import {
   ProductLoadError,
@@ -12,6 +13,7 @@ import { useProductPage } from './hooks/useProductPage';
 export default function ProductPage() {
   const { slug } = useParams<{ slug: string }>();
   const { product, status, isRefreshing, retry, directoryUnavailable } = useProductPage(slug);
+  useListingScrollRestoration(status !== 'loading', 'product');
   const containerRef = useRef<HTMLDivElement>(null);
   const previousLayout = useRef<{ slug: string; width: number; height: number } | null>(null);
   useLayoutEffect(() => {

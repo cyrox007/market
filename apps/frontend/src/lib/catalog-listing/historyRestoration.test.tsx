@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { BrowserRouter, Link, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  readListingAnchorPage,
   readListingRange,
   useListingScrollRestoration,
   useRouteHistoryScroll,
@@ -40,7 +41,9 @@ function Listing({ ready }: { ready: boolean }) {
   useListingScrollRestoration(ready);
   return (
     <div data-product-shop>
-      <Link to="/product/sofa">Открыть товар</Link>
+      <Link to="/product/sofa" data-listing-page={7}>
+        Открыть товар
+      </Link>
     </div>
   );
 }
@@ -49,6 +52,7 @@ function TestRoutes({ ready }: { ready: boolean }) {
   useRouteHistoryScroll();
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  useListingScrollRestoration(pathname.startsWith('/product/') && ready, 'product');
   return pathname.startsWith('/product/') ? (
     <button onClick={() => navigate(-1)}>Назад</button>
   ) : (
@@ -60,8 +64,9 @@ function testHistory(key: string) {
   window.history.replaceState({ key, idx: 0 }, '', '/catalog/sofas');
   let y = 500;
   let cardY = 620;
+  let pageHeight = 4000;
   vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => y);
-  vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(4000);
+  vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockImplementation(() => pageHeight);
   const scroll = vi.spyOn(window, 'scrollTo').mockImplementation((options) => {
     y = (options as unknown as ScrollToOptions).top ?? y;
   });
@@ -97,10 +102,32 @@ function testHistory(key: string) {
       await back();
     },
     ready: () => rerender(view(true)),
+    setHeight: (height: number) => {
+      pageHeight = height;
+    },
+    setY: (top: number) => {
+      y = top;
+      fireEvent.scroll(window);
+    },
+    shiftCard: (delta: number) => {
+      cardY += delta;
+      const image = document.createElement('img');
+      document.querySelector('[data-product-shop]')?.append(image);
+      fireEvent.load(image);
+    },
+    async forward() {
+      window.history.forward();
+      await screen.findByText('Назад');
+    },
   };
 }
 
 describe('восстановление позиции списка', () => {
+  it('сохраняет номер страницы реально открытой карточки', () => {
+    testHistory('anchor-page');
+    expect(readListingAnchorPage('anchor-page', '/catalog/sofas')).toBe(7);
+  });
+
   it('ждёт готового списка и возвращает карточку к исходной позиции в окне', async () => {
     const { scroll, back, ready } = testHistory('anchor-restore');
     await back();
@@ -118,6 +145,56 @@ describe('восстановление позиции списка', () => {
     ready();
     await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
     expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  it('корректирует позицию при поздней смене геометрии, но не после ручного ввода', async () => {
+    const { scroll, back, ready, shiftCard } = testHistory('late-geometry');
+    await back();
+    ready();
+    await waitFor(() =>
+      expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 780 })),
+    );
+    shiftCard(150);
+    await waitFor(() =>
+      expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 930 })),
+    );
+    fireEvent.wheel(window);
+    shiftCard(250);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 930 }));
+  });
+
+  it.each([300, 750, 1500, 3000])(
+    'сохраняет привязку после изменения через %i мс',
+    async (delay) => {
+      const { scroll, back, ready, shiftCard } = testHistory(`late-${delay}`);
+      await back();
+      ready();
+      await waitFor(() =>
+        expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 780 })),
+      );
+      await act(async () => new Promise((resolve) => setTimeout(resolve, delay)));
+      shiftCard(150);
+      await waitFor(() =>
+        expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 930 })),
+      );
+    },
+  );
+
+  it('не теряет координату карточки на Forward, пока виден короткий скелет', async () => {
+    const { scroll, back, ready, forward, setHeight, setY } = testHistory('forward-product');
+    setY(1200);
+    await back();
+    setHeight(window.innerHeight + 50);
+    setY(0);
+    await forward();
+    expect(scroll).not.toHaveBeenLastCalledWith(expect.objectContaining({ top: 1200 }));
+    setY(50); // временный браузерный clamp не должен заменить сохранённую координату
+    setHeight(4000);
+    ready();
+    await waitFor(() =>
+      expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 1200 })),
+    );
   });
 
   it('сохраняет положение при возврате из мобильной шторки', async () => {

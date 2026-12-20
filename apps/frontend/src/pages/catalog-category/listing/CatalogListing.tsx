@@ -223,6 +223,7 @@ export default function CatalogListing({
           ) : (
             <ProductGrid
               products={listing.products}
+              productPages={listing.productPages}
               availabilityUnconfirmed={listing.availabilityUnconfirmed}
               isLoading={listing.isLoading}
               isLoadingMore={listing.isLoadingMore}

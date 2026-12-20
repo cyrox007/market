@@ -376,6 +376,23 @@ describe('useCatalogListing', () => {
     expect(fetchFilters).toHaveBeenCalledTimes(1);
   });
 
+  it.each([19, 20, 21, 25])('returns an accumulated %i-page listing without losing the range', async (page) => {
+    const search = `?page=${page}`;
+    const query = parseCatalogQuery(search);
+    const navigation = { key: `a06-cap-${page}`, url: `/catalog/divany${search}`, pop: true };
+    writeListingRange(navigation.key, navigation.url, {
+      from: 1, to: page, signature: JSON.stringify([sectionOf(scope), filtersSignature(query)]),
+    });
+    const fetchPage = vi.fn((params: ProductListParams) => Promise.resolve(pageResponse(params.page ?? 1, 50)));
+    const { result } = renderListing(search, { navigation, fetchPage });
+    const first = page > 20 ? page - 4 : 1;
+    await waitFor(() => expect(result.current.products[0]?.id).toBe(first * 100 + 1));
+    expect(result.current.pages).toEqual({ from: first, to: page });
+    expect(fetchPage.mock.calls.map(([params]) => params.page)).toEqual(
+      Array.from({ length: page - first + 1 }, (_, index) => first + index),
+    );
+  });
+
   it('ignores a previous buyer range and shows only data from the new pricing context', async () => {
     const query = parseCatalogQuery('?page=5');
     const navigation = { key: 'a06-new-buyer', url: '/catalog/divany?page=5', pop: true };
@@ -392,6 +409,66 @@ describe('useCatalogListing', () => {
     await waitFor(() => expect(fetchPage).toHaveBeenCalledWith(expect.objectContaining({ page: 5 })));
     await act(async () => pending.resolve(pageResponse(5)));
     await waitFor(() => expect(result.current.products.map(p => p.id)).toEqual([501, 502]));
+  });
+
+  it.each(['online', 'swr-revalidate'])('revalidates mounted SSR catalog on %s', async (event) => {
+    const initial = { params: toApiParams(parseCatalogQuery(''), scope), response: pageResponse(1) };
+    const updated = pageResponse(1);
+    updated.data[0] = { ...updated.data[0], price: 250, in_stock: true };
+    const fetchPage = vi.fn(async () => updated);
+    const { result } = renderListing('', { initial, fetchPage });
+    expect(result.current.products[0]?.id).toBe(101);
+    expect(fetchPage).not.toHaveBeenCalled();
+    act(() => window.dispatchEvent(new Event(event)));
+    await waitFor(() => expect(result.current.products[0]).toMatchObject({ price: 250, in_stock: true }));
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks freshness on another visit to the same mounted range after its TTL', async () => {
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const updated = pageResponse(1);
+      updated.data[0] = { ...updated.data[0], price: 250, in_stock: true };
+      const fetchPage = vi.fn().mockResolvedValueOnce(pageResponse(1)).mockResolvedValue(updated);
+      const query = parseCatalogQuery('');
+      const { result, rerender } = renderHook(
+        ({ key }) => useCatalogListing({ scope, query, fetchPage, fetchFilters: fakeFilters(), onQueryChange: vi.fn(),
+          navigation: { key, url: '/catalog/divany', pop: true } }),
+        { wrapper, initialProps: { key: 'a06-first-range' } },
+      );
+      await waitFor(() => expect(result.current.products[0]?.id).toBe(101));
+      rerender({ key: 'a06-fresh-range' });
+      expect(fetchPage).toHaveBeenCalledTimes(1);
+      now += 16_000;
+      rerender({ key: 'a06-expired-range' });
+      await waitFor(() => expect(result.current.products[0]).toMatchObject({ price: 250, in_stock: true }));
+      expect(fetchPage).toHaveBeenCalledTimes(2);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('does not repopulate an absent aggregate with SSR over a fresher exact SWR page', async () => {
+    const cache = new Map(), query = parseCatalogQuery(''), params = toApiParams(query, scope);
+    const config = { provider: () => cache, dedupingInterval: 0 };
+    const persist = ({ children }: { children: ReactNode }) => <SWRConfig value={config}>{children}</SWRConfig>;
+    const initial = { params, response: pageResponse(1) };
+    const fetchPage = fakeApi();
+    const updated = pageResponse(1);
+    updated.data[0] = { ...updated.data[0], price: 250, in_stock: true };
+    const opts = { scope, query, initial, fetchPage, fetchFilters: fakeFilters(), onQueryChange: vi.fn() };
+    const mount = () => renderHook(() => useCatalogListing(opts), { wrapper: persist });
+    const first = mount();
+    expect(first.result.current.products[0]?.price).toBeUndefined();
+    first.unmount();
+
+    const serialized = unstable_serialize(pageKey(scope, params));
+    cache.delete('$inf$' + serialized);
+    cache.set(serialized, { data: { section: sectionOf(scope), response: updated, loadedAt: Date.now() } });
+
+    const back = mount();
+    expect(back.result.current.products[0]).toMatchObject({ price: 250, in_stock: true });
+    await act(async () => {});
+    expect(fetchPage).not.toHaveBeenCalled();
   });
 
 });
