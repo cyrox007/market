@@ -23,6 +23,7 @@ SIZES=390x844,1440x900 FONT_MODE=slow FONT_DELAY=700 WINDOW=920 node scripts/che
 SIZES=390x844,1440x900 FONT_MODE=blocked node scripts/check-a05-browser.mjs current-blocked
 SIZES=390x844,1440x900 PRODUCT_CONTRACT=1 REGION_MODE=locality API_DELAY=300 node scripts/check-a05-browser.mjs current-product
 SIZES=390x844,1440x900 PRODUCT_CONTRACT=1 PAGES=regular REGION_MODE=interactive API_DELAY=300 CART_PROBE=1 node scripts/check-a05-browser.mjs current-product-interaction
+SIZES=320x568,390x844,1440x900 PRODUCT_CONTRACT=1 PAGES=regular REGION_MODE=interactive CART_PROBE=1 QUANTITY_PROBE=1 node scripts/check-a05-browser.mjs current-product-quantity
 ```
 
 Для отдельной проверки восстановления авторизации используйте `SESSION_COOKIE=1 PRODUCT_CONTRACT=1`: задаётся только синтетический cookie локального стенда.

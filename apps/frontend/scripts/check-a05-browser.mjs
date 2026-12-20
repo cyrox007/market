@@ -78,7 +78,7 @@ const api = createServer((req,res)=>{
   res.setHeader('Access-Control-Allow-Origin',origin);
   res.setHeader('Access-Control-Allow-Credentials','true');
   res.setHeader('Access-Control-Allow-Headers',req.headers['access-control-request-headers'] ?? 'content-type');
-  res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods','GET, POST, PUT, OPTIONS');
   if(req.method==='OPTIONS')return res.writeHead(204).end();
   res.setHeader('Timing-Allow-Origin',origin);
   if(path.startsWith('/img/')) {
@@ -101,6 +101,14 @@ const api = createServer((req,res)=>{
       items=[{id:1,product_id:payload.product_id,name:'Тестовая покупка',slug:'fixture-regular',price:1234567,quantity:cartCount,total:cartCount*1234567,image:null,sku:'TEST-0',in_stock:true,stock:8,stock_known:true,available_to_order:true}];
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...categoryData(cartCount),cart:categoryData(cartCount),item:items[0],count:cartCount,requested_quantity:quantity,added_quantity:quantity,was_adjusted:false,message:'Товар добавлен'}));
     }); return;
+  }
+  if(productContract&&path.endsWith('/cart/1')&&req.method==='PUT') {
+    let chunks='';req.on('data',x=>chunks+=x);req.on('end',()=>{
+      const payload=JSON.parse(chunks), quantity=payload.quantity;
+      cartCount=quantity;
+      items=items.map(item=>({...item,quantity,total:quantity*item.price}));
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...categoryData(cartCount),item:items[0],count:cartCount,requested_quantity:quantity,updated_quantity:quantity,was_adjusted:false,message:'Количество обновлено'}));
+    });return;
   }
   if(path.endsWith('/storefront/bootstrap')) body={user:productContract&&customerPath?customer:null,counters:{cart:cartCount,wishlist:0,compare:0},cart:categoryData(cartCount),wishlist:{data:[]},compare:{products:[],count:0}};
   if(path.endsWith('/counters'))body={cart:cartCount,wishlist:0,compare:0};
@@ -279,10 +287,31 @@ try {
         await p.waitForTimeout(200);
         await p.getByRole('link',{name:'Корзина, 1',exact:true}).or(p.getByRole('button',{name:'Корзина, 1',exact:true})).first().waitFor({state:'attached',timeout:5000});
         cart={http:resp.status(), count:cartCount, exposedCounter:'Корзина, 1', requestBody:resp.request().postDataJSON()};
+        if(process.env.QUANTITY_PROBE==='1'){
+          const increment=p.getByRole('button',{name:'Увеличить количество',exact:true}).first();
+          const update=p.waitForResponse(r=>r.request().method()==='PUT'&&new URL(r.url()).pathname.endsWith('/cart/1'));
+          await increment.click({timeout:5000});
+          const changed=await update;
+          await p.getByRole('link',{name:'Корзина, 2',exact:true}).or(p.getByRole('button',{name:'Корзина, 2',exact:true})).first().waitFor({state:'attached',timeout:5000});
+          cart.update={status:changed.status(),requestBody:changed.request().postDataJSON(),count:cartCount,exposedCounter:'Корзина, 2'};
+          const rect=async locator=>await locator.first().boundingBox();
+          const dec=await rect(p.getByRole('button',{name:'Уменьшить количество',exact:true}));
+          const inc=await rect(increment);
+          const link=await rect(p.getByRole('link',{name:'Перейти в корзину',exact:true}));
+          const click=await rect(p.getByRole('button',{name:'Купить в 1 клик',exact:true}));
+          const intersects=(a,b)=>a.x<b.x+b.width && b.x<a.x+a.width && a.y<b.y+b.height && b.y<a.y+a.height;
+          const controls=[dec,inc,link,click];
+          const overlap=controls.some((a,i)=>controls.slice(i+1).some(b=>intersects(a,b)));
+          cart.layout={dec,inc,link,click,viewportWidth:width,overlap,overflows:link.x+link.width>width, outsideBuyBlock:Math.max(0, link.x+link.width-click.x-click.width)};
+          if(process.env.QUANTITY_OBSERVE_ONLY!=='1' && (changed.status()!==200 || cartCount!==2 || overlap || cart.layout.outsideBuyBlock>.5 || cart.layout.overflows)) {
+            throw Error('Cart control outside layout: '+JSON.stringify(cart));
+          }
+        }
       }
       const sessionUi=await p.evaluate(()=>({
         signedIn:[...document.querySelectorAll('button,[role=button],a')].filter(el=> el.getAttribute('aria-label')==='Кабинет' && el.getBoundingClientRect().width>0).length,
         signIn:[...document.querySelectorAll('button,[role=button],a')].filter(el=> el.getAttribute('aria-label')==='Войти' && el.getBoundingClientRect().width>0).length,
+        mobileProfile:[...document.querySelectorAll('a')].filter(el=>el.textContent.includes('Профиль') && el.getBoundingClientRect().width>0).map(el=>el.getAttribute('href')),
       }));
       contract={before,variant,cart,changedRegion,sessionUi,locale:process.env.REGION_MODE||'default',authProbe:customerPath};
     }

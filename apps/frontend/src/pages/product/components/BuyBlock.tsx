@@ -164,7 +164,7 @@ export default function BuyBlock({
           </p>
         )}
         {cart.quantity > 0 && !notForSale ? (
-          <div className="flex items-center gap-2 animate-fadeIn motion-reduce:animate-none">
+          <div className="flex min-w-0 items-center gap-2 animate-fadeIn motion-reduce:animate-none">
             <QuantityStepper
               tone="yellow"
               value={cart.quantity}
@@ -175,14 +175,14 @@ export default function BuyBlock({
             />
             <CartLink
               className={cn(
-                'inline-flex h-[52px] flex-1 items-center justify-center gap-1 rounded-btn bg-brand-yellow px-4',
-                'whitespace-nowrap text-16 font-medium text-ink shadow-card outline-none',
+                'inline-flex h-[52px] min-w-0 flex-1 items-center justify-center gap-1 rounded-btn bg-brand-yellow px-4 max-vsm:px-2',
+                'text-center text-16 leading-tight font-medium text-ink shadow-card outline-none',
                 'transition-colors motion-reduce:transition-none',
                 'hover:bg-brand-green hover:text-ink-inverse focus-visible:bg-brand-green focus-visible:text-ink-inverse',
               )}
             >
-              Перейти в корзину
-              <ChevronsRight aria-hidden="true" className="size-5" />
+              <span className="min-w-0">Перейти в корзину</span>
+              <ChevronsRight aria-hidden="true" className="size-5 shrink-0 max-vsm:hidden" />
             </CartLink>
           </div>
         ) : (
