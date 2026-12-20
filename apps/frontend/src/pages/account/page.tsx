@@ -70,7 +70,7 @@ export default function Account() {
     setIsLoggingOut(true);
     let didNavigate = false;
     try {
-      await runSessionTask(() => logout());
+      await logout();
       navigate('/login');
       didNavigate = true;
     } catch (error) {
