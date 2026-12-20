@@ -126,7 +126,7 @@ function PromoSlide({
         {badge || ' '}
       </Badge>
 
-      <div className="flex max-w-[458px] flex-col gap-3 text-ink-inverse">
+      <div className="storefront-promo-text flex max-w-[458px] flex-col gap-3 text-ink-inverse">
         <h2 className="font-display text-52 font-bold leading-none max-xl:text-44 max-vsm:text-32">
           {title}
         </h2>
@@ -140,7 +140,7 @@ function PromoSlide({
 
   // Слева 80: стрелка занимает 42…59, между ней и текстом остаётся воздух
   const shell =
-    'relative isolate flex size-full flex-col items-start justify-center gap-12 px-5 py-[42px] pl-20 max-md:gap-6 max-md:py-6 max-vsm:px-4 max-vsm:pl-4';
+    'storefront-promo-copy relative isolate flex size-full flex-col items-start justify-center gap-12 px-5 py-[42px] pl-20 max-md:gap-6 max-md:py-6 max-vsm:px-4 max-vsm:pl-4';
 
   return to ? (
     <SmartLink to={to} className={cn(shell, 'outline-none')}>

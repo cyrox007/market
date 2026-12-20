@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { SWRConfig } from 'swr';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import PromoBoardConnected from './PromoBoardConnected';
+import PromoBoard from './PromoBoard';
 
 const api = vi.hoisted(() => ({ sliders: { home: vi.fn() } }));
 vi.mock('../../../../lib/api', () => ({ api }));
@@ -71,5 +72,25 @@ describe('PromoBoardConnected', () => {
     expect(screen.getByText('Скидки на кухни')).toBeInTheDocument();
     expect(screen.getByText('Гарантия честной цены')).toBeInTheDocument();
     expect(screen.queryByText('Территория оптовых цен')).not.toBeInTheDocument();
+  });
+});
+
+describe('PromoBoard geometry before Swiper initialization', () => {
+  const item = { id: 'preview', title: 'Витрина', image: '/home/hero-1.jpg' };
+
+  it('uses the entire commercial width when no side promotions are supplied', () => {
+    const { container } = render(<PromoBoard slides={[item]} />, { wrapper });
+    expect(container.querySelector('.storefront-promo-board')).toHaveClass('grid-cols-1');
+    expect(container.querySelector('.storefront-promo-side')).not.toBeInTheDocument();
+  });
+
+  it('keeps the existing side layout if only the lower promotion is supplied', () => {
+    const { container } = render(
+      <PromoBoard slides={[item]} rightBottom={{ ...item, id: 'lower', title: 'Нижний баннер' }} />,
+      { wrapper },
+    );
+    expect(container.querySelector('.storefront-promo-board')).toHaveClass('storefront-promo-with-side');
+    expect(container.querySelectorAll('.storefront-promo-side article')).toHaveLength(1);
+    expect(screen.getByText('Нижний баннер')).toBeInTheDocument();
   });
 });

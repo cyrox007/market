@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType } from 'react-router-dom';
 import type { Category } from '../../../lib/api';
 import { resetFilters, type CatalogScope } from '../../../lib/catalog-query';
-import { BELOW_MD, PAGE_CONTAINER } from '../../../lib/layout';
+import { BELOW_MD, STOREFRONT_CONTAINER } from '../../../lib/layout';
 import { scrollToTop } from '../../../lib/motion';
 import { useMediaMatch } from '../../../hooks/useMediaQuery';
 import CatalogHeader from './CatalogHeader';
@@ -107,7 +107,7 @@ export default function CatalogListing({
   return (
     <main className="bg-surface">
       <div
-        className={`${PAGE_CONTAINER} pb-16 pt-6 max-md:pb-12 max-md:pt-5 max-vsm:pb-10 max-vsm:pt-4`}
+        className={`${STOREFRONT_CONTAINER} pb-16 pt-6 max-md:pb-12 max-md:pt-5 max-vsm:pb-10 max-vsm:pt-4`}
       >
         <CatalogHeader
           category={category}

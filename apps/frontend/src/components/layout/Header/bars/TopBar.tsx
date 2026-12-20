@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { ChevronDown, Clock, MapPin, Phone } from 'lucide-react';
 import { cn } from '../../../../lib/cn';
 import { DISABLED_LINK } from '../lib/container';
-import { PAGE_CONTAINER } from '../../../../lib/layout';
+import { STOREFRONT_CONTAINER } from '../../../../lib/layout';
 
 interface TopBarLink {
   to: string;
@@ -40,7 +40,7 @@ export default function TopBar({
         className,
       )}
     >
-      <div className={cn(PAGE_CONTAINER, 'flex h-full items-center justify-between gap-2')}>
+      <div className={cn(STOREFRONT_CONTAINER, 'flex h-full items-center justify-between gap-2')}>
         <div className="flex min-w-0 items-center gap-6">
           <button
             type="button"

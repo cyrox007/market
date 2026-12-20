@@ -26,6 +26,22 @@ const imageEvents = [];
 const port = Number(process.env.A06_API_PORT || 19255);
 const resource = (role, ix, size) => 'http://127.0.0.1:' + port + '/img/' + role + '-' + ix + '-' + size + '.jpg';
 const products = Array.from({length:324},(_,i)=>({id:100+i,on_sale:i%2===1, name:i%2?'Удлинённое название товара — обеденный стул для гостиной из массива дуба №'+i:'Тестовый товар '+i,slug:'fixture-chair-'+i,sku:'TEST-'+i, price:i%2?1234567+i:8500+i,old_price:i%2?1987654:null, stock:8,in_stock:true,stock_known:true,rating:4.5,reviews_count:0,images:[resource('product',i,'desktop')],image:resource('product',i,'desktop'),variants:[],colors:[],specifications:[]}));
+const a07Fixture = process.env.A07_FIXTURE === '1';
+const fixtureProducts = [
+  'Стул обеденный «Лион» из массива дуба, мягкая обивка цвета слоновой кости',
+  'Обеденный стол «Севилья» с раздвижной столешницей, 140 × 80 см',
+  'Диван-кровать «Онтарио» в бежевом велюре',
+  'Двуспальная кровать «Мадрид» с подъёмным механизмом',
+  'Шкаф распашной «Вена» с зеркалом и антресолью',
+  'Тумба для прихожей «Лофт» с мягким сиденьем',
+  'Комод «Гранада» с четырьмя ящиками',
+  'Матрас «Баланс» средней жёсткости, 160 × 200 см',
+  'Кухонный гарнитур «Оливия», светлый дуб',
+];
+if (a07Fixture) products.forEach((product, index) => {
+  product.name = fixtureProducts[index % fixtureProducts.length] + (index > 8 ? ' · ' + (index + 1) : '');
+  if (index % 9 === 8) { product.stock = 0; product.in_stock = false; }
+});
 const productContract=process.env.PRODUCT_CONTRACT==='1';
 const customer={id:73,name:'Тестовый покупатель',email:'synthetic@example.test'};
 const region={id:47,slug:'test-long-city',type:'city',name:'Александровск-Сахалинский — тестовый населённый пункт'};
@@ -38,7 +54,13 @@ const variants=[['pine','Сосна',8500],['oak','Дуб',9800]].map(([key,name
  variation_attributes:[{attribute_slug:'variant',value_slug:key,value_name:name}],
  images:[0,1].map(n=>resource('variant-'+key,n,'desktop')),
 }));
-const category={id:99, name:'Стулья', slug:'chairs', children:[],products_count:products.length};
+const category={id:99, name:'Стулья', slug:'chairs', children:[],products_count:products.length,
+  ...(a07Fixture ? {image:resource('product',0,'desktop')} : {})};
+const allCategories = a07Fixture ? [
+    category, ...['Столы','Диваны','Кровати','Шкафы','Прихожие','Комоды','Матрасы','Кухни'].map((name,index) =>
+      ({id:200+index,name,slug:['tables','sofas','beds','wardrobes','hallway','dressers','mattresses','kitchens'][index],
+        children:[],products_count:products.length,image:resource('product',index+1,'desktop')}))
+  ] : [category];
 const delayApi=Number(process.env.API_DELAY??0);
 const failFeatured=process.env.FEATURED_PARTIAL==='1';
 const delayImage=Number(process.env.IMAGE_DELAY??0);
@@ -64,6 +86,23 @@ function syntheticPng() {
 }
 const fixtureImage=process.env.A05_IMAGE_FIXTURE ? readFileSync(process.env.A05_IMAGE_FIXTURE) : syntheticPng();
 const fixtureMime=fixtureImage[0]===137?'image/png':'image/jpeg';
+const photoGroups = {
+  hero: ['hero-1.jpg','hero-2.jpg','hero-3.jpg'],
+  side: ['promo-credit.jpg','promo-showroom.jpg'],
+  lower: ['hero-3.jpg','hero-2.jpg','hero-1.jpg'],
+  furniture: ['cat-stulya.jpg','cat-stoly.jpg','cat-divany.jpg','cat-krovati.jpg','cat-shkafy.jpg',
+    'cat-prihozhie.jpg','cat-hranenie.jpg','cat-matrasy.jpg','cat-kuhni.jpg'],
+};
+const photos = new Map(a07Fixture ? [...new Set(Object.values(photoGroups).flat())].map(name =>
+  [name, readFileSync(join(cwd, 'public/home', name))]) : []);
+function imageFor(path) {
+  if (!a07Fixture) return fixtureImage;
+  const match = /\/img\/(.+)-(\d+)-(desktop|mobile)\.jpg$/.exec(path);
+  if (!match) return fixtureImage;
+  const group = photoGroups[match[1]] ?? photoGroups.furniture;
+  return photos.get(group[Number(match[2]) % group.length]) ?? fixtureImage;
+}
+
 const front = port + 1;
 const mode = process.env.FONT_MODE || 'fast';
 if (!['fast','slow','blocked'].includes(mode)) throw new Error('FONT_MODE: fast, slow, blocked');
@@ -89,7 +128,7 @@ const api = createServer((req,res)=>{
     const send=()=>{
       if(res.destroyed) return;
       const err=broken[path];
-      res.writeHead(err||200,{'Content-Type':fixtureMime,'Cache-Control':'public, max-age=3600'}).end(err?'':fixtureImage);
+      res.writeHead(err||200,{'Content-Type':a07Fixture?'image/jpeg':fixtureMime,'Cache-Control':'public, max-age=3600'}).end(err?'':imageFor(path));
     };
     return delayImage?setTimeout(send,delayImage):send();
   }
@@ -139,14 +178,15 @@ const api = createServer((req,res)=>{
     }
   }
   if(productContract && /\/products\/10[0-2]\/reviews$/.test(path))body={data:[{id:1,name:'Тестовый автор',rating:5,comment:'Поздний тестовый отзыв',created_at:'2026-01-01T10:00:00Z',is_approved:true}]};
-  if (path.endsWith('/tree')) body={tree:[]};
+  if (path.endsWith('/tree')) body={tree:a07Fixture&&path.endsWith('/categories/tree') ? allCategories : []};
   if (path.endsWith('/contact')) body={contact:{home_meta_title:'Market fixture',social_networks:[],phones:[],working_hours:[]}};
   if (path.endsWith('/sliders/home')) body={data:{
     top:{main:Array.from({length:amount},(_,i)=>slide('hero',i)),
-    right_top:{...slide('side',0),image_mobile:null},right_bottom:{...slide('side',1),image_mobile:null}},
+    right_top:a07Fixture&&process.env.A07_PROMO_SIDES==='0'?null:{...slide('side',0),image_mobile:null},
+    right_bottom:a07Fixture&&['0','1'].includes(process.env.A07_PROMO_SIDES)?null:{...slide('side',1),image_mobile:null}},
     bottom:Array.from({length:lowerAmount},(_,i)=>slide('lower',i)),
   }};
-  if(path.endsWith('/categories')) body={data:[category]};
+  if(path.endsWith('/categories')) body={data:allCategories};
   if(path.endsWith('/categories/chairs')) body={category};
   if(path.endsWith('/products/featured')||path.endsWith('/related')||path.endsWith('/bundle')) body={data:products};
   if(path.endsWith('/products')||path.endsWith('/search')) {
@@ -160,7 +200,7 @@ const api = createServer((req,res)=>{
   }
   if(/\/products\/fixture-chair-\d+$/.test(path)) {
     const i=Number(path.split('-').at(-1));
-    body={product:products[i]?{...products[i],description:"<p>Пример длинного описания товара для тестовой прокрутки.</p>".repeat(32),images:[0,1,2,3].map(n=>resource("product",i*4+n,"desktop"))}:null};
+    body={product:products[i]?{...products[i],description:"<p>Пример длинного описания товара для тестовой прокрутки.</p>".repeat(32),images:[0,1,2,3].map(n=>resource("product",a07Fixture?i+n:i*4+n,"desktop"))}:null};
   }
   if(process.env.FAIL_FACETS&&path.endsWith('/products/filters')){
     return res.writeHead(503,{'Content-Type':'application/json'}).end('{"message":"fixture filters unavailable"}');
@@ -190,6 +230,13 @@ async function ready() {
 let browser;
 try {
   await ready();
+  if (process.env.A06_FIXTURE_ONLY === '1') {
+    console.log('fixture ready', origin);
+    await new Promise(resolve => {
+      process.once('SIGINT', resolve);
+      process.once('SIGTERM', resolve);
+    });
+  } else {
   if (!['chromium','firefox'].includes(engine)) throw Error('Audit currently uses Chromium or Firefox');
   browser=engine==='firefox'?await firefox.launch({executablePath:process.env.A06_FIREFOX}):await chromium.launch({
     executablePath:process.env.A05_CHROME,
@@ -383,6 +430,7 @@ try {
       await context.unrouteAll({behavior:'wait'}); await context.close();
       save(tag+'.json',JSON.stringify({sha:process.env.A06_SHA,width,height,browser:browser.version(),matrix,rows},null,2));
     }
+  }
   }
 } finally {
   await browser?.close();

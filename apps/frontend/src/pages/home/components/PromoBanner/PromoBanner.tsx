@@ -1,3 +1,4 @@
+import { STOREFRONT_BLEED } from '../../../../lib/layout';
 import { useEffect } from 'react';
 import { SmartLink } from '../../../../components/ui/primitives';
 import { ChevronRight } from 'lucide-react';
@@ -38,7 +39,7 @@ export default function PromoBanner({ slides = [], className }: PromoBannerProps
   if (!slides.length) return null;
 
   return (
-    <section ref={ref} className={cn('mx-auto w-full max-w-[1440px]', className)}>
+    <section ref={ref} className={cn(STOREFRONT_BLEED, className)}>
       <div className="relative isolate overflow-hidden bg-surface-grey">
         <Swiper
           modules={[Autoplay]}
@@ -106,7 +107,7 @@ function BannerSlide({
   const { title, description, badge, image, imageMobile, to, linkText } = slide;
 
   return (
-    <div className="relative isolate flex flex-col items-start justify-end gap-4 px-[100px] pb-10 pt-[54px] max-md:px-6 max-vsm:px-4 max-vsm:pb-6 max-vsm:pt-[38px]">
+    <div className="storefront-banner-copy relative isolate flex flex-col items-start justify-end gap-4 px-[100px] pb-10 pt-[54px] max-md:px-6 max-vsm:px-4 max-vsm:pb-6 max-vsm:pt-[38px]">
       <SlideImage image={image} imageMobile={imageMobile} {...imageProps} />
       <div className="absolute inset-0 -z-10 bg-black/[0.28]" />
       {/* Только на мобильном: текст ближе к низу, и макет темнит низ сильнее */}

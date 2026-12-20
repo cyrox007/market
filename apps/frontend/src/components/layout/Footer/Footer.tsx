@@ -11,7 +11,7 @@ import { FOOTER_COLUMNS, FOOTER_CONTACTS } from './lib/links';
  * Свой контейнер, а не PAGE_CONTAINER: ниже 550 подвал держит 24, остальной сайт — 16.
  * Замеры трёх состояний — market-docs/25-footer.md
  */
-const CONTAINER = 'mx-auto flex w-full max-w-[1440px] flex-col gap-6 px-[100px] py-10 max-md:px-6';
+const CONTAINER = 'mx-auto flex w-full max-w-[1440px] storefront-container flex-col gap-6 px-[100px] py-10 max-md:px-6';
 
 const SOCIAL = 'flex items-center rounded-lg bg-brand-green p-2.5 text-ink-inverse';
 

@@ -1,3 +1,4 @@
+import { PRODUCT_CONTAINER, PRODUCT_LAYOUT_GRID } from '../../lib/layout';
 import { useState } from 'react';
 import { prefersReducedMotion } from '../../lib/motion';
 import type { ProductDetail } from '../../lib/api';
@@ -90,10 +91,10 @@ export default function ProductContent({ product, isRefreshing }: Props) {
   return (
     // overflow-x-clip: «Похожие» выходят за колонку до края экрана, а полоса прокрутки входит в 100vw
     <div className="min-h-screen overflow-x-clip bg-surface">
-      <div className="max-w-[1280px] mx-auto px-4 py-6">
+      <div className={`${PRODUCT_CONTAINER} py-6`}>
         <ProductBreadcrumbs product={product} />
 
-        <div className="mb-12 grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_441.5px]">
+        <div className={`${PRODUCT_LAYOUT_GRID} mb-12`}>
           <div className="min-w-0">
             <Gallery
               images={images}

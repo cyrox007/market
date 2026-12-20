@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { Badge } from '../../../ui/primitives';
 import { cn } from '../../../../lib/cn';
 import { DISABLED_LINK } from '../lib/container';
-import { PAGE_CONTAINER } from '../../../../lib/layout';
+import { STOREFRONT_CONTAINER } from '../../../../lib/layout';
 
 export interface HeaderCategory {
   to: string;
@@ -43,7 +43,7 @@ export default function CategoryBar({
       <nav
         aria-label="Категории"
         className={cn(
-          PAGE_CONTAINER,
+          STOREFRONT_CONTAINER,
           // gap — чтобы пункты не слипались, overflow-hidden — страховка от горизонтального скролла
           'flex h-full items-center justify-between gap-x-4 overflow-hidden',
           // Корневых категорий в админке ~17 — показываем первые 8 / 7 / 6 (подобрано замером

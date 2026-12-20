@@ -117,3 +117,96 @@
 .page-transition-wrapper {
   min-height: 100vh;
 }
+
+/* A07: one desktop width and gutter for the storefront and its full-bleed elements.
+   Keep the existing mobile geometry and the narrower text/forms containers. */
+@media (min-width: 980px) {
+  :root {
+    --storefront-gutter: clamp(24px, 2.5vw, 48px);
+    --storefront-limit: calc(1560px + 2 * var(--storefront-gutter));
+    --storefront-photo-height: clamp(330px, 60svh, 650px);
+  }
+
+  .storefront-container,
+  .storefront-bleed {
+    max-width: var(--storefront-limit);
+  }
+
+  .storefront-container,
+  .storefront-banner-copy {
+    padding-inline: var(--storefront-gutter);
+  }
+
+  .storefront-grid {
+    column-gap: clamp(12px, 4vw - 27.2px, 24px);
+  }
+
+  .storefront-promo-with-side {
+    grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr);
+  }
+
+  .storefront-promo-slider {
+    aspect-ratio: auto;
+    height: clamp(310px, 55svh, 462px);
+  }
+
+  .storefront-promo-copy {
+    gap: clamp(14px, 4svh, 42px);
+    padding-block: 34px 46px;
+  }
+
+  .storefront-promo-text {
+    max-width: min(100%, 580px);
+  }
+
+  .storefront-promo-side article {
+    padding: clamp(12px, 2.4svh, 22px);
+  }
+
+  .storefront-promo-side article > a {
+    margin-top: 6px;
+  }
+
+  .storefront-product-grid {
+    grid-template-columns: minmax(0, 1fr) clamp(390px, 34vw, 530px);
+  }
+
+  .storefront-gallery-tracks {
+    grid-template-columns:
+      minmax(0, min(20%, (var(--storefront-photo-height) - 36px) / 4))
+      minmax(0, 1fr);
+  }
+
+  .storefront-main-photo {
+    max-height: var(--storefront-photo-height);
+  }
+}
+
+@media (min-width: 980px) and (max-height: 700px) {
+  /* Preserve title and call to action in the two short side promotions. */
+  .storefront-promo-side article p {
+    display: none;
+  }
+
+  /* Keep catalogue prices and controls on a short first screen. The same
+     box is used by existing card skeletons; high windows keep the square. */
+  .storefront-grid .storefront-card-photo {
+    max-height: clamp(170px, 32svh, 225px);
+  }
+
+  .storefront-grid .storefront-card-photo img {
+    object-fit: contain;
+  }
+}
+
+@media (min-width: 1152px) {
+  .storefront-grid.grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1460px) {
+  .storefront-grid.grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}

@@ -2,7 +2,7 @@
 export const PRODUCT_CARD_LAYOUT = {
   stack: 'flex flex-col gap-3',
   media:
-    'relative flex aspect-square flex-col justify-between overflow-hidden rounded-btn border p-3',
+    'storefront-card-photo relative flex aspect-square flex-col justify-between overflow-hidden rounded-btn border p-3',
   body: 'flex flex-col gap-1.5 px-0.5',
   title: 'text-18 font-medium',
   // Резерв первой строки цены и образцов 24×24. При переносе строки высота растёт

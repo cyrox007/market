@@ -7,7 +7,7 @@ import ProductCardSkeleton from '../../../components/ui/ProductCardSkeleton';
 import { useLocationParams } from '../../../hooks/useLocationParams';
 import { getHomeProductsKey } from '../../../utils/ssr-to-swr';
 import { cn } from '../../../lib/cn';
-import { PAGE_CONTAINER } from '../../../lib/layout';
+import { STOREFRONT_CONTAINER } from '../../../lib/layout';
 import EmptyState from '../../../components/catalog/EmptyState';
 import Button from '../../../components/ui/primitives/Button';
 import { isDirectoryUnavailable } from '../../../lib/product-list-search';
@@ -48,7 +48,7 @@ export default function FeaturedProducts() {
   const placeholderCount = Math.min(initialFeaturedProducts?.length ?? LIMIT, LIMIT);
 
   if (error) {
-    return <section className={cn(PAGE_CONTAINER, 'py-8')} role="alert">
+    return <section className={cn(STOREFRONT_CONTAINER, 'py-8')} role="alert">
       <EmptyState title={isDirectoryUnavailable(error) ? 'Не удалось уточнить наличие для вашего города' : 'Не удалось загрузить подборку'}
         action={<Button isLoading={isValidating} onClick={() => void mutate().catch(() => {})}>Попробовать снова</Button>} />
     </section>;
@@ -56,7 +56,7 @@ export default function FeaturedProducts() {
 
   return (
     <section className="py-8 md:py-16" aria-busy={isLoading || undefined}>
-      <div className={PAGE_CONTAINER}>
+      <div className={STOREFRONT_CONTAINER}>
         {(isLoading ? placeholderCount > 0 : featuredProducts.length > 0) && (
           <>
             <h2 className="mb-4 font-display text-32 vsm:text-24 font-bold text-ink">

@@ -24,7 +24,7 @@ import {
   withSort,
   type CatalogSort,
 } from '../../lib/catalog-query';
-import { BELOW_MD, PAGE_CONTAINER } from '../../lib/layout';
+import { BELOW_MD, STOREFRONT_CONTAINER } from '../../lib/layout';
 import { scrollToTop } from '../../lib/motion';
 import CategoryBreadcrumbs from '../../components/catalog/CategoryBreadcrumbs';
 import ProductCount from '../../components/catalog/ProductCount';
@@ -177,7 +177,7 @@ export default function Search() {
   return (
     <main className="bg-surface">
       <div
-        className={`${PAGE_CONTAINER} pb-16 pt-6 max-md:pb-12 max-md:pt-5 max-vsm:pb-10 max-vsm:pt-4`}
+        className={`${STOREFRONT_CONTAINER} pb-16 pt-6 max-md:pb-12 max-md:pt-5 max-vsm:pb-10 max-vsm:pt-4`}
       >
         <CategoryBreadcrumbs name="Поиск" inCatalog={false} />
         <div className="mt-7 flex flex-wrap items-baseline gap-x-3 gap-y-2 max-md:mt-5">
