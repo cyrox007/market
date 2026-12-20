@@ -4,6 +4,7 @@ export function isChunkLoadError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   return (
     message.includes('Failed to fetch dynamically imported module') ||
+    message.startsWith('error loading dynamically imported module:') ||
     message.includes('Loading chunk') ||
     message.includes('Importing a module script failed')
   );
