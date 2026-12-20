@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { startTransition, useState, useEffect, useCallback } from 'react';
 import type { ShippingLocation, CustomerLocality } from '@/lib/api';
 import type { ReactNode } from 'react';
 import { RegionContext, type RegionContextType } from './region-context';
@@ -31,17 +31,20 @@ export function RegionProvider({ children, initialRegion = null }: RegionProvide
   const [locality, setLocality] = useState<CustomerLocality | null>(null);
   const [localityRestored, setLocalityRestored] = useState(false);
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem('customer_locality');
-      if (raw) {
-        const saved = JSON.parse(raw);
-        if (saved.locality?.externalId && saved.locality?.name) {
-          setLocality(saved.locality);
-          setRegion(saved.shippingLocation ?? null);
+    // Restore in a transition so an unhydrated route keeps its server tree.
+    startTransition(() => {
+      try {
+        const raw = localStorage.getItem('customer_locality');
+        if (raw) {
+          const saved = JSON.parse(raw);
+          if (saved.locality?.externalId && saved.locality?.name) {
+            setLocality(saved.locality);
+            setRegion(saved.shippingLocation ?? null);
+          }
         }
-      }
-    } catch { /* Storage can be unavailable. */ }
-    setLocalityRestored(true);
+      } catch { /* Storage can be unavailable. */ }
+      setLocalityRestored(true);
+    });
   }, []);
   const saveRegion = useCallback((selectedRegion: ShippingLocation | null) => {
     try {

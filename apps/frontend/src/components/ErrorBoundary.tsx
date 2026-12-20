@@ -1,23 +1,17 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { Button } from './ui/primitives';
+import { clearChunkReload, isChunkLoadError, reloadAfterChunkError } from '../lib/chunk-reload';
 
 interface Props {
   children: ReactNode;
+  embedded?: boolean;
+  resetKey?: string;
 }
 
 interface State {
   hasError: boolean;
   isChunkError: boolean;
-}
-
-function isChunkLoadError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return (
-    message.includes('Failed to fetch dynamically imported module') ||
-    message.includes('Loading chunk') ||
-    message.includes('Importing a module script failed')
-  );
 }
 
 export default class ErrorBoundary extends Component<Props, State> {
@@ -29,21 +23,17 @@ export default class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('App error:', error, info.componentStack);
-    if (isChunkLoadError(error) && !sessionStorage.getItem('chunk_reload')) {
-      sessionStorage.setItem('chunk_reload', '1');
-      window.location.reload();
-    }
+    if (isChunkLoadError(error)) reloadAfterChunkError();
   }
 
-  componentDidUpdate(_: Props, prevState: State) {
-    if (prevState.hasError && !this.state.hasError) {
-      sessionStorage.removeItem('chunk_reload');
+  componentDidUpdate(previousProps: Props) {
+    if (this.state.hasError && previousProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, isChunkError: false });
     }
   }
 
   handleRetry = () => {
-    sessionStorage.removeItem('chunk_reload');
-    this.setState({ hasError: false, isChunkError: false });
+    clearChunkReload();
     window.location.reload();
   };
 
@@ -52,8 +42,10 @@ export default class ErrorBoundary extends Component<Props, State> {
       return this.props.children;
     }
 
+    const Wrapper = this.props.embedded ? 'section' : 'main';
+    const height = this.props.embedded ? 'min-h-[40vh]' : 'min-h-screen';
     return (
-      <main className="grid min-h-screen place-items-center bg-surface px-4 py-8 text-ink">
+      <Wrapper role="alert" className={`grid ${height} place-items-center bg-surface px-4 py-8 text-ink`}>
         <div className="flex w-full max-w-xl flex-col items-center gap-4 rounded-popover bg-surface-grey px-6 py-12 text-center">
           <span className="grid size-[60px] place-items-center rounded-full bg-surface text-ink-secondary">
             <TriangleAlert className="size-8" aria-hidden />
@@ -66,7 +58,7 @@ export default class ErrorBoundary extends Component<Props, State> {
           </p>
           <Button shape="rounded" size="lg" onClick={this.handleRetry}>Обновить</Button>
         </div>
-      </main>
+      </Wrapper>
     );
   }
 }

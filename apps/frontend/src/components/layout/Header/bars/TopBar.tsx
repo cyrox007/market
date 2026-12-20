@@ -40,29 +40,30 @@ export default function TopBar({
         className,
       )}
     >
-      <div className={cn(PAGE_CONTAINER, 'flex h-full items-center justify-between')}>
-        <div className="flex items-center gap-6">
+      <div className={cn(PAGE_CONTAINER, 'flex h-full items-center justify-between gap-2')}>
+        <div className="flex min-w-0 items-center gap-6">
           <button
             type="button"
             onClick={onCityClick}
-            className="inline-flex items-center gap-1 outline-none transition-colors hover:text-ink-secondary focus-visible:text-ink-secondary"
+            title={city}
+            className="inline-flex min-w-0 items-center gap-1 outline-none transition-colors hover:text-ink-secondary focus-visible:text-ink-secondary"
           >
-            <MapPin className="size-4" aria-hidden="true" />
-            {city}
-            <ChevronDown className="size-4" aria-hidden="true" />
+            <MapPin className="size-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 truncate">{city}</span>
+            <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
           </button>
 
           {/* Ниже 769 остаются только город и телефон */}
           {links.map(({ to, label, disabled }) =>
             disabled ? (
-              <span key={to} aria-disabled="true" className={cn(DISABLED_LINK, 'max-sm:hidden')}>
+              <span key={to} aria-disabled="true" className={cn(DISABLED_LINK, 'shrink-0 max-sm:hidden')}>
                 {label}
               </span>
             ) : (
               <Link
                 key={to}
                 to={to}
-                className="outline-none transition-colors hover:text-ink-secondary focus-visible:text-ink-secondary max-sm:hidden"
+                className="outline-none transition-colors hover:text-ink-secondary focus-visible:text-ink-secondary shrink-0 max-sm:hidden"
               >
                 {label}
               </Link>
@@ -70,7 +71,7 @@ export default function TopBar({
           )}
         </div>
 
-        <div className="flex items-center gap-6">
+        <div className="flex shrink-0 items-center gap-6">
           <a
             href={`tel:${phone.replace(/[^\d+]/g, '')}`}
             className="inline-flex items-center gap-2 outline-none transition-colors hover:text-ink-secondary focus-visible:text-ink-secondary"

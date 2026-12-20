@@ -43,7 +43,7 @@ export default function PromoBanner({ slides = [], className }: PromoBannerProps
         <Swiper
           modules={[Autoplay]}
           onSwiper={(instance) => {
-            swiperRef.current = instance;
+            carousel.onSwiper(instance);
             if (!canAutoplay && instance.autoplay.running) instance.autoplay.stop();
           }}
           loop={slides.length > 1}
@@ -68,6 +68,7 @@ export default function PromoBanner({ slides = [], className }: PromoBannerProps
                 <button
                   key={slide.id}
                   type="button"
+                  disabled={!carousel.controlsReady}
                   aria-label={`Слайд ${index + 1}`}
                   aria-current={isActive}
                   onClick={() => swiperRef.current?.slideToLoop(index)}

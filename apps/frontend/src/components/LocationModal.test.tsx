@@ -36,6 +36,29 @@ async function pickRegion(name = 'обл. Липецкая') {
 afterEach(cleanup);
 
 describe('LocationModal locality selection', () => {
+  it('retains the focused input and main actions across delayed directory and search updates', async () => {
+    let finishRegions!: (value: { data: typeof regions }) => void;
+    vi.mocked(api.addressDirectory.regions).mockReturnValueOnce(new Promise((resolve) => { finishRegions = resolve; }));
+    vi.mocked(api.addressDirectory.localities).mockResolvedValueOnce({ data: [city] });
+    const close = vi.fn();
+    render(<LocationModal isOpen onClose={close} />);
+    const heading = screen.getByRole('heading', { name: 'Выберите город доставки' });
+    const input = screen.getByRole('textbox', { name: 'Населённый пункт' });
+    const later = screen.getByRole('button', { name: 'Выбрать позже' });
+    const detection = screen.getByRole('button', { name: 'Определить моё местоположение' });
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: 'Липецк' } });
+    finishRegions({ data: regions });
+    expect(await screen.findByRole('button', { name: /г\. Липецк/ })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Населённый пункт' })).toBe(input);
+    expect(screen.getByRole('heading', { name: 'Выберите город доставки' })).toBe(heading);
+    expect(screen.getByRole('button', { name: 'Выбрать позже' })).toBe(later);
+    expect(screen.getByRole('button', { name: 'Определить моё местоположение' })).toBe(detection);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('Липецк');
+    fireEvent.click(later);
+    expect(close).toHaveBeenCalledOnce();
+  });
   it('does not cancel detection when the parent changes its close callback', async () => {
     Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
       getCurrentPosition: vi.fn((success) => success({ coords: { latitude: 52.6, longitude: 39.6 } })),

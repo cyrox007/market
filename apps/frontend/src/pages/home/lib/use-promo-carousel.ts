@@ -22,6 +22,7 @@ export function usePromoCarousel(
 ) {
   const swiperRef = useRef<SwiperType | null>(null);
   const progressRef = useRef<HTMLSpanElement>(null);
+  const [controlsReady, setControlsReady] = useState(false);
   const [active, setActive] = useState(0);
   const [moving, setMoving] = useState(false);
   const [settled, setSettled] = useState<Record<string, boolean>>({});
@@ -53,6 +54,11 @@ export function usePromoCarousel(
   return {
     active: activeIndex,
     swiperRef,
+    controlsReady,
+    onSwiper(instance: SwiperType) {
+      swiperRef.current = instance;
+      setControlsReady(true);
+    },
     progressRef,
     imageProps,
     onSlideChange(instance: SwiperType) {

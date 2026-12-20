@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import useSWR from 'swr';
 import { api } from '../../../lib/api';
 import { useSSR } from '../../../contexts/ssr-context';
@@ -15,6 +16,8 @@ const LIMIT = 8;
 const GRID = 'grid grid-cols-4 max-[1239.98px]:grid-cols-3 max-sm:grid-cols-2 max-vsm:grid-cols-1 gap-4';
 
 export default function FeaturedProducts() {
+  const [interactive, setInteractive] = useState(false);
+  useEffect(() => setInteractive(true), []);
   const ssrData = useSSR();
   const initialFeaturedProducts = ssrData?.home?.featuredProducts;
 
@@ -40,6 +43,9 @@ export default function FeaturedProducts() {
 
   const featuredProducts = featuredProductsData?.data || [];
   const isLoading = !featuredProductsData && (!ready || isLoadingFeatured);
+  // Пункт получения переупорядочивает ту же подборку. Пока цены и остатки
+  // уточняются, используем из снимка только число карточек (включая пустой список).
+  const placeholderCount = Math.min(initialFeaturedProducts?.length ?? LIMIT, LIMIT);
 
   if (error) {
     return <section className={cn(PAGE_CONTAINER, 'py-8')} role="alert">
@@ -51,16 +57,18 @@ export default function FeaturedProducts() {
   return (
     <section className="py-8 md:py-16" aria-busy={isLoading || undefined}>
       <div className={PAGE_CONTAINER}>
-        {(isLoading || featuredProducts.length > 0) && (
+        {(isLoading ? placeholderCount > 0 : featuredProducts.length > 0) && (
           <>
             <h2 className="mb-4 font-display text-32 vsm:text-24 font-bold text-ink">
               Хит продаж
             </h2>
             <div className={GRID} data-product-shop={isLoading ? undefined : true}>
               {isLoading
-                ? Array.from({ length: LIMIT }, (_, i) => <ProductCardSkeleton key={i} />)
+                ? Array.from({ length: placeholderCount }, (_, i) => <ProductCardSkeleton key={i} />)
                 : featuredProducts.slice(0, LIMIT).map((product) => (
-                    <ProductCardConnected key={product.id} product={product} />
+                    <fieldset key={product.id} disabled={!interactive} className="contents">
+                      <ProductCardConnected product={product} />
+                    </fieldset>
                   ))}
             </div>
           </>

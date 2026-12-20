@@ -10,6 +10,7 @@ import { isUnconfiguredKit, isVariableParent, needsVariantChoice } from '../../u
 import { availabilityOf } from '../../lib/availability';
 import { cn } from '../../lib/cn';
 import { useCartPanel } from '../../contexts/cart-panel-context';
+import { PRODUCT_CARD_LAYOUT } from './product-card-layout';
 
 interface ProductCardProps {
   product: Product;
@@ -171,12 +172,18 @@ function ProductCard({
           не разъезжаются, и курсор у нижней кромки не выпадает из неё (иначе дрожь). */}
       <div
         className={cn(
-          'flex flex-col gap-3 transition-transform duration-slow ease-out motion-reduce:transition-none',
+          PRODUCT_CARD_LAYOUT.stack,
+          'transition-transform duration-slow ease-out motion-reduce:transition-none',
           '[@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:group-hover:-translate-y-1.5',
         )}
       >
         {/* Наведение: тень глубже обычной — карточка поднялась над страницей (market-docs/53) */}
-        <div className="relative flex aspect-square flex-col justify-between overflow-hidden rounded-btn border border-surface-stroke/[0.08] p-3 transition-shadow duration-slow ease-out motion-reduce:transition-none [@media(hover:hover)]:group-hover:shadow-lifted">
+        <div
+          className={cn(
+            PRODUCT_CARD_LAYOUT.media,
+            'border-surface-stroke/[0.08] transition-shadow duration-slow ease-out motion-reduce:transition-none [@media(hover:hover)]:group-hover:shadow-lifted',
+          )}
+        >
           {image ? (
             <img
               src={image}
@@ -279,12 +286,15 @@ function ProductCard({
           )}
         </div>
 
-        <div className="flex flex-col gap-1.5 px-0.5">
+        <div className={PRODUCT_CARD_LAYOUT.body}>
           {/* after:inset-0 растягивает ссылку на всю карточку, не вкладывая в неё кнопки */}
           <ProductLink
             to={`/product/${product.slug}`}
             onClick={handleProductLinkClick}
-            className="peer/title text-18 font-medium text-ink outline-none after:absolute after:inset-0 focus-visible:underline"
+            className={cn(
+              PRODUCT_CARD_LAYOUT.title,
+              'peer/title text-ink outline-none after:absolute after:inset-0 focus-visible:underline',
+            )}
           >
             <span className="relative z-10 block w-fit max-w-full truncate" data-product-title>{product.name}</span>
           </ProductLink>
@@ -303,7 +313,7 @@ function ProductCard({
             {product.name}
           </span>
 
-          <div className="flex items-end justify-between gap-2">
+          <div className={PRODUCT_CARD_LAYOUT.pricing}>
             {availabilityUnconfirmed || isUnconfiguredKit(product) ? (
               <span className="text-16 font-medium text-ink-secondary">Цена уточняется</span>
             ) : (

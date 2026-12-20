@@ -249,7 +249,8 @@ describe('A01 storefront hydration', () => {
       expect(status).toHaveClass('sr-only');
       expect(status).toHaveAttribute('role', 'status');
       await act(async () => pending.resolve({ filters: { colors: [], sizes: [], attributes: [] } }));
-      expect(status).not.toBeInTheDocument();
+      // Keep the live region mounted; clear just the announcement after the response.
+      expect(status).toBeEmptyDOMElement();
       expect(view.getByText('SSR chair: 120 / 9')).toBe(card);
       expect(fakes.api.products.list).not.toHaveBeenCalled();
     }, '/catalog/chairs');

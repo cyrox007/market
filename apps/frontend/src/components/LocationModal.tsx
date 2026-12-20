@@ -9,7 +9,7 @@ const LOCALITY_LIMIT = 50;
 const SPINNER = 'size-4 shrink-0 motion-safe:animate-spin';
 function normalizeSearch(value: string) {
   const query = value.trim();
-  if (!/^[a-z\[\];',.`\s-]+$/i.test(query)) return query;
+  if (!/^[a-z[\];',.`\s-]+$/i.test(query)) return query;
   const latin = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
   const cyrillic = 'йцукенгшщзхъфывапролджэячсмитьбюё';
   return Array.from(query.toLowerCase(), (char) => cyrillic[latin.indexOf(char)] ?? char).join('');
@@ -203,59 +203,69 @@ export default function LocationModal({ isOpen, onClose, isFirstVisit = false }:
     setRegion(next);
     setRegionFilter('');
   };
+  const detectLabel = locality ? 'Определить заново' : 'Определить моё местоположение';
+  const detectStateLabel = geoWait ? `Повторить через ${geoWait} с` : detecting ? 'Определяем…' : detectLabel;
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-labelledby="locality-title" className="relative w-full max-w-2xl rounded-2xl bg-white p-8 max-h-[85vh] overflow-y-auto" onClick={(event) => event.stopPropagation()}>
-        <button aria-label="Закрыть" onClick={onClose} className="absolute right-6 top-6 text-gray-400"><X /></button>
+    <div className="fixed inset-0 z-[100] flex items-start justify-center bg-black/50 px-4 pb-4 pt-[clamp(0.5rem,5dvh,3rem)]" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-labelledby="locality-title" className="relative max-h-[calc(100dvh-clamp(0.5rem,5dvh,3rem)-1rem)] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-2xl bg-white p-4 scroll-thin sm:p-8" onClick={(event) => event.stopPropagation()}>
+        <button type="button" aria-label="Закрыть" onClick={onClose} className="absolute right-4 top-4 text-gray-400 sm:right-6 sm:top-6"><X /></button>
         <h2 id="locality-title" className="mb-2 pr-8 text-2xl font-bold">Выберите город доставки</h2>
-        <p className="mb-5 text-sm text-gray-600">Введите название населённого пункта. Регион можно выбрать для уточнения.</p>
-        <div className="relative mb-4">
+        <p className="mb-4 text-sm text-gray-600">Введите название населённого пункта. Регион можно выбрать для уточнения.</p>
+        <div className="relative mb-3">
           <Search className="absolute left-3 top-3 text-gray-400" size={20} />
           <input aria-label="Населённый пункт" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Город, посёлок или село…" className="w-full rounded-lg border border-gray-300 py-3 pl-10 pr-4 text-sm" autoFocus />
         </div>
+        <div className="mb-3 grid grid-cols-1 items-start gap-2 min-[375px]:grid-cols-[minmax(0,1fr)_auto] sm:gap-3">
+          <button type="button" disabled={detecting || saving || geoWait > 0} onClick={() => void detect()} className="grid min-w-0 max-w-full items-start justify-self-start rounded-lg border border-gray-300 px-2 py-2 text-sm disabled:opacity-50 sm:px-4">
+            <span aria-hidden="true" className="invisible min-w-0 break-words [grid-area:1/1]">{detectLabel}</span>
+            <span className="flex min-w-0 items-center gap-1 break-words text-left [grid-area:1/1]">
+              {detecting && <LoaderCircle aria-hidden="true" className={SPINNER} />}
+              {detectStateLabel}
+            </span>
+          </button>
+          <button type="button" onClick={onClose} className="justify-self-start px-1 py-2 text-sm text-gray-500">Выбрать позже</button>
+        </div>
+        {locality && <p className="mb-3 break-words border-t pt-3 text-sm text-gray-600 [overflow-wrap:anywhere]">Текущий выбор: {locality.label || locality.name}</p>}
+        <p role="status" className={`break-words text-sm text-gray-600 ${isFirstVisit || geoMessage ? 'mb-3 min-h-[3lh] sm:min-h-[2lh]' : ''}`}>{geoMessage}</p>
         {regionsFailed ? (
-          <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">
+          <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
             Не удалось загрузить регионы.{' '}
             <button type="button" onClick={() => setRegionsAttempt((n) => n + 1)} className="font-medium underline">Повторить</button>
           </p>
         ) : region ? (
-          <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-gray-50 px-4 py-3 text-sm">
-            <span><span className="text-gray-500">Регион: </span><span className="font-medium">{region.label}</span></span>
+          <div className="flex items-start justify-between gap-3 rounded-lg bg-gray-50 px-4 py-3 text-sm">
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]"><span className="text-gray-500">Регион: </span><span className="font-medium">{region.label}</span></span>
             <button type="button" aria-label="Изменить регион" onClick={() => chooseRegion(null)} className="shrink-0 text-gray-600 underline">Изменить</button>
           </div>
         ) : regions.length ? (
-          <div className="mb-4">
+          <div>
             <div className="relative mb-2">
               <Search className="absolute left-3 top-3 text-gray-400" size={20} />
               <input aria-label="Регион" value={regionFilter} onChange={(event) => setRegionFilter(event.target.value)} placeholder="Фильтр по региону" className="w-full rounded-lg border border-gray-300 py-3 pl-10 pr-4 text-sm" />
             </div>
-            {(!hasSearch || filter) && <div className="max-h-56 space-y-1 overflow-y-auto">
-              {shownRegions.map((item) => <button key={item.externalId} type="button" onClick={() => chooseRegion(item)} className="w-full rounded-lg px-4 py-2 text-left text-sm hover:bg-gray-50">{item.label}</button>)}
+            {(!hasSearch || filter) && <div className="max-h-56 space-y-1 overflow-y-auto overscroll-contain">
+              {shownRegions.map((item) => <button key={item.externalId} type="button" onClick={() => chooseRegion(item)} className="w-full break-words rounded-lg px-4 py-2 text-left text-sm [overflow-wrap:anywhere] hover:bg-gray-50">{item.label}</button>)}
               {!shownRegions.length && <p className="px-4 py-2 text-sm text-gray-500">Регион не найден.</p>}
             </div>}
           </div>
         ) : (
-          <p role="status" className="mb-4 flex items-center gap-2 text-sm text-gray-600">
+          <p role="status" className="flex items-center gap-2 text-sm text-gray-600">
             <LoaderCircle aria-hidden="true" className={SPINNER} /> Загружаем регионы…
           </p>
         )}
-        <button disabled={detecting || saving || geoWait > 0} onClick={() => void detect()} className="mb-3 inline-flex items-center gap-2 rounded-lg border border-gray-300 px-4 py-2 text-sm disabled:opacity-50">{detecting && <LoaderCircle aria-hidden="true" className={SPINNER} />}{geoWait ? `Повторить через ${geoWait} с` : detecting ? 'Определяем…' : locality ? 'Определить заново' : 'Определить моё местоположение'}</button>
-        {searchWait > 0 && <p role="status" className="mb-3 text-sm text-gray-600">Поиск можно повторить через {searchWait} с. Запрос сохранён.</p>}
-        <p role="status" className="mb-3 text-sm text-gray-600">{geoMessage}</p>
-        {error && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</p>}
-        {searching ? <p role="status" className="flex items-center gap-2 text-sm text-gray-600">
+        {searchWait > 0 && <p role="status" className="mt-3 text-sm text-gray-600">Поиск можно повторить через {searchWait} с. Запрос сохранён.</p>}
+        {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</p>}
+        {searching ? <p role="status" className="mt-3 flex items-center gap-2 text-sm text-gray-600">
           <LoaderCircle aria-hidden="true" className={SPINNER} /> Ищем населённые пункты…
-        </p> : (
-          <div className="space-y-2">
-            {rows.map((item) => <button key={item.externalId} disabled={saving} onClick={() => void choose(item)} className="w-full rounded-lg border border-gray-200 px-4 py-3 text-left hover:bg-gray-50 disabled:opacity-50"><span className="block font-medium">{item.name}</span><span className="text-sm text-gray-500">{item.label}</span></button>)}
+        </p> : (rows.length > 0 || (hasSearch && !error && !searchWait)) && (
+          <div className="mt-3 space-y-2">
+            {rows.map((item) => <button key={item.externalId} type="button" disabled={saving} onClick={() => void choose(item)} className="w-full break-words rounded-lg border border-gray-200 px-4 py-3 text-left [overflow-wrap:anywhere] hover:bg-gray-50 disabled:opacity-50"><span className="block font-medium">{item.name}</span><span className="text-sm text-gray-500">{item.label}</span></button>)}
             {hasSearch && !rows.length && !error && !searchWait && <p className="text-sm text-gray-500">Ничего не найдено. Уточните название.</p>}
           </div>
         )}
         {saving && <p role="status" className="mt-3 flex items-center gap-2 text-sm">
           <LoaderCircle aria-hidden="true" className={SPINNER} /> Сохраняем выбор…
         </p>}
-        {locality && <p className="mt-5 border-t pt-4 text-sm text-gray-600">Текущий выбор: {locality.label || locality.name}</p>}
-        <button onClick={onClose} className="mt-5 text-sm text-gray-500">Выбрать позже</button>
       </div>
     </div>
   );

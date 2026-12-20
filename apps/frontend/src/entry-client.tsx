@@ -3,7 +3,7 @@ import { createRoot, hydrateRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import './index.css';
 import App from './App.tsx';
-import { preloadInitialStorefrontPage } from './router/config';
+import { isChunkLoadError, reloadAfterChunkError } from './lib/chunk-reload';
 import type { SSRContext } from './types/ssr';
 
 declare global {
@@ -22,17 +22,7 @@ window.addEventListener(
     const target = event.target as HTMLElement | null;
     const isScriptChunk =
       target?.tagName === 'SCRIPT' && (target as HTMLScriptElement).src?.includes('/assets/');
-    const message = event.message || '';
-    if (
-      isScriptChunk ||
-      message.includes('Failed to fetch dynamically imported module') ||
-      message.includes('Loading chunk')
-    ) {
-      if (!sessionStorage.getItem('chunk_reload')) {
-        sessionStorage.setItem('chunk_reload', '1');
-        window.location.reload();
-      }
-    }
+    if (isScriptChunk || isChunkLoadError(event.message)) reloadAfterChunkError();
   },
   true,
 );
@@ -48,14 +38,9 @@ const app = (
 );
 
 if (hasRenderedContent) {
-  const hydrate = () => hydrateRoot(rootElement, app);
-  const initialRoute = preloadInitialStorefrontPage(window.location.pathname);
-  // Keep the readable SSR tree in place while the same route chunk loads.
-  // On failure the ordinary React error boundary and chunk-reload path still apply.
-  if (initialRoute) void initialRoute.then(hydrate, hydrate);
-  else hydrate();
+  // The route owns its SSR Suspense boundary; its chunk must not delay shell hydration.
+  performance.mark('storefront-hydration-start');
+  hydrateRoot(rootElement, app);
 } else {
   createRoot(rootElement).render(app);
 }
-
-sessionStorage.removeItem('chunk_reload');

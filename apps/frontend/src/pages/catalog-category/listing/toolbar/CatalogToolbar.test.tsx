@@ -5,11 +5,12 @@ import { parseCatalogQuery, type CatalogQuery } from '../../../../lib/catalog-qu
 import CatalogToolbar from './CatalogToolbar';
 
 let compact: boolean | null = false;
+let fullQuickFilters = true;
 
 beforeAll(() => {
   // jsdom без matchMedia; compact — экран уже 980
   window.matchMedia = ((query: string) => ({
-    matches: compact && query.includes('979.98'),
+    matches: query.includes('1240px') ? fullQuickFilters : compact && query.includes('979.98'),
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -18,6 +19,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   compact = false;
+  fullQuickFilters = true;
 });
 
 const meta: FiltersMeta = {
@@ -29,7 +31,7 @@ const meta: FiltersMeta = {
 
 function renderToolbar(
   search = '',
-  options: { meta?: FiltersMeta; count?: number; nearby?: boolean } = {},
+  options: { meta?: FiltersMeta; count?: number; nearby?: boolean; loading?: boolean } = {},
 ) {
   const onQueryChange = vi.fn<(next: CatalogQuery) => void>();
   const onOpenAllFilters = vi.fn();
@@ -43,6 +45,7 @@ function renderToolbar(
       total={226}
       countProducts={countProducts}
       onOpenAllFilters={onOpenAllFilters}
+      loadingFilters={options.loading}
       nearby={options.nearby ?? false}
     />,
   );
@@ -263,6 +266,28 @@ describe('строка фильтров', () => {
       expect(screen.getByRole('checkbox', { name: 'Мебельный Рай' })).toBeChecked();
       fireEvent.click(screen.getByRole('button', { name: /^Показать/ }));
       expect(onQueryChange).toHaveBeenCalledWith(parseCatalogQuery('?manufacturers=rai,asm'));
+    });
+
+    it('на узком десктопе оставляет короткую строку и доступ к выбранным через все фильтры', () => {
+      fullQuickFilters = false;
+      const { onOpenAllFilters } = renderToolbar('?manufacturers=rai&width_min=2400', {
+        meta: { ...full, colors: [{ id: 1, slug: 'grey', name: 'Серый' }] },
+      });
+      expect(screen.queryByRole('button', { name: 'Габариты' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Производители' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Цена' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Цвет' })).toBeVisible();
+      expect(screen.getByRole('switch', { name: 'По акции' })).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Фильтры, выбрано 2' }));
+      expect(onOpenAllFilters).toHaveBeenCalledOnce();
+    });
+
+    it('индикатор догрузки не выключает кнопку всех фильтров', () => {
+      const { onOpenAllFilters } = renderToolbar('', { loading: true });
+      const button = screen.getByRole('button', { name: 'Фильтры' });
+      expect(button.querySelector('svg.lucide-loader-circle[aria-hidden="true"]')).toBeTruthy();
+      fireEvent.click(button);
+      expect(onOpenAllFilters).toHaveBeenCalledOnce();
     });
 
     it('«По акции» применяется сразу', () => {

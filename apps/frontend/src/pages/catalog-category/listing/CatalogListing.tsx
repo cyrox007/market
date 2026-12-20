@@ -67,6 +67,7 @@ export default function CatalogListing({
       window.cancelAnimationFrame(nextFrame);
     };
   }, [firstProductsReady, timingStart]);
+  const loadingFilters = listing.isLoadingFilters || listing.isRefreshingFilters;
   const shownTotal = listing.isLoading || listing.error || listing.availabilityUnconfirmed ? null : listing.total;
   // Пока новый список не пришёл, на экране прежний — его число для «Показать N» уже неверно
   const settledTotal = listing.isLoading || listing.isRefreshing || listing.error || listing.availabilityUnconfirmed ? null : listing.total;
@@ -127,10 +128,10 @@ export default function CatalogListing({
           </div>
         )}
 
-        {listing.isLoadingFilters && (
-          <p className="sr-only" role="status">Загружаем параметры фильтрации…</p>
-        )}
-        <div className="mt-6 max-vsm:mt-5" aria-busy={listing.isLoadingFilters || listing.isRefreshingFilters}>
+        <p className="sr-only" role="status">
+          {loadingFilters ? 'Загружаем параметры фильтрации…' : ''}
+        </p>
+        <div className="mt-6 max-vsm:mt-5" aria-busy={loadingFilters}>
           {listing.filtersError && (
             <div className="mb-3 flex items-center gap-3 text-sm" role="alert">
               <span>Не удалось загрузить параметры фильтрации.</span>
@@ -147,6 +148,7 @@ export default function CatalogListing({
             total={settledTotal}
             countProducts={countProducts}
             onOpenAllFilters={openAllFilters}
+            loadingFilters={loadingFilters}
             nearby={Boolean(scope.localityId && scope.nearby)}
           />
         </div>

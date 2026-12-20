@@ -29,7 +29,7 @@ export default function PromoSlider({ slides, className }: PromoSliderProps) {
     <div className={cn('relative isolate overflow-hidden rounded-card bg-surface-grey', className)}>
       <Swiper
         modules={[Autoplay]}
-        onSwiper={(instance) => (swiperRef.current = instance)}
+        onSwiper={carousel.onSwiper}
         loop={slides.length > 1}
         autoplay={slides.length > 1 ? PROMO_AUTOPLAY : false}
         onSlideChange={carousel.onSlideChange}
@@ -49,6 +49,7 @@ export default function PromoSlider({ slides, className }: PromoSliderProps) {
         <>
           <button
             type="button"
+            disabled={!carousel.controlsReady}
             aria-label="Предыдущий слайд"
             onClick={() => swiperRef.current?.slidePrev()}
             className={cn(ARROW, 'left-[42px]')}
@@ -57,6 +58,7 @@ export default function PromoSlider({ slides, className }: PromoSliderProps) {
           </button>
           <button
             type="button"
+            disabled={!carousel.controlsReady}
             aria-label="Следующий слайд"
             onClick={() => swiperRef.current?.slideNext()}
             className={cn(ARROW, 'right-[42px]')}
@@ -71,6 +73,7 @@ export default function PromoSlider({ slides, className }: PromoSliderProps) {
                 <button
                   key={slide.id}
                   type="button"
+                  disabled={!carousel.controlsReady}
                   aria-label={`Слайд ${index + 1}`}
                   aria-current={isActive}
                   onClick={() => swiperRef.current?.slideToLoop(index)}
