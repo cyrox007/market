@@ -93,9 +93,12 @@ describe('просмотр фото на весь экран', () => {
     const { opener } = openViewer();
     fireEvent.click(screen.getByRole('button', { name: 'Следующее фото' }));
     fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      // Dialog restores focus in its effect cleanup, after the portal unmounts.
+      expect(opener).toHaveFocus();
+    });
     expect(screen.getByTestId('page-photo')).toHaveTextContent('1');
-    expect(opener).toHaveFocus();
   });
 
   it('Esc закрывает', async () => {
