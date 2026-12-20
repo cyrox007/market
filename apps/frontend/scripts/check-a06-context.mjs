@@ -87,6 +87,7 @@ const api = createServer((req,res)=>{
   res.setHeader('Access-Control-Allow-Credentials','true');
   res.setHeader('Access-Control-Allow-Headers',req.headers['access-control-request-headers'] ?? 'content-type');
   res.setHeader('Access-Control-Allow-Methods','GET, POST, PUT, OPTIONS');
+  res.setHeader('Access-Control-Expose-Headers','Retry-After');
   if(req.method==='OPTIONS')return res.writeHead(204).end();
   res.setHeader('Timing-Allow-Origin',origin);
   if(path.startsWith('/img/')) {
@@ -341,7 +342,7 @@ try {
         if(fault===429)await p.waitForTimeout(1_100); // fixture Retry-After: 1
         await p.getByRole('button',{name:'Повторить загрузку',exact:true}).click();
         await findPrice(180100);
-        assert.equal(await p.getByRole('alert').getByText('Не удалось загрузить товары').count(),0);
+        await p.getByRole('alert').getByText('Не удалось загрузить товары').waitFor({state:'hidden'});
         changes.push({fault,retryRestored:true});
       }
       assert.equal(errors.length,0);
