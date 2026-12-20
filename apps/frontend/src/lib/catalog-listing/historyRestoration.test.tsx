@@ -1,0 +1,141 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { BrowserRouter, Link, useLocation, useNavigate } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  readListingRange,
+  useListingScrollRestoration,
+  useRouteHistoryScroll,
+  writeListingRange,
+} from './historyRestoration';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('метаданные записи истории списка', () => {
+  it('различает диапазоны одного URL по ключу и не читает изменённый URL', () => {
+    const url = '/catalog/sofas?page=5';
+    writeListingRange('range-a', url, { from: 1, to: 5, signature: 'scope-a' });
+    writeListingRange('range-b', url, { from: 5, to: 5, signature: 'scope-a' });
+    expect(readListingRange('range-a', url)?.from).toBe(1);
+    expect(readListingRange('range-b', url)?.from).toBe(5);
+    expect(readListingRange('range-a', '/catalog/sofas?page=4')).toBeUndefined();
+  });
+
+  it('ограничивает число записей и обновляет существующий диапазон', () => {
+    const url = '/catalog/armchairs?page=3';
+    writeListingRange('to-evict', url, { from: 1, to: 3, signature: 'x' });
+    for (let i = 0; i < 40; i++) {
+      writeListingRange(`recent-${i}`, url, { from: 3, to: 3, signature: 'x' });
+    }
+    expect(readListingRange('to-evict', url)).toBeUndefined();
+    writeListingRange('recent-0', url, { from: 2, to: 3, signature: 'y' });
+    expect(readListingRange('recent-0', url)).toEqual({ from: 2, to: 3, signature: 'y' });
+  });
+});
+
+function Listing({ ready }: { ready: boolean }) {
+  useListingScrollRestoration(ready);
+  return (
+    <div data-product-shop>
+      <Link to="/product/sofa">Открыть товар</Link>
+    </div>
+  );
+}
+
+function TestRoutes({ ready }: { ready: boolean }) {
+  useRouteHistoryScroll();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  return pathname.startsWith('/product/') ? (
+    <button onClick={() => navigate(-1)}>Назад</button>
+  ) : (
+    <Listing ready={ready} />
+  );
+}
+
+function testHistory(key: string) {
+  window.history.replaceState({ key, idx: 0 }, '', '/catalog/sofas');
+  let y = 500;
+  let cardY = 620;
+  vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => y);
+  vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(4000);
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation((options) => {
+    y = (options as unknown as ScrollToOptions).top ?? y;
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, 'getBoundingClientRect').mockImplementation(
+    () =>
+      ({
+        top: cardY - y,
+        bottom: cardY - y + 100,
+        height: 100,
+      }) as DOMRect,
+  );
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+    window.setTimeout(() => callback(performance.now()), 1),
+  );
+  vi.stubGlobal('cancelAnimationFrame', (frame: number) => clearTimeout(frame));
+  const view = (ready: boolean) => (
+    <BrowserRouter>
+      <TestRoutes ready={ready} />
+    </BrowserRouter>
+  );
+  const { rerender } = render(view(true));
+  fireEvent.click(screen.getByText('Открыть товар'));
+  expect(scroll).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'instant' });
+  rerender(view(false));
+  const back = async () => {
+    fireEvent.click(screen.getByText('Назад'));
+    await screen.findByText('Открыть товар');
+  };
+  return {
+    scroll,
+    async back() {
+      cardY = 900;
+      await back();
+    },
+    ready: () => rerender(view(true)),
+  };
+}
+
+describe('восстановление позиции списка', () => {
+  it('ждёт готового списка и возвращает карточку к исходной позиции в окне', async () => {
+    const { scroll, back, ready } = testHistory('anchor-restore');
+    await back();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    ready();
+    await waitFor(() => {
+      expect(scroll).toHaveBeenLastCalledWith({ top: 780, left: 0, behavior: 'instant' });
+    });
+  });
+
+  it('не прокручивает после ручного ввода во время загрузки списка', async () => {
+    const { scroll, back, ready } = testHistory('cancel-restore');
+    await back();
+    fireEvent.wheel(window);
+    ready();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  it('сохраняет положение при возврате из мобильной шторки', async () => {
+    const url = '/catalog/sofas';
+    window.history.replaceState({ key: 'same-sheet', idx: 0 }, '', url);
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    render(
+      <BrowserRouter>
+        <TestRoutes ready />
+      </BrowserRouter>,
+    );
+    window.history.pushState({ ...window.history.state, sheet: true }, '', url);
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        window.addEventListener('popstate', () => resolve(), { once: true });
+        window.history.back();
+      });
+    });
+    expect(scroll).not.toHaveBeenCalled();
+  });
+});

@@ -34,6 +34,14 @@ describe('ssr-to-swr utilities', () => {
     expect(key).toContain('region_id=9');
   });
 
+  it('does not expose a personalized search snapshot through a shared key', () => {
+    const fallback = ssrToSwrFallback({
+      authChecked: true, privateOfferContext: '7',
+      search: { query: 'chair', sort: 'cheap', products: { data: [], meta: { current_page: 2 } } },
+    } as Parameters<typeof ssrToSwrFallback>[0]);
+    expect(Object.keys(fallback).some((key) => key.startsWith('/api/products/search'))).toBe(false);
+  });
+
   it('hydrates regional home fallback keys', () => {
     const fallback = ssrToSwrFallback({
       region: { id: 2 } as any,

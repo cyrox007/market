@@ -2,7 +2,6 @@
  * Утилиты для преобразования SSR данных в SWR fallback data
  */
 
-import { DEFAULT_SORT, SORT_TO_API } from '../lib/catalog-query';
 import type { SSRContext } from '../types/ssr';
 import { toProductDetailSearch, type ProductDetailReadParams } from '../lib/product-list-search';
 import type { LocationParams } from '../lib/api';
@@ -67,29 +66,7 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
     }
   }
 
-  // Поиск
-  if (ssrContext.search) {
-    const query = ssrContext.search.query;
-    if (query) {
-      const regionId = ssrContext.region?.id;
-      const page = ssrContext.search.products?.meta?.current_page ?? 1;
-      const canonicalSearchKey = getSearchKey(query, {
-        page,
-        ...SORT_TO_API[ssrContext.search.sort ?? DEFAULT_SORT],
-        region_id: regionId,
-      });
-
-      fallback[canonicalSearchKey] = {
-        data: ssrContext.search.products?.data || [],
-        meta: ssrContext.search.products?.meta,
-      };
-      // Legacy key для обратной совместимости.
-      fallback[`/api/products/search?q=${encodeURIComponent(query)}`] = {
-        data: ssrContext.search.products?.data || [],
-        meta: ssrContext.search.products?.meta,
-      };
-    }
-  }
+  // Search snapshots are matched to the current buyer and destination by the page.
 
   // Наборы
   if (ssrContext.sets) {

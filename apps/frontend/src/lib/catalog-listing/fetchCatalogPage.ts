@@ -36,13 +36,14 @@ export function abortCatalogPageRequests(section: string, keepSignature: string)
 export function fetchCatalogPage(
   section: string,
   params: ProductListParams,
+  offer: string | null = null,
 ): Promise<ProductListResponse> {
-  const key = requestKey(section, params);
+  const key = requestKey(section, params) + JSON.stringify(offer);
   const running = inFlight.get(key);
   if (running) return running.promise;
 
   const controller = new AbortController();
-  const promise = api.products.list({ ...params, include_filters: false }, controller.signal)
+  const promise = api.products.list({ ...params, include_filters: false }, controller.signal, offer)
     .finally(() => {
       if (inFlight.get(key)?.promise === promise) inFlight.delete(key);
     });

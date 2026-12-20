@@ -114,7 +114,11 @@ async function apiReply(req: IncomingMessage) {
       images: ['/parent.jpg'], variants: [blue, green],
     } } };
   }
-  if (hit.path === '/categories/chairs') {
+  if ((hit.path === '/products' || hit.path === '/products/search') && hit.params.get('page') === '3') {
+    const price = hit.cookie?.includes('=buyer-a') ? 95 : hit.cookie?.includes('=buyer-b') ? 108 : 120;
+    return { status: 200, body: { data: [{ id: 19, slug: 'chair', price }], meta: { current_page: 1 } } };
+  }
+  if (hit.path === '/categories/chairs' || hit.path === '/rooms/chairs') {
     return { status: 200, body: { category: { slug: 'chairs', id: 4, seo: {
       title: 'Fixture category SEO',
       description: 'Fixture description',
@@ -218,7 +222,7 @@ describe('SSR request scheduling', () => {
 
     // Session-specific product HTML must not seed the guest cache. Warm it as an
     // anonymous visitor, then retain the original warm-cache assertions.
-    if (stateKey === 'product') await (await fetch(origin + route)).text();
+    if (stateKey === 'product' || stateKey === 'category' || stateKey === 'search') await (await fetch(origin + route)).text();
     received = [];
     const warm = await fetch(origin + route);
     expect(readInitialState(await warm.text())[stateKey]).toEqual(ssr[stateKey]);
@@ -266,6 +270,25 @@ describe('SSR request scheduling', () => {
       .toEqual([95, 108, 120]);
     expect(await request()).toBe(120);
     expect(received.filter(({ path }) => path === '/products/chair')).toHaveLength(3);
+  });
+
+  it.each([
+    ['/catalog/chairs?page=3', '/products'],
+    ['/rooms/chairs?page=3', '/products'],
+    ['/search?q=chair&page=3', '/products/search'],
+  ])('keeps buyer listing prices and the warm guest response isolated on %s', async (route, endpoint) => {
+    const readPrice = async (session?: string) => {
+      const response = await fetch(origin + route, {
+        headers: session ? { Cookie: `laravel-session=${session}` } : undefined,
+      });
+      const state = readInitialState(await response.text());
+      return (state.search?.products ?? state.category?.products)?.data[0]?.price;
+    };
+
+    expect(await readPrice()).toBe(120);
+    expect(await Promise.all([readPrice('buyer-a'), readPrice('buyer-b'), readPrice()]))
+      .toEqual([95, 108, 120]);
+    expect(received.filter(({ path }) => path === endpoint)).toHaveLength(3);
   });
 
   it('does not count cache hits or share counters between concurrent requests', async () => {

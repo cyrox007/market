@@ -217,7 +217,7 @@ function ProductProbe() {
 describe('A01 storefront hydration', () => {
   it('reuses the search page for the same query, sort and pagination', async () => {
     const products = { ...listing('SSR result', 120, 9), meta: { current_page: 2, last_page: 3, total: 50 } };
-    await hydrate({ search: { query: 'chair', products, sort: 'cheap' } }, <Search />, (target) => {
+    await hydrate({ authChecked: true, search: { query: 'chair', products, sort: 'cheap' } }, <Search />, (target) => {
       expect(within(target).getByText('SSR result: 120 / 9')).toBeInTheDocument();
       expect(fakes.api.products.search).not.toHaveBeenCalled();
     }, '/search?q=chair&page=2&sort=cheap');
@@ -231,7 +231,7 @@ describe('A01 storefront hydration', () => {
   });
 
   it('reuses category metadata and cards, loading facets only once', async () => {
-    await hydrate({ category: categoryState }, <CategoryPage />, async (target) => {
+    await hydrate({ authChecked: true, category: categoryState }, <CategoryPage />, async (target) => {
       await waitFor(() => expect(fakes.api.products.filters).toHaveBeenCalledTimes(1));
       expect(within(target).getByText('SSR chair: 120 / 9')).toBeInTheDocument();
       expect(fakes.api.categories.get).not.toHaveBeenCalled();
@@ -242,7 +242,7 @@ describe('A01 storefront hydration', () => {
   it('keeps already rendered cards available while late facets are announced outside the layout', async () => {
     const pending = deferred<{ filters: { colors: []; sizes: []; attributes: [] } }>();
     fakes.api.products.filters.mockReturnValueOnce(pending.promise);
-    await hydrate({ category: categoryState }, <CategoryPage />, async (target) => {
+    await hydrate({ authChecked: true, category: categoryState }, <CategoryPage />, async (target) => {
       const view = within(target);
       const status = await view.findByText('Загружаем параметры фильтрации…');
       const card = view.getByText('SSR chair: 120 / 9');
@@ -259,16 +259,16 @@ describe('A01 storefront hydration', () => {
   it('loads exactly one listing and one separate facet request for the restored delivery point', async () => {
     saveLocation();
     fakes.api.products.list.mockResolvedValueOnce(listing('Regional chair', 145, 2));
-    await hydrate({ category: categoryState }, <CategoryPage />, async (target) => {
+    await hydrate({ authChecked: true, category: categoryState }, <CategoryPage />, async (target) => {
       await within(target).findByText('Regional chair: 145 / 2');
       expect(within(target).queryByText('SSR chair: 120 / 9')).not.toBeInTheDocument();
       const location = { region_id: 7, directory_external_id: 'fixture-directory' };
       expect(fakes.api.products.list).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ ...location, category_slug: 'chairs', include_filters: false }),
-        expect.any(AbortSignal),
+        expect.any(AbortSignal), null,
       );
       expect(fakes.api.products.filters).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining(location), expect.any(AbortSignal),
+        expect.objectContaining(location), expect.any(AbortSignal), null,
       );
       expect(fakes.api.categories.get).not.toHaveBeenCalled();
     }, '/catalog/chairs');

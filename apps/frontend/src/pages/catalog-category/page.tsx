@@ -12,6 +12,7 @@ import { useRegion } from '../../hooks/useRegion';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { usePrefetchCategory } from '../../hooks/usePrefetchCategory';
 import type { CatalogScope } from '../../lib/catalog-query';
+import { useListingPricingContext } from '../../hooks/useListingPricingContext';
 import { hasSettlementPoint } from '../../lib/locality-point';
 
 export default function CatalogCategory() {
@@ -27,7 +28,8 @@ export default function CatalogCategory() {
   const ssrData = useSSR();
   const { region, locality, locationReady } = useRegion();
   const prefetchCategory = usePrefetchCategory();
-  const { category, displayName, seo, notFound } = useCatalogCategory(slug, isRooms);
+  const pricing = useListingPricingContext();
+  const { effectiveCategory: category, displayName, seo, notFound } = useCatalogCategory(slug, isRooms);
   usePageSeo(seo);
 
   const view = pageView({ slug, category, notFound });
@@ -38,8 +40,10 @@ export default function CatalogCategory() {
       regionId: region?.id,
       localityId: locality?.externalId,
       nearby: hasSettlementPoint(locality),
+      pricingKey: pricing.key,
+      offer: pricing.offer,
     }),
-    [isRooms, slug, region?.id, locality],
+    [isRooms, slug, region?.id, locality, pricing.key, pricing.offer],
   );
 
   // Начало клиентского перехода, включая ожидание категории; SSR измеряет от гидрации.
@@ -49,7 +53,7 @@ export default function CatalogCategory() {
   );
   const ssrListing = ssrData?.category;
   const initial =
-    ssrListing?.products && ssrListing.productsParams
+    pricing.canUseSsr && ssrListing?.products && ssrListing.productsParams
       ? { params: ssrListing.productsParams, response: ssrListing.products }
       : null;
 
@@ -57,8 +61,8 @@ export default function CatalogCategory() {
   const [query] = useUrlCatalogQuery();
   const loading = view === 'loading';
   useEffect(() => {
-    if (loading && locationReady) preloadCatalogPage(scope, query);
-  }, [loading, locationReady, scope, query]);
+    if (loading && locationReady && !pricing.authPending) preloadCatalogPage(scope, query);
+  }, [loading, locationReady, pricing.authPending, scope, query]);
 
   if (view === 'notFound') {
     return (
@@ -86,7 +90,7 @@ export default function CatalogCategory() {
       displayName={displayName}
       scope={scope}
       initial={initial}
-      paused={!locationReady}
+      paused={!locationReady || pricing.authPending}
       timingStart={timingStart}
       onPrefetchCategory={prefetchCategory}
     />

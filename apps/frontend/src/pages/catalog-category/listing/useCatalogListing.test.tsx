@@ -1,15 +1,18 @@
 import type { ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { SWRConfig } from 'swr';
+import { SWRConfig, unstable_serialize } from 'swr';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProductFiltersResponse, ProductListParams, ProductListResponse } from '../../../lib/api';
 import {
+  filtersSignature,
   parseCatalogQuery,
   toApiParams,
   type CatalogQuery,
   type CatalogScope,
 } from '../../../lib/catalog-query';
 import { deferred } from '../../../test/deferred';
+import { pageKey, sectionOf } from '../../../lib/catalog-listing/pageKey';
+import { readListingRange, writeListingRange } from '../../../lib/catalog-listing/historyRestoration';
 import { useCatalogListing, type CatalogListingOptions } from './useCatalogListing';
 
 const wrapper = ({ children }: { children: ReactNode }) => (
@@ -315,4 +318,80 @@ describe('useCatalogListing', () => {
     rerender({ query: parseCatalogQuery('?category=uglovye') });
     expect(ids()).toEqual([101, 102]);
   });
+  it('distinguishes identical URLs by entry, restores warm accumulated lists and only reloads absent pages', async () => {
+    const cache = new Map();
+    const cacheConfig = { provider: () => cache, dedupingInterval: 0 };
+    const persist = ({ children }: { children: ReactNode }) => (
+      <SWRConfig value={cacheConfig}>{children}</SWRConfig>
+    );
+    const fetchPage = fakeApi();
+    const fetchFilters = fakeFilters();
+    const onQueryChange = vi.fn<(next: CatalogQuery) => void>();
+    type Props = { page: number; key: string; pop: boolean };
+    const url = '/catalog/divany';
+    const queryFor = (page: number) => parseCatalogQuery('?page=' + page);
+    const uriFor = (page: number) => url + '?page=' + page;
+    const nav = ({ page, key, pop }: Props) => ({ key, pop, url: uriFor(page) });
+    const mount = (props: Props) => renderHook(
+      (next: Props) => useCatalogListing({
+        scope, fetchPage, fetchFilters, onQueryChange, query: queryFor(next.page), navigation: nav(next),
+      }),
+      { wrapper: persist, initialProps: props },
+    );
+
+    const start = mount({ page: 1, key: 'a06-warm-1', pop: true });
+    await waitFor(() => expect(start.result.current.products).toHaveLength(2));
+    for (let page = 2; page <= 5; page++) {
+      act(() => start.result.current.loadMore());
+      expect(onQueryChange.mock.lastCall?.[0].page).toBe(page);
+      start.rerender({ page, key: 'a06-warm-' + page, pop: false });
+      await waitFor(() => expect(start.result.current.products).toHaveLength(page * 2));
+    }
+    await waitFor(() => expect(readListingRange('a06-warm-5', uriFor(5))?.from).toBe(1));
+    expect(fetchPage).toHaveBeenCalledTimes(5);
+    expect(fetchFilters).toHaveBeenCalledTimes(1);
+    start.unmount();
+
+    const warm = mount({ page: 5, key: 'a06-warm-5', pop: true });
+    expect(warm.result.current.products.map(({ id }) => id)).toEqual([
+      101, 102, 201, 202, 301, 302, 401, 402, 501, 502,
+    ]);
+    await act(() => Promise.resolve());
+    expect(fetchPage).toHaveBeenCalledTimes(5);
+    expect(fetchFilters).toHaveBeenCalledTimes(1);
+    warm.unmount();
+
+    cache.delete(unstable_serialize(pageKey(scope, toApiParams(queryFor(3), scope))));
+    const partial = mount({ page: 5, key: 'a06-warm-5', pop: true });
+    await waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(6));
+    expect(fetchPage.mock.lastCall?.[0].page).toBe(3);
+    await waitFor(() => expect(partial.result.current.products).toHaveLength(10));
+    partial.unmount();
+
+    const sig = JSON.stringify([sectionOf(scope), filtersSignature(queryFor(5))]);
+    writeListingRange('a06-direct-5', uriFor(5), { from: 5, to: 5, signature: sig });
+    const direct = mount({ page: 5, key: 'a06-direct-5', pop: true });
+    await waitFor(() => expect(direct.result.current.products.map(({ id }) => id)).toEqual([501, 502]));
+    expect(fetchPage).toHaveBeenCalledTimes(6);
+    expect(fetchFilters).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a previous buyer range and shows only data from the new pricing context', async () => {
+    const query = parseCatalogQuery('?page=5');
+    const navigation = { key: 'a06-new-buyer', url: '/catalog/divany?page=5', pop: true };
+    const old = { ...scope, pricingKey: 'fixture-a' }, next = { ...scope, pricingKey: 'fixture-b' };
+    writeListingRange(navigation.key, navigation.url, {
+      from: 1, to: 5,
+      signature: JSON.stringify([sectionOf(old), filtersSignature(query)]),
+    });
+    const pending = deferred<ProductListResponse>();
+    const fetchPage = vi.fn((_params: ProductListParams) => pending.promise);
+    const { result } = renderListing('?page=5', { scope: next, navigation, fetchPage });
+    expect(result.current.products).toEqual([]);
+    expect(result.current.pages.from).toBe(5);
+    await waitFor(() => expect(fetchPage).toHaveBeenCalledWith(expect.objectContaining({ page: 5 })));
+    await act(async () => pending.resolve(pageResponse(5)));
+    await waitFor(() => expect(result.current.products.map(p => p.id)).toEqual([501, 502]));
+  });
+
 });

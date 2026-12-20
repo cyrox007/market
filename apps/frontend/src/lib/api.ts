@@ -440,19 +440,19 @@ export const api = {
   },
   products: {
     /** Справочник адресов ответил 503 — повтор без пункта (market-docs/15) */
-    list: (params: ProductListParams = {}, signal?: AbortSignal) =>
+    list: (params: ProductListParams = {}, signal?: AbortSignal, offer?: string | null) =>
       retryWithoutDirectory(
-        (p) => fetchAPI<ProductListResponse>(`/products?${toProductListSearch(p)}`, { signal }),
+        (p) => fetchAPI<ProductListResponse>(`/products?${toProductListSearch(p)}`, { signal }, offer),
         (response) => ({ ...response, location_resolved: false, availability_confirmed: false }),
       )(params),
     /** Только фасеты: не загружает карточки и не зависит от страницы/сортировки */
-    filters: (params: ProductListParams = {}, signal?: AbortSignal) =>
+    filters: (params: ProductListParams = {}, signal?: AbortSignal, offer?: string | null) =>
       retryWithoutDirectory(
-        (p) => fetchAPI<ProductFiltersResponse>(`/products/filters?${toProductListSearch(p)}`, { signal }),
+        (p) => fetchAPI<ProductFiltersResponse>(`/products/filters?${toProductListSearch(p)}`, { signal }, offer),
       )(params),
     /** Только число карточек — те же фильтры, без товаров и meta.filters */
-    count: (params: ProductListParams = {}, signal?: AbortSignal) =>
-      fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(params)}`, { signal }),
+    count: (params: ProductListParams = {}, signal?: AbortSignal, offer?: string | null) =>
+      fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(params)}`, { signal }, offer),
     get: (slug: string, params?: ProductDetailReadParams, offer: string | null = null) =>
       fetchAPI<ProductPagePayload>(`/products/${slug}${toProductDetailSearch(params)}`, undefined, offer),
     featured: (params?: LocationParams) => productList('/products/featured', params),
@@ -482,6 +482,7 @@ export const api = {
         region_id?: number;
         directory_external_id?: string;
       },
+      offer?: string | null,
     ) => {
       const searchParams = new URLSearchParams();
       searchParams.append('q', query);
@@ -503,7 +504,7 @@ export const api = {
           suggestions?: string[];
         };
         links?: any;
-      }>(`/products/search?${searchParams.toString()}`);
+      }>(`/products/search?${searchParams.toString()}`, undefined, offer);
     },
   },
   articles: {

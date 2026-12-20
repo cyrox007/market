@@ -88,7 +88,8 @@ export async function createServer() {
 
   // Обработка всех маршрутов
   app.use('*', async (req: Request, res: Response, next: NextFunction) => {
-    if (requestHasAuthSession(req.cookies)) res.setHeader('Cache-Control', 'private, no-store');
+    const hasSession = requestHasAuthSession(req.cookies);
+    if (hasSession) res.setHeader('Cache-Control', 'private, no-store');
     // Never put session-specific private-offer prices into the shared SSR cache.
     const originalRequest = new URL(req.originalUrl, 'http://ssr.local');
     const privateOffer = /^\d+$/.test(originalRequest.searchParams.get('offer') || '');
@@ -98,6 +99,8 @@ export async function createServer() {
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     }
     const withCache: typeof sharedWithCache = privateOffer ? async (_key, fetcher) => fetcher() : sharedWithCache;
+    // Listing APIs may return buyer-specific prices even without a private offer.
+    const withListingCache: typeof sharedWithCache = hasSession ? async (_key, fetcher) => fetcher() : withCache;
     const withCacheSWR: typeof sharedWithCacheSWR = privateOffer ? async (_key, fetcher) => fetcher() : sharedWithCacheSWR;
     const url = req.originalUrl.replace(base, '/') || '/';
 
@@ -343,7 +346,7 @@ export async function createServer() {
                 () => ssrApi.categories.get(categorySlug),
                 { ttl: 300 }, // 5 минут для категории
               ),
-              withCache(
+              withListingCache(
                 createCacheKey('/products', productsParams, undefined),
                 () => ssrApi.products.list(productsParams),
                 { ttl: 120 }, // 2 минуты для списка товаров
@@ -382,7 +385,7 @@ export async function createServer() {
                 () => ssrApi.rooms.get(roomSlug),
                 { ttl: 300 },
               ),
-              withCache(
+              withListingCache(
                 createCacheKey('/products', productsParams, undefined),
                 () => ssrApi.products.list(productsParams),
                 { ttl: 120 },
@@ -438,7 +441,7 @@ export async function createServer() {
                 sort_order,
                 region_id: regionId,
               };
-              const productsResponse = await withCache(
+              const productsResponse = await withListingCache(
                 createCacheKey('/products/search', { q: query, ...searchParams }),
                 () => ssrApi.products.search(query, searchParams),
                 { ttl: 60 }, // 1 минута для поиска (часто меняется)

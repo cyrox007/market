@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigationType } from 'react-router-dom';
 import type { Category } from '../../../lib/api';
 import { resetFilters, type CatalogScope } from '../../../lib/catalog-query';
 import { BELOW_MD, PAGE_CONTAINER } from '../../../lib/layout';
@@ -20,6 +20,7 @@ import Button from '../../../components/ui/primitives/Button';
 import CatalogToolbar from './toolbar/CatalogToolbar';
 import { useCatalogListing, type CatalogListingOptions } from './useCatalogListing';
 import { useUrlCatalogQuery } from './useUrlCatalogQuery';
+import { useListingScrollRestoration } from '../../../lib/catalog-listing/historyRestoration';
 
 interface CatalogListingProps {
   category: Category | null;
@@ -42,13 +43,20 @@ export default function CatalogListing({
   timingStart,
 }: CatalogListingProps) {
   const [query, setQuery] = useUrlCatalogQuery();
+  const location = useLocation();
+  const isPop = useNavigationType() === 'POP';
+  const navigation = useMemo(() => ({
+    key: location.key, url: location.pathname + location.search + location.hash, pop: isPop,
+  }), [location.key, location.pathname, location.search, location.hash, isPop]);
   const listing = useCatalogListing({
     scope,
     query,
     onQueryChange: setQuery,
     initial,
     paused,
+    navigation,
   });
+  useListingScrollRestoration(!paused && !listing.isLoading && !listing.isLoadingMore);
   const measuredStart = useRef<number | null>(null);
   const firstProductsReady = !listing.error && !listing.isLoading && !listing.availabilityUnconfirmed && listing.products.length > 0;
   useEffect(() => {
