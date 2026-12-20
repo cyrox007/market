@@ -66,6 +66,30 @@ function isLocked() {
   );
 }
 
+function listenForScrollIntent(callback: () => void) {
+  const onIntent = () => {
+    if (!isLocked()) callback();
+  };
+  const onKey = (event: KeyboardEvent) => {
+    // Enter also opens mobile dialogs, which must not resume a pending page correction.
+    if (/^(?:ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Tab|Enter| )$/.test(event.key)) onIntent();
+  };
+  window.addEventListener('wheel', onIntent, { passive: true });
+  window.addEventListener('touchmove', onIntent, { passive: true });
+  window.addEventListener('pointerdown', onIntent, { passive: true });
+  window.addEventListener('keydown', onKey, true);
+  return () => {
+    window.removeEventListener('wheel', onIntent);
+    window.removeEventListener('touchmove', onIntent);
+    window.removeEventListener('pointerdown', onIntent);
+    window.removeEventListener('keydown', onKey, true);
+  };
+}
+
+// The reviewed R04 cases delay real layout work up to 3 s. Leave room for
+// delivering the resulting observer callback and animation frame, then stop.
+const MAX_CORRECTION_WINDOW_MS = 3200;
+
 function jump(top: number) {
   window.scrollTo({ top, left: 0, behavior: 'instant' });
 }
@@ -154,14 +178,10 @@ export function useRouteHistoryScroll() {
     const onScrollEnd = () => {
       if (canCapture()) save(listing ? visibleAnchor() : undefined);
     };
-    const onIntent = () => {
-      if (isLocked()) return;
+    const stopListening = listenForScrollIntent(() => {
       const restore = protectedFor(key, url);
       if (restore) restore.cancelled = true;
-    };
-    const onScrollKey = (event: KeyboardEvent) => {
-      if (/^(?:ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Tab| )$/.test(event.key)) onIntent();
-    };
+    });
     const onClick = (event: MouseEvent) => {
       if (
         event.button !== 0 ||
@@ -179,18 +199,11 @@ export function useRouteHistoryScroll() {
       }
     };
 
-    window.addEventListener('wheel', onIntent, { passive: true });
-    window.addEventListener('touchmove', onIntent, { passive: true });
-    window.addEventListener('pointerdown', onIntent, { passive: true });
-    window.addEventListener('keydown', onScrollKey);
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('scrollend', onScrollEnd);
     if (listing) document.addEventListener('click', onClick, true);
     return () => {
-      window.removeEventListener('wheel', onIntent);
-      window.removeEventListener('touchmove', onIntent);
-      window.removeEventListener('pointerdown', onIntent);
-      window.removeEventListener('keydown', onScrollKey);
+      stopListening();
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('scrollend', onScrollEnd);
       if (listing) document.removeEventListener('click', onClick, true);
@@ -212,6 +225,8 @@ export function useListingScrollRestoration(
     url: string;
     position?: Position;
     done: boolean;
+    deadline?: number;
+    remainingCorrections: number;
   } | null>(null);
   if (pendingRef.current?.key !== key || pendingRef.current.url !== url) {
     pendingRef.current = {
@@ -223,6 +238,7 @@ export function useListingScrollRestoration(
           ? read(key, url)?.position
           : undefined,
       done: false,
+      remainingCorrections: 16,
     };
   }
   const pending = pendingRef.current;
@@ -230,16 +246,20 @@ export function useListingScrollRestoration(
   useLayoutEffect(() => {
     const position = pending.position;
     if (!ready || !position || pending.done) return;
+    pending.deadline ??= performance.now() + MAX_CORRECTION_WINDOW_MS;
     let frame = 0;
     let marked = false;
-    let remainingCorrections = 16;
+    let disposed = false;
     const anchor = position.anchor;
     let anchorLink: HTMLAnchorElement | undefined;
     const restore = () => {
       frame = 0;
-      if (protectedFor(key, url)?.cancelled || urlOf(window.location) !== url) {
-        pending.done = true;
-        dispose();
+      if (
+        protectedFor(key, url)?.cancelled ||
+        urlOf(window.location) !== url ||
+        performance.now() >= (pending.deadline ?? 0)
+      ) {
+        finish();
         return;
       }
       if (!isLocked()) {
@@ -264,10 +284,7 @@ export function useListingScrollRestoration(
         const scroll = Math.min(max, Math.max(0, target));
         if (Math.abs(window.scrollY - scroll) > 1) {
           jump(scroll);
-          if (--remainingCorrections === 0) {
-            pending.done = true;
-            dispose();
-          }
+          if (--pending.remainingCorrections === 0) finish();
         }
         if (!marked) {
           performance.mark('a06:restored');
@@ -289,7 +306,18 @@ export function useListingScrollRestoration(
     window.addEventListener('load', schedule, true);
     document.fonts?.addEventListener('loadingdone', schedule);
     document.fonts?.addEventListener('loadingerror', schedule);
+    const stopListening = listenForScrollIntent(finish);
+    const expiry = window.setTimeout(finish, Math.max(0, pending.deadline - performance.now()));
+    function finish() {
+      pending.done = true;
+      if (protectedFor(key, url)) protectedEntry = undefined;
+      dispose();
+    }
     function dispose() {
+      if (disposed) return;
+      disposed = true;
+      window.clearTimeout(expiry);
+      stopListening();
       if (frame) cancelAnimationFrame(frame);
       resize?.disconnect();
       mutations.disconnect();

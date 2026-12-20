@@ -1,5 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { BrowserRouter, Link, useLocation, useNavigate } from 'react-router-dom';
+import { useRef, useState } from 'react';
+import { useDialog } from '../../components/ui/primitives/useDialog';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   readListingAnchorPage,
@@ -37,14 +39,30 @@ describe('метаданные записи истории списка', () => 
   });
 });
 
+function TestSheet({ onClose }: { onClose: () => void }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  useDialog(panel, close);
+  return (
+    <div ref={panel} tabIndex={-1}>
+      Фильтры открыты
+    </div>
+  );
+}
+
 function Listing({ ready }: { ready: boolean }) {
   useListingScrollRestoration(ready);
+  const [sheet, setSheet] = useState(false);
   return (
-    <div data-product-shop>
-      <Link to="/product/sofa" data-listing-page={7}>
-        Открыть товар
-      </Link>
-    </div>
+    <>
+      <button onClick={() => setSheet(true)}>Фильтры</button>
+      {sheet && <TestSheet onClose={() => setSheet(false)} />}
+      <div data-product-shop>
+        <Link to="/product/sofa" data-listing-page={7}>
+          Открыть товар
+        </Link>
+      </div>
+    </>
   );
 }
 
@@ -108,6 +126,10 @@ function testHistory(key: string) {
     setY: (top: number) => {
       y = top;
       fireEvent.scroll(window);
+    },
+    resize: (delta: number) => {
+      cardY += delta;
+      fireEvent.resize(window);
     },
     shiftCard: (delta: number) => {
       cardY += delta;
@@ -195,6 +217,99 @@ describe('восстановление позиции списка', () => {
     await waitFor(() =>
       expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 1200 })),
     );
+  });
+
+  function trackResizeObserver() {
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = observe;
+        disconnect = disconnect;
+      },
+    );
+    return { observe, disconnect };
+  }
+
+  it('сразу отключает наблюдатель при ручной прокрутке без нового изменения DOM', async () => {
+    const { observe, disconnect } = trackResizeObserver();
+    const { scroll, back, ready } = testHistory('observer-manual-stop');
+    await back();
+    ready();
+    await waitFor(() =>
+      expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 780 })),
+    );
+    expect(observe).toHaveBeenCalledTimes(1);
+    fireEvent.wheel(window);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('resize корректирует позицию один раз и не продлевает окно восстановления', async () => {
+    const { disconnect } = trackResizeObserver();
+    const { scroll, back, ready, resize } = testHistory('observer-idle-stop');
+    await back();
+    ready();
+    await waitFor(() =>
+      expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 780 })),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 750)));
+    resize(150);
+    await waitFor(() =>
+      expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 930 })),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 2700)));
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    resize(150);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 930 }));
+  });
+
+  it('сбрасывает наблюдатель предыдущей записи при каждом Back и Forward', async () => {
+    const { observe, disconnect } = trackResizeObserver();
+    const { scroll, back, ready, forward, setY } = testHistory('observer-back-forward');
+    setY(1200);
+    await back();
+    ready();
+    await waitFor(() =>
+      expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 780 })),
+    );
+    expect(observe).toHaveBeenCalledTimes(1);
+    await forward();
+    await waitFor(() =>
+      expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 1200 })),
+    );
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    await back();
+    await waitFor(() =>
+      expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 780 })),
+    );
+    expect(observe).toHaveBeenCalledTimes(3);
+    expect(disconnect).toHaveBeenCalledTimes(2);
+  });
+
+  it('открытие шторки клавишей Enter завершает восстановление, Back не сдвигает фон', async () => {
+    const { disconnect } = trackResizeObserver();
+    const { scroll, back, ready, shiftCard } = testHistory('observer-sheet-enter');
+    await back();
+    ready();
+    await waitFor(() =>
+      expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 780 })),
+    );
+    const toggle = screen.getByText('Фильтры');
+    toggle.focus();
+    fireEvent.keyDown(toggle, { key: 'Enter' });
+    fireEvent.click(toggle);
+    expect(screen.getByText('Фильтры открыты')).toBeTruthy();
+    expect(document.documentElement.style.overflow).toBe('hidden');
+    window.history.back();
+    await waitFor(() => expect(screen.queryByText('Фильтры открыты')).toBeNull());
+    expect(document.documentElement.style.overflow).toBe('');
+    shiftCard(150);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 780 }));
+    expect(disconnect).toHaveBeenCalledTimes(1);
   });
 
   it('сохраняет положение при возврате из мобильной шторки', async () => {
