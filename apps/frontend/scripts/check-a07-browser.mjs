@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -88,10 +88,11 @@ try {
         if (url.pathname.startsWith('/api/v1/') && Number(url.port)!==port) {
           return r.fulfill({response:await r.fetch({url:'http://127.0.0.1:'+port+url.pathname+url.search})});
         }
-        if (version==='B' && r.request().resourceType()==='document' && url.origin===origin) {
-          const response=await r.fetch();
-          const html=(await response.text()).replace('</head>',`<style>${widthOnly}</style></head>`);
-          return r.fulfill({response,body:html});
+        if (version==='B' && url.origin===origin && /^\/assets\/main-[A-Za-z0-9_-]+\.css$/.test(url.pathname)) {
+          // Modify only the first-paint stylesheet. Replaying a streamed SSR
+          // document can alter the browser's image request/error sequence.
+          const css=readFileSync(join(app,'dist/client',url.pathname.slice(1)),'utf8');
+          return r.fulfill({contentType:'text/css',body:css+widthOnly});
         }
         return r.continue();
       });
@@ -107,6 +108,12 @@ try {
           const r=im.getBoundingClientRect();
           return im.currentSrc && r.width && r.height && r.bottom>0 && r.top<innerHeight && r.right>0&&r.left<innerWidth;
         }).map(im=>im.decode().catch(()=>{})));});
+        const photoSelector=kind==='home'?'.swiper-slide-active picture img':
+          kind==='product'?'main img[alt^="Стул обеденный"]':'main [data-product-shop] img';
+        await page.waitForFunction(selector=>[...document.querySelectorAll(selector)].some(im=>{
+          const b=im.getBoundingClientRect();
+          return im.complete && im.naturalWidth>0 && b.width>0 && b.height>0;
+        }),photoSelector,{timeout:5000});
         const data = await page.evaluate((kind) => {
           const pick=(s,area=document)=>area?.querySelector(s);
           const main=pick('main');
