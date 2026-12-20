@@ -137,8 +137,41 @@
     padding-inline: var(--storefront-gutter);
   }
 
-  .storefront-grid {
+  .storefront-grid.grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     column-gap: clamp(12px, 4vw - 27.2px, 24px);
+  }
+
+  .storefront-grid .storefront-listing-card {
+    container: storefront-card / inline-size;
+  }
+
+  .storefront-grid .storefront-card-stock {
+    display: block;
+    margin-inline-end: 4px;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .storefront-grid .storefront-card-stock-actions {
+    flex-shrink: 0;
+  }
+
+  /* At four columns on the narrowest desktop, keep the original price
+     type and click targets. Only compact the quantity counter's spacing. */
+  @container storefront-card (max-width: 256px) {
+    .storefront-card-quantity {
+      gap: 4px;
+    }
+
+    .storefront-card-quantity > [aria-live] {
+      width: 28px;
+    }
+
+    .storefront-card-pricing {
+      flex-wrap: wrap;
+    }
   }
 
   .storefront-promo-with-side {
@@ -196,12 +229,6 @@
 
   .storefront-grid .storefront-card-photo img {
     object-fit: contain;
-  }
-}
-
-@media (min-width: 1152px) {
-  .storefront-grid.grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 

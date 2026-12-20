@@ -8,5 +8,5 @@ export const PRODUCT_CARD_LAYOUT = {
   // Резерв первой строки цены и образцов 24×24. При переносе строки высота растёт
   // естественно: не обрезаем длинные цены, скидки или текст об отсутствии цены.
   pricing:
-    'flex min-h-[max(1.5rem,1lh)] items-end justify-between gap-2 text-20 min-[980px]:max-[1319.98px]:text-18',
+    'storefront-card-pricing flex min-h-[max(1.5rem,1lh)] items-end justify-between gap-2 text-20 min-[980px]:max-[1319.98px]:text-18',
 } as const;

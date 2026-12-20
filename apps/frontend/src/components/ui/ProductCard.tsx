@@ -164,7 +164,7 @@ function ProductCard({
     <div
       data-listing-page={listingPage}
       className={cn(
-        'group relative isolate',
+        'storefront-listing-card group relative isolate',
         // Приподнятая карточка идёт поверх соседних — иначе её тень подрезает следующая
         '[@media(hover:hover)]:hover:z-10',
         className,
@@ -204,9 +204,9 @@ function ProductCard({
 
           <div className={cn(OVERLAY, 'flex items-start justify-between')}>
             {availabilityUnconfirmed ? (
-              <Badge variant="info" size="sm">Наличие уточняется</Badge>
+              <Badge variant="info" size="sm" className="storefront-card-stock">Наличие уточняется</Badge>
             ) : product.stock_label ? (
-              <Badge variant="info" size="sm">
+              <Badge variant="info" size="sm" className="storefront-card-stock">
                 {product.stock_label}
               </Badge>
             ) : (
@@ -215,7 +215,7 @@ function ProductCard({
 
             {/* relative: обе подсказки встают по правому краю пары кнопок — иначе на узкой
                 карточке подсказка сравнения уходит за левый край фото */}
-            <div className="relative flex items-center gap-2">
+            <div className="storefront-card-stock-actions relative flex items-center gap-2">
               {onToggleCompare && (
                 <Tooltip text={compareLabel} alignToParent>
                   {/* Нажатое сравнение по макету не красится — состояние видно по подписи */}
@@ -248,6 +248,7 @@ function ProductCard({
           <div className={cn(OVERLAY, 'flex items-center justify-between gap-1')}>
             {inCart ? (
               <QuantityStepper
+                className="storefront-card-quantity"
                 value={cartQuantity}
                 min={0}
                 max={availability.maxQuantity}

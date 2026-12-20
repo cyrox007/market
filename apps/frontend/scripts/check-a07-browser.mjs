@@ -24,7 +24,7 @@ const fixture = spawn(process.execPath, [fixtureScript], {
 });
 const widths = [[320,568],[390,844],[768,1024],[979,700],[980,700],[1024,600],[1152,648],
   [1239,720],[1240,720],[1280,600],[1280,720],[1366,650],[1366,768],[1439,900],[1440,900],
-  [1441,900],[1536,864],[1229,691],[1024,576],[1600,900],[1920,1080],[2560,1440]];
+  [1441,900],[1459,900],[1460,900],[1536,864],[1229,691],[1024,576],[1600,900],[1920,1080],[2560,1440]];
 const shotSizes = new Set(['320x568','390x844','979x700','980x700','1024x600','1280x600',
   '1366x650','1366x768','1440x900','1920x1080']);
 const routes = {
@@ -45,6 +45,75 @@ const widthOnly = `
     padding-inline:0;
   }
 }`;
+async function checkDenseCard(page,kind) {
+  const product = page.locator('main [data-product-shop] .group').filter({
+    has:page.locator('a[href="/product/fixture-chair-1"]'),
+  }).first();
+  await page.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+  const measure = () => product.evaluate(card=>{
+    const photo=card.querySelector('.storefront-card-photo');
+    const badge=photo.querySelector('.storefront-card-stock');
+    const compare=photo.querySelector('button[aria-label*="сравнение"]');
+    const cta=photo.querySelector('button[aria-label="Перейти в корзину"],button[aria-label="В корзину"]');
+    const count=photo.querySelector('[aria-live="polite"]');
+    const oldPrice=card.querySelector('s'), price=oldPrice.previousElementSibling;
+    const swatches=[...card.querySelectorAll('.storefront-card-pricing [title]')];
+    const rect=el=>{const b=el.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width};};
+    const box=rect(photo), inner=rect(card), overlaps=(a,b)=>a.left<b.right-1&&b.left<a.right-1&&a.top<b.bottom-1&&b.top<a.bottom-1;
+    const bounds = [['badge',badge,box],['cta',cta,box],['price',price,inner],['oldPrice',oldPrice,inner],
+      ...[...photo.querySelectorAll('button')].map((el,i)=>['button'+i,el,box]),
+      ...swatches.map((el,i)=>['swatch'+i,el,inner])];
+    const clipped=bounds.filter(([,el,r])=>{if(!el)return true;const b=rect(el);return b.left<r.left-.5||b.right>r.right+.5||b.top<r.top-.5||b.bottom>r.bottom+.5;}).map(([name])=>name);
+    const buttons=[...photo.querySelectorAll('button')].map(rect);
+    if(buttons.some((b,i)=>buttons.slice(i+1).some(a=>overlaps(a,b))))clipped.push('overlapping buttons');
+    if(badge&&compare&&overlaps(rect(badge),rect(compare)))clipped.push('badge / compare');
+    if(swatches.some(el=>overlaps(rect(el),rect(price))||overlaps(rect(el),rect(oldPrice))))clipped.push('swatches / prices');
+    return {cardWidth:inner.width,badge:badge?.textContent,count:count?.textContent,price:price.textContent,
+      oldPrice:oldPrice.textContent,priceFont:getComputedStyle(price.lastElementChild).fontSize,clipped};
+  });
+  const initial=await measure();
+  const add=product.getByRole('button',{name:'В корзину',exact:true});
+  if(await add.count())await add.click();
+  const more=product.getByRole('button',{name:'Увеличить количество',exact:true});
+  await more.waitFor();
+  const previous = Number((await measure()).count);
+  await more.click();
+  await product.locator('[aria-live="polite"]').filter({hasText:new RegExp('^'+(previous+1)+'$')}).waitFor();
+  const inCart=await measure();
+  assert.equal(initial.badge,'В наличии на складе в регионе');
+  assert.match(inCart.price,/1.234.568/);
+  assert.match(inCart.oldPrice,/1.987.654/);
+  assert.match(inCart.count,/^\d{1,3}$/);
+  assert.deepEqual(initial.clipped,[],'card clipping before cart: '+JSON.stringify(initial));
+  assert.deepEqual(inCart.clipped,[],'card clipping in cart: '+JSON.stringify(inCart));
+  if (kind==='search') return {initial,inCart};
+  // The pending second page renders real in-grid skeletons. Hold only the
+  // next product page, leaving filters and other requests untouched.
+  const loadMore = page.getByRole('button',{name:'Показать ещё',exact:true});
+  const page2 = url => /\/(?:products|search)$/.test(url.pathname) && url.searchParams.get('page')==='2';
+  let release;
+  const gate = new Promise(resolve=>{release=resolve;});
+  // Playwright dispatches matching page routes before context middleware.
+  await page.route(page2,async r=>{await gate;await r.fallback();});
+  let pending;
+  try {
+    await loadMore.click();
+    const grid=page.locator('main [data-product-shop][aria-busy="true"]');
+    await grid.locator('> [aria-hidden="true"] .storefront-card-photo').first().waitFor();
+    pending=await grid.evaluate(el=>{
+      const real=el.querySelector(':scope > :not([aria-hidden]) .storefront-card-photo');
+      const skeletons=[...el.querySelectorAll(':scope > [aria-hidden="true"] .storefront-card-photo')];
+      const rect=el=>{const b=el.getBoundingClientRect();return [b.width,b.height];};
+      return {colCount:getComputedStyle(el).gridTemplateColumns.split(' ').length,real:rect(real),skeletons:skeletons.map(rect)};
+    });
+    assert.equal(pending.colCount,await page.evaluate(()=>innerWidth>=1460?5:4));
+    assert.equal(pending.skeletons.length,4);
+    assert.ok(pending.skeletons.every(s=>s.every((n,i)=>Math.abs(n-pending.real[i])<1)));
+  } finally {release();}
+  await page.locator('main [data-product-shop][aria-busy="true"]').waitFor({state:'hidden'});
+  return {initial,inCart,pending};
+}
+
 const records = [];
 let browser;
 mkdirSync(out,{recursive:true});
@@ -65,6 +134,7 @@ try {
     for (const [kind,path] of entries) {
       const ctx = await browser.newContext({viewport:{width,height},reducedMotion:'reduce'});
       const page = await ctx.newPage();
+      page.setDefaultTimeout(7500);
       const errors = [];
       const observed=[];
       page.on('pageerror', e => errors.push(e.message));
@@ -114,6 +184,12 @@ try {
           const b=im.getBoundingClientRect();
           return im.complete && im.naturalWidth>0 && b.width>0 && b.height>0;
         }),photoSelector,{timeout:5000});
+        if (kind==='catalog'||kind==='search') {
+          // A streamed result can briefly hand off to a loading grid while
+          // region/cart context hydrates. Measure actual cards after route ready.
+          await page.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0
+            && document.querySelector('main [data-product-shop] [data-product-title]'));
+        }
         const data = await page.evaluate((kind) => {
           const pick=(s,area=document)=>area?.querySelector(s);
           const main=pick('main');
@@ -160,6 +236,7 @@ try {
           return {viewport:[innerWidth,innerHeight],clientWidth:w,dpr:devicePixelRatio,scrollWidth:document.documentElement.scrollWidth,
             content:actualContent,header,hero:rect(heroSwiper),promoSide:sideBounds.map(rect),promoClips,
             category:rect(carousel),firstCategory:rect(firstSlide),grid:rect(grid),firstCard:rect(tile??gridRects[0]),cardImage:rect(cardImgs[0]),
+            firstRowCards:gridRects.filter(el=>Math.abs(el.getBoundingClientRect().top-gridRects[0].getBoundingClientRect().top)<1).length,
             visibleCards:gridRects.filter(el=>el.getBoundingClientRect().top<innerHeight&&el.getBoundingClientRect().bottom>0).length,
             completeCards:gridRects.filter(el=>el.getBoundingClientRect().bottom<=innerHeight&&el.getBoundingClientRect().top>=0).length,
             productImage:{...rect(image),sizes:image?.sizes,currentSrc:image?.currentSrc},
@@ -168,17 +245,26 @@ try {
             paint:performance.getEntriesByType('paint').map(e=>[e.name,e.startTime]),sections:sections.length};
         },kind);
         if(version==='C' && ['catalog','search'].includes(kind)) {
-          const expected = width<550 ? 1 : width<769 ? 2 : width<1152 ? 3 : width<1460 ? 4 : 5;
+          const expected = width<550 ? 1 : width<769 ? 2 : width<980 ? 3 : width<1460 ? 4 : 5;
           assert.equal(data.grid?.cols?.split(' ').length,expected,'unexpected catalogue column count');
+          assert.equal(data.firstRowCards,expected,'unexpected rendered first-row product count');
+          assert.ok(data.scrollWidth<=data.clientWidth,'horizontal document overflow');
+          assert.deepEqual(errors,[],'page or hydration errors');
         }
         if(shotSizes.has(dim)) await page.screenshot({path:join(out,`${version}-${kind}-${dim}.jpg`),type:'jpeg',quality:85,animations:'disabled'});
-        records.push({version,kind,path,width,height,...data,errors,requests:observed});
+        const denseCard = process.env.A07_CARD_PRESSURE === '1' && width>=980 && ['catalog','search'].includes(kind)
+          ? await checkDenseCard(page,kind) : null;
+        records.push({version,kind,path,width,height,...data,denseCard,errors,requests:observed});
         console.log(version,kind,dim,Math.round(data.content?.w??0),Math.max(0,data.scrollWidth-data.clientWidth),data.errors??errors.length);
       } catch(error) {
         records.push({version,kind,path,width,height,error:String(error),errors, requests:observed});
         console.error(version,kind,dim,String(error));
         await page.screenshot({path:join(out,`${version}-${kind}-${dim}-error.jpg`),type:'jpeg'}).catch(()=>{});
-      } finally {await ctx.close();}
+      } finally {
+        await page.unrouteAll({behavior:'ignoreErrors'});
+        await ctx.unrouteAll({behavior:'ignoreErrors'});
+        await ctx.close();
+      }
     }
   }
   if(records.length) writeFileSync(join(out,`${version}-metrics.json`),JSON.stringify(records,null,2));

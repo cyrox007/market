@@ -41,6 +41,11 @@ const fixtureProducts = [
 if (a07Fixture) products.forEach((product, index) => {
   product.name = fixtureProducts[index % fixtureProducts.length] + (index > 8 ? ' · ' + (index + 1) : '');
   if (index % 9 === 8) { product.stock = 0; product.in_stock = false; }
+  if (process.env.A07_CARD_PRESSURE === '1' && index === 1) {
+    product.stock_label = 'В наличии на складе в регионе';
+    product.stock = 999;
+    product.colors = [{code:'#a38265',name:'Дуб'}, {code:'#303030',name:'Антрацит'}];
+  }
 });
 const productContract=process.env.PRODUCT_CONTRACT==='1';
 const customer={id:73,name:'Тестовый покупатель',email:'synthetic@example.test'};
