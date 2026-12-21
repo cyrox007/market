@@ -76,8 +76,9 @@ jobs:
           test "$(git rev-parse HEAD)" = '8c10aed940673aeb968d45849d4048d75671d157'
           node scripts/check-openapi-routes.mjs
           time npm run build:ssr --workspace=apps/frontend
-          (cd apps/frontend; NODE_ENV=production ../../node_modules/.bin/vite build --outDir dist/client)
+          (cd apps/frontend; NODE_ENV=production ../../node_modules/.bin/vite build --outDir dist/client --manifest)
           test -f apps/frontend/dist/client/index.html
+          test -f apps/frontend/dist/client/.vite/manifest.json
           test -f apps/frontend/dist/server/entry-server.js
       - name: Run existing targeted browser fixtures
         working-directory: apps/frontend
