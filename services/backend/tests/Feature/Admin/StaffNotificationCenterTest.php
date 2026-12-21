@@ -71,10 +71,10 @@ final class StaffNotificationCenterTest extends TestCase
 
         $this->createNotification($actor, Product::factory()->create());
         $actor->removeRole('viewer');
-        $this->getJson($route)->assertForbidden();
+        $this->actingAs($actor->fresh(), 'web')->getJson($route)->assertForbidden();
 
         $actor->assignRole('viewer');
-        $this->getJson($route)->assertOk()->assertExactJson(['count' => 1]);
+        $this->actingAs($actor->fresh(), 'web')->getJson($route)->assertOk()->assertExactJson(['count' => 1]);
     }
 
     public function test_center_authenticates_direct_read_and_target_actions_by_recipient(): void

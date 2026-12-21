@@ -173,10 +173,33 @@ try {
     await trigger.click();
     await tray.waitFor({ state: 'visible' });
   }
-  await page.getByTestId('staff-notification-read').first().click();
+  const firstRead = page.getByTestId('staff-notification-read').first();
+  const firstReadId = await firstRead.evaluate(button => button.closest('[data-notification-id]').dataset.notificationId);
+  await firstRead.click();
   await waitBadge(39);
+  // A Livewire event updates the badge before morphing the row. Wait for
+  // the user-visible row commit before starting the next independent action.
+  await rows.and(page.locator('[data-notification-id="' + firstReadId + '"][data-unread=false]')).waitFor();
+  const markAllResponse = page.waitForResponse(item =>
+    item.request().method() === 'POST' && item.request().url().includes('/livewire/')
+      && (item.request().postDataJSON()?.components ?? [])
+        .some(component => component.calls?.some(call => call.method === 'markAllRead')), { timeout: 8000 });
   await page.getByTestId('staff-notifications-read-all').click();
-  await waitBadge(0);
+  const afterMarkAll = await markAllResponse;
+  assert.equal(afterMarkAll.status(), 200, 'Массовая отметка должна завершиться HTTP 200.');
+  const serverAfterMarkAll = await page.request.get(origin + '/office/staff-notifications/unread', {
+    headers: { Accept: 'application/json' },
+  });
+  assert.equal(serverAfterMarkAll.status(), 200);
+  assert.equal((await serverAfterMarkAll.json()).count, 0, 'После успешного POST серверный счётчик должен быть пуст.');
+  try {
+    await waitBadge(0);
+  } catch (error) {
+    throw new Error('Счётчик сервера 0, но браузер сохранил видимый бейдж: ' + JSON.stringify({
+      badge: await badge.allTextContents(),
+      polls: seenPolls.slice(-5),
+    }), { cause: error });
+  }
   await page.reload();
   await waitBadge(0);
   await page.goto(origin + '/office');
