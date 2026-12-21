@@ -396,10 +396,30 @@ jobs:
           cp "$controller" "$root/controller.after"
           cp "$inbox" "$root/inbox.after"
           server_pid=
+          server_phase=
+          server_state() {
+            local phase=$1 event=$2 pid=$3 log="$root/server-$1.log" owner_pids=unavailable
+            if command -v ss >/dev/null 2>&1; then
+              owner_pids=$(ss -H -ltnp 'sport = :19847' | { grep -oE 'pid=[0-9]+' || true; } | sort -u | paste -sd, -) || owner_pids=unavailable
+            fi
+            printf 'N02 HTTP fixture phase=%s event=%s pid=%s listener_owners=%s\n' \
+              "$phase" "$event" "$pid" "${owner_pids:-none-visible}"
+            ps -eo pid=,pgid=,stat= | awk -v group="$pid" '$2 == group { printf "  process pid=%s state=%s\n", $1, $3 }' || true
+            if [[ -f "$log" ]]; then
+              awk '
+                /Development Server .* started/ { started++ }
+                /Failed to listen/ { bind_failure++ }
+                /Address already in use/ { address_in_use++ }
+                /Fatal error/ { fatal++ }
+                END { printf "  started=%d bind_failure=%d address_in_use=%d fatal=%d\n", started, bind_failure, address_in_use, fatal }
+              ' "$log" || true
+            fi
+          }
           stop_server() {
             if [[ -n "$server_pid" ]]; then
               kill -- "-$server_pid" 2>/dev/null || true
               wait "$server_pid" 2>/dev/null || true
+              server_state "$server_phase" stopped "$server_pid"
               server_pid=
             fi
           }
@@ -418,8 +438,18 @@ jobs:
             setsid env PHP_CLI_SERVER_WORKERS=12 php -d opcache.enable_cli=0 \
               -S 127.0.0.1:19847 "$fixture" > "$root/server-$phase.log" 2>&1 &
             server_pid=$!
-            curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:19847/up >/dev/null
+            server_phase=$phase
+            printf 'N02 HTTP fixture phase=%s event=readiness_start pid=%s\n' "$phase" "$server_pid"
+            local status
+            if curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:19847/up >/dev/null; then
+              server_state "$phase" ready "$server_pid"
+            else
+              status=$?
+              server_state "$phase" "readiness_failed_$status" "$server_pid"
+              return "$status"
+            fi
             python3 tests/Manual/staff-notification-inbox-http-profile.py "$root/fixture.json" "$output/$phase.json"
+            printf 'N02 HTTP fixture phase=%s event=measurements_complete\n' "$phase"
             stop_server
           }
           git show "$base:services/backend/$controller" > "$controller"
