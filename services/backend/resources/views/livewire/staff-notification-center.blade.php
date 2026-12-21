@@ -42,6 +42,14 @@
             window.clearInterval(this.interval)
             this.request?.abort()
         },
+        paintBadge(button, value) {
+            // The bell owns its counter; do not bind Alpine effects inside the Filament slot.
+            const badge = button.querySelector('[data-staff-badge]')
+            const label = badge?.querySelector('[data-staff-badge-value]')
+            if (! label) return
+            label.textContent = String(value)
+            badge.hidden = value === 0
+        },
         receiveCount(value) {
             if (this.blocked || this.disposed || ! Number.isSafeInteger(value) || value < 0) return
             this.epoch++
@@ -130,6 +138,8 @@
         aria-controls="staff-notifications-center"
         x-bind:aria-expanded="expanded.toString()"
         x-ref="trigger"
+        x-effect="paintBadge($el, count)"
+        wire:ignore
         x-bind:aria-disabled="Boolean(blocked).toString()"
         x-on:click.capture="if (blocked) { $event.preventDefault(); $event.stopImmediatePropagation() }"
         wire:click="openCenter"
@@ -138,9 +148,9 @@
         x-bind:aria-label="blocked ? 'Служебные уведомления недоступны. Обновите страницу.' : (count > 0 ? 'Служебные уведомления. Непрочитанных: ' + count : 'Служебные уведомления')"
     >
         <x-slot name="badge">
-            <span wire:ignore x-cloak x-show="count > 0" aria-live="polite">
+            <span data-staff-badge aria-live="polite" @if ($badge === 0) hidden @endif>
                 <x-filament::badge size="xs">
-                    <span x-text="count" data-testid="staff-notifications-count">{{ $badge }}</span>
+                    <span data-staff-badge-value data-testid="staff-notifications-count">{{ $badge }}</span>
                 </x-filament::badge>
             </span>
         </x-slot>
