@@ -87,17 +87,18 @@
             this.expanded = true
             this.paintTrigger()
         },
-        modalClosed() {
-            if (! this.expanded) return
+        modalClosed(nativeClose = false) {
+            if (! nativeClose && ! this.expanded) return
             this.expanded = false
 
             // Defer this change: the next normal Livewire request carries it.
             // A close must not compete with, cancel or repeat a pending mutation.
-            if (! this.blocked) this.$wire.$set('opened', false, false)
+            if (! this.blocked && this.$wire.$get('opened') !== false) this.$wire.$set('opened', false, false)
             this.paintTrigger()
 
             const focused = document.activeElement
             this.restoreTrayFocus = focused === document.body || Boolean(this.trayContains(focused))
+                || (this.restoreTrayFocus && focused === this.trigger())
             // A pending write can disable the selected row while Escape closes
             // the drawer. Restore synchronously, then after Alpine settles.
             if (this.restoreTrayFocus) this.restoreTriggerFocus()
@@ -177,9 +178,9 @@
     }"
     x-on:staff-notification-count-updated.window="receiveCount($event.detail.count)"
     x-on:click.capture="if (blocked && $event.target.closest?.('[data-staff-trigger]')) { $event.preventDefault(); $event.stopImmediatePropagation() }"
-    x-on:x-modal-opened.window="if ($event.detail.id === modalId) modalOpened()"
+    x-on:x-modal-opened.document.capture="if ($event.detail.id === modalId) modalOpened()"
     x-on:focusin.window.capture="guardTrayFocus($event)"
-    x-on:modal-closed.window="if ($event.detail.id === modalId) modalClosed()"
+    x-on:modal-closed.window="if ($event.detail.id === modalId) modalClosed(true)"
     x-on:close-modal-quietly.window="if ($event.detail.id === modalId) modalClosed()"
 >
     <x-filament::icon-button

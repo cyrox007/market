@@ -300,6 +300,8 @@ try {
     assert(historyLoads(await response) > 0, 'Открытый центр должен загрузить историю.');
     await tray.waitFor({ state: 'visible' });
     await rows.first().waitFor();
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'true',
+      'Видимая панель должна объявляться открытой: ' + JSON.stringify(await page.evaluate(() => window.__staffSmokeFocusTrace)));
   };
   let wireRequests = 0;
   page.on('request', request => { if (livewireUpdate(request)) wireRequests++; });
@@ -310,11 +312,12 @@ try {
         if (type === 'keydown' && event.key !== 'Escape') return;
         const active = document.activeElement;
         const bell = document.querySelector('[data-staff-trigger]');
-        const root = window.Alpine.$data(bell?.closest('[data-unread-endpoint]'));
+        const rootEl = bell?.closest('[data-unread-endpoint]');
+        const root = rootEl ? window.Alpine.$data(rootEl) : null;
         window.__staffSmokeFocusTrace.push([type, active?.tagName,
           active?.getAttribute('data-testid'), !!active?.closest('[data-testid=staff-notifications-tray]'),
           { disabled: bell?.disabled, inert: !!bell?.closest('[inert]'), expanded: root?.expanded,
-            armed: root?.restoreTrayFocus, disposed: root?.disposed }]);
+            armed: root?.restoreTrayFocus, disposed: root?.disposed, modal: event.detail?.id }]);
         if (window.__staffSmokeFocusTrace.length > 30) window.__staffSmokeFocusTrace.shift();
       }, true);
     }
