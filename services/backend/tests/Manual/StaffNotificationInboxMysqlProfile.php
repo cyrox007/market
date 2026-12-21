@@ -131,6 +131,39 @@ foreach ([0, 100, 1000, 10000] as $size) {
     }
     unset($samples);
     $results[$size] = ['visible' => $visible, 'unread' => $expectedUnread, 'metrics' => $cases];
+    if ($size === 10000) {
+        $owned = DB::table('notifications')->where('notifiable_type', $actor->getMorphClass())->where('notifiable_id', $actor->id);
+        $first = (clone $owned)->orderBy('created_at')->orderBy('id')->limit(10)->pluck('id');
+        $last = (clone $owned)->orderByDesc('created_at')->orderByDesc('id')->limit(10)->pluck('id');
+        (clone $owned)->update(['read_at' => $now]);
+        (clone $owned)->whereIn('id', $first->merge($last)->all())->update(['read_at' => null]);
+        $sparse = [];
+        for ($sample = 0; $sample < 5; $sample++) {
+            [$count, $time, $queryLog] = profiled(fn () => $inbox->unreadCountFor($actor));
+            if ($count !== 10) {
+                throw new RuntimeException('Профиль редких непрочитанных должен исключать 10 запрещённых записей.');
+            }
+            $sparse[] = ['ms' => round($time, 3), 'queries' => count($queryLog),
+                'result_json_bytes' => strlen(json_encode($count, JSON_THROW_ON_ERROR))];
+            if ($sample === 0) {
+                foreach ($queryLog as $sql) {
+                    if (! str_contains($sql['query'], 'from `notifications`')) {
+                        continue;
+                    }
+                    $baseline = preg_replace('/from \x60notifications\x60/i',
+                        'from `notifications` IGNORE INDEX (notifications_inbox_unread)', $sql['query'], 1);
+                    $plans[$size]['unread_sparse'][] = [
+                        'chosen' => DB::select('EXPLAIN '.$sql['query'], $sql['bindings']),
+                        'without_unread_index' => DB::select('EXPLAIN '.$baseline, $sql['bindings']),
+                    ];
+                }
+            }
+        }
+        $times = array_column($sparse, 'ms');
+        sort($times);
+        $results[$size]['unread_sparse'] = ['total_unread' => 20, 'visible_unread' => 10,
+            'median_ms' => $times[2], 'samples' => $sparse];
+    }
     DB::table('notifications')->where('notifiable_type', $actor->getMorphClass())->where('notifiable_id', $actor->id)->delete();
     DB::table('staff_notification_events')->where('event_key', 'like', $prefix.'%')->delete();
     $actor->delete();

@@ -87,8 +87,20 @@ try {
     for (const width of [375, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 950 });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    const box = await tray.boundingBox();
-    assert(box && box.x >= 0 && box.x + box.width <= width + 1);
+      // Read geometry only after the native slide-over's entry transform settles.
+      const windowSelector = '[data-testid=staff-notifications-tray] .fi-modal-window';
+      try {
+        await page.waitForFunction(({ viewport, selector }) => {
+          const element = document.querySelector(selector);
+          if (!element) return false;
+          const box = element.getBoundingClientRect();
+          return box.width > 0 && box.left >= 0 && box.right <= viewport + 1;
+        }, { viewport: width, selector: windowSelector }, { timeout: 5000 });
+      } catch (error) {
+        throw new Error('Размер панели после анимации: ' + JSON.stringify({
+          theme, width, bounds: await tray.boundingBox(),
+        }), { cause: error });
+      }
       assert(await tray.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       await page.screenshot({ path: artifacts + '/filled-' + theme + '-' + width + '.png' });
     }
