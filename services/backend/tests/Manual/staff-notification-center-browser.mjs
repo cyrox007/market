@@ -428,7 +428,6 @@ try {
   other.on('requestfailed', req => otherInFlight.delete(req));
   const countRoute = '**/office/staff-notifications/unread';
   let responseMode;
-  let staleRequest;
   let heldPollStarted;
   let releaseHeldPoll;
   let heldPollBarrier;
@@ -436,10 +435,6 @@ try {
     const mode = responseMode;
     if (!mode) return route.continue();
     responseMode = undefined;
-    if (mode === 'stale') {
-      staleRequest = route.request();
-      return route.continue({ headers: { ...staleRequest.headers(), 'X-Staff-Smoke-Overlap': 'stale' } });
-    }
     if (mode === 'timeout') {
       heldPollStarted();
       await heldPollBarrier;
@@ -473,51 +468,53 @@ try {
   // markRead action in that very component.
   await otherBell.click();
   await otherTray.waitFor({ state: 'visible' });
-  const staleReady = coordination + '/stale-ready';
-  const staleRelease = coordination + '/stale-release';
-  responseMode = 'stale';
-  let staleResponse;
+  await other.evaluate(() => {
+    // Let Chromium perform the real HTTP request and receive the real response.
+    // Hold its resolution to the component at the JavaScript boundary only.
+    const nativeFetch = window.fetch;
+    const state = window.__staffSmokeStale = { captured: null, delivered: false, examined: false, release: null };
+    const gate = new Promise(resolve => { state.release = resolve; });
+    window.fetch = async function (input, ...options) {
+      const url = new URL(input instanceof Request ? input.url : input, location.href);
+      if (url.pathname !== '/office/staff-notifications/unread') return nativeFetch.call(this, input, ...options);
+      window.fetch = nativeFetch;
+      const response = await nativeFetch.call(this, input, ...options);
+      state.captured = { status: response.status, count: (await response.clone().json()).count };
+      const nativeOk = Object.getOwnPropertyDescriptor(Response.prototype, 'ok').get;
+      Object.defineProperty(response, 'ok', { get() {
+        state.examined = true;
+        return nativeOk.call(this);
+      } });
+      await gate;
+      state.delivered = true;
+      return response;
+    };
+  });
   const beforeStale = otherAttempts;
-  let staleFailure;
-  const observeStaleFailure = request => {
-    if (request === staleRequest) staleFailure = request.failure()?.errorText;
-  };
-  other.on('requestfailed', observeStaleFailure);
   try {
     await advance();
-    const deadline = Date.now() + 5000;
-    while ((!existsSync(staleReady) || !readFileSync(staleReady, 'utf8').trim()) && Date.now() < deadline) {
-      if (staleFailure) break;
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-    assert(existsSync(staleReady) && staleRequest && !staleFailure,
-      'Штатный устаревающий GET должен завершить серверный расчёт: ' + (staleFailure ?? 'нет отметки воркера'));
+    await other.waitForFunction(() => window.__staffSmokeStale.captured !== null, undefined, { timeout: 6500 });
+    assert.deepEqual(await other.evaluate(() => window.__staffSmokeStale.captured), { status: 200, count: 2 });
     assert.equal(otherAttempts - beforeStale, 1);
     const marked = other.waitForResponse(item => calls(item.request(), 'markRead'), { timeout: 6500 });
     await other.getByTestId('staff-notification-read').first().click({ timeout: 6500 });
-    const mutation = await marked;
-    assert.equal(mutation.status(), 200, 'Открытый центр должен успешно отметить одну запись.');
-    assert.notEqual(mutation.headers()['x-staff-smoke-worker'], readFileSync(staleReady, 'utf8').trim(),
-      'Отметку должен выполнить другой HTTP-воркер.');
+    assert.equal((await marked).status(), 200, 'Открытый центр должен успешно отметить одну запись.');
     await stage(badgeOn(1), 'Новый результат отметки не отрисован до отложенного GET.');
-    assert(!staleFailure, 'Отложенный настоящий GET не должен быть отменён до доставки: ' + staleFailure);
-    staleResponse = other.waitForResponse(response => response.request() === staleRequest, { timeout: 8000 });
+    assert(await otherBell.evaluate(button => {
+      const root = button.closest('[data-unread-endpoint]');
+      const active = window.Alpine.$data(root).request;
+      return active !== null && !active.signal.aborted && !window.__staffSmokeStale.delivered && !window.__staffSmokeStale.examined;
+    }), 'Результат ещё в ожидании и не отменён.');
   } finally {
-    writeFileSync(staleRelease, '');
+    await other.evaluate(() => window.__staffSmokeStale.release());
   }
-  let delivered;
-  try {
-    delivered = await staleResponse;
-  } catch (error) {
-    throw new Error('В Chromium не доставлен отложенный настоящий ответ: ' + (staleFailure ?? 'нет сетевого завершения'), { cause: error });
-  } finally {
-    other.off('requestfailed', observeStaleFailure);
-  }
-  assert.equal(delivered.status(), 200);
-  assert.equal((await delivered.json()).count, 2, 'Доставленный ответ действительно содержит старое значение.');
-  let heldPoll;
-  await advance(1000);
+  await other.waitForFunction(() => {
+    const root = document.querySelector('[data-unread-endpoint]');
+    return window.__staffSmokeStale.delivered && window.__staffSmokeStale.examined
+      && window.Alpine.$data(root).request === null;
+  }, undefined, { timeout: 6500 });
   assert.equal((await other.getByTestId('staff-notifications-count').textContent()).trim(), '1', 'Старый ответ не заменяет свежий счётчик.');
+  let heldPoll;
 
   responseMode = 429;
   const throttled = countResponse(429);

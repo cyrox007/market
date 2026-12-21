@@ -108,16 +108,14 @@ if (PHP_SAPI === 'cli-server') {
     $response = $kernel->handle($request);
     // После штатной авторизации и обработки удерживаем только ответ тестового GET.
     // Мьютекс сессии и транзакция БД в этом месте не удерживаются.
-    $overlap = $request->header('X-Staff-Smoke-Overlap');
     if ($request->isMethod('GET') && $request->is('office/staff-notifications/unread')
-        && in_array($overlap, ['count', 'stale'], true) && $response->getStatusCode() === 200) {
-        $prefix = $overlap === 'stale' ? 'stale-' : '';
+        && $request->header('X-Staff-Smoke-Overlap') === 'count' && $response->getStatusCode() === 200) {
         if (DB::transactionLevel() !== 0) {
             throw new RuntimeException('Тест не должен ожидать внутри транзакции.');
         }
-        file_put_contents($coordination.'/'.$prefix.'ready', (string) getmypid(), LOCK_EX);
+        file_put_contents($coordination.'/ready', (string) getmypid(), LOCK_EX);
         $until = hrtime(true) + 10_000_000_000;
-        while (! is_file($coordination.'/'.$prefix.'release')) {
+        while (! is_file($coordination.'/release')) {
             if (hrtime(true) >= $until) {
                 throw new RuntimeException('Стенд не завершил параллельное сохранение.');
             }
