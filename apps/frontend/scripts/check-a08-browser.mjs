@@ -536,9 +536,19 @@ try {
         await preview.waitFor();
         assert.equal(await galleryButtons(card).count(),0);
         assert.equal(await link.evaluate(el=>el===document.activeElement),true);
+        // Фокус ссылки может прокрутить её название и скрыть часть фото за шапкой.
+        await photo.scrollIntoViewIfNeeded();
         const hit = () => photo.evaluate(el=>{
           const r=el.getBoundingClientRect();
-          return document.elementFromPoint(r.left+r.width*.5,r.top+r.height*.28)?.closest('a')?.pathname;
+          const card=el.closest('.storefront-listing-card');
+          const x=r.left+r.width*.5;
+          for (const fraction of [.25,.4,.55,.7]) {
+            const y=r.top+r.height*fraction;
+            if (y<0 || y>=innerHeight) continue;
+            const target=document.elementFromPoint(x,y)?.closest('a');
+            if (target && card?.contains(target)) return target.pathname;
+          }
+          return null;
         });
         const beforeHit=await hit();
         assert.equal(beforeHit,`/product/fixture-chair-${index}`);
