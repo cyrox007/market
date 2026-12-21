@@ -231,10 +231,71 @@ class CatalogCardAttentionTest extends TestCase
         $insert(null, 'not-applied', 1, ['Не выводить неприменённую строку']);
         $insert(999999999, 'missing-product', 1, ['Не выводить удалённый товар']);
 
+        $mysql = DB::getDriverName() === 'mysql';
+        if ($mysql) {
+            $backgroundProducts = Product::factory()->count(40)->create()->modelKeys();
+            while ($row < 23_194) {
+                $batch = [];
+                for ($i = 0; $i < 500 && $row < 23_194; $i++) {
+                    $batch[] = [
+                        'run_id' => $run, 'file_id' => $file, 'row_number' => ++$row,
+                        'applied_product_id' => $backgroundProducts[$row % count($backgroundProducts)],
+                        'code' => 'clean-history', 'source' => '{"ozon_product_id":4}', 'result' => '{"issues":[]}',
+                    ];
+                }
+                DB::table('catalog_transfer_rows')->insert($batch);
+            }
+            $this->assertSame(23_194, DB::table('catalog_transfer_rows')->where('run_id', $run)->count());
+            $this->assertTrue(collect(DB::select('SHOW INDEX FROM catalog_transfer_rows'))->contains(
+                static fn ($index) => $index->Key_name === 'catalog_transfer_rows_applied_product_idx'
+                    && $index->Column_name === 'applied_product_id',
+            ));
+        }
+
         $user = User::factory()->create();
         $user->givePermissionTo(Permission::findOrCreate('viewAny products', 'web'));
         $this->actingAs($user);
-        $data = (fn () => $this->getViewData())->call(new CatalogCardAttentionWidget());
+        if ($mysql) {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+        }
+        try {
+            $data = (fn () => $this->getViewData())->call(new CatalogCardAttentionWidget());
+            $queries = $mysql ? DB::getQueryLog() : [];
+        } finally {
+            if ($mysql) {
+                DB::disableQueryLog();
+                DB::flushQueryLog();
+            }
+        }
+
+        if ($mysql) {
+            $legacy = DB::table('catalog_transfer_rows as imported')
+                ->join('products', 'products.id', '=', 'imported.applied_product_id')
+                ->whereNotNull('imported.source->ozon_product_id')
+                ->whereJsonLength('imported.result->issues', '>', 0)
+                ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('catalog_transfer_rows as newer')
+                    ->whereColumn('newer.applied_product_id', 'imported.applied_product_id')
+                    ->whereColumn('newer.id', '>', 'imported.id')
+                    ->whereNotNull('newer.source->ozon_product_id'));
+            $this->assertSame((clone $legacy)->count(), $data['importCount']);
+            $this->assertSame(
+                $legacy->orderByDesc('imported.id')->limit(10)->pluck('imported.code')->all(),
+                $data['importItems']->pluck('code')->all(),
+            );
+            $widgetQueries = array_values(array_filter($queries, static fn ($entry) => str_contains($entry['query'], 'latest_ozon')));
+            $this->assertCount(2, $widgetQueries);
+            foreach ($widgetQueries as $query) {
+                $plan = DB::select('EXPLAIN '.$query['query'], $query['bindings']);
+                $this->assertNotEmpty($plan);
+                $this->assertNotContains('DEPENDENT SUBQUERY', array_column($plan, 'select_type'));
+                fwrite(STDOUT, sprintf(
+                    "MySQL: история Ozon, %.2f мс; план %s\n",
+                    $query['time'],
+                    json_encode($plan, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                ));
+            }
+        }
 
         $this->assertSame(12, $data['importCount']);
         $this->assertSame(

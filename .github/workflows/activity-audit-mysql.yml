@@ -75,7 +75,10 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php
           php artisan migrate --force
-          php tests/Manual/StaffNotificationsMysqlRace.php
+          set -o pipefail
+          race_log=$(mktemp)
+          php tests/Manual/StaffNotificationsMysqlRace.php | tee "$race_log"
+          grep -Fxq N01_MYSQL_RACE_PASS "$race_log"
       - name: Регрессия тайм-аутов админки
         run: |
           vendor/bin/phpunit tests/Feature/Admin/CatalogCardAttentionTest.php

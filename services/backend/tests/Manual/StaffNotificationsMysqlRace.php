@@ -17,6 +17,12 @@ require __DIR__.'/../Feature/Services/StaffNotificationsTest.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 
+// Laravel CLI по умолчанию отрисовывает исключение, но не гарантирует exit(1) у standalone-скрипта.
+set_exception_handler(static function (Throwable $failure): never {
+    fwrite(STDERR, $failure::class.': '.$failure->getMessage().PHP_EOL);
+    exit(1);
+});
+
 if (! app()->environment('testing') || DB::connection()->getDriverName() !== 'mysql'
     || DB::connection()->getDatabaseName() !== 'activity_audit_ci') {
     throw new RuntimeException('Конкурентный профиль требует изолированную MySQL activity_audit_ci.');
@@ -38,10 +44,18 @@ final class MysqlRaceChannel implements DeliveryChannel
 
 $service = new StaffNotifications(new Registry(['test.created' => StaffFixtureEvent::class], ['fixture' => MysqlRaceChannel::class]));
 if (isset($argv[1])) {
-    [, $phase, $subject] = $argv;
-    echo "ready\n";
-    if (trim((string) fgets(STDIN)) !== 'go') {
-        exit(1);
+    [, $phase, $subject, $barrier, $index] = $argv;
+    if (! touch($barrier.'.'.$index.'.ready')) {
+        throw new RuntimeException('Не удалось зарегистрировать процесс у барьера.');
+    }
+
+    $deadline = microtime(true) + 10;
+    while (! is_file($barrier.'.go')) {
+        if (microtime(true) >= $deadline) {
+            throw new RuntimeException('Барьер не открыт.');
+        }
+        usleep(10000);
+        clearstatcache();
     }
     if ($phase === 'register') {
         DB::transaction(function () use ($service, $subject): void {
@@ -65,23 +79,38 @@ $check = static function (bool $result, string $message): void {
 };
 
 $parallel = static function (string $phase, string $subject, array $env = []): void {
-    $inputs = [new \Symfony\Component\Process\InputStream(), new \Symfony\Component\Process\InputStream()];
+    $barrier = tempnam(sys_get_temp_dir(), 'n01-barrier-');
+    if ($barrier === false) {
+        throw new RuntimeException('Не удалось создать барьер тестовых процессов.');
+    }
     $workers = [];
     try {
-        foreach ($inputs as $input) {
-            $worker = new Process([PHP_BINARY, __FILE__, $phase, $subject], env: $env);
-            $worker->setInput($input)->setTimeout(20)->start();
+        foreach ([0, 1] as $index) {
+            $worker = new Process([PHP_BINARY, __FILE__, $phase, $subject, $barrier, (string) $index], env: $env);
+            $worker->setTimeout(20)->start();
             $workers[] = $worker;
         }
-        foreach ($workers as $worker) {
-            if (! $worker->waitUntil(static fn ($type, $buffer) => str_contains($buffer, 'ready'))) {
-                throw new RuntimeException($worker->getErrorOutput());
+
+        $deadline = microtime(true) + 10;
+        while (! is_file($barrier.'.0.ready') || ! is_file($barrier.'.1.ready')) {
+            if (microtime(true) >= $deadline) {
+                throw new RuntimeException('Оба процесса не достигли барьера: '.implode(' ', array_map(
+                    static fn (Process $worker): string => $worker->getErrorOutput(),
+                    $workers,
+                )));
             }
+            foreach ($workers as $worker) {
+                if (! $worker->isRunning()) {
+                    throw new RuntimeException('Процесс не достиг барьера: '.$worker->getErrorOutput());
+                }
+            }
+            usleep(10000);
+            clearstatcache();
         }
-        foreach ($inputs as $input) {
-            $input->write("go\n");
-            $input->close();
+        if (! touch($barrier.'.go')) {
+            throw new RuntimeException('Не удалось открыть барьер.');
         }
+
         foreach ($workers as $worker) {
             if ($worker->wait() !== 0) {
                 throw new RuntimeException($worker->getErrorOutput());
@@ -90,6 +119,11 @@ $parallel = static function (string $phase, string $subject, array $env = []): v
     } finally {
         foreach ($workers as $worker) {
             $worker->stop();
+        }
+        foreach ([$barrier, $barrier.'.go', $barrier.'.0.ready', $barrier.'.1.ready'] as $path) {
+            if (is_file($path)) {
+                unlink($path);
+            }
         }
     }
 };
@@ -131,3 +165,5 @@ try {
     StaffNotificationEvent::where('event_key', $key)->delete();
     $user->delete();
 }
+
+echo "N01_MYSQL_RACE_PASS\n";
