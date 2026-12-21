@@ -93,6 +93,8 @@ class AdminSessionRecoveryTest extends TestCase
         $this->assertNotNull($stored);
         $token = session()->token();
 
+        // Запрос JSON в тестовом клиенте отправляет cookie только явно.
+        $this->withCredentials();
         $lock = \Illuminate\Support\Facades\Cache::store('array')->lock('session:'.$id, 10);
         $this->assertTrue($lock->get());
         try {
