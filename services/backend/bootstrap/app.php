@@ -21,6 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\EnsureAccountEmailSession::class,
         );
         $middleware->prepend(\App\Http\Middleware\DiagnoseOperatorRequests::class);
+        $middleware->prepend(\App\Http\Middleware\TraceHttpRequests::class);
         // Public cache hint only; grants themselves remain in the server session.
         $middleware->encryptCookies(except: ['has_private_offer']);
         // Р-4: за reverse-proxy берём реальный IP клиента из X-Forwarded-For,

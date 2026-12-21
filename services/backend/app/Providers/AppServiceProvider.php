@@ -20,6 +20,7 @@ use App\Payment\Gateways\RaiffeisenAcquiringGateway;
 use App\Payment\Gateways\RaiffeisenEcomGateway;
 use App\Payment\Gateways\SberbankAcquiringGateway;
 use App\Policies\ColorDictionaryPolicy;
+use App\Services\Diagnostics\HttpRequestTrace;
 use App\Services\Gateway\DatabaseGatewayLogger;
 use App\Services\Inventory\Contracts\InventorySyncInterface;
 use App\Services\Inventory\Integrations\Integration1CApiService;
@@ -81,6 +82,28 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Эти слушатели работают только в запросе, для которого создана диагностика.
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Routing\Events\RouteMatched::class, function ($event): void {
+            HttpRequestTrace::current()?->routeMatched($event->route->uri(), $event->route->getName(), $event->route->parameters());
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\ConnectionEstablished::class, function ($event): void {
+            $event->connection->beforeExecuting(function (string $sql): void {
+                HttpRequestTrace::current()?->queryStarted($sql);
+            });
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\QueryExecuted::class, function ($event): void {
+            HttpRequestTrace::current()?->queryFinished($event);
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Http\Client\Events\RequestSending::class, function ($event): void {
+            HttpRequestTrace::current()?->outgoingStarted($event->request, $event->request->url(), $event->request->method());
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Http\Client\Events\ResponseReceived::class, function ($event): void {
+            HttpRequestTrace::current()?->outgoingFinished($event->request, $event->response->status());
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Http\Client\Events\ConnectionFailed::class, function ($event): void {
+            HttpRequestTrace::current()?->outgoingFinished($event->request, null);
+        });
+
         \Filament\Support\Facades\FilamentTimezone::set(config('app.admin_timezone', 'Europe/Moscow'));
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Auth\Events\Login::class, function ($event): void {
             if (request()->hasSession()) {
