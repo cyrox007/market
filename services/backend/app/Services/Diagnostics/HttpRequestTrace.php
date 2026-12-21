@@ -155,7 +155,8 @@ final class HttpRequestTrace
         $this->finished = true;
         $userId = null;
         try {
-            if ($this->request->is('office', 'office/*', 'livewire/*') && auth('web')->hasUser()) {
+            if (! $this->request->attributes->get('session_lock_rejected')
+                && $this->request->is('office', 'office/*', 'livewire/*') && auth('web')->hasUser()) {
                 $userId = auth('web')->id();
             }
         } catch (Throwable) {}

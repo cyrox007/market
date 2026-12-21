@@ -6,6 +6,7 @@ use App\Session\OperatorSessionLifetime;
 use Closure;
 use Illuminate\Cache\RedisStore;
 use Illuminate\Contracts\Cache\Factory as CacheFactory;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
 use Illuminate\Session\CacheBasedSessionHandler;
 use Illuminate\Session\DatabaseSessionHandler;
@@ -56,18 +57,19 @@ class StartBlockingSession extends StartSession
         return $this->handleRequestWhileBlocking($request, $session, $next);
     }
 
-    /** При сбое хранилища блокировок или истечении ожидания запрос выполняется как обычный. */
+    /** Не начинаем изменяющий запрос без полученной блокировки. */
     protected function handleRequestWhileBlocking(Request $request, $session, Closure $next)
     {
         $lockStarted = microtime(true);
         \App\Services\Diagnostics\HttpRequestTrace::current()?->checkpoint('session_lock_wait');
+        $lockFailure = null;
         try {
             $lock = $this->cache($this->manager->blockDriver())
                 ->lock('session:'.$session->getId(), self::LOCK_SECONDS)
                 ->betweenBlockedAttemptsSleepFor(50);
             $lock->block(self::WAIT_SECONDS);
         } catch (Throwable $e) {
-            report($e);
+            $lockFailure = $e;
             $lock = null;
         }
         if ($request->attributes->has('operator_diagnostic') || $request->attributes->has(\App\Services\Diagnostics\HttpRequestTrace::ATTRIBUTE)) {
@@ -76,6 +78,25 @@ class StartBlockingSession extends StartSession
         }
 
         \App\Services\Diagnostics\HttpRequestTrace::current()?->checkpoint('session_lock_finished');
+        if ($lockFailure !== null) {
+            $request->attributes->set('session_lock_rejected', true);
+            $request->attributes->set('operator_diagnostic_exception', $lockFailure::class);
+            // Не вызываем report()/auth(): сессия ещё не открыта, и даже
+            // диагностика не должна создавать новый CSRF-токен.
+            if (! $lockFailure instanceof LockTimeoutException) {
+                try {
+                    logger()->warning('Хранилище блокировки сессии недоступно.', ['exception_class' => $lockFailure::class]);
+                } catch (Throwable) {
+                    // Проблема журналирования не должна менять ответ.
+                }
+            }
+
+            return response()->json(['message' => 'Сеанс занят. Повторите действие.'], 503, [
+                'Retry-After' => '1',
+                'Cache-Control' => 'no-store, private',
+            ]);
+        }
+
         try {
             return $this->handleStatefulRequest($request, $session, $next);
         } finally {

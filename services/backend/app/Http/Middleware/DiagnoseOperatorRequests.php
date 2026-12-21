@@ -60,7 +60,7 @@ class DiagnoseOperatorRequests
             $context['php_elapsed_ms'] = (int) round((microtime(true) - (float) $request->server('REQUEST_TIME_FLOAT', $started)) * 1000);
             $context['status'] = $status;
             if ($event === 'finished') {
-                $user = $request->user('web');
+                $user = $request->attributes->get('session_lock_rejected') ? null : $request->user('web');
                 $context['authenticated'] = $user !== null;
                 $expected = $request->header('X-Operator-Expected-User');
                 $context['expected_user_matches'] = is_string($expected) && ctype_digit($expected)

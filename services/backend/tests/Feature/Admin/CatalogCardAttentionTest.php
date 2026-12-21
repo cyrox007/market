@@ -11,6 +11,7 @@ use App\Models\Product\Product;
 use App\Services\Catalog\CatalogCardQuality;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
@@ -201,6 +202,52 @@ class CatalogCardAttentionTest extends TestCase
         $this->assertSame(0, Artisan::call('catalog:audit-cards', ['--skip-files' => true]));
         $this->assertSame(1, CatalogCardAuditRun::query()->count());
         $this->assertSame(2, CatalogCardIssue::query()->count());
+    }
+
+    public function test_import_widget_uses_latest_ozon_row_per_existing_product_and_limits_details(): void
+    {
+        $run = DB::table('catalog_transfer_runs')->insertGetId(['status' => 'draft']);
+        $file = DB::table('catalog_transfer_files')->insertGetId([
+            'run_id' => $run, 'name' => 'ozon', 'path' => 'test', 'mapping' => '{}',
+        ]);
+        $row = 0;
+        $insert = static function (?int $product, string $code, ?int $ozon, array $issues) use ($run, $file, &$row): void {
+            DB::table('catalog_transfer_rows')->insert([
+                'run_id' => $run, 'file_id' => $file, 'row_number' => ++$row,
+                'applied_product_id' => $product, 'code' => $code,
+                'source' => json_encode(['ozon_product_id' => $ozon]),
+                'result' => json_encode(['issues' => $issues]),
+            ]);
+        };
+        $resolved = Product::factory()->create();
+        $insert($resolved->id, 'resolved-history', 1, ['Не выводить старую ошибку']);
+        $insert($resolved->id, 'resolved-latest', 1, []);
+        for ($i = 1; $i <= 12; $i++) {
+            $product = Product::factory()->create();
+            $insert($product->id, 'duplicate-'.$i, 1, ['Старая ошибка импорта']);
+            $insert($product->id, 'current-'.$i, 1, ['Текущая ошибка импорта '.$i]);
+            $insert($product->id, 'non-ozon-'.$i, null, []);
+        }
+        $insert(null, 'not-applied', 1, ['Не выводить неприменённую строку']);
+        $insert(999999999, 'missing-product', 1, ['Не выводить удалённый товар']);
+
+        $user = User::factory()->create();
+        $user->givePermissionTo(Permission::findOrCreate('viewAny products', 'web'));
+        $this->actingAs($user);
+        $data = (fn () => $this->getViewData())->call(new CatalogCardAttentionWidget());
+
+        $this->assertSame(12, $data['importCount']);
+        $this->assertSame(
+            array_map(static fn ($n) => 'current-'.$n, range(12, 3)),
+            $data['importItems']->pluck('code')->all(),
+        );
+        $this->assertSame(['Текущая ошибка импорта 12'], $data['importItems']->first()['issues']);
+
+        Livewire::test(CatalogCardAttentionWidget::class)
+            ->assertSuccessful()
+            ->assertSee('Текущая ошибка импорта 12')
+            ->assertDontSee('Старая ошибка импорта')
+            ->assertDontSee('Не выводить старую ошибку');
     }
 
     public function test_product_viewers_see_dated_results_while_unprivileged_users_cannot(): void
