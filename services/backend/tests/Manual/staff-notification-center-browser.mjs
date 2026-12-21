@@ -497,17 +497,20 @@ try {
   // markRead action in that very component.
   await otherBell.click();
   await otherTray.waitFor({ state: 'visible' });
-  await other.evaluate(() => {
+  const armOldResponse = () => other.evaluate(() => {
     // Let Chromium perform the real HTTP request and receive the real response.
     // Hold its resolution to the component at the JavaScript boundary only.
     const nativeFetch = window.fetch;
-    const state = window.__staffSmokeStale = { captured: null, delivered: false, examined: false, release: null };
+    const state = window.__staffSmokeStale = { captured: null, delivered: false, examined: false, release: null, signal: null, root: null, abortedAt: null };
     const gate = new Promise(resolve => { state.release = resolve; });
     window.fetch = async function (input, ...options) {
       const url = new URL(input instanceof Request ? input.url : input, location.href);
       if (url.pathname !== '/office/staff-notifications/unread') return nativeFetch.call(this, input, ...options);
       window.fetch = nativeFetch;
-      const response = await nativeFetch.call(this, input, ...options);
+      state.root = document.querySelector('[data-unread-endpoint]');
+      state.signal = options[0]?.signal;
+      state.signal?.addEventListener('abort', () => { state.abortedAt = Date.now(); }, { once: true });
+      const response = await nativeFetch.call(window, input, ...options);
       state.captured = { status: response.status, count: (await response.clone().json()).count };
       const nativeOk = Object.getOwnPropertyDescriptor(Response.prototype, 'ok').get;
       Object.defineProperty(response, 'ok', { get() {
@@ -519,30 +522,79 @@ try {
       return response;
     };
   });
-  const beforeStale = otherAttempts;
-  try {
-    await advance();
-    await other.waitForFunction(() => window.__staffSmokeStale.captured !== null, undefined, { timeout: 6500 });
-    assert.deepEqual(await other.evaluate(() => window.__staffSmokeStale.captured), { status: 200, count: 2 });
-    assert.equal(otherAttempts - beforeStale, 1);
-    const marked = other.waitForResponse(item => calls(item.request(), 'markRead'), { timeout: 6500 });
-    await other.getByTestId('staff-notification-read').first().click({ timeout: 6500 });
-    assert.equal((await marked).status(), 200, 'Открытый центр должен успешно отметить одну запись.');
-    await stage(badgeOn(1), 'Новый результат отметки не отрисован до отложенного GET.');
-    assert(await otherBell.evaluate(button => {
-      const root = button.closest('[data-unread-endpoint]');
-      const active = window.Alpine.$data(root).request;
-      return active !== null && !active.signal.aborted && !window.__staffSmokeStale.delivered && !window.__staffSmokeStale.examined;
-    }), 'Результат ещё в ожидании и не отменён.');
-  } finally {
-    await other.evaluate(() => window.__staffSmokeStale.release());
+  const refreshInComponent = () => otherBell.evaluate(button => {
+    const root = button.closest('[data-unread-endpoint]');
+    void window.Alpine.$data(root).refreshBadge();
+  });
+  const waitIdle = () => other.waitForFunction(() =>
+    window.Alpine.$data(document.querySelector('[data-unread-endpoint]')).request === null, undefined, { timeout: 6500 });
+  for (const liveMutation of [false, true]) {
+    const label = liveMutation ? 'реальная отметка' : 'проверка epoch без Livewire morph';
+    await waitIdle();
+    await armOldResponse();
+    const beforeStale = otherAttempts;
+    let beforeDelivery;
+    try {
+      // Call the exact method used by regular polling; don't jump the clock
+      // while deliberately holding this response at the browser JS boundary.
+      await refreshInComponent();
+      await other.waitForFunction(() => window.__staffSmokeStale.captured !== null, undefined, { timeout: 6500 });
+      assert.deepEqual(await other.evaluate(() => window.__staffSmokeStale.captured), { status: 200, count: 2 });
+      assert.equal(otherAttempts - beforeStale, 1);
+      if (liveMutation) {
+        const marked = other.waitForResponse(item => calls(item.request(), 'markRead'), { timeout: 6500 });
+        await other.getByTestId('staff-notification-read').first().click({ timeout: 6500 });
+        assert.equal((await marked).status(), 200, 'Открытый центр должен успешно отметить одну запись.');
+      } else {
+        await otherBell.evaluate(button => {
+          // Deliver the normal count-update event without replacing the component.
+          button.dispatchEvent(new CustomEvent('staff-notification-count-updated', {
+            bubbles: true, detail: { count: 1 },
+          }));
+        });
+      }
+      await stage(badgeOn(1), 'Новый результат не отрисован до отложенного GET: ' + label);
+      beforeDelivery = await otherBell.evaluate(button => {
+        const root = button.closest('[data-unread-endpoint]');
+        const active = window.Alpine.$data(root).request;
+        const held = window.__staffSmokeStale;
+        return { sameRoot: held.root === root, requestPresent: active !== null,
+          sameSignal: !!held.signal && active?.signal === held.signal,
+          signalPresent: !!held.signal, oldAborted: held.signal?.aborted ?? null,
+          abortedAt: held.abortedAt, delivered: held.delivered, examined: held.examined };
+      });
+      assert(beforeDelivery.signalPresent && !beforeDelivery.delivered && !beforeDelivery.examined,
+        'Старый реальный GET ещё удерживается браузерной проверкой: ' + JSON.stringify(beforeDelivery));
+      if (!liveMutation) {
+        assert(beforeDelivery.sameRoot && beforeDelivery.sameSignal && !beforeDelivery.oldAborted,
+          'Для независимой проверки epoch исходный запрос должен остаться жив: ' + JSON.stringify(beforeDelivery));
+      }
+    } finally {
+      await other.evaluate(() => window.__staffSmokeStale.release());
+    }
+    await other.waitForFunction(requireExamination => {
+      const root = document.querySelector('[data-unread-endpoint]');
+      const held = window.__staffSmokeStale;
+      return held.delivered && (held.examined || (!requireExamination && held.signal.aborted))
+        && window.Alpine.$data(root).request === null;
+    }, !liveMutation || !beforeDelivery.oldAborted, { timeout: 6500 });
+    assert.equal((await other.getByTestId('staff-notifications-count').textContent()).trim(), '1',
+      'Старый ответ не заменяет свежий счётчик: ' + label);
+    if (!liveMutation) {
+      // The client-side epoch test did not write anything. Read back 2 from
+      // the actual server before testing a real Livewire mutation.
+      await refreshInComponent();
+      await badgeOn(2);
+    } else {
+      const actual = await other.request.get(origin + '/office/staff-notifications/unread', {
+        headers: { Accept: 'application/json' },
+      });
+      assert.equal(actual.status(), 200);
+      assert.equal((await actual.json()).count, 1);
+    }
+    console.log('PASS: устаревший счётчик (' + label + '), прежний запрос '
+      + (beforeDelivery.oldAborted ? 'отменён при смене состояния' : 'доставлен и проверен без перезаписи') + '.');
   }
-  await other.waitForFunction(() => {
-    const root = document.querySelector('[data-unread-endpoint]');
-    return window.__staffSmokeStale.delivered && window.__staffSmokeStale.examined
-      && window.Alpine.$data(root).request === null;
-  }, undefined, { timeout: 6500 });
-  assert.equal((await other.getByTestId('staff-notifications-count').textContent()).trim(), '1', 'Старый ответ не заменяет свежий счётчик.');
   let heldPoll;
 
   responseMode = 429;
