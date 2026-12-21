@@ -65,10 +65,13 @@ final class HttpRequestTrace
         return $this->id;
     }
 
-    public function routeMatched(string $uri, ?string $name): void
+    public function routeMatched(string $uri, ?string $name, array $parameters): void
     {
         $this->context['route'] = $uri;
         $this->context['route_name'] = $name;
+        $this->context['numeric_route_parameters'] = array_filter($parameters,
+            fn ($value, $key): bool => in_array($key, ['id', 'record', 'product', 'productId', 'order', 'orderId', 'warehouse', 'warehouseId'], true)
+                && (is_int($value) || (is_string($value) && ctype_digit($value))), ARRAY_FILTER_USE_BOTH);
         $this->checkpoint('route_matched');
     }
 
@@ -89,6 +92,7 @@ final class HttpRequestTrace
         $elapsed = $this->elapsed();
         if ($this->queryCount === 0 || $elapsed - $this->checkpointAt >= 1000) {
             $this->checkpointAt = $elapsed;
+            $this->pendingQuery['source'] = self::applicationSource();
             $this->write('sql_started', ['query' => $this->pendingQuery]);
         }
     }
@@ -99,6 +103,9 @@ final class HttpRequestTrace
         $time = max(0, (float) $event->time);
         $this->queryMs += $time;
         $query = self::queryMetadata($event->sql) + ['duration_ms' => round($time, 2)];
+        if ($time >= $this->longestQueryMs || $time >= (int) config('http_diagnostics.slow_sql_ms', 500)) {
+            $query['source'] = self::applicationSource();
+        }
         if ($time >= $this->longestQueryMs) {
             $this->longestQueryMs = $time;
             $this->longestQuery = $query;
@@ -113,7 +120,7 @@ final class HttpRequestTrace
     public function outgoingStarted(object $request, string $url, string $method): void
     {
         $host = parse_url($url, PHP_URL_HOST);
-        $call = ['host' => is_string($host) ? substr($host, 0, 253) : null, 'method' => $method];
+        $call = ['host' => is_string($host) ? substr($host, 0, 253) : null, 'method' => $method, 'source' => self::applicationSource()];
         $this->httpCalls[spl_object_id($request)] = $call + ['started' => hrtime(true)];
         $this->httpCount++;
         $this->stage = 'external_http';
@@ -210,6 +217,23 @@ final class HttpRequestTrace
         }
 
         return 'api';
+    }
+
+    private static function applicationSource(): ?string
+    {
+        $prefix = app_path().DIRECTORY_SEPARATOR;
+        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 32) as $frame) {
+            $file = $frame['file'] ?? '';
+            if (! str_starts_with($file, $prefix)) {
+                continue;
+            }
+            $relative = str_replace('\\', '/', substr($file, strlen($prefix)));
+            if (! str_starts_with($relative, 'Services/Diagnostics/') && $relative !== 'Providers/AppServiceProvider.php') {
+                return $relative.':'.($frame['line'] ?? 0);
+            }
+        }
+
+        return null;
     }
 
     private static function queryMetadata(string $sql): array

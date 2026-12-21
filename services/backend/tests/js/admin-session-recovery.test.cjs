@@ -121,7 +121,7 @@ test('diagnostics retain the failed preflight across refresh and deliver only te
 test('gateway 504 is correlated with the client request ID even without response headers', async () => {
     const app = boot({ diagnostics: true, mutationStatus: 504 });
     const response = await app.win.fetch('/livewire/update', { method: 'POST', headers: { 'X-Livewire': '' },
-        body: JSON.stringify({ components: [{ calls: [{ method: 'save', params: ['private-input'] }] }] }) });
+        body: JSON.stringify({ components: [{ snapshot: JSON.stringify({ memo: { name: 'app.filament.resources.products.pages.edit-product' }, data: { description: 'private-input' } }), calls: [{ method: 'save', params: ['private-input'] }] }] }) });
     assert.equal(response.status, 504);
     await settle();
     const mutation = app.requests.find(request => request.url === '/livewire/update');
@@ -130,6 +130,7 @@ test('gateway 504 is correlated with the client request ID even without response
     assert.equal(event.status, 504);
     assert.equal(event.client_request_id, mutation.options.headers.get('X-Operator-Client-Request-ID'));
     assert.ok(event.duration_ms >= 0);
+    assert.deepEqual(event.components[0], { component: 'app.filament.resources.products.pages.edit-product', calls: ['save'] });
     assert.ok(!report.options.body.includes('private-input'));
 });
 test('diagnostics capture an upload rejected by the proxy without inspecting its body or signed URL', async () => {

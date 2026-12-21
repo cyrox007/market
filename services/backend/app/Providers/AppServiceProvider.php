@@ -84,7 +84,7 @@ class AppServiceProvider extends ServiceProvider
     {
         // Эти слушатели работают только в запросе, для которого создана диагностика.
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Routing\Events\RouteMatched::class, function ($event): void {
-            HttpRequestTrace::current()?->routeMatched($event->route->uri(), $event->route->getName());
+            HttpRequestTrace::current()?->routeMatched($event->route->uri(), $event->route->getName(), $event->route->parameters());
         });
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\ConnectionEstablished::class, function ($event): void {
             $event->connection->beforeExecuting(function (string $sql): void {

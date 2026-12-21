@@ -87,11 +87,12 @@ class HttpRequestDiagnosticsTest extends TestCase
         $this->actingAs($user, 'web')->postJson('/office/operator-diagnostics', ['events' => [[
             'id' => (string) Str::uuid(), 'event' => 'mutation_http', 'time' => 1793100000000,
             'status' => 504, 'duration_ms' => 60000, 'client_request_id' => $id,
-            'request_id' => null, 'payload' => 'private-payload',
+            'request_id' => null, 'components' => [['component' => 'app.filament.resources.products.pages.list-products', 'calls' => ['save']]], 'payload' => 'private-payload',
         ]]])->assertNoContent();
         $event = collect($this->entries)->firstWhere('0', 'operator_browser')[1];
         $this->assertSame(504, $event['status']);
         $this->assertSame($id, $event['client_request_id']);
+        $this->assertSame(['save'], $event['components'][0]['calls']);
         $this->assertStringNotContainsString('private-payload', json_encode($this->entries));
     }
 }

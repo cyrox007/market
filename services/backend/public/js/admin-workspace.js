@@ -178,12 +178,21 @@
         // Refresh CSRF BEFORE a Livewire action, including after sleep. Never replay mutations.
         win.fetch = async function (input, options) {
             const headers = new win.Headers(options?.headers);
-            let monitored = false, clientId = null;
+            let monitored = false, clientId = null, components = [];
             if (headers.has('X-Livewire') && typeof options?.body === 'string') {
                 const url = new win.URL(typeof input === 'string' ? input : input.url, win.location.href);
                 if (url.origin === win.location.origin) {
                     monitored = true;
                     const body = JSON.parse(options.body);
+                    if (config.diagnosticsUrl && Array.isArray(body.components)) {
+                        components = body.components.slice(0, 10).map(component => {
+                            let name = null;
+                            try { name = JSON.parse(component.snapshot)?.memo?.name; } catch (_) {}
+                            return { component: typeof name === 'string' && /^(?:app\.filament|filament)\.[a-zA-Z0-9_.-]{1,140}$/.test(name) ? name : null,
+                                calls: (Array.isArray(component.calls) ? component.calls : []).slice(0, 10)
+                                    .map(call => call.method).filter(method => typeof method === 'string' && /^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(method)) };
+                        });
+                    }
                     const action = body.components?.some(component => component.calls?.some(call =>
                         ['_startUpload', '_finishUpload', '_removeUpload'].includes(call.method))) ? 'upload' : 'mutation';
                     const token = await session(action);
@@ -205,10 +214,10 @@
             const started = Date.now();
             try {
                 const response = await originalFetch(input, options);
-                if (monitored && !response.ok) diagnose('mutation_http', { status: response.status, duration_ms: Math.min(3600000, Date.now() - started), request_id: response.headers.get('X-Request-ID') || response.headers.get('X-Operator-Request-ID'), client_request_id: clientId });
+                if (monitored && !response.ok) diagnose('mutation_http', { status: response.status, duration_ms: Math.min(3600000, Date.now() - started), request_id: response.headers.get('X-Request-ID') || response.headers.get('X-Operator-Request-ID'), client_request_id: clientId, components });
                 return response;
             } catch (error) {
-                if (monitored) diagnose('mutation_network', { duration_ms: Math.min(3600000, Date.now() - started), client_request_id: clientId });
+                if (monitored) diagnose('mutation_network', { duration_ms: Math.min(3600000, Date.now() - started), client_request_id: clientId, components });
                 throw error;
             }
         };
