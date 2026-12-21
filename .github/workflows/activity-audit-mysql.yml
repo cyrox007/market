@@ -75,7 +75,10 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationInboxTest.php
-          test "$APP_ENV" = testing && test "$DB_HOST" = 127.0.0.1 && test "$DB_DATABASE" = activity_audit_ci
+          if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then
+            echo "Expected isolated MySQL CI services" >&2
+            exit 1
+          fi
           php artisan migrate:fresh --force
           set -o pipefail
           race_log=$(mktemp)

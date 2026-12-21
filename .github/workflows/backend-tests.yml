@@ -109,8 +109,8 @@ jobs:
           touch "$DB_DATABASE"
           php artisan migrate --force
           php artisan filament:assets
-          npm --prefix ../.. ci --workspace=services/backend --no-audit --no-fund
-          npm --prefix ../.. run build --workspace=services/backend
+          (cd ../.. && npm ci --no-audit --no-fund)
+          npm run build --workspaces=false
           npm install --prefix "$RUNNER_TEMP/admin-browser" --no-audit --no-fund --save-exact playwright@1.58.2
           export PLAYWRIGHT_MODULE="$RUNNER_TEMP/admin-browser/node_modules/playwright/index.mjs"
           export CHROME_BIN="$(command -v google-chrome)"
