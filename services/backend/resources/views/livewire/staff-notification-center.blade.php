@@ -15,6 +15,7 @@
         retryAt: 0,
         init() {
             this.interval = window.setInterval(() => this.refreshBadge(), 30000)
+            this.$nextTick(() => this.paintTrigger())
             // Livewire reconciles its badge in the snapshot independently of the event.
             this.$watch('$wire.badge', value => this.receiveCount(value))
 
@@ -42,18 +43,33 @@
             window.clearInterval(this.interval)
             this.request?.abort()
         },
-        paintBadge(button, value) {
-            // The bell owns its counter; do not bind Alpine effects inside the Filament slot.
+        trigger() {
+            return this.$el.querySelector('[data-staff-trigger]')
+        },
+        paintTrigger() {
+            // This root owns the control. A Filament slot can lose descendant
+            // Alpine bindings when Livewire morphs the surrounding component.
+            const button = this.trigger()
+            if (! button) return
+
+            button.setAttribute('aria-expanded', String(this.expanded))
+            button.setAttribute('aria-disabled', String(Boolean(this.blocked)))
+            button.setAttribute('aria-label', this.blocked
+                ? 'Служебные уведомления недоступны. Обновите страницу.'
+                : (this.count > 0 ? 'Служебные уведомления. Непрочитанных: ' + this.count : 'Служебные уведомления'))
+
             const badge = button.querySelector('[data-staff-badge]')
             const label = badge?.querySelector('[data-staff-badge-value]')
             if (! label) return
-            label.textContent = String(value)
-            badge.hidden = value === 0
+
+            label.textContent = String(this.count)
+            badge.hidden = this.count === 0
         },
         receiveCount(value) {
             if (this.blocked || this.disposed || ! Number.isSafeInteger(value) || value < 0) return
             this.epoch++
             this.count = value
+            this.paintTrigger()
         },
         modalOpened() {
             if (this.blocked) {
@@ -61,6 +77,7 @@
                 return
             }
             this.expanded = true
+            this.paintTrigger()
         },
         modalClosed() {
             if (! this.expanded) return
@@ -69,13 +86,15 @@
             // Defer this change: the next normal Livewire request carries it.
             // A close must not compete with, cancel or repeat a pending mutation.
             if (! this.blocked) this.$wire.$set('opened', false, false)
-            this.$nextTick(() => this.$refs.trigger?.focus())
+            this.paintTrigger()
+            this.$nextTick(() => this.trigger()?.focus())
         },
         suspend(status) {
             if (this.blocked || this.disposed) return
             this.blocked = status
             this.epoch++
             this.count = 0
+            this.paintTrigger()
             window.clearInterval(this.interval)
             this.request?.abort()
             document.getElementById('staff-notifications-history')?.replaceChildren()
@@ -122,6 +141,7 @@
         },
     }"
     x-on:staff-notification-count-updated.window="receiveCount($event.detail.count)"
+    x-on:click.capture="if (blocked && $event.target.closest?.('[data-staff-trigger]')) { $event.preventDefault(); $event.stopImmediatePropagation() }"
     x-on:x-modal-opened.window="if ($event.detail.id === modalId) modalOpened()"
     x-on:modal-closed.window="if ($event.detail.id === modalId) modalClosed()"
     x-on:close-modal-quietly.window="if ($event.detail.id === modalId) modalClosed()"
@@ -136,16 +156,13 @@
         data-testid="staff-notifications-trigger"
         aria-haspopup="dialog"
         aria-controls="staff-notifications-center"
-        x-bind:aria-expanded="expanded.toString()"
-        x-ref="trigger"
-        x-effect="paintBadge($el, count)"
+        aria-expanded="false"
+        aria-disabled="false"
+        data-staff-trigger
         wire:ignore
-        x-bind:aria-disabled="Boolean(blocked).toString()"
-        x-on:click.capture="if (blocked) { $event.preventDefault(); $event.stopImmediatePropagation() }"
         wire:click="openCenter"
         wire:loading.attr="disabled"
         wire:target="openCenter"
-        x-bind:aria-label="blocked ? 'Служебные уведомления недоступны. Обновите страницу.' : (count > 0 ? 'Служебные уведомления. Непрочитанных: ' + count : 'Служебные уведомления')"
     >
         <x-slot name="badge">
             <span data-staff-badge aria-live="polite" @if ($badge === 0) hidden @endif>
