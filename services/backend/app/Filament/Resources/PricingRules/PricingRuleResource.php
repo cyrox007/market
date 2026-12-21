@@ -35,7 +35,7 @@ class PricingRuleResource extends Resource
 
     protected static ?string $navigationLabel = 'Ценовые политики';
 
-    protected static string|UnitEnum|null $navigationGroup = 'Товары';
+    protected static string|UnitEnum|null $navigationGroup = 'Продажи';
 
     protected static ?int $navigationSort = 70;
 
