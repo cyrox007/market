@@ -41,7 +41,7 @@
         "type": "apiKey",
         "in": "header",
         "name": "X-1C-Orders-Token",
-        "description": "Заголовок X-1C-Orders-Token. Токен выдаётся через Filament → Интеграции → Доступ 1С к заказам (роль super_admin), хранится только SHA-256; право orders:read для чтения заказов и товаров либо отдельное orders:status:write для статусов, срок действия, возможный whitelist IP и отзыв. Отдельный резервный статический секрет в .env допустим при ONEC_ORDERS_READ_ENABLED=true. Не использовать административную сессию и ONEC_API_KEY."
+        "description": "Заголовок X-1C-Orders-Token. Токен выдаётся через Filament → Интеграции → Доступ 1С к заказам (роль super_admin), хранится только SHA-256; права orders:read для заказов, products:read для товаров и orders:status:write для статусов выбираются независимо; ранее выпущенные токены чтения сохраняют доступ к товарам после миграции, срок действия, возможный whitelist IP и отзыв. Отдельный резервный статический секрет в .env допустим при ONEC_ORDERS_READ_ENABLED=true. Не использовать административную сессию и ONEC_API_KEY."
       }
     },
     "schemas": {
@@ -11456,7 +11456,7 @@
           "Integration 1C"
         ],
         "summary": "Прямое чтение товаров, цен, кодов и складских остатков для 1С",
-        "description": "READ-only из первичной БД Laravel. Тот же X-1C-Orders-Token с orders:read, что и у списка заказов; токен записи статусов не подходит. Без фильтра выдаются товары всех статусов, включая родительские карточки и торговые предложения. Цены каталожные, остатки глобальные по активным количественным складам; виртуальные комплекты не имеют собственного физического остатка. ID-пагинация не является журналом изменений или транзакционным снимком. Полный контракт: market-docs/onec-direct-products-read-api.md. Для обхода начните с limit=200. Передавайте meta.next_after_id как after_id и сохраняйте snapshot_max_id из первой страницы. Завершите обход при next_after_id=null.\n\n### Пример пагинации\n\nПервая страница: `?limit=2`. Если пришли `snapshot_max_id=120` и `next_after_id=102`, следующий запрос: `?limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `next_after_id=null`.",
+        "description": "READ-only из первичной БД Laravel. Токен X-1C-Orders-Token с products:read или включённый резервный токен. orders:read и orders:status:write сами по себе не дают доступ. Без фильтра выдаются товары всех статусов, включая родительские карточки и торговые предложения. Цены каталожные, остатки глобальные по активным количественным складам; виртуальные комплекты не имеют собственного физического остатка. ID-пагинация не является журналом изменений или транзакционным снимком. Полный контракт: market-docs/onec-direct-products-read-api.md. Для обхода начните с limit=200. Передавайте meta.next_after_id как after_id и сохраняйте snapshot_max_id из первой страницы. Завершите обход при next_after_id=null.\n\n### Пример пагинации\n\nПервая страница: `?limit=2`. Если пришли `snapshot_max_id=120` и `next_after_id=102`, следующий запрос: `?limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `next_after_id=null`.",
         "security": [
           {
             "oneCOrdersToken": []
@@ -11552,7 +11552,7 @@
             }
           },
           "401": {
-            "description": "Отсутствует действительный токен с правом orders:read"
+            "description": "Отсутствует действительный токен с правом products:read"
           },
           "403": {
             "description": "HTTPS обязателен на production"
@@ -11580,7 +11580,7 @@
           "Integration 1C"
         ],
         "summary": "Защищённое прямое чтение заказов после периода охлаждения",
-        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включается отдельно. GET не предоставляет запись статусов.\n\n### Пример пагинации\n\nПервая страница: `?status=accepted,assembling&limit=2`. Если пришли `snapshot_max_id=120`, `next_after_id=102` и `has_more=true`, следующий запрос: `?status=accepted,assembling&limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `has_more=false`.",
+        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Для этого маршрута нужно право orders:read. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включает только чтение заказов и товаров. GET не предоставляет запись статусов.\n\n### Пример пагинации\n\nПервая страница: `?status=accepted,assembling&limit=2`. Если пришли `snapshot_max_id=120`, `next_after_id=102` и `has_more=true`, следующий запрос: `?status=accepted,assembling&limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `has_more=false`.",
         "security": [
           {
             "oneCOrdersToken": []
@@ -11767,7 +11767,7 @@
           "Integration 1C"
         ],
         "summary": "Обновить статус заказа от имени 1С с защитой от повторов",
-        "description": "Входящая операция отключена по умолчанию. Только токен orders:status:write из Filament, HTTPS на production, подтверждение ожидаемого статуса, последовательный шаг по бизнес-правилам, проверка оплаты и периода охлаждения. Идемпотентность по event_id; никакой отмены/изменения оплаты/резервов. Документация: market-docs/onec-order-status-update-api.md.",
+        "description": "Входящая операция отключена по умолчанию. Только токен с правом orders:status:write из Filament (право можно сочетать с чтением), HTTPS на production, подтверждение ожидаемого статуса, последовательный шаг по бизнес-правилам, проверка оплаты и периода охлаждения. Идемпотентность по event_id; никакой отмены/изменения оплаты/резервов. Документация: market-docs/onec-order-status-update-api.md.",
         "security": [
           {
             "oneCOrdersToken": []

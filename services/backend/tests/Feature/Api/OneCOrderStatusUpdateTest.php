@@ -9,6 +9,7 @@ use App\Services\Integration\OneCOrdersAccessTokens;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class OneCOrderStatusUpdateTest extends TestCase
@@ -70,6 +71,48 @@ class OneCOrderStatusUpdateTest extends TestCase
         $this->withHeader('X-1C-Orders-Token', '')
             ->postJson('/api/v1/integration/1c/orders/'.$order->id.'/status', [])->assertUnauthorized();
         $this->assertSame('assembling', $order->fresh()->status);
+    }
+
+    public static function accessMatrix(): iterable
+    {
+        $abilities = OneCOrdersAccessTokens::ABILITIES;
+        for ($bits = 0; $bits < 8; $bits++) {
+            $grants = [];
+            foreach ($abilities as $i => $ability) {
+                if ($bits & (1 << $i)) {
+                    $grants[] = $ability;
+                }
+            }
+
+            yield $bits === 0 ? 'no token' : implode('+', $grants) => [
+                $grants, (bool) ($bits & 1), (bool) ($bits & 2), (bool) ($bits & 4),
+            ];
+        }
+    }
+
+    #[DataProvider('accessMatrix')]
+    public function test_scope_matrix_at_the_three_real_routes(array $grants, bool $orders, bool $products, bool $write): void
+    {
+        config(['onec_orders_read.enabled' => false]);
+        Queue::fake();
+        $order = $this->order();
+        $headers = [];
+        if ($grants !== []) {
+            $actor = User::factory()->create();
+            $token = app(OneCOrdersAccessTokens::class)->issue('Matrix', null, [], $actor->id, null, $grants);
+            $headers['X-1C-Orders-Token'] = $token['token'];
+        }
+        foreach (['orders' => $orders, 'products' => $products] as $route => $allowed) {
+            $response = $this->getJson('/api/v1/integration/1c/'.$route, $headers)
+                ->assertStatus($allowed ? 200 : 401);
+            $this->assertTrue($response->headers->hasCacheControlDirective('no-store'));
+        }
+        $this->postJson('/api/v1/integration/1c/orders/'.$order->id.'/status', [
+            'event_id' => (string) Str::uuid(),
+            'expected_status' => 'assembling',
+            'status' => 'assembled',
+        ], $headers)->assertStatus($write ? 200 : 401);
+        $this->assertSame($write ? 'assembled' : 'assembling', $order->fresh()->status);
     }
 
     public function test_write_scope_cannot_read_orders(): void

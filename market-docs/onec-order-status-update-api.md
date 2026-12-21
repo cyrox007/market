@@ -6,7 +6,7 @@
 
 **POST** `/api/v1/integration/1c/orders/{orderId}/status`
 
-HTTPS на production; заголовок `X-1C-Orders-Token`. Отдельный токен с единственным правом `orders:status:write` выдаётся через административную панель «Интеграции → Доступ 1С к заказам». Токены чтения `orders:read`, статический `ONEC_ORDERS_READ_TOKEN`, клиентская сессия и `ONEC_API_KEY` не дают права записи.
+HTTPS на production; заголовок `X-1C-Orders-Token`. Токен с правом `orders:status:write` (самостоятельно либо в комбинации с правами чтения) выдаётся через административную панель «Интеграции → Доступ 1С к заказам». Права чтения `orders:read` и `products:read`, статический `ONEC_ORDERS_READ_TOKEN`, клиентская сессия и `ONEC_API_KEY` не дают права записи.
 
 Активация: `ONEC_ORDER_STATUS_WRITE_ENABLED=false` по умолчанию. `orderId` — внутренний ID из GET 1С.
 
