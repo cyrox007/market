@@ -47,7 +47,7 @@ export default function PromoCard({ item, className }: PromoCardProps) {
         <div className="mt-auto flex flex-col gap-1 text-ink-inverse">
           {title ? <h3 className="text-24 font-bold max-xl:text-20">{title}</h3> : null}
           {description ? (
-            <p className="max-w-[280px] whitespace-pre-line text-14 max-xl:hidden">{description}</p>
+            <p className="max-w-[280px] whitespace-pre-line text-16 max-xl:hidden">{description}</p>
           ) : null}
         </div>
       ) : null}

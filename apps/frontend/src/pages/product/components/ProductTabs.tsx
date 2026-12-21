@@ -48,7 +48,7 @@ export default function ProductTabs({
   const panels: Record<ProductTabId, ReactNode> = {
     description: hasMeaningfulProductText(description) ? (
       <div
-        className="max-w-[714px] text-14 text-ink-secondary [&_p+p]:mt-3"
+        className="max-w-[714px] text-16 leading-relaxed text-ink-secondary [&_p+p]:mt-3"
         dangerouslySetInnerHTML={{ __html: description! }}
       />
     ) : (
@@ -59,7 +59,7 @@ export default function ProductTabs({
       />
     ),
     specs: specifications.length ? (
-      <div className="max-w-[714px] text-14 font-medium">
+      <div className="max-w-[714px] text-16 font-medium">
         {specifications.map((spec) => (
           <div
             key={spec.slug}

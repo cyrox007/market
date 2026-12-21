@@ -6,24 +6,14 @@
 @tailwind utilities;
 
 @layer base {
-  /*
-   * Корневой кегль зафиксирован на 16px — это браузерный дефолт.
-   *
-   * Раньше он менялся по брейкпоинтам: 14px, 15px от 1024, 16px от 1440.
-   * Шкалы Tailwind считаются в rem, поэтому на мобильном `p-4` давал не 16px,
-   * а 14, `gap-3` — не 12, а 10.5. Макет же везде оперирует пикселями и
-   * шкалой, кратной четырём, так что совпасть с ним было невозможно
-   * на двух брейкпоинтах из трёх.
-   *
-   * Теперь размеры из макета переносятся напрямую: макет 16px -> p-4.
-   */
+  /* Корневой кегль следует пользовательской настройке шрифта браузера. */
   /*
    * Место под полосу прокрутки занято всегда: иначе при открытии шторки (overflow: hidden)
    * полоса пропадает и страница сдвигается вбок. Полоса тонкая — market-docs/48.
    */
   html {
     @apply scroll-thin;
-    font-size: 16px;
+    font-size: 100%;
     /* Серая вспышка при касании вместо своего отклика кнопок (active:) */
     -webkit-tap-highlight-color: transparent;
   }
@@ -138,7 +128,7 @@
   }
 
   .storefront-grid.grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     column-gap: clamp(12px, 4vw - 27.2px, 24px);
   }
 
@@ -158,6 +148,10 @@
     flex-shrink: 0;
   }
 
+  .storefront-grid .storefront-card-pricing {
+    flex-wrap: wrap;
+  }
+
   /* At four columns on the narrowest desktop, keep the original price
      type and click targets. Only compact the quantity counter's spacing. */
   @container storefront-card (max-width: 256px) {
@@ -167,10 +161,6 @@
 
     .storefront-card-quantity > [aria-live] {
       width: 28px;
-    }
-
-    .storefront-card-pricing {
-      flex-wrap: wrap;
     }
   }
 
@@ -232,7 +222,24 @@
   }
 }
 
-@media (min-width: 1460px) {
+/* Full HD is common on physically small notebooks. Keep four broader
+   cards at 100%, 125% and 150% Windows scaling. */
+@media (min-width: 1024px) {
+  .storefront-grid.grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* At 100% scale a Full HD notebook otherwise has small text and controls.
+   Screen diagonal is unavailable to CSS; this applies to desktop windows too. */
+@media (min-width: 1600px) {
+  html {
+    font-size: 112.5%;
+  }
+}
+
+/* Five columns are reserved for a window wider than a Full HD display. */
+@media (min-width: 2048px) {
   .storefront-grid.grid {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }

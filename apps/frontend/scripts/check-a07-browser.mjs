@@ -22,9 +22,11 @@ const fixture = spawn(process.execPath, [fixtureScript], {
     A06_FIXTURE_ONLY:'1', A07_FIXTURE:'1', PRODUCT_CONTRACT:'1', AUTH_MODE:'guest' },
   stdio: ['ignore','pipe','inherit'],
 });
-const widths = [[320,568],[390,844],[768,1024],[979,700],[980,700],[1024,600],[1152,648],
+const widths = [[320,568],[390,844],[768,1024],[979,700],[980,700],[1023,700],[1024,600],[1152,648],
   [1239,720],[1240,720],[1280,600],[1280,720],[1366,650],[1366,768],[1439,900],[1440,900],
-  [1441,900],[1459,900],[1460,900],[1536,864],[1229,691],[1024,576],[1600,900],[1920,1080],[2560,1440]];
+  [1441,900],[1459,900],[1460,900],[1536,864],[1229,691],[1024,576],[1599,900],[1600,900],[1920,1080],[2047,1080],[2048,1080],[2560,1440]];
+const fhdProfiles = [[1920,960,1],[1536,768,1.25],[1280,640,1.5]];
+const fhd = process.env.A07_FHD_SCALES === '1';
 const shotSizes = new Set(['320x568','390x844','979x700','980x700','1024x600','1280x600',
   '1366x650','1366x768','1440x900','1920x1080']);
 const routes = {
@@ -128,13 +130,13 @@ try {
   browser = await chromium.launch({executablePath:process.env.A05_CHROME,
     args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1','--disable-background-networking']});
   const entries = process.env.A07_ROUTES ? Object.entries(routes).filter(([k])=>process.env.A07_ROUTES.split(',').includes(k)) : Object.entries(routes);
-  for (const [width,height] of process.env.A07_INTERACTIONS_ONLY==='1' ? [] : widths) {
+  for (const [width,height,deviceScaleFactor=1] of process.env.A07_INTERACTIONS_ONLY==='1' ? [] : (fhd ? fhdProfiles : widths)) {
     const dim = width+'x'+height;
     if (process.env.A07_VIEWPORTS && !process.env.A07_VIEWPORTS.split(',').includes(dim)) continue;
     for (const [kind,path] of entries) {
-      const ctx = await browser.newContext({viewport:{width,height},reducedMotion:'reduce'});
+      const ctx = await browser.newContext({viewport:{width,height},deviceScaleFactor,reducedMotion:'reduce'});
       const page = await ctx.newPage();
-      page.setDefaultTimeout(7500);
+      page.setDefaultTimeout(fhd ? 20000 : 7500);
       const errors = [];
       const observed=[];
       page.on('pageerror', e => errors.push(e.message));
@@ -234,7 +236,7 @@ try {
           const price=buy ? [...buy.querySelectorAll('span')].find(e=>e.childElementCount===0&&/₽/.test(e.textContent)&&e.getBoundingClientRect().width):null;
           const resource=performance.getEntriesByType('resource').filter(v=>v.name.includes('/img/'));
           return {viewport:[innerWidth,innerHeight],clientWidth:w,dpr:devicePixelRatio,scrollWidth:document.documentElement.scrollWidth,
-            content:actualContent,header,hero:rect(heroSwiper),promoSide:sideBounds.map(rect),promoClips,
+            rootFont: parseFloat(getComputedStyle(document.documentElement).fontSize), content:actualContent,header,hero:rect(heroSwiper),promoSide:sideBounds.map(rect),promoClips,
             category:rect(carousel),firstCategory:rect(firstSlide),grid:rect(grid),firstCard:rect(tile??gridRects[0]),cardImage:rect(cardImgs[0]),
             firstRowCards:gridRects.filter(el=>Math.abs(el.getBoundingClientRect().top-gridRects[0].getBoundingClientRect().top)<1).length,
             visibleCards:gridRects.filter(el=>el.getBoundingClientRect().top<innerHeight&&el.getBoundingClientRect().bottom>0).length,
@@ -245,13 +247,31 @@ try {
             paint:performance.getEntriesByType('paint').map(e=>[e.name,e.startTime]),sections:sections.length};
         },kind);
         if(version==='C' && ['catalog','search'].includes(kind)) {
-          const expected = width<550 ? 1 : width<769 ? 2 : width<980 ? 3 : width<1460 ? 4 : 5;
+          const expected = width<550 ? 1 : width<769 ? 2 : width<1024 ? 3 : width<2048 ? 4 : 5;
           assert.equal(data.grid?.cols?.split(' ').length,expected,'unexpected catalogue column count');
           assert.equal(data.firstRowCards,expected,'unexpected rendered first-row product count');
+          if (fhd) {
+            assert.equal(data.dpr,deviceScaleFactor,'unexpected device scale factor');
+            assert.equal(expected,4,'Full HD stays four-column at all tested scales');
+            assert.ok(data.firstCard.w>=280,'Full HD card is too narrow');
+            assert.equal(data.rootFont,width>=1600?18:16,'unexpected root font size');
+          }
           assert.ok(data.scrollWidth<=data.clientWidth,'horizontal document overflow');
           assert.deepEqual(errors,[],'page or hydration errors');
         }
-        if(shotSizes.has(dim)) await page.screenshot({path:join(out,`${version}-${kind}-${dim}.jpg`),type:'jpeg',quality:85,animations:'disabled'});
+        if(fhd || shotSizes.has(dim)) await page.screenshot({path:join(out,`${version}-${kind}-${dim}.jpg`),type:'jpeg',quality:85,animations:'disabled'});
+        if (fhd && version === 'C') {
+          assert.ok(data.scrollWidth <= data.clientWidth, 'horizontal document overflow');
+          assert.deepEqual(errors, [], 'page or hydration errors');
+          if (kind === 'product') {
+            const description = page.locator('#product-panel-description p').first();
+            await description.evaluate(el => el.scrollIntoView({block: 'center', behavior: 'instant'}));
+            const fontSize = await description.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+            assert.equal(fontSize, data.rootFont, 'description should use 1rem');
+            data.descriptionFont = fontSize;
+            await page.screenshot({path:join(out,`${version}-description-${dim}.jpg`),type:'jpeg',quality:85,animations:'disabled'});
+          }
+        }
         const denseCard = process.env.A07_CARD_PRESSURE === '1' && width>=980 && ['catalog','search'].includes(kind)
           ? await checkDenseCard(page,kind) : null;
         records.push({version,kind,path,width,height,...data,denseCard,errors,requests:observed});
