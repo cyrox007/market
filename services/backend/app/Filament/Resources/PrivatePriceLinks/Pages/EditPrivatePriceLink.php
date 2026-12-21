@@ -7,6 +7,7 @@ class EditPrivatePriceLink extends \App\Filament\Resources\Pages\EditRecord
     {
         return [\Filament\Actions\Action::make('rotate_link')->label('Выпустить новую ссылку')->requiresConfirmation()
             ->modalDescription('Прежняя ссылка перестанет действовать. Новая останется доступна на этой странице.')
+            ->authorize(fn (): bool => \App\Filament\Resources\PrivatePriceLinks\PrivatePriceLinkResource::canEdit($this->record))
             ->action(function (): void {
                 $this->record->rotateToken();
                 $this->record->refresh();

@@ -25,6 +25,7 @@ final class AdminAccessCatalog
         'Заказы и продажи' => [
             'orders' => 'Заказы',
             'payment_methods' => 'Способы оплаты',
+            'private_price_links' => 'Цены по закрытым ссылкам',
             'reviews' => 'Отзывы покупателей',
             'one_click_leads' => 'Заявки в один клик',
         ],

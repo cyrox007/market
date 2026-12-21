@@ -88,6 +88,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'create permissions',
             'update permissions',
             'delete permissions',
+            'update private_price_links',
             ...$auditPermissions,
         ])->get();
         $admin->syncPermissions($adminPermissions->merge($existingAuditGrants));
@@ -160,6 +161,8 @@ class RolesAndPermissionsSeeder extends Seeder
             ->whereNotIn('name', $auditPermissions)
             ->get();
         $viewer->syncPermissions($viewerPermissions);
+
+        \App\Support\ProductRolePermissions::apply();
 
         $this->command->info('Роли и разрешения успешно созданы!');
         $this->command->info('Создано ролей: ' . Role::count());
