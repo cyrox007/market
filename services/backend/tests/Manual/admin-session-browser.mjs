@@ -28,13 +28,8 @@ try {
     page.locator('form button[type=submit]').click(),
   ]);
   await page.goto(edit);
-  // Required labels include the asterisk in their accessible name; the
-  // Filament state-path ID is stable independently of UI translations.
-  const title = page.locator('input[id="data.name"]:visible, input[id$=".data.name"]:visible').first();
-  if (await title.count() === 0) {
-    console.error('Поля формы:', await page.locator('input:visible').evaluateAll(inputs =>
-      inputs.map(input => ({ id: input.id, name: input.name, type: input.type })).slice(0, 20)));
-  }
+  // This is the rendered field ID on EditProduct, not the Livewire state path.
+  const title = page.locator('input[id="form.name"]:visible');
   const save = page.getByRole('button', { name: 'Сохранить', exact: true });
   const session = async () => {
     const response = await page.request.get(origin + '/office/session-status', { headers: { Accept: 'application/json' } });

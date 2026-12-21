@@ -85,7 +85,7 @@ $check = static function (bool $result, string $message): void {
     echo "PASS: $message\n";
 };
 
-$parallel = static function (string $phase, string $subject, array $env = []): void {
+$parallel = static function (string $phase, string $subject, array $env = [], ?int $independentId = null): void {
     $barrier = tempnam(sys_get_temp_dir(), 'n01-barrier-');
     if ($barrier === false) {
         throw new RuntimeException('Не удалось создать барьер тестовых процессов.');
@@ -138,6 +138,32 @@ $parallel = static function (string $phase, string $subject, array $env = []): v
                     throw new RuntimeException('Не зафиксирован промежуточный статус отправки.');
                 }
             });
+            if ($independentId !== null) {
+                $otherLog = $log.'.other';
+                if (! touch($otherLog.'.probe')) {
+                    throw new RuntimeException('Не удалось подготовить второй тестовый канал.');
+                }
+                $otherWorker = new Process([PHP_BINARY, __FILE__, 'deliver', (string) $independentId, $barrier, '2'], env: [
+                    'STAFF_NOTIFICATION_RACE_LOG' => $otherLog,
+                ]);
+                try {
+                    $otherWorker->setTimeout(10)->mustRun();
+                    $other = StaffNotificationDelivery::findOrFail($independentId);
+                    if (! $other->sent_at || file($otherLog, FILE_IGNORE_NEW_LINES) !== [$other->notification_id.':fixture']
+                        || StaffNotificationDelivery::findOrFail((int) $subject)->sent_at) {
+                        throw new RuntimeException('Независимый получатель не завершился раньше медленного.');
+                    }
+                    echo "PASS: R02: второй получатель завершён, пока медленный канал первого не вернулся\n";
+                } finally {
+                    $otherWorker->stop();
+                    foreach ([$otherLog, $otherLog.'.probe'] as $path) {
+                        if (is_file($path)) {
+                            unlink($path);
+                        }
+                    }
+                }
+            }
+
             if (! touch($log.'.probe')) {
                 throw new RuntimeException('Не удалось завершить MySQL-пробу.');
             }
@@ -152,7 +178,7 @@ $parallel = static function (string $phase, string $subject, array $env = []): v
         foreach ($workers as $worker) {
             $worker->stop();
         }
-        foreach ([$barrier, $barrier.'.go', $barrier.'.0.ready', $barrier.'.1.ready'] as $path) {
+        foreach ([$barrier, $barrier.'.go', $barrier.'.0.ready', $barrier.'.1.ready', $barrier.'.2.ready'] as $path) {
             if (is_file($path)) {
                 unlink($path);
             }
@@ -160,7 +186,9 @@ $parallel = static function (string $phase, string $subject, array $env = []): v
     }
 };
 
-$user = User::factory()->create()->assignRole(Role::findOrCreate('manager', 'web'));
+$role = Role::findOrCreate('manager', 'web');
+$user = User::factory()->create()->assignRole($role);
+$otherUser = User::factory()->create()->assignRole($role);
 $subject = bin2hex(random_bytes(6));
 $key = 'test.created:'.$subject;
 $path = tempnam(sys_get_temp_dir(), 'n01-race-');
@@ -186,7 +214,9 @@ try {
     $check($event->fresh()->processed_at !== null && StaffNotificationDelivery::where('notification_id', $notification->id)->count() === 1,
         'T16: параллельные обработчики сохраняют одно уведомление и одну доставку');
     $delivery = StaffNotificationDelivery::where('notification_id', $notification->id)->sole();
-    $parallel('deliver', (string) $delivery->id, ['STAFF_NOTIFICATION_RACE_LOG' => $path]);
+    $otherNotification = $otherUser->notifications()->where('staff_event_id', $event->id)->sole();
+    $otherDelivery = StaffNotificationDelivery::where('notification_id', $otherNotification->id)->sole();
+    $parallel('deliver', (string) $delivery->id, ['STAFF_NOTIFICATION_RACE_LOG' => $path], $otherDelivery->id);
     $check(file($path, FILE_IGNORE_NEW_LINES) === [$notification->id.':fixture'],
         'T16: параллельная доставка один раз вызывает синтетический адаптер');
     $check(is_file($path.'.probe'), 'R01: MySQL освобождает строку до завершения медленного канала');
@@ -203,6 +233,7 @@ try {
     }
     StaffNotificationEvent::where('event_key', $key)->delete();
     $user->delete();
+    $otherUser->delete();
 }
 
 echo "N01_MYSQL_RACE_PASS\n";
