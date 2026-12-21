@@ -303,17 +303,46 @@ try {
   };
   let wireRequests = 0;
   page.on('request', request => { if (livewireUpdate(request)) wireRequests++; });
-  const assertClosedHistory = async (requestsBeforeClose = wireRequests) => {
-    await tray.waitFor({ state: 'hidden' });
-    await page.waitForFunction(() => {
-      const bell = document.querySelector('[data-testid=staff-notifications-trigger]');
-      return bell?.getAttribute('aria-expanded') === 'false' && document.activeElement === bell
-        && (() => {
-          let root = bell;
-          while (root && !root.hasAttribute('wire:id')) root = root.parentElement;
-          return !!root && window.Livewire.find(root.getAttribute('wire:id')).$get('opened') === false;
-        })();
-    });
+  await page.evaluate(() => {
+    window.__staffSmokeFocusTrace = [];
+    for (const type of ['focusin', 'x-modal-opened', 'modal-closed', 'close-modal', 'keydown']) {
+      window.addEventListener(type, event => {
+        if (type === 'keydown' && event.key !== 'Escape') return;
+        const active = document.activeElement;
+        window.__staffSmokeFocusTrace.push([type, active?.tagName,
+          active?.getAttribute('data-testid'), !!active?.closest('[data-testid=staff-notifications-tray]')]);
+        if (window.__staffSmokeFocusTrace.length > 30) window.__staffSmokeFocusTrace.shift();
+      }, true);
+    }
+  });
+  const assertClosedHistory = async (requestsBeforeClose = wireRequests, closeMethod = 'отметка в полёте') => {
+    let step = 'панель скрылась';
+    try {
+      await tray.waitFor({ state: 'hidden', timeout: 8000 });
+      step = 'кнопка объявлена закрытой';
+      await page.waitForFunction(() => document.querySelector('[data-testid=staff-notifications-trigger]')
+        ?.getAttribute('aria-expanded') === 'false', undefined, { timeout: 8000 });
+      step = 'Livewire отложил opened=false';
+      await page.waitForFunction(() => {
+        const root = document.querySelector('[data-unread-endpoint]');
+        return !!root && window.Livewire.find(root.getAttribute('wire:id')).$get('opened') === false;
+      }, undefined, { timeout: 8000 });
+      step = 'фокус вернулся на кнопку';
+      await page.waitForFunction(() => document.activeElement === document.querySelector('[data-testid=staff-notifications-trigger]'),
+        undefined, { timeout: 8000 });
+    } catch (error) {
+      const state = await page.evaluate(() => {
+        const bell = document.querySelector('[data-testid=staff-notifications-trigger]');
+        const root = document.querySelector('[data-unread-endpoint]');
+        const active = document.activeElement;
+        return { expanded: bell?.getAttribute('aria-expanded'),
+          opened: root && window.Livewire.find(root.getAttribute('wire:id')).$get('opened'),
+          focus: { isBell: active === bell, tag: active?.tagName, testid: active?.getAttribute('data-testid'),
+            insideTray: !!active?.closest('[data-testid=staff-notifications-tray]') },
+          trace: window.__staffSmokeFocusTrace };
+      });
+      throw new Error('Закрытие (' + closeMethod + '), не выполнено: ' + step + '; ' + JSON.stringify(state), { cause: error });
+    }
     assert.equal(wireRequests, requestsBeforeClose, 'Закрытие не должно отправлять дополнительный POST.');
     const refresh = page.waitForResponse(item => livewireUpdate(item.request()));
     await trigger.evaluate(async button => {
@@ -342,7 +371,7 @@ try {
       await page.keyboard.press('Escape');
       console.log('SKIP: внешний клик закрытия отключён у Filament.');
     }
-    await assertClosedHistory(requestsBeforeClose);
+    await assertClosedHistory(requestsBeforeClose, label);
     console.log('PASS: закрытие (' + label + '), восстановление фокуса, SQL истории 0 при повторном рендере.');
   }
 
