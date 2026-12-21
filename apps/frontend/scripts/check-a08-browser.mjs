@@ -58,7 +58,10 @@ try {
         if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue;
         new PerformanceObserver((entries) => {
           for (const e of entries.getEntries()) {
-            if (type === 'largest-contentful-paint') window.a08.lcp = e.startTime;
+            if (type === 'largest-contentful-paint') {
+              window.a08.lcp = e.startTime;
+              window.a08.lcpElement = {url:e.url, tag:e.element?.tagName, loadTime:e.loadTime, renderTime:e.renderTime};
+            }
             else if (!e.hadRecentInput) window.a08.cls += e.value;
           }
         }).observe({ type, buffered: true });
@@ -83,6 +86,10 @@ try {
   assert.match((await ssr.headers())['server-timing'], /ssr_/);
   assert.match(await ssrPage.locator(cardSelector).first().locator('img').getAttribute('src'), /product-0-desktop/);
   assert.equal(await ssrPage.locator(`${cardSelector} img[src*="/img/card-"]`).count(), 0);
+  const serverCard = ssrPage.locator(cardSelector).first();
+  assert.equal(await serverCard.locator('a[href="/product/fixture-chair-0"]').count(),1);
+  assert.equal(await serverCard.getByRole('button',{name:'Следующее фото'}).count(),0);
+  assert.equal(await serverCard.locator('[data-card-gallery-gesture]').count(),0);
   await disabled.close();
 
   const context = await browser.newContext({viewport:{width:1024,height:680},
@@ -152,7 +159,11 @@ try {
                 await list.first().waitFor();
                 // Snapshot LCP before the load-more interaction ends LCP collection.
                 await measured.waitForLoadState('networkidle');
-                const lcp = await measured.evaluate(()=>window.a08.lcp);
+                const firstPaint=await measured.evaluate(()=>{
+                  const html=performance.getEntriesByType('navigation')[0];
+                  return {lcp:window.a08.lcp, lcpElement:window.a08.lcpElement??null,
+                    htmlTransferBytes:html.transferSize, htmlResponseEnd:Math.round(html.responseEnd)};
+                });
                 for (let n = 12; n < target; n += 12) {
                   await measured.getByRole('button',{name:'Показать ещё',exact:true}).click();
                   await list.nth(n).waitFor();
@@ -197,7 +208,7 @@ try {
                   switching = { firstPhotoMs:elapsed, imageTransfers:entries.filter(b=>b>0).length,
                     transferBytes:entries.reduce((a,b)=>a+b,0), repeatedRequests:switchHits.filter(extra).length-1, fullProductRequests:0 };
                 }
-                report.flow.scales.push({target,trial,profile,cache,lcp,...sample,jsHeapBytes:heap.usedSize,
+                report.flow.scales.push({target,trial,profile,cache,...firstPaint,...sample,jsHeapBytes:heap.usedSize,
                   embedderHeapBytes:heap.embedderHeapUsedSize??null,domNodes:dom.nodes,fullProductRequests:noProduct,switching});
               }
             } finally { await measureContext.close(); }
