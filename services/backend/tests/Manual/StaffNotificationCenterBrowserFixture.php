@@ -7,6 +7,8 @@ use App\Services\StaffNotifications\LinksStaffNotificationTarget;
 use App\Services\StaffNotifications\StaffNotificationTarget;
 use App\Services\StaffNotifications\StaffNotifications;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 
@@ -82,7 +84,36 @@ if (PHP_SAPI === 'cli-server') {
 
     define('LARAVEL_START', microtime(true));
     $app->booted($register);
-    $app->handleRequest(Request::capture());
+    $request = Request::capture();
+    $coordination = getenv('STAFF_SMOKE_OVERLAP_DIR');
+    $expectedDirectory = dirname((string) getenv('DB_DATABASE')).'/market-staff-overlap';
+    if ($coordination !== $expectedDirectory || ! is_dir($coordination)) {
+        $app->handleRequest($request);
+
+        return true;
+    }
+
+    $kernel = $app->make(HttpKernel::class);
+    $response = $kernel->handle($request);
+    // После штатной авторизации и обработки удерживаем только ответ тестового GET.
+    // Мьютекс сессии и транзакция БД в этом месте не удерживаются.
+    if ($request->isMethod('GET') && $request->is('office/staff-notifications/unread')
+        && $request->header('X-Staff-Smoke-Overlap') === 'count' && $response->getStatusCode() === 200) {
+        if (DB::transactionLevel() !== 0) {
+            throw new RuntimeException('Тест не должен ожидать внутри транзакции.');
+        }
+        file_put_contents($coordination.'/ready', (string) getmypid(), LOCK_EX);
+        $until = hrtime(true) + 10_000_000_000;
+        while (! is_file($coordination.'/release')) {
+            if (hrtime(true) >= $until) {
+                throw new RuntimeException('Стенд не завершил параллельное сохранение.');
+            }
+            usleep(20_000);
+        }
+    }
+    $response->headers->set('X-Staff-Smoke-Worker', (string) getmypid());
+    $response->send();
+    $kernel->terminate($request, $response);
     return true;
 }
 

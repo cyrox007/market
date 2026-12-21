@@ -114,9 +114,11 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/admin-browser" --no-audit --no-fund --save-exact playwright@1.58.2
           export PLAYWRIGHT_MODULE="$RUNNER_TEMP/admin-browser/node_modules/playwright/index.mjs"
           export CHROME_BIN="$(command -v google-chrome)"
-          php -S 127.0.0.1:19845 -t public tests/Manual/StaffNotificationCenterBrowserFixture.php >/tmp/market-admin-browser-server.log 2>&1 &
+          export STAFF_SMOKE_OVERLAP_DIR="$RUNNER_TEMP/market-staff-overlap"
+          mkdir "$STAFF_SMOKE_OVERLAP_DIR"
+          setsid env PHP_CLI_SERVER_WORKERS=2 php -S 127.0.0.1:19845 -t public tests/Manual/StaffNotificationCenterBrowserFixture.php >/tmp/market-admin-browser-server.log 2>&1 &
           server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          trap 'kill -- "-$server_pid" 2>/dev/null || true' EXIT
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:19845/up >/dev/null
           if ! node tests/Manual/admin-session-browser.mjs; then
             tail -80 /tmp/market-admin-browser-server.log

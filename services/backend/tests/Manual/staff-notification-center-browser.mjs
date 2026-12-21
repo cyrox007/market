@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const origin = 'http://127.0.0.1:19845';
 assert.equal(process.env.ADMIN_SESSION_BROWSER_SMOKE, '1');
@@ -142,6 +142,11 @@ try {
     // Передаём синтетическую cookie только через stdin, не в аргументах и не в журнал.
     lock.stdin.write(browserSession.value + '\n');
   });
+  const refreshUnderLock = await page.request.get(origin + '/office/staff-notifications/unread', {
+    headers: { Accept: 'application/json' },
+  });
+  assert.equal(refreshUnderLock.status(), 200, 'GET счётчика не должен ждать блокировку записи сессии.');
+  assert.equal((await refreshUnderLock.json()).count, 40);
   let readRequests = 0;
   page.on('request', request => {
     if (request.method() === 'POST' && request.url().includes('/livewire/')
@@ -191,16 +196,40 @@ try {
     return req.method() === 'POST' && new URL(req.url()).pathname.includes('/livewire/update')
       && (req.postDataJSON()?.components ?? []).some(component => component.calls?.some(call => call.method === 'save'));
   });
-  const [refresh, , saved] = await Promise.all([
-    page.evaluate(async () => {
-      const response = await fetch('/office/staff-notifications/unread', {
-        credentials: 'same-origin', headers: { Accept: 'application/json' }, cache: 'no-store',
-      });
-      return { status: response.status, payload: await response.json() };
-    }),
-    page.getByRole('button', { name: 'Сохранить', exact: true }).click(),
-    saveResponse,
-  ]);
+  const coordination = process.env.STAFF_SMOKE_OVERLAP_DIR;
+  assert(coordination, 'Не настроена координация отдельных HTTP-воркеров.');
+  const ready = coordination + '/ready';
+  const release = coordination + '/release';
+  let refreshFinished = false;
+  const refreshPromise = page.evaluate(async () => {
+    const response = await fetch('/office/staff-notifications/unread', {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json', 'X-Staff-Smoke-Overlap': 'count' },
+      cache: 'no-store',
+    });
+    return { status: response.status, worker: response.headers.get('x-staff-smoke-worker'), payload: await response.json() };
+  }).finally(() => { refreshFinished = true; });
+  let saved;
+  try {
+    const deadline = Date.now() + 5000;
+    while ((!existsSync(ready) || !readFileSync(ready, 'utf8').trim()) && Date.now() < deadline) {
+      if (refreshFinished) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert(existsSync(ready) && !refreshFinished, 'Реальный GET должен обработаться и остаться незавершённым до сохранения.');
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    saved = await saveResponse;
+    assert.equal(saved.status(), 200);
+    const refreshPid = readFileSync(ready, 'utf8').trim();
+    assert.match(refreshPid, /^\d+$/);
+    assert.match(saved.headers()['x-staff-smoke-worker'], /^\d+$/);
+    assert.notEqual(saved.headers()['x-staff-smoke-worker'], refreshPid);
+    assert(!refreshFinished, 'Сохранение должно завершиться, пока реальный GET в полёте.');
+  } finally {
+    writeFileSync(release, '');
+  }
+  const refresh = await refreshPromise;
+  assert.equal(refresh.worker, readFileSync(ready, 'utf8').trim());
   assert.equal(refresh.status, 200);
   assert.equal(refresh.payload.count, 0);
   assert.equal(saved.status(), 200);
