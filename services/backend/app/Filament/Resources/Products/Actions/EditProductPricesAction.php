@@ -20,7 +20,7 @@ final class EditProductPricesAction
     {
         return Action::make('editCommercialPrices')
             ->label('Цены и скидки')
-            ->icon('heroicon-o-currency-ruble')
+            ->icon('heroicon-o-tag')
             ->authorize(fn (Product $record): bool => Gate::allows('updateCommercial', $record))
             ->fillForm(function (Product $record): array {
                 $target = $record->isVariable() ? $record->variants()->orderBy('id')->first() : $record;
