@@ -10,14 +10,12 @@ return new class extends Migration
     {
         Schema::table('notifications', function (Blueprint $table): void {
             $table->index(['notifiable_type', 'notifiable_id', 'created_at', 'id'], 'notifications_inbox_timeline');
-            $table->index(['notifiable_type', 'notifiable_id', 'read_at', 'created_at', 'id'], 'notifications_inbox_unread');
         });
     }
 
     public function down(): void
     {
         Schema::table('notifications', function (Blueprint $table): void {
-            $table->dropIndex('notifications_inbox_unread');
             $table->dropIndex('notifications_inbox_timeline');
         });
     }

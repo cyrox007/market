@@ -42,9 +42,8 @@ $inbox = $app->make(StaffNotificationInbox::class);
 $results = [];
 $plans = [];
 $notificationIndexes = array_unique(array_column(DB::select('SHOW INDEX FROM notifications'), 'Key_name'));
-$newIndexes = array_values(array_intersect(['notifications_inbox_timeline', 'notifications_inbox_unread'], $notificationIndexes));
-if (count($newIndexes) !== 2) {
-    throw new RuntimeException('Для сравнения нужны оба индекса N02 на актуальной схеме.');
+if (! in_array('notifications_inbox_timeline', $notificationIndexes, true)) {
+    throw new RuntimeException('Для сравнения нужен индекс истории N02 на актуальной схеме.');
 }
 
 function profiled(Closure $call): array
@@ -113,9 +112,9 @@ foreach ([0, 100, 1000, 10000] as $size) {
                         continue;
                     }
                     $plan = ['chosen' => DB::select('EXPLAIN '.$sql, $query['bindings'])];
-                    if ($newIndexes && str_contains($sql, 'from `notifications`')) {
+                    if (str_contains($sql, 'from `notifications`')) {
                         $baseline = preg_replace('/from \x60notifications\x60/i',
-                            'from `notifications` IGNORE INDEX ('.implode(', ', $newIndexes).')', $sql, 1);
+                            'from `notifications` IGNORE INDEX (notifications_inbox_timeline)', $sql, 1);
                         $plan['without_n02_indexes'] = DB::select('EXPLAIN '.$baseline, $query['bindings']);
                     }
                     $explained[$sql] = $plan;
@@ -151,10 +150,10 @@ foreach ([0, 100, 1000, 10000] as $size) {
                         continue;
                     }
                     $baseline = preg_replace('/from \x60notifications\x60/i',
-                        'from `notifications` IGNORE INDEX (notifications_inbox_unread)', $sql['query'], 1);
+                        'from `notifications` IGNORE INDEX (notifications_inbox_timeline)', $sql['query'], 1);
                     $plans[$size]['unread_sparse'][] = [
                         'chosen' => DB::select('EXPLAIN '.$sql['query'], $sql['bindings']),
-                        'without_unread_index' => DB::select('EXPLAIN '.$baseline, $sql['bindings']),
+                        'without_n02_indexes' => DB::select('EXPLAIN '.$baseline, $sql['bindings']),
                     ];
                 }
             }
