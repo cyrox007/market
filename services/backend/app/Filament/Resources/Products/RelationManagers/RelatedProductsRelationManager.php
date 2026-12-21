@@ -23,7 +23,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\HtmlString;
 use Illuminate\Validation\ValidationException;
 
-class RelatedProductsRelationManager extends RelationManager
+class RelatedProductsRelationManager extends ProductContentRelationManager
 {
     protected static string $relationship = 'relatedProducts';
 

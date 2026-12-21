@@ -13,7 +13,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Validation\ValidationException;
 
-class SellableBundleComponentsRelationManager extends RelationManager
+class SellableBundleComponentsRelationManager extends ProductContentRelationManager
 {
     protected static string $relationship = 'sellableBundleComponents';
     protected static ?string $title = 'Состав продаваемого комплекта (конкретные SKU)';

@@ -8,7 +8,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 
-class ProductVariationAttributeSelectionRelationManager extends RelationManager
+class ProductVariationAttributeSelectionRelationManager extends ProductContentRelationManager
 {
     protected static string $relationship = 'variationAttributeSelection';
 

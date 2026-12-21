@@ -43,7 +43,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Vanilo\Product\Models\ProductState;
 
-class ProductVariantsRelationManager extends RelationManager
+class ProductVariantsRelationManager extends ProductContentRelationManager
 {
     private const EXTERNAL_ID_TAKEN = 'Этот код 1С уже закреплён за другим товаром или торговым предложением.';
 

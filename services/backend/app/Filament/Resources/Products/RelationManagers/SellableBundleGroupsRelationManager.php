@@ -13,7 +13,7 @@ use Filament\Tables\Table;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
-class SellableBundleGroupsRelationManager extends RelationManager
+class SellableBundleGroupsRelationManager extends ProductContentRelationManager
 {
     protected static string $relationship = 'sellableBundleGroups';
     protected static ?string $title = 'Группы составляющих комплекта';
