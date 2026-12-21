@@ -88,6 +88,41 @@ jobs:
           set -o pipefail
           composer test 2>&1 | tee /tmp/backend-tests.log
 
+      - name: Реальная блокировка сессии Filament в Chromium
+        if: steps.backend_tests.outcome == 'success'
+        timeout-minutes: 8
+        env:
+          ADMIN_SESSION_BROWSER_SMOKE: '1'
+          APP_ENV: local
+          APP_LOCALE: ru
+          APP_URL: http://127.0.0.1:19845
+          DB_CONNECTION: sqlite
+          SESSION_DRIVER: database
+          CACHE_STORE: database
+          QUEUE_CONNECTION: sync
+          MAIL_MAILER: array
+          OPERATOR_DIAGNOSTICS_ENABLED: 'true'
+        run: |
+          set -euo pipefail
+          export DB_DATABASE="$RUNNER_TEMP/market-admin-session-smoke.sqlite"
+          export OPERATOR_DIAGNOSTICS_UNTIL="$(date -u -d '+30 minutes' +%FT%TZ)"
+          touch "$DB_DATABASE"
+          php artisan migrate --force
+          php artisan filament:assets
+          npm --prefix ../.. ci --workspace=services/backend --no-audit --no-fund
+          npm --prefix ../.. run build --workspace=services/backend
+          npm install --prefix "$RUNNER_TEMP/admin-browser" --no-audit --no-fund --save-exact playwright@1.58.2
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/admin-browser/node_modules/playwright/index.mjs"
+          export CHROME_BIN="$(command -v google-chrome)"
+          php artisan serve --host=127.0.0.1 --port=19845 --no-reload >/tmp/market-admin-browser-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:19845/up >/dev/null
+          if ! node tests/Manual/admin-session-browser.mjs; then
+            tail -80 /tmp/market-admin-browser-server.log
+            exit 1
+          fi
+
       - name: Upload backend test diagnostics
         if: steps.backend_tests.outcome == 'failure'
         uses: actions/upload-artifact@v4

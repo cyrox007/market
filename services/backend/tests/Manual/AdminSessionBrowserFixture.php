@@ -1,0 +1,58 @@
+<?php
+
+use App\Filament\Resources\Products\ProductResource;
+use App\Models\Product\Product;
+use App\Models\User;
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Role;
+
+require __DIR__.'/../../vendor/autoload.php';
+$app = require __DIR__.'/../../bootstrap/app.php';
+$app->make(Kernel::class)->bootstrap();
+
+if (getenv('ADMIN_SESSION_BROWSER_SMOKE') !== '1' || ! $app->environment('local')
+    || config('app.url') !== 'http://127.0.0.1:19845'
+    || DB::connection()->getDriverName() !== 'sqlite'
+    || ! str_ends_with(DB::connection()->getDatabaseName(), '/market-admin-session-smoke.sqlite')
+    || config('cache.default') !== 'database' || config('session.driver') !== 'database') {
+    throw new RuntimeException('Требуется изолированная локальная база сценария.');
+}
+
+$email = 'admin-session-smoke@example.test';
+$sku = 'ADMIN-SESSION-SMOKE';
+$operation = $argv[1] ?? '';
+if ($operation === 'seed') {
+    $user = User::factory()->create(['email' => $email, 'password' => 'browser-smoke-only']);
+    $user->assignRole(Role::findOrCreate('super_admin', 'web'));
+    $product = Product::factory()->create(['name' => 'Исходная тестовая карточка', 'sku' => $sku]);
+    echo json_encode(['edit' => ProductResource::getUrl('edit', ['record' => $product], panel: 'admin_sv')], JSON_THROW_ON_ERROR);
+    exit(0);
+}
+
+$product = Product::query()->where('sku', $sku)->sole();
+if ($operation === 'name') {
+    echo json_encode($product->name, JSON_THROW_ON_ERROR);
+    exit(0);
+}
+
+if ($operation !== 'lock') {
+    throw new InvalidArgumentException('Неизвестный шаг теста.');
+}
+
+$user = User::query()->where('email', $email)->sole();
+$session = DB::table('sessions')->where('user_id', $user->id)->sole();
+$lock = Cache::lock('session:'.$session->id, 15);
+if (! $lock->get()) {
+    throw new RuntimeException('Не удалось занять блокировку тестовой сессии.');
+}
+try {
+    echo "READY\n";
+    fflush(STDOUT);
+    if (trim((string) fgets(STDIN)) !== 'release') {
+        throw new RuntimeException('Не получен сигнал снятия тестовой блокировки.');
+    }
+} finally {
+    $lock->release();
+}
