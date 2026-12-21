@@ -95,8 +95,9 @@ jobs:
           const routes={home:'/',search:'/search?q=chair',catalog:'/catalog/chairs',pdp:'/product/fixture-chair-0'};
           const views={desktop:{width:1440,height:900},mobile:{width:390,height:844}};
           const evidence=async()=>await (await fetch(api+'/__c01-evidence')).json();
-          async function ctxFor(viewport){
+          async function ctxFor(viewport,selected=false){
             const c=await browser.newContext({viewport,deviceScaleFactor:1});
+            if(selected) await c.addInitScript(()=>{localStorage.setItem('region_first_visit_modal_shown','true');localStorage.setItem('cookie_consent_v1','accepted');});
             await c.route('**/*',r=>{const url=new URL(r.request().url());return url.origin===api||url.origin===origin?r.continue():r.abort();});
             return c;
           }
@@ -134,7 +135,7 @@ jobs:
           }
           async function behavior() {
            await withFixture(async()=>{
-            const c=await ctxFor(views.desktop);
+            const c=await ctxFor(views.desktop,true);
             const p=await c.newPage();
             const count=async(regex)=>(await evidence()).apiRequests.filter(r=>regex.test(r.path));
             let errors=[];
@@ -186,9 +187,9 @@ jobs:
              }
             }
            }
-           await behavior();
+           try{await behavior();}catch(e){actions.push({case:'interaction_failed',error:String(e)});}
            await withFixture(async()=>{
-             const c=await ctxFor(views.desktop);
+             const c=await ctxFor(views.desktop,true);
              try {
               const p=await c.newPage();
               const response=await p.goto(origin+routes.catalog,{waitUntil:'domcontentloaded'});
@@ -212,8 +213,10 @@ jobs:
           export PLAYWRIGHT_MODULE="$RUNNER_TEMP/browser/node_modules/playwright-core/index.mjs"
           export A05_CHROME="$(node -e 'console.log(require(process.argv[1]).chromium.executablePath())' "$RUNNER_TEMP/browser/node_modules/playwright")"
           fixture="$PWD/apps/frontend/scripts/check-a06-review.mjs"
-          C01_TARGET_SHA="$C01_BASE" node "$RUNNER_TEMP/c01-evidence/probe.mjs" before "$RUNNER_TEMP/c01-before/apps/frontend" "$fixture" "$RUNNER_TEMP/c01-evidence/before"
-          C01_TARGET_SHA="$C01_MERGED" node "$RUNNER_TEMP/c01-evidence/probe.mjs" after "$PWD/apps/frontend" "$fixture" "$RUNNER_TEMP/c01-evidence/after"
+          rc=0
+          C01_TARGET_SHA="$C01_BASE" node "$RUNNER_TEMP/c01-evidence/probe.mjs" before "$RUNNER_TEMP/c01-before/apps/frontend" "$fixture" "$RUNNER_TEMP/c01-evidence/before" || rc=1
+          C01_TARGET_SHA="$C01_MERGED" node "$RUNNER_TEMP/c01-evidence/probe.mjs" after "$PWD/apps/frontend" "$fixture" "$RUNNER_TEMP/c01-evidence/after" || rc=1
+          exit "$rc"
       - name: Summarise measurements (synthetic, milliseconds)
         if: always()
         run: |
