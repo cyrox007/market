@@ -89,7 +89,7 @@ jobs:
           composer test 2>&1 | tee /tmp/backend-tests.log
 
       - name: Реальная блокировка сессии Filament в Chromium
-        if: steps.backend_tests.outcome == 'success'
+        if: steps.prepare_app.outcome == 'success'
         timeout-minutes: 8
         env:
           ADMIN_SESSION_BROWSER_SMOKE: '1'

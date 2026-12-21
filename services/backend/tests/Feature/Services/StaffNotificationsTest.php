@@ -11,7 +11,7 @@ use App\Services\StaffNotifications\EventType;
 use App\Services\StaffNotifications\Registry;
 use App\Services\StaffNotifications\RetryableDeliveryFailure;
 use App\Services\StaffNotifications\StaffNotifications;
-use Illuminate\Foundation\Testing\DatabaseMigrations;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -20,13 +20,24 @@ use Spatie\Permission\Models\Role;
 
 final class StaffNotificationsTest extends TestCase
 {
-    use DatabaseMigrations;
-
     private StaffNotifications $service;
 
     protected function setUp(): void
     {
         parent::setUp();
+
+        // Реальный queue:work должен коммитить lease вне транзакции теста.
+        // Не откатываем исторические миграции: пересоздаём только изолированную БД.
+        $db = DB::connection();
+        $isolated = ($db->getDriverName() === 'sqlite' && $db->getDatabaseName() === ':memory:')
+            || ($db->getDriverName() === 'mysql' && $db->getDatabaseName() === 'activity_audit_ci'
+                && in_array($db->getConfig('host'), ['localhost', '127.0.0.1'], true));
+        if (! app()->environment('testing') || ! $isolated) {
+            throw new RuntimeException('Регрессия служебных уведомлений требует изолированную БД.');
+        }
+        RefreshDatabaseState::$migrated = false;
+        $this->artisan('migrate:fresh', ['--force' => true])->assertSuccessful();
+
         config(['queue.default' => 'database']);
         StaffFixtureChannel::$fail = false;
         StaffFixtureChannel::$ambiguous = false;
