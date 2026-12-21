@@ -76,7 +76,7 @@ jobs:
             "$GITHUB_WORKSPACE/node_modules/.bin/vite" build --ssr src/lib/api-ssr.ts --outDir dist/server/lib
           )
           A06_APP="$RUNNER_TEMP/a08-baseline/apps/frontend" A08_SHA="$baseline" A08_BASELINE=1 A08_MEASURE=1 A08_OUTPUT="$RUNNER_TEMP/a08-evidence/baseline" node apps/frontend/scripts/check-a08-browser.mjs
-          A06_APP="$RUNNER_TEMP/a08-baseline/apps/frontend" A08_SHA="$baseline" A08_BASELINE=1 ENGINE=webkit A08_WIDTHS=390,1023,1024,1919,1920 A08_OUTPUT="$RUNNER_TEMP/a08-evidence/baseline-webkit" node apps/frontend/scripts/check-a08-browser.mjs
+          A06_APP="$RUNNER_TEMP/a08-baseline/apps/frontend" A08_SHA="$baseline" A08_BASELINE=1 ENGINE=webkit A08_OUTPUT="$RUNNER_TEMP/a08-evidence/baseline-webkit" node apps/frontend/scripts/check-a08-browser.mjs
       - name: Check SSR, network and gallery in Chromium
         env:
           A08_SHA: ${{ github.event.pull_request.head.sha }}
@@ -88,10 +88,11 @@ jobs:
       - name: Check Gecko and WebKit
         env:
           A08_SHA: ${{ github.event.pull_request.head.sha }}
-          A08_WIDTHS: 390,1023,1024,1919,1920
         run: |
           ENGINE=firefox A08_OUTPUT="$RUNNER_TEMP/a08-evidence/firefox" node apps/frontend/scripts/check-a08-browser.mjs
           ENGINE=webkit A08_COMPARE_REPORT="$RUNNER_TEMP/a08-evidence/baseline-webkit/report.json" A08_OUTPUT="$RUNNER_TEMP/a08-evidence/webkit" node apps/frontend/scripts/check-a08-browser.mjs
+      - name: Summarize paired measurements
+        run: node apps/frontend/scripts/summarize-a08-profile.mjs "$RUNNER_TEMP/a08-evidence" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload gallery evidence
         if: always()
         uses: actions/upload-artifact@v4

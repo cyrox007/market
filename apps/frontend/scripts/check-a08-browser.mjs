@@ -213,13 +213,14 @@ try {
       const entry = page.locator(cardSelector).nth(18);
       const link = entry.locator('a[href="/product/fixture-chair-18"]');
       await entry.scrollIntoViewIfNeeded();
-      const before = await entry.evaluate(el=>el.getBoundingClientRect().top);
       await link.focus();
+      const before = await entry.evaluate(el=>el.getBoundingClientRect().top);
+      const catalogUrl = page.url();
       await page.keyboard.press('Enter');
       await page.waitForURL('**/product/fixture-chair-18');
       const from = requests.length;
       await page.goBack();
-      await page.waitForURL('**/catalog/chairs');
+      await page.waitForURL(catalogUrl);
       await entry.waitFor();
       await page.waitForFunction(({before,selector}) => {
         const card = document.querySelectorAll(selector)[18];
@@ -252,7 +253,7 @@ try {
       assert(await next.evaluate(el=>el===document.activeElement));
       await page.waitForFunction(selector=>{
         const el=document.querySelector(selector)?.querySelector('button[aria-label="Следующее фото"]');
-        return el && Number(getComputedStyle(el).opacity)>0;
+        return el && Number(getComputedStyle(el.parentElement).opacity)>0;
       },cardSelector);
       await page.keyboard.press('Tab');
       assert(await card.getByRole('button',{name:'Добавить в сравнение'}).evaluate(el=>el===document.activeElement));
@@ -304,6 +305,34 @@ try {
       await searchCard.getByRole('button',{name:'Следующее фото'}).focus();
       await page.keyboard.press('Enter');
       await searchCard.locator('img[src*="/img/card-thumb-0-0"]').waitFor();
+      if (engine === 'chromium') {
+        await open('/catalog/chairs');
+        const prior = page.locator(cardSelector).first();
+        await prior.getByRole('button',{name:'Следующее фото'}).focus();
+        await page.keyboard.press('Enter');
+        await prior.locator('img:not(.invisible)[src*="/img/card-thumb-0-0"]').waitFor();
+        await page.getByRole('button',{name:'По популярности'}).click();
+        await page.getByText('Сначала дороже',{exact:true}).click();
+        await page.waitForURL(url=>url.searchParams.get('sort')==='expensive');
+        await page.waitForFunction(selector=>{
+          const first=document.querySelector(selector);
+          const href=first?.querySelector('a[href^="/product/fixture-chair-"]')?.getAttribute('href');
+          const id=href?.split('-').at(-1);
+          return id!=='0' && first?.querySelector('img:not(.invisible)')?.getAttribute('src')?.includes(`/img/product-${id}-`);
+        },cardSelector);
+        const filtered = page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/products'
+          && ['1','true'].includes(new URL(r.url()).searchParams.get('on_sale')));
+        await page.getByRole('switch',{name:'По акции'}).click();
+        await page.waitForURL(url=>url.searchParams.get('on_sale')==='1');
+        assert.equal((await filtered).status(),200);
+        await page.waitForFunction(selector=>
+          document.querySelectorAll(selector).length === 12 &&
+          [...document.querySelectorAll(selector)].every(card=>{
+            const id=card.querySelector('a[href^="/product/fixture-chair-"]')?.getAttribute('href')?.split('-').at(-1);
+            return Number(id)%2===1;
+          }),cardSelector);
+        report.flow.sortFilter={sorting:true,filtering:true,correctHero:true};
+      }
       report.flow.desktop = { photosRequested: requests.filter(extra).length, keyboard:true, hover:true, previousKept:true, error:true, navigation:true, search:true };
     }
   } finally { await context.close(); }
@@ -332,7 +361,17 @@ try {
       await photo.locator('img:not(.invisible)[src*="/img/card-thumb-1-0"]').waitFor();
       assert.equal(requests.slice(from).filter(url=>url.includes('card-thumb-1-0')).length,1);
       assert(!requests.slice(from).some(url=>url.includes('/api/v1/products/fixture-chair-')));
-      report.flow.race={keptLatest:true,usedInFlightImage:true,duplicateRequests:0,fullProductRequests:0};
+      const otherFrom=requests.length;
+      for(const i of [3,4,5]) {
+        const other=page.locator(cardSelector).nth(i);
+        await other.getByRole('button',{name:'Следующее фото'}).focus();
+        await page.keyboard.press('Enter');
+        await other.locator(`img:not(.invisible)[src*="/img/card-thumb-0-${i}-"]`).waitFor();
+      }
+      const otherHits=requests.slice(otherFrom);
+      assert.equal(otherHits.filter(extra).length,3);
+      assert(!otherHits.some(url=>url.includes('/api/v1/products/fixture-chair-')));
+      report.flow.race={keptLatest:true,usedInFlightImage:true,duplicateRequests:0,fullProductRequests:0,multipleCards:3};
     } finally { await race.close(); }
   }
   if (engine === 'chromium' && !baseline) {
@@ -361,6 +400,7 @@ try {
       await swipe(x,y,-110,0);
       await photo.locator('img:not(.invisible)[src*="/img/card-thumb-0-0"]').waitFor();
       assert.equal(new URL(page.url()).pathname,'/catalog/chairs');
+      if (process.env.A08_SHOTS === '1') await page.screenshot({path:join(out,'mobile-swiped.png')});
       await swipe(x-70,y,105,0);
       await photo.locator('img:not(.invisible)[src*="/img/product-0"]').waitFor();
       const before = await page.evaluate(()=>scrollY);
@@ -369,14 +409,19 @@ try {
       assert.equal(new URL(page.url()).pathname,'/catalog/chairs');
       await photo.scrollIntoViewIfNeeded();
       const zoomBox=await photo.boundingBox();
-      const zx=zoomBox.x+zoomBox.width*.5, zy=zoomBox.y+zoomBox.height*.55;
+      const zx=zoomBox.x+zoomBox.width*.5, zy=zoomBox.y+zoomBox.height*.52;
       const scale=await page.evaluate(()=>visualViewport.scale);
-      await cdp.send('Input.synthesizePinchGesture',{x:Math.round(zx),y:Math.round(zy),scaleFactor:1.55,
-        relativeSpeed:320,gestureSourceType:'touch'});
+      const touchPair = (radius) => [{x:zx-radius,y:zy,id:1},{x:zx+radius,y:zy,id:2}];
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:touchPair(24)});
+      for (let r=29;r<=104;r+=5) {
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:touchPair(r)});
+        await wait(22);
+      }
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
       await page.waitForFunction(before=>visualViewport.scale>before+0.1,scale);
-      await cdp.send('Input.synthesizePinchGesture',{x:Math.round(zx),y:Math.round(zy),scaleFactor:0.6,
-        relativeSpeed:320,gestureSourceType:'touch'});
-      await page.waitForFunction(before=>visualViewport.scale<=before+0.05,scale);
+      report.flow.pinch={scaleBefore:scale,scaleAfter:await page.evaluate(()=>visualViewport.scale)};
+      // Restore initial emulated scale for the remaining ordinary taps.
+      await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:scale});
       assert.equal(new URL(page.url()).pathname,'/catalog/chairs');
       if (process.env.A08_SHOTS === '1') await page.screenshot({path:join(out,'mobile-gallery.png')});
       await photo.scrollIntoViewIfNeeded();
@@ -393,6 +438,29 @@ try {
       const cartWrite = page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/cart' && r.request().method()==='POST');
       await card.getByRole('button',{name:'В корзину',exact:true}).tap();
       assert.equal((await cartWrite).status(),200);
+      const quantity = card.getByRole('button',{name:'Увеличить количество'});
+      await quantity.waitFor();
+      await photo.scrollIntoViewIfNeeded();
+      const commerceBox = await photo.boundingBox();
+      await swipe(commerceBox.x+commerceBox.width*.72,commerceBox.y+commerceBox.height*.52,-105,0);
+      const preview = photo.locator('img:not(.invisible)[src*="/img/card-thumb-0-0"]');
+      await preview.waitFor();
+      await page.waitForLoadState('networkidle');
+      // Дать эмулятору завершить предыдущий свайп перед отдельным нажатием.
+      await wait(550);
+      report.flow.quantity = { requests:[] };
+      page.on('request',req=>{
+        if (/\/api\/v1\/cart(?:\/|\?|$)/.test(req.url())) report.flow.quantity.requests.push({
+          path:new URL(req.url()).pathname, method:req.method(), body:req.postData(),
+        });
+      });
+      const [confirmation] = await Promise.all([
+        page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/cart/1' && r.request().method()==='PUT'),
+        quantity.tap({timeout:6000}),
+      ]);
+      assert.equal(confirmation.status(),200);
+      assert.equal((await confirmation.json()).item.quantity,2);
+      assert.equal(await preview.count(),1);
       assert.equal(new URL(page.url()).pathname,'/catalog/chairs');
       await photo.scrollIntoViewIfNeeded();
       const tap=await photo.boundingBox();

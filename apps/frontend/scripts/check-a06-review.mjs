@@ -230,7 +230,7 @@ const api = createServer((req,res)=>{
     const p=Math.max(1,Number(parsed.searchParams.get('page')||1)||1);
     const sort=parsed.searchParams.get('sort_by')||parsed.searchParams.get('sort')||'';
     const direction=parsed.searchParams.get('sort_order')||'';
-    const source=parsed.searchParams.get('on_sale')==='1' ? products.filter(p=>p.on_sale) : products;
+    const source=['1','true'].includes(parsed.searchParams.get('on_sale')) ? products.filter(p=>p.on_sale) : products;
     const list=sort==='price'?[...source].sort((a,b)=>(direction==='desc'?-1:1)*(a.price-b.price)):source;
     body={data:list.slice((p-1)*per,p*per),meta:{current_page:p,last_page:Math.ceil(list.length/per),per_page:per,total:list.length}};
   }
