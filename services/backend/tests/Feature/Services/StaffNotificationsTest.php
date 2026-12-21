@@ -25,6 +25,7 @@ final class StaffNotificationsTest extends TestCase
         StaffFixtureChannel::$fail = false;
         StaffFixtureChannel::$keys = [];
         StaffFixtureEvent::$fail = false;
+        Role::findOrCreate('manager', 'web');
         $registry = new Registry(['test.created' => StaffFixtureEvent::class], ['fixture' => StaffFixtureChannel::class]);
         $this->service = new StaffNotifications($registry);
         $this->app->instance(StaffNotifications::class, $this->service);
