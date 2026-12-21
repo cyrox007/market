@@ -16,7 +16,7 @@ use Filament\Actions\DetachAction;
 use Filament\Actions\DetachBulkAction;
 use Filament\Actions\EditAction;
 
-class ProductCollectionProductsRelationManager extends RelationManager
+class ProductCollectionProductsRelationManager extends ProductContentRelationManager
 {
     protected static string $relationship = 'products';
 
