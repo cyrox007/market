@@ -23,6 +23,7 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
   const [state, setState] = useState(() => initialState(key));
   const [photoHovered, setPhotoHovered] = useState(false);
   const media = useRef<HTMLDivElement>(null);
+  const heroElement = useRef<HTMLImageElement>(null);
   const hover = useRef<{ zone: number; timer: number | null }>({ zone: -1, timer: null });
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const suppressClick = useRef(false);
@@ -41,15 +42,20 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
   }, [key]);
 
   const select = (i: number, deliberate = false) => setState((s) => {
-    if (s.key !== key || s.pending === i) return s;
-    if (s.failed.includes(i)) {
-      // Сброс к обложке при уходе мыши никогда не повторяет сетевой запрос.
-      if (!deliberate) return s.pending === null ? s : { ...s, pending: null };
-      if (i === 0) return {
-        ...s, pending: 0, heroWaiting: true, failed: s.failed.filter(index => index !== 0),
-      };
+    if (s.key !== key) return s;
+    if (i === 0) {
+      if (s.failed.includes(0)) {
+        // Уход мыши с фотографии не повторяет неудачный сетевой запрос.
+        if (!deliberate) return s.pending === null ? s : { ...s, pending: null };
+        return { ...s, pending: 0, heroWaiting: true, failed: s.failed.filter(index => index !== 0) };
+      }
+      if (s.ready.includes(0)) return s.shown === 0 && s.pending === null ? s : { ...s, shown: 0, pending: null };
+      if (s.shown === 0 && !s.heroWaiting) return s.pending === null ? s : { ...s, pending: null };
+      // Возврат с превью ждёт загрузки, даже если исходный lazy-ресурс ещё не начинал загружаться.
+      return { ...s, pending: 0, heroWaiting: s.heroWaiting || deliberate };
     }
-    if (i === 0 && s.heroWaiting) return { ...s, pending: 0 };
+    if (s.pending === i) return s;
+    if (s.failed.includes(i) && !deliberate) return s.pending === null ? s : { ...s, pending: null };
     if (s.shown === i && s.pending === null) return s;
     if (s.ready.includes(i)) return { ...s, shown: i, pending: null };
     return {
@@ -78,14 +84,26 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
   const failHero = () => setState((s) => {
     if (s.key !== key || s.failed.includes(0)) return s;
     return {
-      ...s, heroWaiting: false, failed: [0, ...s.failed],
+      ...s, heroWaiting: false, ready: s.ready.filter(index => index !== 0), failed: [0, ...s.failed],
       ...(s.pending === 0 ? { pending: null } : {}),
     };
   });
 
-  const finishHero = () => setState((s) => s.key === key && s.heroWaiting ? {
-    ...s, heroWaiting: false, ...(s.pending === 0 ? { shown: 0, pending: null } : {}),
-  } : s);
+  const finishHero = () => setState((s) => {
+    if (s.key !== key || s.failed.includes(0) || (s.ready.includes(0) && !s.heroWaiting)) return s;
+    return {
+      ...s, heroWaiting: false, ready: [0, ...s.ready],
+      ...(s.pending === 0 ? { shown: 0, pending: null } : {}),
+    };
+  });
+
+  useEffect(() => {
+    // Обложка в SSR может успеть загрузиться (или упасть) до подписки React.
+    const element = heroElement.current;
+    if (!hydrated || !element?.complete) return;
+    if (element.naturalWidth > 0) finishHero();
+    else failHero();
+  }, [key, hydrated, state.heroWaiting]);
 
   const move = (delta: -1 | 1) => {
     clearHover();
@@ -165,11 +183,11 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
     move(e.key === 'ArrowLeft' ? -1 : 1);
   };
 
-  return { sources, hydrated, photoHovered, media, state, finishImage, failHero, finishHero, eventHandlers, gestureHandlers, onLinkClickCapture, onLinkKeyDown };
+  return { sources, hydrated, photoHovered, media, heroElement, state, finishImage, failHero, finishHero, eventHandlers, gestureHandlers, onLinkClickCapture, onLinkKeyDown };
 }
 
 function initialState(key: string) {
-  return { key, shown: 0, pending: null as number | null, ready: [0], failed: [] as number[], loading: [] as number[], heroWaiting: false };
+  return { key, shown: 0, pending: null as number | null, ready: [] as number[], failed: [] as number[], loading: [] as number[], heroWaiting: false };
 }
 
 const imageClass = 'absolute inset-0 size-full object-cover transition-transform duration-slow ease-out [@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:group-hover:scale-[1.02]';
@@ -192,10 +210,11 @@ export function ProductCardGallery({ gallery, priority }: Props) {
       )}
       {hero && !failed.includes(0) && (
         <img
+          ref={gallery.heroElement}
           src={hero}
           alt=""
           className={cn(imageClass, (shown !== 0 || heroWaiting) && 'invisible')}
-          loading={priority ? 'eager' : 'lazy'}
+          loading={priority || heroWaiting ? 'eager' : 'lazy'}
           decoding="async"
           fetchPriority={priority ? 'high' : undefined}
           draggable={count < 2}

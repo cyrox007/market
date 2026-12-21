@@ -22,7 +22,7 @@ if (engine === 'webkit' && !baseline) assert(compare?.baseline, 'Для WebKit �
 const fixture = spawn(process.execPath, [fileURLToPath(new URL('./check-a06-review.mjs', import.meta.url))], {
   env: { ...process.env, A06_API_PORT: String(port), A06_APP: app, A06_OUTPUT: out, A06_FIXTURE_ONLY: '1',
     A06_WAIT_ATTEMPTS: '1000', AUTH_MODE: 'guest', A07_FIXTURE: '1', A08_FIXTURE: '1',
-    A08_URL_COUNT: baseline ? '0' : '5', PRODUCT_CONTRACT: '1' },
+    A08_URL_COUNT: baseline ? '0' : '5', A08_HERO_RECOVERY: baseline ? '0' : '1', PRODUCT_CONTRACT: '1' },
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 
@@ -497,6 +497,71 @@ try {
       await page.waitForURL('**/product/fixture-chair-0');
       report.flow.touch = { left:true,right:true,verticalScroll:true,pinchZoom:true,tap:true,cart:true,wishlist:true,compare:true,emulated:true };
     } finally { await mobile.close(); }
+  }
+  if (!baseline) {
+    // Без отдельной настройки тестового сервера обычный каталог не получает сбой обложек.
+    const fault = await fetch(`http://127.0.0.1:${port}/__fixture/a08-arm-hero-fault`,{method:'POST'});
+    assert.equal(fault.status(),204);
+    const recovery = await browser.newContext({viewport:{width:1024,height:500}});
+    try {
+      const page = await init(recovery);
+      const from = requests.length;
+      const matchHero = (url, index) => new URL(url).pathname === `/img/product-${index}-desktop.jpg`;
+      const firstFailures = [0,4].map(index=>page.waitForResponse(r=>matchHero(r.url(),index) && r.status()===503));
+      const response = await page.goto(origin+'/catalog/chairs',{waitUntil:'domcontentloaded'});
+      assert.equal(response.status(),200);
+      const initialHtml = await response.text();
+      await page.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+      report.flow.heroRecovery = [];
+      for (const [position,index] of [0,4].entries()) {
+        const card=page.locator(cardSelector).nth(index), photo=card.locator('.storefront-card-photo');
+        const hero=photo.locator(`img[src*="/img/product-${index}-desktop.jpg"]`);
+        const preview=photo.locator(`img[src*="/img/card-thumb-0-${index}-"]:not(.invisible)`);
+        const initialImage=initialHtml.match(new RegExp(`<img[^>]*src="[^"]*/img/product-${index}-desktop\\.jpg"[^>]*>`))?.[0];
+        assert(initialImage,'Обложка должна быть в первоначальном HTML даже при отказе файла');
+        assert.match(initialImage,index===0 ? /loading="eager"/ : /loading="lazy"/);
+        assert.equal(/fetchpriority="high"/i.test(initialImage),index===0);
+        const belowFold=await photo.evaluate(el=>el.getBoundingClientRect().top>=innerHeight);
+        if (index===4 && engine!=='webkit') assert(belowFold,'Обычная обложка должна проверяться ниже первого экрана');
+        await photo.scrollIntoViewIfNeeded();
+        const failed = await firstFailures[position];
+        assert.equal(failed.status(),503);
+        await hero.waitFor({state:'detached'});
+        await wait(300);
+        assert.equal(requests.slice(from).filter(url=>matchHero(url,index)).length,1);
+        const link=galleryLink(card);
+        await link.focus();
+        await page.keyboard.press('ArrowRight');
+        await preview.waitFor();
+        assert.equal(await galleryButtons(card).count(),0);
+        assert.equal(await link.evaluate(el=>el===document.activeElement),true);
+        const hit = () => photo.evaluate(el=>{
+          const r=el.getBoundingClientRect();
+          return document.elementFromPoint(r.left+r.width*.5,r.top+r.height*.28)?.closest('a')?.pathname;
+        });
+        const beforeHit=await hit();
+        assert.equal(beforeHit,`/product/fixture-chair-${index}`);
+        const request=page.waitForRequest(r=>matchHero(r.url(),index));
+        const retry=page.waitForResponse(r=>matchHero(r.url(),index)&&r.status()===200);
+        const start=performance.now();
+        await page.keyboard.press('ArrowLeft');
+        assert.equal((await request).url(),failed.url(),'Повтор использует исходный URL без параметра');
+        assert.equal(await preview.isVisible(),true,'Предыдущий кадр остаётся видимым до загрузки обложки');
+        assert.match(await hero.getAttribute('class'),/\binvisible\b/);
+        assert.equal(await hit(),beforeHit,'Загрузка не перекрывает ссылку товара');
+        assert.equal(await galleryButtons(card).count(),0);
+        assert.equal(await link.evaluate(el=>el===document.activeElement),true);
+        assert.equal(new URL(page.url()).pathname,'/catalog/chairs');
+        if (process.env.A08_SHOTS === '1') await photo.screenshot({path:join(out,`hero-wait-${index}.png`)});
+        assert.equal((await retry).status(),200);
+        await photo.locator(`img[src*="/img/product-${index}-desktop.jpg"]:not(.invisible)`).waitFor();
+        assert.equal(await currentSegment(card).count(),1);
+        assert.equal(await card.locator('[data-card-gallery-segment]').first().getAttribute('aria-current'),'true');
+        assert.equal(requests.slice(from).filter(url=>matchHero(url,index)).length,2);
+        report.flow.heroRecovery.push({index,belowFold,priority:index===0,failedStatus:503,successStatus:200,sameUrl:true,
+          retainedPrevious:true, automaticRetries:0, requestCount:2, keptFocus:true, keptRoute:true, elapsedMs:Math.round(performance.now()-start)});
+      }
+    } finally {await recovery.close();}
   }
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify(report,null,2));

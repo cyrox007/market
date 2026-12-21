@@ -295,6 +295,54 @@ describe('ProductCard: фотографии витрины', () => {
     expect(photos(container)).toEqual(['/cover.jpg']);
   });
 
+  it.each([true, false])('явный повтор обложки, приоритет %s: ждёт загрузку и не убирает превью', (priority) => {
+    const { container } = render(<MemoryRouter><ProductCard product={withPhotos} priority={priority} /></MemoryRouter>);
+    const link = screen.getByRole('link');
+    const original = container.querySelector('img[src="/cover.jpg"]')!;
+    expect(original).toHaveAttribute('loading', priority ? 'eager' : 'lazy');
+    fireEvent.error(original);
+    expect(container.querySelector('img[src="/cover.jpg"]')).toBeNull();
+    fireEvent.keyDown(link, {key:'ArrowRight'});
+    const preview = container.querySelector('img[src="/photo-2.jpg"]')!;
+    fireEvent.load(preview);
+    expect(container.querySelector('img[src="/cover.jpg"]')).toBeNull();
+
+    fireEvent.keyDown(link, {key:'ArrowLeft'});
+    const retried = container.querySelector('img[src="/cover.jpg"]')!;
+    expect(retried).not.toBe(original);
+    expect(retried).toHaveAttribute('loading','eager');
+    if (!priority) expect(retried).not.toHaveAttribute('fetchpriority');
+    expect(retried).toHaveClass('invisible');
+    expect(preview).not.toHaveClass('invisible');
+    fireEvent.error(retried);
+    expect(preview).not.toHaveClass('invisible');
+    expect(container.querySelector('img[src="/cover.jpg"]')).toBeNull();
+
+    fireEvent.keyDown(link, {key:'ArrowLeft'});
+    const recovered = container.querySelector('img[src="/cover.jpg"]')!;
+    fireEvent.load(recovered);
+    expect(recovered).not.toHaveClass('invisible');
+    expect(preview).toHaveClass('invisible');
+    expect(screen.getByText('Фото 1 из 3')).toBeInTheDocument();
+  });
+
+  it('не заменяет превью на ещё не загруженную исходную обложку', () => {
+    const { container } = render(<MemoryRouter><ProductCard product={withPhotos} /></MemoryRouter>);
+    const link = screen.getByRole('link');
+    const cover = container.querySelector('img[src="/cover.jpg"]')!;
+    fireEvent.keyDown(link,{key:'ArrowRight'});
+    const preview = container.querySelector('img[src="/photo-2.jpg"]')!;
+    fireEvent.load(preview);
+    fireEvent.keyDown(link,{key:'ArrowLeft'});
+    expect(container.querySelector('img[src="/cover.jpg"]')).toBe(cover);
+    expect(cover).toHaveAttribute('loading','eager');
+    expect(cover).toHaveClass('invisible');
+    expect(preview).not.toHaveClass('invisible');
+    fireEvent.load(cover);
+    expect(cover).not.toHaveClass('invisible');
+    expect(preview).toHaveClass('invisible');
+  });
+
   it('убирает управление для одного фото и показывает заглушку, если обложки нет или она сломана', () => {
     const { container, rerender } = render(<MemoryRouter><ProductCard product={{ ...withPhotos, card_gallery: [] }} /></MemoryRouter>);
     expect(container.querySelector('[data-card-gallery-indicator]')).toBeNull();

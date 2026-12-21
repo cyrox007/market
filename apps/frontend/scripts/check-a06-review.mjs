@@ -130,9 +130,16 @@ const slide = (role, i) => ({
   link: '/catalog', button_text: 'Смотреть каталог', badge_text: 'Акция',
 });
 const galleryAttempts = new Map();
+const heroAttempts = new Map();
+let heroFaultArmed = false;
 const api = createServer((req,res)=>{
   const parsed = new URL(req.url,'http://127.0.0.1');
   const path=parsed.pathname;
+  if (galleryFixture && process.env.A08_HERO_RECOVERY === '1' && path === '/__fixture/a08-arm-hero-fault' && req.method === 'POST') {
+    heroAttempts.clear();
+    heroFaultArmed = true;
+    return res.writeHead(204).end();
+  }
   if(path==='/audit-other')return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end('<!doctype html><title>Distinct synthetic document</title><p>Navigation fixture</p>');
   res.setHeader('Access-Control-Allow-Origin',origin);
   res.setHeader('Access-Control-Allow-Credentials','true');
@@ -143,6 +150,12 @@ const api = createServer((req,res)=>{
   if(path.startsWith('/img/')) {
     imageEvents.push({path,at:Date.now()});
     if (productContract && path.includes('broken-img')) return res.writeHead(404).end();
+    const heroFault = heroFaultArmed && /^\/img\/product-(0|4)-desktop\.jpg$/.test(path);
+    if (heroFault) {
+      const previous = heroAttempts.get(path) ?? 0;
+      heroAttempts.set(path, previous + 1);
+      if (previous === 0) return res.writeHead(503, {'Cache-Control':'no-store'}).end();
+    }
     if (galleryFixture && path.includes('card-err')) {
       const previous = galleryAttempts.get(path) ?? 0;
       galleryAttempts.set(path, previous + 1);
@@ -153,7 +166,8 @@ const api = createServer((req,res)=>{
       const err=broken[path];
       res.writeHead(err||200,{'Content-Type':a07Fixture?'image/jpeg':fixtureMime,'Cache-Control':'public, max-age=3600'}).end(err?'':imageFor(path));
     };
-    const imageDelay = galleryFixture && path.includes("card-thumb-1-0-") ? Number(process.env.A08_IMG_DELAY ?? 750) : delayImage;
+    const imageDelay = heroFault ? 1250
+      : galleryFixture && path.includes("card-thumb-1-0-") ? Number(process.env.A08_IMG_DELAY ?? 750) : delayImage;
     return imageDelay ? setTimeout(send,imageDelay) : send();
   }
   const hit={path, query:parsed.search, via: req.headers.origin ? 'browser' : 'SSR', at:Date.now(), method:req.method}; apiRequests.push(hit);
