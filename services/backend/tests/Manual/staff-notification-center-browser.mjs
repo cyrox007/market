@@ -795,6 +795,7 @@ try {
       assert.equal(otherAttempts(), afterDenial, 'Старый компонент не возобновляет опрос сам.');
     };
     await denyAndVerify(401, () => { setResponseMode(401); });
+    console.log('PASS: HTTP 401 очистил панель и остановил старый опрос.');
     await other.reload();
     await badgeOn(1);
     try {
@@ -810,6 +811,7 @@ try {
     const restored = countResponse(200);
     await advance();
     await restored;
+    console.log('PASS: реальный HTTP 403, очистка панели и штатный GET после восстановления прав.');
     await otherBell.click();
     await otherRows.first().waitFor();
 
@@ -826,10 +828,22 @@ try {
     await expired;
     await confirmReload;
     await nativeReload;
+    await other.waitForLoadState('load');
     await badgeOn(1);
+    // The full navigation starts with a server-rendered badge. Do not advance
+    // the injected clock until Alpine has actually installed the new interval.
+    await other.waitForFunction(() => {
+      const root = document.querySelector('[data-unread-endpoint]');
+      const state = root && window.Alpine?.$data(root);
+      return document.visibilityState === 'visible' && state?.interval != null && !state.blocked && !state.disposed;
+    }, undefined, { timeout: 8000 });
+    const beforeRecoveredPoll = otherAttempts();
     const recovered = countResponse(200);
     await advance();
     await recovered;
+    await waitIdle();
+    assert.equal(otherAttempts() - beforeRecoveredPoll, 1, 'Новый центр запускает один GET после перезагрузки.');
+    console.log('PASS: HTTP 419, подтверждение, реальная навигация и штатный GET после загрузки.');
     setResponseMode(419);
     const refused = countResponse(419);
     const dismissReload = other.waitForEvent('dialog').then(async dialog => {
