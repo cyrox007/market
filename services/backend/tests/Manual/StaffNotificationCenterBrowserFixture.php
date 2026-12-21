@@ -7,6 +7,7 @@ use App\Services\StaffNotifications\LinksStaffNotificationTarget;
 use App\Services\StaffNotifications\StaffNotificationTarget;
 use App\Services\StaffNotifications\StaffNotifications;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Support\Facades\DB;
@@ -85,10 +86,9 @@ if (PHP_SAPI === 'cli-server') {
 
     define('LARAVEL_START', microtime(true));
     $historyQueries = 0;
-    $app->booted(static function () use ($register, &$historyQueries): void {
-        $register();
-        // Browser SQLite sessions and session mutexes stay on the database.
-        // Only throttling uses the real shared Redis store across HTTP workers.
+    $app->afterBootstrapping(LoadConfiguration::class, static function (): void {
+        // AppServiceProvider уже в boot() создаёт RateLimiter; настраиваем его до загрузки провайдеров.
+        // Сессии и их блокировки по-прежнему используют SQLite.
         config([
             'database.redis.client' => 'predis',
             'cache.stores.staff-smoke-limiter' => [
@@ -98,6 +98,9 @@ if (PHP_SAPI === 'cli-server') {
             ],
             'cache.limiter' => 'staff-smoke-limiter',
         ]);
+    });
+    $app->booted(static function () use ($register, &$historyQueries): void {
+        $register();
         DB::listen(static function (QueryExecuted $query) use (&$historyQueries): void {
             // Отдельно считаем загрузку полных записей по ID. Проекция счётчика не входит.
             $sql = strtolower($query->sql);
