@@ -317,9 +317,13 @@ final class StaffNotifications
     {
         $access = new StaffNotificationAccess($this->registry);
         $user = $access->freshRecipient($user);
-        $notification = $user?->notifications()->whereNotNull('staff_event_id')->find($id);
+        $notification = $user?->notifications()
+            ->whereNotNull('staff_event_id')->whereNotNull('created_at')->where('data->format', 'filament')->find($id);
         $event = $notification ? StaffNotificationEvent::query()->find($notification->staff_event_id) : null;
-        return $event && $access->allowsEvent($event, $user) ? $notification : null;
+
+        return $event && $notification->type === $event->type && $access->allowsEvent($event, $user)
+            ? $notification
+            : null;
     }
 
     public function markRead(User $user, string $id): bool

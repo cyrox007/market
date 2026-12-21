@@ -4,6 +4,7 @@ use App\Filament\Resources\Products\ProductResource;
 use App\Models\Product\Product;
 use App\Models\User;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Cookie\CookieValuePrefix;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
@@ -37,12 +38,39 @@ if ($operation === 'name') {
     exit(0);
 }
 
-if ($operation !== 'lock') {
+if ($operation === 'cookie-name') {
+    echo json_encode(config('session.cookie'), JSON_THROW_ON_ERROR);
+    exit(0);
+}
+
+if (! in_array($operation, ['lock', 'lock-cookie'], true)) {
     throw new InvalidArgumentException('Неизвестный шаг теста.');
 }
 
 $user = User::query()->where('email', $email)->sole();
-$session = DB::table('sessions')->where('user_id', $user->id)->sole();
+$sessions = DB::table('sessions')->where('user_id', $user->id);
+if ($operation === 'lock-cookie') {
+    try {
+        $encrypted = rawurldecode(trim((string) fgets(STDIN)));
+        $encrypter = app('encrypter');
+        $sessionId = CookieValuePrefix::validate(
+            (string) config('session.cookie'),
+            $encrypter->decryptString($encrypted),
+            $encrypter->getAllKeys(),
+        );
+        if (! is_string($sessionId) || ! preg_match('/\A[a-zA-Z0-9]{40}\z/', $sessionId)) {
+            throw new RuntimeException('Не удалось проверить cookie сессии.');
+        }
+        $sessions->where('id', $sessionId);
+        $session = $sessions->sole();
+    } catch (Throwable) {
+        // Не выводим cookie, ID сессии или подробности исключения.
+        fwrite(STDERR, "Не найдена подтверждённая браузерная сессия тестового оператора.\n");
+        exit(1);
+    }
+} else {
+    $session = $sessions->sole();
+}
 $lock = Cache::lock('session:'.$session->id, 15);
 if (! $lock->get()) {
     throw new RuntimeException('Не удалось занять блокировку тестовой сессии.');

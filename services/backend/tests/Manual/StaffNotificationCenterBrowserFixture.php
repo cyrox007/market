@@ -1,0 +1,201 @@
+<?php
+
+use App\Filament\Resources\Products\ProductResource;
+use App\Models\Product\Product;
+use App\Models\User;
+use App\Services\StaffNotifications\LinksStaffNotificationTarget;
+use App\Services\StaffNotifications\StaffNotificationTarget;
+use App\Services\StaffNotifications\StaffNotifications;
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+
+function assertStaffBrowserEnvironment(): void
+{
+    if (getenv('ADMIN_SESSION_BROWSER_SMOKE') !== '1'
+        || getenv('APP_ENV') !== 'local'
+        || getenv('APP_URL') !== 'http://127.0.0.1:19845'
+        || getenv('DB_CONNECTION') !== 'sqlite'
+        || ! str_ends_with((string) getenv('DB_DATABASE'), '/market-admin-session-smoke.sqlite')) {
+        throw new RuntimeException('Требуется локальный изолированный стенд для центра уведомлений.');
+    }
+}
+assertStaffBrowserEnvironment();
+require_once __DIR__.'/../../vendor/autoload.php';
+
+final class StaffCenterBrowserEvent implements LinksStaffNotificationTarget
+{
+    public function code(): string { return 'staff.center-browser'; }
+
+    public function definition(): array
+    {
+        return ['title' => 'Тест центра', 'description' => 'Синтетическое уведомление', 'category' => 'Каталог', 'channels' => []];
+    }
+
+    public function payload(array $input): array
+    {
+        return ['product' => (int) $input['product'], 'number' => (int) $input['number']];
+    }
+
+    public function recipients(array $payload): iterable
+    {
+        return User::query()->where('email', 'admin-session-smoke@example.test')->get();
+    }
+
+    public function allows(User $user, array $payload): bool
+    {
+        $product = Product::find($payload['product'] ?? 0);
+
+        return $product !== null && Gate::forUser($user)->allows('update', $product);
+    }
+
+    public function target(array $payload): ?StaffNotificationTarget
+    {
+        return new StaffNotificationTarget(ProductResource::class, $payload['product'], 'edit');
+    }
+
+    public function message(array $payload): array
+    {
+        return ['title' => 'Уведомление центра: длинное русское название для проверки переноса на узком экране, запись '.$payload['number'],
+            'body' => str_repeat('Длинный текст уведомления для проверки переноса. ', 12)];
+    }
+}
+
+$app = require __DIR__.'/../../bootstrap/app.php';
+// Event codes contain dots; assign the complete map instead of a nested config key.
+$register = static function (): void {
+    config(['staff_notifications.events' => array_merge(config('staff_notifications.events', []),
+        ['staff.center-browser' => StaffCenterBrowserEvent::class])]);
+};
+
+if (PHP_SAPI === 'cli-server') {
+    if (($_SERVER['REMOTE_ADDR'] ?? null) !== '127.0.0.1') {
+        http_response_code(403);
+        exit;
+    }
+
+    $path = realpath(__DIR__.'/../../public/'.ltrim((string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH), '/'));
+    if ($path && str_starts_with($path, realpath(__DIR__.'/../../public').DIRECTORY_SEPARATOR)
+        && is_file($path) && ! str_ends_with($path, '.php')) {
+        return false;
+    }
+
+    define('LARAVEL_START', microtime(true));
+    $historyQueries = 0;
+    $app->booted(static function () use ($register, &$historyQueries): void {
+        $register();
+        DB::listen(static function (QueryExecuted $query) use (&$historyQueries): void {
+            // Отдельно считаем загрузку полных записей по ID. Проекция счётчика не входит.
+            $sql = strtolower($query->sql);
+            if (str_starts_with($sql, 'select * from "notifications"') && str_contains($sql, '"notifications"."id" in (')) {
+                $historyQueries++;
+            }
+        });
+    });
+    $request = Request::capture();
+    $coordination = getenv('STAFF_SMOKE_OVERLAP_DIR');
+    $expectedDirectory = dirname((string) getenv('DB_DATABASE')).'/market-staff-overlap';
+    if ($coordination !== $expectedDirectory || ! is_dir($coordination)) {
+        $app->handleRequest($request);
+
+        return true;
+    }
+
+    $kernel = $app->make(HttpKernel::class);
+    $response = $kernel->handle($request);
+    // Один безопасный диагноз стенда: не печатаем сообщение, SQL,
+    // cookies, трассу, заголовки запроса или содержимое ответа.
+    if ($response->getStatusCode() === 500 && $request->isMethod('GET') && $request->is('office/staff-notifications/unread')) {
+        $error = $response->exception ?? null;
+        $projectRoot = realpath(__DIR__.'/../..').DIRECTORY_SEPARATOR;
+        $relativeLocation = static function (string $file, int $line) use ($projectRoot): string {
+            return str_starts_with($file, $projectRoot) ? substr($file, strlen($projectRoot)).':'.$line : '[external]';
+        };
+        $safeCode = static function (string $code): string {
+            return preg_match('/^[A-Z0-9]{1,10}$/D', $code) === 1 ? $code : 'none';
+        };
+        $trace = [];
+        for ($cause = $error; $cause instanceof Throwable && count($trace) < 3; $cause = $cause->getPrevious()) {
+            $frames = [];
+            foreach (array_slice($cause->getTrace(), 0, 7) as $frame) {
+                $frames[] = [
+                    'at' => $relativeLocation((string) ($frame['file'] ?? ''), (int) ($frame['line'] ?? 0)),
+                    'call' => ($frame['class'] ?? '').($frame['type'] ?? '').($frame['function'] ?? ''),
+                ];
+            }
+            $trace[] = [
+                'class' => $cause::class,
+                'code' => $safeCode((string) $cause->getCode()),
+                'sqlstate' => $cause instanceof PDOException ? $safeCode((string) ($cause->errorInfo[0] ?? '')) : null,
+                'at' => $relativeLocation($cause->getFile(), $cause->getLine()),
+                'frames' => $frames,
+            ];
+        }
+        $entry = json_encode(['status' => 500, 'exception' => $trace], JSON_INVALID_UTF8_SUBSTITUTE);
+        error_log('STAFF_SMOKE_UNREAD_500 '.$entry);
+        $artifact = '/tmp/staff-notifications-browser/unread-500.ndjson';
+        if (is_dir(dirname($artifact)) && (! is_file($artifact) || filesize($artifact) < 32768)) {
+            file_put_contents($artifact, $entry.PHP_EOL, FILE_APPEND | LOCK_EX);
+        }
+        $response->headers->set('X-Staff-Smoke-Error-Class', $trace[0]['class'] ?? 'none');
+        $response->headers->set('X-Staff-Smoke-Error-Code', $trace[0]['code'] ?? 'none');
+    }
+    // После штатной авторизации и обработки удерживаем только ответ тестового GET.
+    // Мьютекс сессии и транзакция БД в этом месте не удерживаются.
+    if ($request->isMethod('GET') && $request->is('office/staff-notifications/unread')
+        && $request->header('X-Staff-Smoke-Overlap') === 'count' && $response->getStatusCode() === 200) {
+        if (DB::transactionLevel() !== 0) {
+            throw new RuntimeException('Тест не должен ожидать внутри транзакции.');
+        }
+        file_put_contents($coordination.'/ready', (string) getmypid(), LOCK_EX);
+        $until = hrtime(true) + 10_000_000_000;
+        while (! is_file($coordination.'/release')) {
+            if (hrtime(true) >= $until) {
+                throw new RuntimeException('Стенд не завершил параллельное сохранение.');
+            }
+            usleep(20_000);
+        }
+    }
+    $response->headers->set('X-Staff-Smoke-Worker', (string) getmypid());
+    $response->headers->set('X-Staff-Smoke-History-Queries', (string) $historyQueries);
+    $response->send();
+    $kernel->terminate($request, $response);
+    return true;
+}
+
+$app->make(Kernel::class)->bootstrap();
+$register();
+if (in_array($argv[1] ?? null, ['revoke-panel', 'restore-panel'], true)) {
+    $operator = User::query()->where('email', 'admin-session-smoke@example.test')->sole();
+    if ($argv[1] === 'revoke-panel') {
+        $operator->removeRole('super_admin');
+    } else {
+        $operator->assignRole('super_admin');
+    }
+
+    exit(0);
+}
+if (($argv[1] ?? null) === 'reset-unread') {
+    // Только оператор из изолированной тестовой БД: между браузерными
+    // сценариями сохраняем журнал и обнуляем начальный счетчик.
+    User::query()->where('email', 'admin-session-smoke@example.test')->sole()
+        ->unreadNotifications()->update(['read_at' => now()]);
+
+    exit(0);
+}
+$product = Product::query()->where('sku', 'ADMIN-SESSION-SMOKE')->sole();
+$offset = (int) ($argv[1] ?? 0);
+$count = (int) ($argv[2] ?? 0);
+if ($offset < 1 || $count < 1 || $count > 100) {
+    throw new InvalidArgumentException('Некорректный диапазон тестовых уведомлений.');
+}
+// Один момент для всех уведомлений проверяет переход по составному курсору.
+\Illuminate\Support\Facades\Date::setTestNow(now()->startOfSecond());
+$writer = $app->make(StaffNotifications::class);
+for ($n = $offset; $n < $offset + $count; $n++) {
+    $event = $writer->register('staff.center-browser', (string) $n, ['product' => $product->id, 'number' => $n]);
+    $writer->processEvent($event->id);
+}

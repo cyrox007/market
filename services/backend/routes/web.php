@@ -9,6 +9,10 @@ Route::get('/offer/{token}', [\App\Http\Controllers\Api\PrivateOfferController::
 Route::post('/office/operator-diagnostics', \App\Http\Controllers\Admin\OperatorDiagnosticsController::class)
     ->middleware(['auth:web', 'throttle:60,1'])->name('admin.operator-diagnostics');
 
+// Отдельный безопасный GET для счётчика; история не загружается в фоне.
+Route::get('/office/staff-notifications/unread', \App\Http\Controllers\Admin\StaffNotificationCountController::class)
+    ->middleware(['auth:web', 'throttle:120,1,staff-notifications'])->name('admin.staff-notifications.unread');
+
 // Read-only heartbeat for an open operator workspace, including idle/background tabs.
 Route::get('/office/session-status', function (\Illuminate\Http\Request $request) {
     abort_unless($request->user('web')?->canAccessPanel(\Filament\Facades\Filament::getPanel('admin_sv')), 403);
