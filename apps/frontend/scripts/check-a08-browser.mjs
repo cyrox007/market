@@ -501,7 +501,7 @@ try {
   if (!baseline) {
     // Без отдельной настройки тестового сервера обычный каталог не получает сбой обложек.
     const fault = await fetch(`http://127.0.0.1:${port}/__fixture/a08-arm-hero-fault`,{method:'POST'});
-    assert.equal(fault.status(),204);
+    assert.equal(fault.status,204);
     const recovery = await browser.newContext({viewport:{width:1024,height:500}});
     try {
       const page = await init(recovery);
@@ -513,6 +513,7 @@ try {
       const initialHtml = await response.text();
       await page.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
       report.flow.heroRecovery = [];
+      const belowInitially = await Promise.all([0,4].map(index=>page.locator(cardSelector).nth(index).locator('.storefront-card-photo').evaluate(el=>el.getBoundingClientRect().top>=innerHeight)));
       for (const [position,index] of [0,4].entries()) {
         const card=page.locator(cardSelector).nth(index), photo=card.locator('.storefront-card-photo');
         const hero=photo.locator(`img[src*="/img/product-${index}-desktop.jpg"]`);
@@ -521,7 +522,7 @@ try {
         assert(initialImage,'Обложка должна быть в первоначальном HTML даже при отказе файла');
         assert.match(initialImage,index===0 ? /loading="eager"/ : /loading="lazy"/);
         assert.equal(/fetchpriority="high"/i.test(initialImage),index===0);
-        const belowFold=await photo.evaluate(el=>el.getBoundingClientRect().top>=innerHeight);
+        const belowFold=belowInitially[position];
         if (index===4 && engine!=='webkit') assert(belowFold,'Обычная обложка должна проверяться ниже первого экрана');
         await photo.scrollIntoViewIfNeeded();
         const failed = await firstFailures[position];
@@ -548,6 +549,8 @@ try {
         assert.equal((await request).url(),failed.url(),'Повтор использует исходный URL без параметра');
         assert.equal(await preview.isVisible(),true,'Предыдущий кадр остаётся видимым до загрузки обложки');
         assert.match(await hero.getAttribute('class'),/\binvisible\b/);
+        assert.equal(await hero.getAttribute('loading'),'eager','Явный повтор не ждёт входа lazy-картинки в экран');
+        assert.equal((await hero.getAttribute('fetchpriority'))==='high',index===0);
         assert.equal(await hit(),beforeHit,'Загрузка не перекрывает ссылку товара');
         assert.equal(await galleryButtons(card).count(),0);
         assert.equal(await link.evaluate(el=>el===document.activeElement),true);
