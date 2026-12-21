@@ -87,6 +87,17 @@ if (PHP_SAPI === 'cli-server') {
     $historyQueries = 0;
     $app->booted(static function () use ($register, &$historyQueries): void {
         $register();
+        // Browser SQLite sessions and session mutexes stay on the database.
+        // Only throttling uses the real shared Redis store across HTTP workers.
+        config([
+            'database.redis.client' => 'predis',
+            'cache.stores.staff-smoke-limiter' => [
+                'driver' => 'redis',
+                'connection' => 'cache',
+                'prefix' => 'market-staff-browser-limiter:',
+            ],
+            'cache.limiter' => 'staff-smoke-limiter',
+        ]);
         DB::listen(static function (QueryExecuted $query) use (&$historyQueries): void {
             // Отдельно считаем загрузку полных записей по ID. Проекция счётчика не входит.
             $sql = strtolower($query->sql);
@@ -130,6 +141,8 @@ if (PHP_SAPI === 'cli-server') {
                 'class' => $cause::class,
                 'code' => $safeCode((string) $cause->getCode()),
                 'sqlstate' => $cause instanceof PDOException ? $safeCode((string) ($cause->errorInfo[0] ?? '')) : null,
+                'driver_code' => $cause instanceof PDOException && is_int($cause->errorInfo[1] ?? null)
+                    ? $cause->errorInfo[1] : null,
                 'at' => $relativeLocation($cause->getFile(), $cause->getLine()),
                 'frames' => $frames,
             ];
