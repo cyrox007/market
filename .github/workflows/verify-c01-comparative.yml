@@ -1,0 +1,247 @@
+name: Market C01 isolated comparison
+on:
+  push:
+    branches: [verification/c01-comparative]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 21
+    env:
+      VITE_API_BASE_URL: http://127.0.0.1:19470/api/v1
+      C01_BASE: dea110cc62b46f7b61e118a2ed5f1f05dcda8549
+      C01_MERGED: 41baee6977fd0ac2770778f2708595916549e9b1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 41baee6977fd0ac2770778f2708595916549e9b1
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$C01_MERGED"
+          git diff --exit-code "$C01_BASE" "$C01_MERGED" -- package.json package-lock.json apps/frontend/package.json
+          npm ci
+          git worktree add --detach "$RUNNER_TEMP/c01-before" "$C01_BASE"
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/c01-before/node_modules"
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save playwright@1.58.2
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Build exact revisions and compare count cancellation
+        run: |
+          set -euo pipefail
+          for root in "$RUNNER_TEMP/c01-before" "$PWD"; do
+            (
+              cd "$root/apps/frontend"
+              export NODE_ENV=production
+              ../../node_modules/.bin/vite build --outDir dist/client --manifest
+              ../../node_modules/.bin/vite build --ssr src/entry-server.tsx --outDir dist/server
+              ../../node_modules/.bin/vite build --ssr src/lib/api-ssr.ts --outDir dist/server/lib
+              test -f dist/client/index.html
+              test -f dist/server/entry-server.js
+              git -C "$root" rev-parse HEAD
+              NODE_ENV=test ../../node_modules/.bin/vitest run src/pages/catalog-category/listing/useFilterDraft.test.ts
+            )
+          done
+      - name: Compare original scenarios on the same isolated fixture
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/c01-evidence"
+          cat >"$RUNNER_TEMP/c01-evidence/probe.mjs" <<'JS'
+          import fs from 'node:fs/promises';
+          import {spawn} from 'node:child_process';
+          import assert from 'node:assert/strict';
+          import {once} from 'node:events';
+          import path from 'node:path';
+          import {pathToFileURL} from 'node:url';
+          const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE));
+          const [name,app,shared,out]=process.argv.slice(2);
+          const port=19470, api='http://127.0.0.1:'+port, origin='http://127.0.0.1:'+(port+1);
+          const rows=[], actions=[];
+          await fs.mkdir(out,{recursive:true});
+          let fixture=await fs.readFile(shared,'utf8');
+          function swap(from,to) { assert.ok(fixture.includes(from),'fixture seam: '+from); fixture=fixture.replace(from,to); }
+          swap("const api = createServer((req,res)=>{","let c01Fault=process.env.C01_FAULT==='1';\nconst api = createServer((req,res)=>{");
+          swap("  const path=parsed.pathname;","  const path=parsed.pathname;\n  if(path==='/__c01-evidence')return res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({apiRequests,imageEvents}));\n  if(path==='/__c01-recover'){c01Fault=false;return res.writeHead(204).end();}\n  if(c01Fault && path.endsWith('/products')){apiRequests.push({path,at:Date.now(),via:req.headers.origin?'browser':'SSR',status:503});return res.writeHead(503,{'Content-Type':'application/json','Retry-After':'1'}).end('{}');}");
+          swap("const late=(failFeatured", "const late=(/\\/(?:categories\\/tree|auth\\/settings|storefront\\/bootstrap|products\\/featured|sliders\\/home|products\\/fixture-chair-0)$/.test(path))||(failFeatured");
+          swap("const send=()=>{if(!res.destroyed){ const json=JSON.stringify(body);hit.bytes=Buffer.byteLength(json);res.writeHead(200,{'Content-Type':'application/json'}).end(json); }};",
+          "const send=()=>{if(!res.destroyed){ const json=JSON.stringify(body);hit.bytes=Buffer.byteLength(json);hit.responseAt=Date.now();res.writeHead(200,{'Content-Type':'application/json'}).end(json); }};");
+          swap(".listen(process.env.PORT,'127.0.0.1')", ".listen(process.env.PORT,'127.0.0.1',()=>console.log('SSR_C01_LISTEN'))");
+          swap("stdio:['ignore','ignore','pipe']", "stdio:['ignore','pipe','pipe']");
+          swap("  await ready();", "  await new Promise((ok,fail)=>{ const t=setTimeout(()=>fail(Error('SSR fixture boot timeout: '+stderr)),45000); server.stdout.on('data',d=>{if(d.toString().includes('SSR_C01_LISTEN')) {clearTimeout(t);ok();}});server.once('exit',code=>{clearTimeout(t);fail(Error('SSR exit '+code+' '+stderr));}); });");
+          const fp=path.join(out,'fixture-c01.mjs');
+          await fs.writeFile(fp,fixture);
+          const browser=await chromium.launch({executablePath:process.env.A05_CHROME,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
+          async function withFixture(run,fault=false){
+            let err='',child=spawn(process.execPath,[fp],{env:{...process.env,A06_APP:app,A06_OUTPUT:out,A06_API_PORT:String(port),A06_FIXTURE_ONLY:'1',A07_FIXTURE:'0',PRODUCT_CONTRACT:'1',AUTH_MODE:'guest',API_DELAY:'180',C01_FAULT:fault?'1':'0'},stdio:['ignore','pipe','pipe']});
+            child.stderr.on('data',d=>{err+=d});
+            let timer;
+            try {
+              await Promise.race([new Promise((resolve,reject)=>{
+                child.stdout.on('data',d=>{if(d.toString().includes('fixture ready'))resolve();});
+                child.once('exit',code=>reject(Error('Fixture exited '+code+' '+err)));
+              }),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('fixture startup timeout '+err)),48000);})]);
+              clearTimeout(timer);
+              return await run();
+            } finally {clearTimeout(timer); if(child.exitCode===null){child.kill('SIGTERM'); await Promise.race([once(child,'exit'),new Promise(r=>setTimeout(r,2000))]);} }
+          }
+          const routes={home:'/',search:'/search?q=chair',catalog:'/catalog/chairs',pdp:'/product/fixture-chair-0'};
+          const views={desktop:{width:1440,height:900},mobile:{width:390,height:844}};
+          const evidence=async()=>await (await fetch(api+'/__c01-evidence')).json();
+          async function ctxFor(viewport){
+            const c=await browser.newContext({viewport,deviceScaleFactor:1});
+            await c.route('**/*',r=>{const url=new URL(r.request().url());return url.origin===api||url.origin===origin?r.continue():r.abort();});
+            return c;
+          }
+          async function measures(c,key,type,round,view){
+            const page=await c.newPage(), requests=[], failed=[];
+            await page.addInitScript(()=>{
+              window.__c01={lcp:0,cls:0,first:null};
+              const pathname=location.pathname;
+              const sel=pathname.startsWith('/product/')?'main h1':'main a[href^="/product/"]';
+              const mark=()=>{ const el=[...document.querySelectorAll(sel)].find(node=>node.textContent?.trim()); if(window.__c01.first===null&&el)window.__c01.first=performance.now(); };
+              new MutationObserver(mark).observe(document,{subtree:true,childList:true});
+              document.addEventListener('DOMContentLoaded',mark);
+              for(const kind of ['largest-contentful-paint','layout-shift']){
+                const observer=new PerformanceObserver(l=>{for(const entry of l.getEntries()){if(kind==='largest-contentful-paint')window.__c01.lcp=entry.startTime;else if(!entry.hadRecentInput)window.__c01.cls+=entry.value;}});
+                try{observer.observe({type:kind,buffered:true})}catch{}
+              }
+            });
+            page.on('request',req=>{ if(req.url().startsWith(api+'/'))requests.push({path:new URL(req.url()).pathname,resource:req.resourceType()});});
+            page.on('pageerror',e=>failed.push(e.message));
+            const before=await evidence(), zero=Date.now();
+            const response=await page.goto(origin+routes[key],{waitUntil:'domcontentloaded',timeout:15000});
+            if(key==='pdp') await page.locator('main h1').first().waitFor({timeout:8000}); else await page.locator('main a[href^="/product/"]').first().waitFor({timeout:8000});
+            await page.waitForTimeout(1400);
+            const perf=await page.evaluate(()=>{
+              const nav=performance.getEntriesByType('navigation')[0];
+              const resources=performance.getEntriesByType('resource').map(e=>({path:new URL(e.name).pathname,start:e.startTime,end:e.responseEnd,size:e.transferSize}));
+              const ready=performance.getEntriesByName('storefront-route-ready')[0]?.startTime??null;
+              return {...window.__c01, first:window.__c01.first??null,ready,ttfb:nav.responseStart-nav.requestStart,navTtfb:nav.responseStart,resources};
+            });
+            const after=await evidence();
+            const apiRows=after.apiRequests.slice(before.apiRequests.length).filter(x=>x.path.startsWith('/api/')).map(x=>({...x,since:x.at-zero}));
+            const imageRows=after.imageEvents.slice(before.imageEvents.length).map(x=>({...x,since:x.at-zero}));
+            rows.push({name,key,type,round,view,status:response.status(),perf,apiRows,imageRows,requests,failed,serverTiming:response.headers()['server-timing']??null});
+            await page.close();
+          }
+          async function behavior() {
+           await withFixture(async()=>{
+            const c=await ctxFor(views.desktop);
+            const p=await c.newPage();
+            const count=async(regex)=>(await evidence()).apiRequests.filter(r=>regex.test(r.path));
+            let errors=[];
+            p.on('pageerror',e=>errors.push(e.message));
+            try{
+             await p.goto(origin+routes.catalog,{waitUntil:'domcontentloaded'});
+             const links=p.locator('main a[href^="/product/fixture-chair-"]');
+             await links.first().waitFor({timeout:12000});
+             await p.waitForTimeout(1200);
+             const detail=/\/products\/fixture-chair-\d+$/;
+             const start=(await count(detail)).length;
+             const seen=new Set();
+             for(const link of await links.all()){
+              const href=await link.getAttribute('href');
+              if(seen.has(href))continue;
+              seen.add(href);
+              await link.hover();
+              await p.waitForTimeout(300);
+              if(seen.size===6)break;
+             }
+             const hover=(await count(detail)).length-start;
+             await links.first().click();
+             await p.waitForURL(/\/product\/fixture-chair-/);
+             await p.locator('main h1').first().waitFor({timeout:12000});
+             await p.waitForTimeout(600);
+             const afterClick=(await count(detail)).length-start-hover;
+             const catalogCount=async()=>(await count(/\/products$/)).length;
+             const beforeBack=await catalogCount();
+             await p.goBack();
+             await links.first().waitFor({timeout:12000});
+             const onReturn=(await catalogCount())-beforeBack;
+             await p.waitForTimeout(500);
+             actions.push({case:'hover_click_back',hoverCards:seen.size,hover,afterClick,catalogRequestsOnReturn:onReturn,errors});
+             const idleBefore=(await evidence()).apiRequests.length;
+             await p.waitForTimeout(65000);
+             actions.push({case:'idle_visible_65s',requests:(await evidence()).apiRequests.slice(idleBefore).map(x=>x.path)});
+            }finally{await c.close();}
+           });
+          }
+          try{
+           for(let round=1;round<=3;round++){
+            for(const [view,viewport] of Object.entries(views)){
+             for(const key of Object.keys(routes)){
+              await withFixture(async()=>{
+               const c=await ctxFor(viewport);
+               try{await measures(c,key,'cold',round,view);await measures(c,key,'warm',round,view);}
+               finally{await c.close();}
+              });
+             }
+            }
+           }
+           await behavior();
+           await withFixture(async()=>{
+             const c=await ctxFor(views.desktop);
+             try {
+              const p=await c.newPage();
+              const response=await p.goto(origin+routes.catalog,{waitUntil:'domcontentloaded'});
+              await p.waitForTimeout(1400);
+              const retry=p.getByRole('button',{name:/Повторить/}).first();
+              const initial=await retry.isVisible();
+              const productsBefore=await p.locator('main a[href^="/product/fixture-chair-"]').count();
+              await fetch(api+'/__c01-recover');
+              let productsAfter=null;
+              if(initial){await retry.click();await p.locator('main a[href^="/product/fixture-chair-"]').first().waitFor({timeout:9000});productsAfter=await p.locator('main a[href^="/product/fixture-chair-"]').count();}
+              actions.push({case:'failure_retry',status:response.status(),retry:initial,productsBefore,productsAfter,api:(await evidence()).apiRequests.filter(r=>r.path.endsWith('/products')).map(r=>r.status??200)});
+             }finally{await c.close();}
+           },true);
+          } finally {
+           await browser.close();
+           await fs.writeFile(path.join(out,'samples.json'),JSON.stringify({name,sha:process.env.C01_TARGET_SHA,rows,actions},null,2));
+          }
+          console.log(JSON.stringify({name,samples:rows.length,actions}));
+          
+          JS
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/browser/node_modules/playwright-core/index.mjs"
+          export A05_CHROME="$(node -e 'console.log(require(process.argv[1]).chromium.executablePath())' "$RUNNER_TEMP/browser/node_modules/playwright")"
+          fixture="$PWD/apps/frontend/scripts/check-a06-review.mjs"
+          C01_TARGET_SHA="$C01_BASE" node "$RUNNER_TEMP/c01-evidence/probe.mjs" before "$RUNNER_TEMP/c01-before/apps/frontend" "$fixture" "$RUNNER_TEMP/c01-evidence/before"
+          C01_TARGET_SHA="$C01_MERGED" node "$RUNNER_TEMP/c01-evidence/probe.mjs" after "$PWD/apps/frontend" "$fixture" "$RUNNER_TEMP/c01-evidence/after"
+      - name: Summarise measurements (synthetic, milliseconds)
+        if: always()
+        run: |
+          python - "$RUNNER_TEMP/c01-evidence" <<'PY'
+          import json, pathlib, statistics, sys
+          root = pathlib.Path(sys.argv[1])
+          for flavor in ['before','after']:
+              p=root / flavor / 'samples.json'
+              if not p.exists(): continue
+              result=json.loads(p.read_text())
+              print(flavor, result['sha'])
+              for route in ['pdp','home','search','catalog']:
+                  for device in ['desktop','mobile']:
+                      for cache in ['cold','warm']:
+                          rows=[r for r in result['rows'] if (r['key'],r['view'],r['type'])==(route,device,cache)]
+                          if not rows: continue
+                          target={'pdp':'/products/fixture-chair-0','home':'/products/featured','search':'/products/search','catalog':'/products'}[route]
+                          def median(xs):
+                              xs=[x for x in xs if x is not None]
+                              return round(statistics.median(xs),2) if xs else None
+                          def start(row):
+                              return min((q['since'] for q in row['apiRows'] if q['path'].endswith(target)), default=None)
+                          imgs=median(sum(q['path'].startswith(('/img/hero','/img/lower','/img/side')) for q in r['imageRows']) for r in rows) if route=='home' else None
+                          payload=dict(first=median(r['perf']['first'] for r in rows),ttfb=median(r['perf']['ttfb'] for r in rows),lcp=median(r['perf']['lcp'] or None for r in rows),cls=median(r['perf']['cls'] for r in rows),ready=median(r['perf']['ready'] for r in rows),apiStart=median(start(r) for r in rows),apiCount=median(len(r['apiRows']) for r in rows),promoImages=imgs,errors=sum(len(r['failed']) for r in rows))
+                          print(route,device,cache,'n='+str(len(rows)),json.dumps(payload,separators=(',',':')))
+              for action in result['actions']:
+                  print(json.dumps(action,separators=(',',':'),ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-c01-controls
+          path: ${{ runner.temp }}/c01-evidence
+          retention-days: 7
