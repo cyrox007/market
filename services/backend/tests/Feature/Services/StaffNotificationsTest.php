@@ -9,20 +9,27 @@ use App\Models\User;
 use App\Services\StaffNotifications\DeliveryChannel;
 use App\Services\StaffNotifications\EventType;
 use App\Services\StaffNotifications\Registry;
+use App\Services\StaffNotifications\RetryableDeliveryFailure;
 use App\Services\StaffNotifications\StaffNotifications;
+use Illuminate\Foundation\Testing\DatabaseMigrations;
+use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use RuntimeException;
 use Spatie\Permission\Models\Role;
-use Tests\TestCase;
 
 final class StaffNotificationsTest extends TestCase
 {
+    use DatabaseMigrations;
+
     private StaffNotifications $service;
 
     protected function setUp(): void
     {
         parent::setUp();
+        config(['queue.default' => 'database']);
         StaffFixtureChannel::$fail = false;
+        StaffFixtureChannel::$ambiguous = false;
         StaffFixtureChannel::$keys = [];
         StaffFixtureEvent::$fail = false;
         Role::findOrCreate('manager', 'web');
@@ -62,7 +69,12 @@ final class StaffNotificationsTest extends TestCase
         $this->service->register('test.created', '7', ['id' => 7]);
         self::assertSame(0, StaffNotificationDelivery::count());
         $this->artisan('staff-notifications:recover')->assertSuccessful();
+        self::assertSame([], StaffFixtureChannel::$keys);
+        self::assertSame(1, Queue::size());
         $this->artisan('staff-notifications:recover')->assertSuccessful();
+        self::assertSame(1, Queue::size());
+        $this->runDeliveryWorker();
+        $this->recoverAndWork();
         $this->assertDatabaseCount('notifications', 2);
         $this->assertDatabaseCount('staff_notification_deliveries', 1);
         self::assertCount(1, StaffFixtureChannel::$keys);
@@ -80,26 +92,46 @@ final class StaffNotificationsTest extends TestCase
         self::assertNull($second->notifications()->firstOrFail()->read_at);
     }
 
+    private function runDeliveryWorker(): void
+    {
+        for ($count = 0; $count < 20 && Queue::size() > 0; $count++) {
+            $this->artisan('queue:work', ['connection' => 'database', '--once' => true])->assertSuccessful();
+        }
+        self::assertSame(0, Queue::size());
+    }
+
+    private function recoverAndWork(): void
+    {
+        $this->service->recover();
+        $this->runDeliveryWorker();
+    }
+
     public function test_exhausted_channel_is_terminal_and_retired_type_fails_closed(): void
     {
         $user = $this->manager();
         $this->service->register('test.created', '12', ['id' => 12]);
         StaffFixtureChannel::$fail = true;
         for ($attempt = 0; $attempt < 5; $attempt++) {
-            $this->service->recover();
+            $this->recoverAndWork();
             $this->travel(35)->minutes();
         }
 
         $delivery = StaffNotificationDelivery::firstOrFail();
         self::assertSame(5, $delivery->attempts);
         self::assertNotNull($delivery->failed_at);
-        $this->service->recover();
+        $this->recoverAndWork();
         self::assertCount(5, StaffFixtureChannel::$keys);
         self::assertNotNull($this->service->findFor($user, $delivery->notification_id));
 
         $withoutType = new StaffNotifications(new Registry([], []));
         self::assertNull($withoutType->findFor($user, $delivery->notification_id));
         self::assertFalse($withoutType->markRead($user, $delivery->notification_id));
+        StaffFixtureChannel::$fail = false;
+        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id])->assertSuccessful();
+        $this->recoverAndWork();
+        self::assertNotNull($delivery->fresh()->sent_at);
+        self::assertCount(6, StaffFixtureChannel::$keys);
+        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id])->assertFailed();
     }
 
     public function test_transient_failures_are_resumable_and_permission_is_rechecked(): void
@@ -107,32 +139,101 @@ final class StaffNotificationsTest extends TestCase
         $user = $this->manager();
         $event = $this->service->register('test.created', '9', ['id' => 9]);
         StaffFixtureEvent::$fail = true;
-        $this->service->recover();
+        $this->recoverAndWork();
         self::assertSame(1, $event->fresh()->attempts);
         $this->assertDatabaseCount('notifications', 0);
         StaffFixtureEvent::$fail = false;
         StaffFixtureChannel::$fail = true;
         $this->travel(3)->minutes();
-        $this->service->recover();
+        $this->recoverAndWork();
         $this->assertDatabaseCount('notifications', 1);
         $delivery = StaffNotificationDelivery::firstOrFail();
         self::assertSame(1, $delivery->attempts);
         self::assertNull($delivery->sent_at);
-        $this->service->recover();
+        $this->recoverAndWork();
         self::assertCount(1, StaffFixtureChannel::$keys);
         $key = StaffFixtureChannel::$keys[0];
         StaffFixtureChannel::$fail = false;
         $this->travel(3)->minutes();
-        $this->service->recover();
+        $this->recoverAndWork();
         self::assertSame([$key, $key], StaffFixtureChannel::$keys);
 
         $other = $this->service->register('test.created', '10', ['id' => 10]);
         $this->service->processEvent($other->id);
         $user->removeRole('manager');
-        $this->service->recover();
+        $this->recoverAndWork();
         self::assertCount(2, StaffFixtureChannel::$keys);
         $skipped = StaffNotificationDelivery::query()->whereNotNull('skipped_at')->firstOrFail();
         self::assertNull($this->service->findFor($user, $skipped->notification_id));
+    }
+    public function test_expired_unstarted_claim_is_recovered_but_started_attempt_is_quarantined(): void
+    {
+        $this->manager();
+        $event = $this->service->register('test.created', '20', ['id' => 20]);
+        $this->service->processEvent($event->id);
+        $delivery = StaffNotificationDelivery::sole();
+        $old = $this->service->claimDelivery($delivery->id);
+        self::assertNotNull($old);
+        self::assertNull($this->service->claimDelivery($delivery->id));
+        $this->travel(91)->seconds();
+        $new = $this->service->claimDelivery($delivery->id);
+        self::assertNotNull($new);
+        self::assertNotSame($old, $new);
+        self::assertNull($this->service->beginDelivery($delivery->id, $old));
+        self::assertFalse($this->service->finishDelivery($delivery->id, $old, null));
+        self::assertNotNull($this->service->beginDelivery($delivery->id, $new));
+        self::assertSame(1, $delivery->fresh()->attempts);
+        // Обрыв между началом попытки и её фиксацией: исход неизвестен.
+        $this->travel(91)->seconds();
+        $this->recoverAndWork();
+        self::assertNotNull($delivery->fresh()->uncertain_at);
+        self::assertFalse($this->service->finishDelivery($delivery->id, $new, null));
+        $this->recoverAndWork();
+        self::assertSame([], StaffFixtureChannel::$keys);
+        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id])->assertFailed();
+        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id, '--confirmed-not-sent' => true])->assertSuccessful();
+        $this->recoverAndWork();
+        self::assertSame([$delivery->notification_id.':fixture'], StaffFixtureChannel::$keys);
+        self::assertNotNull($delivery->fresh()->sent_at);
+    }
+
+    public function test_unavailable_async_queue_preserves_delivery_and_resumes_expired_pre_send_claim(): void
+    {
+        $this->manager();
+        $this->service->register('test.created', '25', ['id' => 25]);
+        config(['queue.default' => 'sync']);
+        $result = $this->service->recover();
+        self::assertSame(['events' => 1, 'deliveries' => 0], $result);
+        $delivery = StaffNotificationDelivery::sole();
+        self::assertSame([], StaffFixtureChannel::$keys);
+        self::assertNotNull($this->service->claimDelivery($delivery->id));
+        $this->travel(91)->seconds();
+
+        config(['queue.default' => 'database']);
+        $this->recoverAndWork();
+        self::assertSame([$delivery->notification_id.':fixture'], StaffFixtureChannel::$keys);
+        self::assertNotNull($delivery->fresh()->sent_at);
+        self::assertSame(1, $delivery->fresh()->attempts);
+    }
+
+    public function test_unknown_transport_failure_is_not_replayed_and_changed_settings_skip_delivery(): void
+    {
+        $manager = $this->manager();
+        $this->service->register('test.created', '30', ['id' => 30]);
+        StaffFixtureChannel::$ambiguous = true;
+        $this->recoverAndWork();
+        self::assertNotNull(StaffNotificationDelivery::sole()->uncertain_at);
+        $this->travel(35)->minutes();
+        $this->recoverAndWork();
+        self::assertCount(1, StaffFixtureChannel::$keys);
+
+        $this->service->register('test.created', '31', ['id' => 31]);
+        $this->service->recover();
+        StaffNotificationPreference::create(['user_id' => $manager->id, 'event_type' => 'test.created', 'channel' => 'fixture', 'enabled' => false]);
+        $this->runDeliveryWorker();
+        self::assertCount(1, StaffFixtureChannel::$keys);
+        self::assertNotNull(StaffNotificationDelivery::whereNull('uncertain_at')->sole()->skipped_at);
+        self::assertSame(2, $manager->notifications()->count());
     }
 }
 
@@ -175,6 +276,8 @@ final class StaffFixtureChannel implements DeliveryChannel
 {
     public static bool $fail = false;
 
+    public static bool $ambiguous = false;
+
     public static array $keys = [];
 
     public function name(): string { return 'fixture'; }
@@ -182,8 +285,11 @@ final class StaffFixtureChannel implements DeliveryChannel
     public function send(User $recipient, array $message, string $deliveryKey): void
     {
         self::$keys[] = $deliveryKey;
+        if (self::$ambiguous) {
+            throw new RuntimeException('Нет подтверждения результата транспорта.');
+        }
         if (self::$fail) {
-            throw new RuntimeException('Имитация сбоя канала.');
+            throw new RetryableDeliveryFailure('Транспорт определённо не принял сообщение.');
         }
     }
 }

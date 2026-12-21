@@ -38,7 +38,14 @@ final class MysqlRaceChannel implements DeliveryChannel
         if (! $path || file_put_contents($path, $deliveryKey.PHP_EOL, FILE_APPEND | LOCK_EX) === false) {
             throw new RuntimeException('Не удалось записать тестовый счётчик доставки.');
         }
-        usleep(300000);
+        $deadline = microtime(true) + 10;
+        while (! is_file($path.'.probe')) {
+            if (microtime(true) >= $deadline) {
+                throw new RuntimeException('MySQL-проба не завершилась до возврата транспорта.');
+            }
+            usleep(10000);
+            clearstatcache();
+        }
     }
 }
 
@@ -111,6 +118,31 @@ $parallel = static function (string $phase, string $subject, array $env = []): v
             throw new RuntimeException('Не удалось открыть барьер.');
         }
 
+        if ($phase === 'deliver') {
+            $log = $env['STAFF_NOTIFICATION_RACE_LOG'];
+            $deadline = microtime(true) + 10;
+            while (filesize($log) === 0) {
+                if (microtime(true) >= $deadline) {
+                    throw new RuntimeException('Не начался вызов синтетического канала.');
+                }
+                usleep(10000);
+                clearstatcache();
+            }
+
+            // Проверяем с третьего соединения: строка уже зафиксирована и не заблокирована,
+            // хотя транспорт первого воркера всё ещё ждёт разрешения вернуться.
+            DB::statement('SET SESSION innodb_lock_wait_timeout = 2');
+            DB::transaction(static function () use ($subject): void {
+                $row = StaffNotificationDelivery::query()->lockForUpdate()->findOrFail((int) $subject);
+                if (! $row->attempt_started_at || $row->sent_at) {
+                    throw new RuntimeException('Не зафиксирован промежуточный статус отправки.');
+                }
+            });
+            if (! touch($log.'.probe')) {
+                throw new RuntimeException('Не удалось завершить MySQL-пробу.');
+            }
+        }
+
         foreach ($workers as $worker) {
             if ($worker->wait() !== 0) {
                 throw new RuntimeException($worker->getErrorOutput());
@@ -139,9 +171,12 @@ try {
     // Изолированный профиль: проверить DDL поверх уже существующего пользователя.
     $check(StaffNotificationEvent::count() === 0, 'Старт миграционного прогона без данных N01');
     $migration = require database_path('migrations/2026_12_21_130000_create_staff_notification_core.php');
+    $leases = require database_path('migrations/2026_12_21_130200_add_staff_notification_delivery_leases.php');
+    $leases->down();
     $migration->down();
     $check(User::find($user->id)?->is($user) === true, 'Откат N01 не затрагивает пользователя старой схемы');
     $migration->up();
+    $leases->up();
     $check(User::find($user->id)?->hasRole('manager') === true, 'Обновление заполненной схемы сохраняет пользователя и роль');
     $parallel('register', $subject);
     $check(StaffNotificationEvent::where('event_key', $key)->count() === 1, 'T04: конкурентная регистрация сохраняет одну запись');
@@ -154,6 +189,7 @@ try {
     $parallel('deliver', (string) $delivery->id, ['STAFF_NOTIFICATION_RACE_LOG' => $path]);
     $check(file($path, FILE_IGNORE_NEW_LINES) === [$notification->id.':fixture'],
         'T16: параллельная доставка один раз вызывает синтетический адаптер');
+    $check(is_file($path.'.probe'), 'R01: MySQL освобождает строку до завершения медленного канала');
     $check($app->make(Kernel::class)->call('migrate', ['--force' => true]) === 0
         && User::find($user->id) !== null
         && StaffNotificationEvent::find($event->id) !== null
@@ -162,6 +198,9 @@ try {
         'Восстановление обрабатывает постоянную запись доставки');
 } finally {
     unlink($path);
+    if (is_file($path.'.probe')) {
+        unlink($path.'.probe');
+    }
     StaffNotificationEvent::where('event_key', $key)->delete();
     $user->delete();
 }
