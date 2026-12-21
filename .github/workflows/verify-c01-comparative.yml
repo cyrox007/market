@@ -71,8 +71,11 @@ jobs:
           swap("const send=()=>{if(!res.destroyed){ const json=JSON.stringify(body);hit.bytes=Buffer.byteLength(json);res.writeHead(200,{'Content-Type':'application/json'}).end(json); }};",
           "const send=()=>{if(!res.destroyed){ const json=JSON.stringify(body);hit.bytes=Buffer.byteLength(json);hit.responseAt=Date.now();res.writeHead(200,{'Content-Type':'application/json'}).end(json); }};");
           swap(".listen(process.env.PORT,'127.0.0.1')", ".listen(process.env.PORT,'127.0.0.1',()=>console.log('SSR_C01_LISTEN'))");
+          if(name==='before') {
+            swap("const {createServer}=await import('./server/index.ts');(await createServer()).listen(process.env.PORT,'127.0.0.1',()=>console.log('SSR_C01_LISTEN'))", "await import('./server/index.ts')");
+          }
           swap("stdio:['ignore','ignore','pipe']", "stdio:['ignore','pipe','pipe']");
-          swap("  await ready();", "  await new Promise((ok,fail)=>{ const t=setTimeout(()=>fail(Error('SSR fixture boot timeout: '+stderr)),45000); server.stdout.on('data',d=>{if(d.toString().includes('SSR_C01_LISTEN')) {clearTimeout(t);ok();}});server.once('exit',code=>{clearTimeout(t);fail(Error('SSR exit '+code+' '+stderr));}); });");
+          swap("  await ready();", "  await new Promise((ok,fail)=>{ const t=setTimeout(()=>fail(Error('SSR fixture boot timeout: '+stderr)),45000); server.stdout.on('data',d=>{if(/SSR_C01_LISTEN|SSR Server running at/.test(d.toString())) {clearTimeout(t);ok();}});server.once('exit',code=>{clearTimeout(t);fail(Error('SSR exit '+code+' '+stderr));}); });");
           const fp=path.join(out,'fixture-c01.mjs');
           await fs.writeFile(fp,fixture);
           const browser=await chromium.launch({executablePath:process.env.A05_CHROME,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
