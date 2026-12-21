@@ -17,7 +17,6 @@ final class AdminAccessCatalog
     private const DOMAINS = [
         'Каталог и товары' => [
             'products' => 'Товары и торговые предложения',
-            'product_commercial' => 'Цены и скидки товаров',
             'categories' => 'Категории',
             'attributes' => 'Характеристики и цвета',
             'product_collections' => 'Коллекции товаров',
@@ -82,8 +81,8 @@ final class AdminAccessCatalog
     private const ROLE_DESCRIPTIONS = [
         'super_admin' => 'Обычно полный административный доступ.',
         'admin' => 'Обычно управление магазином без настройки ролей.',
-        'manager' => 'Работа с заказами, продажами и ценами.',
-        'editor' => 'Работа с контентом сайта, каталогом и товарными карточками.',
+        'manager' => 'Обычно работа с каталогом, товарами и заказами.',
+        'editor' => 'Обычно работа с контентом и материалами сайта.',
         'viewer' => 'Обычно просмотр без изменения данных.',
     ];
 
@@ -150,11 +149,6 @@ final class AdminAccessCatalog
 
         [$action, $description] = self::ACTIONS[$actionKey]
             ?? [Str::headline($actionKey), 'Специальное разрешение. Проверьте его назначение перед выдачей.'];
-
-        if ($permissionName === 'update products') {
-            $action = 'Редактировать контент';
-            $description = 'Карточки товаров, изображения, характеристики и структура торговых предложений.';
-        }
 
         if (! isset($parts[1])) {
             $resourceKey = 'other';

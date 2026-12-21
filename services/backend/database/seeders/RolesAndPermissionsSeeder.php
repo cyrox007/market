@@ -88,6 +88,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'create permissions',
             'update permissions',
             'delete permissions',
+            'update private_price_links',
             ...$auditPermissions,
         ])->get();
         $admin->syncPermissions($adminPermissions->merge($existingAuditGrants));

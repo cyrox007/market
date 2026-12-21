@@ -135,7 +135,6 @@ class EditProduct extends EditRecord
                     }),
 
                 Action::make('legacySyncFrom1C')
-                    ->authorize(fn (): bool => auth()->user()?->can('update product_commercial') ?? false)
                     ->label('Legacy: полная загрузка из 1С')
                     ->icon('heroicon-o-exclamation-triangle')
                     ->color('warning')
@@ -309,10 +308,6 @@ class EditProduct extends EditRecord
 
     protected function mutateFormDataBeforeSave(array $data): array
     {
-        if (auth()->check() && ! auth()->user()->can('update product_commercial')) {
-            unset($data['price'], $data['original_price'], $data['bundle_price']);
-        }
-
         $product = $this->record;
         if ($product?->isVariant()) {
             throw \Illuminate\Validation\ValidationException::withMessages([

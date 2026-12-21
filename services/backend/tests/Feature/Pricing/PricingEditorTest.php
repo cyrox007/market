@@ -25,7 +25,7 @@ class PricingEditorTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Role::findOrCreate('manager', 'web')->givePermissionTo(\Spatie\Permission\Models\Permission::findOrCreate('update product_commercial', 'web'));
+        Role::findOrCreate('manager', 'web');
         $user = User::factory()->create();
         $user->assignRole('manager');
         $this->actingAs($user);

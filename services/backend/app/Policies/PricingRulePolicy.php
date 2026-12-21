@@ -9,7 +9,7 @@ class PricingRulePolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->can('update product_commercial');
+        return $user->hasAnyRole(['manager', 'admin', 'super_admin']);
     }
 
     public function view(User $user, Model $record): bool

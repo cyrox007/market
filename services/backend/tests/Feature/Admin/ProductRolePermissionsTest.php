@@ -3,58 +3,38 @@
 namespace Tests\Feature\Admin;
 
 use App\Filament\Resources\PrivatePriceLinks\PrivatePriceLinkResource;
-use App\Filament\Resources\Products\Pages\ListProducts;
 use App\Models\Product\Product;
 use App\Models\User;
 use Database\Seeders\RolesAndPermissionsSeeder;
-use Filament\Facades\Filament;
-use Livewire\Livewire;
 use Tests\TestCase;
 
 class ProductRolePermissionsTest extends TestCase
 {
-    public function test_content_and_commercial_permissions_are_separate(): void
+    public function test_editor_gains_catalog_access_and_manager_keeps_existing_permissions(): void
     {
         $this->seed(RolesAndPermissionsSeeder::class);
-        $product = Product::factory()->create(['price' => 1000]);
+        $product = Product::factory()->create();
         $manager = User::factory()->create()->assignRole('manager');
         $editor = User::factory()->create()->assignRole('editor');
         $viewer = User::factory()->create()->assignRole('viewer');
 
-        $this->assertTrue($manager->can('updateCommercial', $product));
-        $this->assertFalse($manager->can('update', $product));
-        $this->assertFalse($manager->can('create', Product::class));
-        $this->assertFalse($manager->can('update categories'));
+        foreach ([$manager, $editor] as $operator) {
+            $this->assertTrue($operator->can('update', $product));
+            $this->assertTrue($operator->can('create', Product::class));
+            $this->assertTrue($operator->can('update categories'));
+            $this->assertTrue($operator->can('update attributes'));
+            $this->assertFalse($operator->can('delete', $product));
+        }
         $this->assertTrue($manager->can('update orders'));
-        $this->assertTrue($editor->can('updateCommercial', $product));
-        $this->assertTrue($editor->can('update', $product));
-        $this->assertTrue($editor->can('create', Product::class));
-        $this->assertTrue($editor->can('update categories'));
+        $this->assertTrue($manager->can('viewAny catalog_sync'));
         $this->assertFalse($editor->can('update orders'));
-        $this->assertFalse($editor->can('delete', $product));
-        $this->assertFalse($viewer->can('updateCommercial', $product));
+        $this->assertFalse($viewer->can('update', $product));
 
         $this->actingAs($manager);
         $this->assertTrue(PrivatePriceLinkResource::canCreate());
+        $this->assertTrue(PrivatePriceLinkResource::canEdit(new \App\Models\Pricing\PrivatePriceLink));
+        $this->assertFalse(PrivatePriceLinkResource::canDelete(new \App\Models\Pricing\PrivatePriceLink));
         $this->actingAs($editor);
         $this->assertFalse(PrivatePriceLinkResource::canCreate());
-    }
-
-    public function test_manager_can_change_prices_without_editing_product_content(): void
-    {
-        $this->seed(RolesAndPermissionsSeeder::class);
-        $manager = User::factory()->create()->assignRole('manager');
-        $product = Product::factory()->create(['name' => 'Original', 'price' => 1000, 'is_variable' => false]);
-        $this->actingAs($manager);
-        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
-
-        Livewire::test(ListProducts::class)
-            ->assertTableActionHidden('edit', $product)
-            ->callTableAction('editCommercialPrices', $product, data: ['product_id' => $product->id, 'price' => 1250, 'original_price' => 1500])
-            ->assertHasNoTableActionErrors();
-
-        $this->assertEquals(1250, $product->fresh()->price);
-        $this->assertEquals(1500, $product->fresh()->original_price);
-        $this->assertSame('Original', $product->fresh()->name);
     }
 }

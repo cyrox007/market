@@ -43,7 +43,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Vanilo\Product\Models\ProductState;
 
-class ProductVariantsRelationManager extends ProductContentRelationManager
+class ProductVariantsRelationManager extends RelationManager
 {
     private const EXTERNAL_ID_TAKEN = 'Этот код 1С уже закреплён за другим товаром или торговым предложением.';
 
@@ -100,15 +100,14 @@ class ProductVariantsRelationManager extends ProductContentRelationManager
                         ->label('Цена')
                         ->prefix('₽')
                         ->required()
-                        ->disabled(fn (): bool => $parentProduct->is_sellable_bundle || (auth()->check() && ! auth()->user()->can('update product_commercial')))
-                        ->dehydrated(fn (): bool => ! $parentProduct->is_sellable_bundle && (! auth()->check() || auth()->user()->can('update product_commercial')))
+                        ->disabled(fn (): bool => (bool) $parentProduct->is_sellable_bundle)
+                        ->dehydrated(fn (): bool => ! $parentProduct->is_sellable_bundle)
                         ->default(fn() => $parentProduct->is_sellable_bundle ? 0 : $parentProduct->price)
                         ->helperText($parentProduct->is_sellable_bundle
                             ? 'Цена комплекта формируется суммой цен конкретных SKU в модальном редакторе «Состав комплекта».'
                             : 'Цена вариации'),
 
                     DecimalProductInput::make('original_price')
-                        ->disabled(fn (): bool => auth()->check() && ! auth()->user()->can('update product_commercial'))
                         ->label('Старая цена')
                         ->default($transferCode ? $parentProduct->original_price : null)
                         ->prefix('₽')
@@ -426,11 +425,6 @@ class ProductVariantsRelationManager extends ProductContentRelationManager
 
     public static function createOffer(Product $parentProduct, array $data, ?string $formPath): Product
     {
-        if (auth()->check() && ! auth()->user()->can('update product_commercial')) {
-            $data['price'] = 0;
-            unset($data['original_price'], $data['bundle_price']);
-        }
-
         $data['is_variable'] = false;
         $data['parent_product_id'] = $parentProduct->id;
 
@@ -741,9 +735,7 @@ class ProductVariantsRelationManager extends ProductContentRelationManager
                             ];
                         }
                         \Illuminate\Support\Facades\DB::transaction(function () use ($record, $rows, $data): void {
-                            if (auth()->user()?->can('update product_commercial')) {
-                                $record->forceFill(['bundle_price' => $data['bundle_price'] ?? null])->save();
-                            }
+                            $record->forceFill(['bundle_price' => $data['bundle_price'] ?? null])->save();
                             app(\App\Services\Product\SellableBundle::class)->saveOfferComposition($record, $rows);
                         });
                         Notification::make()->title('Состав предложения сохранён')->success()->send();
@@ -808,9 +800,6 @@ class ProductVariantsRelationManager extends ProductContentRelationManager
                                 app(SyncVariantVariationAttributesAction::class)->execute($record, $data, $parent);
                             }
                             unset($data['offer_attributes']);
-                            if (auth()->check() && ! auth()->user()->can('update product_commercial')) {
-                                unset($data['price'], $data['original_price'], $data['bundle_price']);
-                            }
                             SyncVariantVariationAttributesAction::stripVariationFormKeys($data);
                             self::saveWithExternalIdValidation(function () use ($record, $data): Product {
                                 $record->update($data);

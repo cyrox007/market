@@ -13,7 +13,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Validation\ValidationException;
 
-class SellableBundleComponentsRelationManager extends ProductContentRelationManager
+class SellableBundleComponentsRelationManager extends RelationManager
 {
     protected static string $relationship = 'sellableBundleComponents';
     protected static ?string $title = 'Состав продаваемого комплекта (конкретные SKU)';
@@ -38,7 +38,6 @@ class SellableBundleComponentsRelationManager extends ProductContentRelationMana
             ])
             ->headerActions([
                 Action::make('bundlePrice')
-                    ->authorize(fn (): bool => auth()->user()?->can('update product_commercial') ?? false)
                     ->label('Цена комплекта')
                     ->form([\App\Filament\Forms\BundlePriceField::make()])
                     ->fillForm(fn (): array => ['bundle_price' => $this->getOwnerRecord()->bundle_price])

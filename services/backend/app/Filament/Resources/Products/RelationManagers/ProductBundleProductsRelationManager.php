@@ -19,7 +19,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Support\Facades\Log;
 
-class ProductBundleProductsRelationManager extends ProductContentRelationManager
+class ProductBundleProductsRelationManager extends RelationManager
 {
     protected static string $relationship = 'bundleProducts';
 
