@@ -14,7 +14,8 @@ mkdirSync(artifacts, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 let lock;
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 950 } });
+  const page = await context.newPage();
   const trigger = page.getByTestId('staff-notifications-trigger');
   // Filament's teleported outer wrapper has a zero-sized box; its native fixed window is visible.
   const tray = page.getByTestId('staff-notifications-tray').locator('.fi-modal-window');
@@ -388,7 +389,7 @@ try {
 
   // Browser timers run in Chromium. Advance its clock rather than shorten
   // production polling, Retry-After or AbortController timings.
-  const other = await page.context().newPage();
+  const other = await context.newPage();
   const otherBell = other.getByTestId('staff-notifications-trigger');
   const otherTray = other.getByTestId('staff-notifications-tray').locator('.fi-modal-window');
   const otherRows = other.getByTestId('staff-notification-row');
@@ -396,8 +397,8 @@ try {
     const element = document.querySelector('[data-testid=staff-notifications-count]');
     return n === 0 ? !element?.getClientRects().length : element?.textContent.trim() === String(n);
   }, expected);
-  const advance = async (ms = 30001, tab = other) => {
-    await tab.clock.fastForward(ms);
+  const advance = async (ms = 30001) => {
+    await context.clock.fastForward(ms);
     // Allow Chromium's network instrumentation to deliver a dispatched request.
     await new Promise(resolve => setTimeout(resolve, 75));
   };
@@ -439,10 +440,10 @@ try {
     return route.fulfill({ status: mode, json: {} });
   });
 
-  await page.clock.install();
+  // The pinned Playwright clock is shared by all pages in this context.
+  await context.clock.install();
   await page.reload();
   await waitBadge(2);
-  await other.clock.install();
   await other.goto(origin + '/office/products/1/edit');
   await other.bringToFront();
   await otherBell.waitFor();
@@ -451,7 +452,7 @@ try {
   const beforeMain = mainAttempts;
   await page.bringToFront();
   const fromMain = countResponse(200, page);
-  await advance(30001, page);
+  await advance();
   assert.equal((await (await fromMain).json()).count, 2);
   assert.equal(mainAttempts - beforeMain, 1);
   await other.bringToFront();
