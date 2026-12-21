@@ -130,14 +130,20 @@ const slide = (role, i) => ({
   link: '/catalog', button_text: 'Смотреть каталог', badge_text: 'Акция',
 });
 const galleryAttempts = new Map();
-const heroAttempts = new Map();
+const heroRetryAllowed = new Set();
 let heroFaultArmed = false;
 const api = createServer((req,res)=>{
   const parsed = new URL(req.url,'http://127.0.0.1');
   const path=parsed.pathname;
   if (galleryFixture && process.env.A08_HERO_RECOVERY === '1' && path === '/__fixture/a08-arm-hero-fault' && req.method === 'POST') {
-    heroAttempts.clear();
+    heroRetryAllowed.clear();
     heroFaultArmed = true;
+    return res.writeHead(204).end();
+  }
+  if (heroFaultArmed && path === '/__fixture/a08-allow-hero-retry' && req.method === 'POST') {
+    const index = parsed.searchParams.get('index');
+    if (!['0','4'].includes(index)) return res.writeHead(400).end();
+    heroRetryAllowed.add(`/img/product-${index}-desktop.jpg`);
     return res.writeHead(204).end();
   }
   if(path==='/audit-other')return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end('<!doctype html><title>Distinct synthetic document</title><p>Navigation fixture</p>');
@@ -151,10 +157,8 @@ const api = createServer((req,res)=>{
     imageEvents.push({path,at:Date.now()});
     if (productContract && path.includes('broken-img')) return res.writeHead(404).end();
     const heroFault = heroFaultArmed && /^\/img\/product-(0|4)-desktop\.jpg$/.test(path);
-    if (heroFault) {
-      const previous = heroAttempts.get(path) ?? 0;
-      heroAttempts.set(path, previous + 1);
-      if (previous === 0) return res.writeHead(503, {'Cache-Control':'no-store'}).end();
+    if (heroFault && !heroRetryAllowed.has(path)) {
+      return res.writeHead(503, {'Cache-Control':'no-store'}).end();
     }
     if (galleryFixture && path.includes('card-err')) {
       const previous = galleryAttempts.get(path) ?? 0;

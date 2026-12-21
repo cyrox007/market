@@ -528,8 +528,12 @@ try {
         const failed = await firstFailures[position];
         assert.equal(failed.status(),503);
         await hero.waitFor({state:'detached'});
+        // WebKit может отдельно запросить SSR preload и затем сам img.
+        // Когда сломанный кадр уже убран, галерея не запускает новые запросы.
+        const initialRequests = requests.slice(from).filter(url=>matchHero(url,index)).length;
+        assert(initialRequests>=1);
         await wait(300);
-        assert.equal(requests.slice(from).filter(url=>matchHero(url,index)).length,1);
+        assert.equal(requests.slice(from).filter(url=>matchHero(url,index)).length,initialRequests);
         const link=galleryLink(card);
         await link.focus();
         await page.keyboard.press('ArrowRight');
@@ -538,6 +542,8 @@ try {
         assert.equal(await link.evaluate(el=>el===document.activeElement),true);
         const expectedLink = `/product/fixture-chair-${index}`;
         assert.equal(await link.getAttribute('href'),expectedLink);
+        const enable = await fetch(`http://127.0.0.1:${port}/__fixture/a08-allow-hero-retry?index=${index}`,{method:'POST'});
+        assert.equal(enable.status,204);
         const request=page.waitForRequest(r=>matchHero(r.url(),index));
         const retry=page.waitForResponse(r=>matchHero(r.url(),index)&&r.status()===200);
         const start=performance.now();
@@ -556,9 +562,9 @@ try {
         await photo.locator(`img[src*="/img/product-${index}-desktop.jpg"]:not(.invisible)`).waitFor();
         assert.equal(await currentSegment(card).count(),1);
         assert.equal(await card.locator('[data-card-gallery-segment]').first().getAttribute('aria-current'),'true');
-        assert.equal(requests.slice(from).filter(url=>matchHero(url,index)).length,2);
+        assert.equal(requests.slice(from).filter(url=>matchHero(url,index)).length,initialRequests+1);
         report.flow.heroRecovery.push({index,belowFold,priority:index===0,failedStatus:503,successStatus:200,sameUrl:true,
-          retainedPrevious:true, automaticRetries:0, requestCount:2, keptFocus:true, keptRoute:true, elapsedMs:Math.round(performance.now()-start)});
+          retainedPrevious:true, automaticRetries:0, initialRequests, deliberateRetries:1, keptFocus:true, keptRoute:true, elapsedMs:Math.round(performance.now()-start)});
       }
     } finally {await recovery.close();}
   }
