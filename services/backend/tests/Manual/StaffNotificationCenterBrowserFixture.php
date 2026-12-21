@@ -141,6 +141,14 @@ if (in_array($argv[1] ?? null, ['revoke-panel', 'restore-panel'], true)) {
 
     exit(0);
 }
+if (($argv[1] ?? null) === 'reset-unread') {
+    // Только оператор из изолированной тестовой БД: между браузерными
+    // сценариями сохраняем журнал и обнуляем начальный счетчик.
+    User::query()->where('email', 'admin-session-smoke@example.test')->sole()
+        ->unreadNotifications()->update(['read_at' => now()]);
+
+    exit(0);
+}
 $product = Product::query()->where('sku', 'ADMIN-SESSION-SMOKE')->sole();
 $offset = (int) ($argv[1] ?? 0);
 $count = (int) ($argv[2] ?? 0);
