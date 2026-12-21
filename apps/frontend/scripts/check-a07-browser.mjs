@@ -246,7 +246,15 @@ try {
             rendered:!!document.getElementById('root')?.firstElementChild,
             paint:performance.getEntriesByType('paint').map(e=>[e.name,e.startTime]),sections:sections.length};
         },kind);
+        if (version === 'C') assert.equal(data.rootFont, 16, 'fixed root font size');
         if(version==='C' && ['catalog','search'].includes(kind)) {
+          const card = page.locator('.storefront-listing-card').first();
+          const titleFont = await card.locator('[data-product-title]').evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+          const priceFont = await card.locator('.storefront-card-pricing .text-20').first()
+            .evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+          assert.equal(titleFont, 18, 'fixed card title font size');
+          assert.equal(priceFont, width >= 980 && width < 1320 ? 18 : 20, 'fixed card price font size');
+          Object.assign(data, { titleFont, priceFont });
           const expected = width<550 ? 1 : width<769 ? 2 : width<1024 ? 3 : width<2048 ? 4 : 5;
           assert.equal(data.grid?.cols?.split(' ').length,expected,'unexpected catalogue column count');
           assert.equal(data.firstRowCards,expected,'unexpected rendered first-row product count');
@@ -254,7 +262,6 @@ try {
             assert.equal(data.dpr,deviceScaleFactor,'unexpected device scale factor');
             assert.equal(expected,4,'Full HD stays four-column at all tested scales');
             assert.ok(data.firstCard.w>=280,'Full HD card is too narrow');
-            assert.equal(data.rootFont,width>=1600?18:16,'unexpected root font size');
           }
           assert.ok(data.scrollWidth<=data.clientWidth,'horizontal document overflow');
           assert.deepEqual(errors,[],'page or hydration errors');
@@ -267,7 +274,7 @@ try {
             const description = page.locator('#product-panel-description p').first();
             await description.evaluate(el => el.scrollIntoView({block: 'center', behavior: 'instant'}));
             const fontSize = await description.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
-            assert.equal(fontSize, data.rootFont, 'description should use 1rem');
+            assert.equal(fontSize, 16, 'product description should be 16px');
             data.descriptionFont = fontSize;
             await page.screenshot({path:join(out,`${version}-description-${dim}.jpg`),type:'jpeg',quality:85,animations:'disabled'});
           }

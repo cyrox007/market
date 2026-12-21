@@ -77,7 +77,7 @@ export default {
       },
 
       /**
-       * Кегли названы по размеру в px при базовом размере 16px, значения — в rem
+       * Кегли названы по размеру в px — так же, как переменные в Figma
        * (Inter-14-500 → text-14 font-medium). Числовые ключи не пересекаются
        * с дефолтной шкалой Tailwind (xs / sm / base / …), поэтому существующая
        * вёрстка не затрагивается.
@@ -86,21 +86,21 @@ export default {
        * макета. Значение 100 %, которое отдаёт инструмент чтения Figma, — это Auto.
        */
       fontSize: {
-        '8': ['0.5rem', { lineHeight: 'normal' }], // замерено: счётчик цветов «+8» на карточке
-        '10': ['0.625rem', { lineHeight: 'normal' }],
-        '12': ['0.75rem', { lineHeight: 'normal' }],
-        '13': ['0.8125rem', { lineHeight: 'normal' }], // подпись слайдера ниже 550
-        '14': ['0.875rem', { lineHeight: 'normal' }],
-        '15': ['0.9375rem', { lineHeight: 'normal' }], // замерено: левая колонка меню шапки
-        '16': ['1rem', { lineHeight: 'normal' }],
-        '18': ['1.125rem', { lineHeight: 'normal' }],
-        '20': ['1.25rem', { lineHeight: 'normal' }], // замерено: цена на карточке товара
-        '24': ['1.5rem', { lineHeight: 'normal' }],
-        '28': ['1.75rem', { lineHeight: 'normal' }], // заголовок баннера ниже 550
-        '32': ['2rem', { lineHeight: 'normal' }], // заголовок слайдера ниже 550
-        '36': ['2.25rem', { lineHeight: 'normal' }], // заголовок баннера под «Хит продаж»
-        '44': ['2.75rem', { lineHeight: 'normal' }], // заголовок слайдера ниже 980
-        '52': ['3.25rem', { lineHeight: 'normal' }],
+        '8': ['8px', { lineHeight: 'normal' }], // замерено: счётчик цветов «+8» на карточке
+        '10': ['10px', { lineHeight: 'normal' }],
+        '12': ['12px', { lineHeight: 'normal' }],
+        '13': ['13px', { lineHeight: 'normal' }], // подпись слайдера ниже 550
+        '14': ['14px', { lineHeight: 'normal' }],
+        '15': ['15px', { lineHeight: 'normal' }], // замерено: левая колонка меню шапки
+        '16': ['16px', { lineHeight: 'normal' }],
+        '18': ['18px', { lineHeight: 'normal' }],
+        '20': ['20px', { lineHeight: 'normal' }], // замерено: цена на карточке товара
+        '24': ['24px', { lineHeight: 'normal' }],
+        '28': ['28px', { lineHeight: 'normal' }], // заголовок баннера ниже 550
+        '32': ['32px', { lineHeight: 'normal' }], // заголовок слайдера ниже 550
+        '36': ['36px', { lineHeight: 'normal' }], // заголовок баннера под «Хит продаж»
+        '44': ['44px', { lineHeight: 'normal' }], // заголовок слайдера ниже 980
+        '52': ['52px', { lineHeight: 'normal' }],
       },
 
       borderRadius: {

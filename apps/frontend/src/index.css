@@ -6,14 +6,14 @@
 @tailwind utilities;
 
 @layer base {
-  /* Корневой кегль следует пользовательской настройке шрифта браузера. */
+  /* Фиксированная база 16px сохраняет кегли и отступы витрины. */
   /*
    * Место под полосу прокрутки занято всегда: иначе при открытии шторки (overflow: hidden)
    * полоса пропадает и страница сдвигается вбок. Полоса тонкая — market-docs/48.
    */
   html {
     @apply scroll-thin;
-    font-size: 100%;
+    font-size: 16px;
     /* Серая вспышка при касании вместо своего отклика кнопок (active:) */
     -webkit-tap-highlight-color: transparent;
   }
@@ -227,14 +227,6 @@
 @media (min-width: 1024px) {
   .storefront-grid.grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-/* At 100% scale a Full HD notebook otherwise has small text and controls.
-   Screen diagonal is unavailable to CSS; this applies to desktop windows too. */
-@media (min-width: 1600px) {
-  html {
-    font-size: 112.5%;
   }
 }
 
