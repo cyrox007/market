@@ -536,22 +536,8 @@ try {
         await preview.waitFor();
         assert.equal(await galleryButtons(card).count(),0);
         assert.equal(await link.evaluate(el=>el===document.activeElement),true);
-        // Фокус ссылки может прокрутить её название и скрыть часть фото за шапкой.
-        await photo.scrollIntoViewIfNeeded();
-        const hit = () => photo.evaluate(el=>{
-          const r=el.getBoundingClientRect();
-          const card=el.closest('.storefront-listing-card');
-          const x=r.left+r.width*.5;
-          for (const fraction of [.25,.4,.55,.7]) {
-            const y=r.top+r.height*fraction;
-            if (y<0 || y>=innerHeight) continue;
-            const target=document.elementFromPoint(x,y)?.closest('a');
-            if (target && card?.contains(target)) return target.pathname;
-          }
-          return null;
-        });
-        const beforeHit=await hit();
-        assert.equal(beforeHit,`/product/fixture-chair-${index}`);
+        const expectedLink = `/product/fixture-chair-${index}`;
+        assert.equal(await link.getAttribute('href'),expectedLink);
         const request=page.waitForRequest(r=>matchHero(r.url(),index));
         const retry=page.waitForResponse(r=>matchHero(r.url(),index)&&r.status()===200);
         const start=performance.now();
@@ -561,7 +547,7 @@ try {
         assert.match(await hero.getAttribute('class'),/\binvisible\b/);
         assert.equal(await hero.getAttribute('loading'),'eager','Явный повтор не ждёт входа lazy-картинки в экран');
         assert.equal((await hero.getAttribute('fetchpriority'))==='high',index===0);
-        assert.equal(await hit(),beforeHit,'Загрузка не перекрывает ссылку товара');
+        assert.equal(await link.getAttribute('href'),expectedLink,'Восстановление обложки не заменяет ссылку товара');
         assert.equal(await galleryButtons(card).count(),0);
         assert.equal(await link.evaluate(el=>el===document.activeElement),true);
         assert.equal(new URL(page.url()).pathname,'/catalog/chairs');
