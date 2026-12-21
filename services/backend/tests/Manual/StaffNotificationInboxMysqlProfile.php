@@ -12,6 +12,10 @@ use Spatie\Permission\Models\Role;
 require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+set_exception_handler(static function (Throwable $failure): never {
+    fwrite(STDERR, $failure::class.': '.$failure->getMessage().PHP_EOL);
+    exit(1);
+});
 $db = DB::connection();
 
 if (! $app->environment('testing') || $db->getDriverName() !== 'mysql'
@@ -39,6 +43,9 @@ $results = [];
 $plans = [];
 $notificationIndexes = array_unique(array_column(DB::select('SHOW INDEX FROM notifications'), 'Key_name'));
 $newIndexes = array_values(array_intersect(['notifications_inbox_timeline', 'notifications_inbox_unread'], $notificationIndexes));
+if (count($newIndexes) !== 2) {
+    throw new RuntimeException('Для сравнения нужны оба индекса N02 на актуальной схеме.');
+}
 
 function profiled(Closure $call): array
 {

@@ -86,7 +86,17 @@ jobs:
           grep -Fxq N01_MYSQL_RACE_PASS "$race_log"
 
       - name: Профиль истории и счётчика уведомлений на MySQL
-        run: php tests/Manual/StaffNotificationInboxMysqlProfile.php
+        run: |
+          set -euo pipefail
+          if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then
+            echo "Expected isolated MySQL CI services" >&2
+            exit 1
+          fi
+          php artisan migrate:fresh --force
+          rm -f /tmp/staff-notification-inbox-mysql.json
+          php tests/Manual/StaffNotificationInboxMysqlProfile.php
+          test -s /tmp/staff-notification-inbox-mysql.json
+          php -r '$e=json_decode(file_get_contents("/tmp/staff-notification-inbox-mysql.json"), true, 512, JSON_THROW_ON_ERROR); if (array_keys($e["sizes"]) !== [0, 100, 1000, 10000] || count($e["plans"][10000]["unread"]) < 1) { fwrite(STDERR, "Incomplete inbox profile\n"); exit(1); }'
 
       - name: Upload staff inbox MySQL evidence
         if: always()

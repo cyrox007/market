@@ -35,12 +35,14 @@ class AdminSvPanelProvider extends PanelProvider
             ])
             ->id('admin_sv')
             ->path('office')
-            ->databaseNotifications(
-                condition: fn (): bool => auth('web')->user()?->canAccessPanel($panel) === true,
-                livewireComponent: \App\Livewire\StaffNotificationCenter::class,
-                isLazy: false,
+            // В Filament 4.3 topbar напрямую монтирует штатный компонент
+            // без ACL Staff Notifications; используем штатную точку расширения.
+            ->renderHook(
+                PanelsRenderHook::GLOBAL_SEARCH_AFTER,
+                fn (): string => auth('web')->user()?->canAccessPanel($panel)
+                    ? view('filament.staff-notification-center')->render()
+                    : '',
             )
-            ->databaseNotificationsPolling(null)
             ->login()
             ->plugin(ThemeEdinburghPlugin::make())
             ->viteTheme('resources/css/filament/admin_sv/theme.css')
