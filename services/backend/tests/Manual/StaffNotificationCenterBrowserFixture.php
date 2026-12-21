@@ -106,6 +106,43 @@ if (PHP_SAPI === 'cli-server') {
 
     $kernel = $app->make(HttpKernel::class);
     $response = $kernel->handle($request);
+    // Один безопасный диагноз стенда: не печатаем сообщение, SQL,
+    // cookies, трассу, заголовки запроса или содержимое ответа.
+    if ($response->getStatusCode() === 500 && $request->isMethod('GET') && $request->is('office/staff-notifications/unread')) {
+        $error = $response->exception ?? null;
+        $projectRoot = realpath(__DIR__.'/../..').DIRECTORY_SEPARATOR;
+        $relativeLocation = static function (string $file, int $line) use ($projectRoot): string {
+            return str_starts_with($file, $projectRoot) ? substr($file, strlen($projectRoot)).':'.$line : '[external]';
+        };
+        $safeCode = static function (string $code): string {
+            return preg_match('/^[A-Z0-9]{1,10}$/D', $code) === 1 ? $code : 'none';
+        };
+        $trace = [];
+        for ($cause = $error; $cause instanceof Throwable && count($trace) < 3; $cause = $cause->getPrevious()) {
+            $frames = [];
+            foreach (array_slice($cause->getTrace(), 0, 7) as $frame) {
+                $frames[] = [
+                    'at' => $relativeLocation((string) ($frame['file'] ?? ''), (int) ($frame['line'] ?? 0)),
+                    'call' => ($frame['class'] ?? '').($frame['type'] ?? '').($frame['function'] ?? ''),
+                ];
+            }
+            $trace[] = [
+                'class' => $cause::class,
+                'code' => $safeCode((string) $cause->getCode()),
+                'sqlstate' => $cause instanceof PDOException ? $safeCode((string) ($cause->errorInfo[0] ?? '')) : null,
+                'at' => $relativeLocation($cause->getFile(), $cause->getLine()),
+                'frames' => $frames,
+            ];
+        }
+        $entry = json_encode(['status' => 500, 'exception' => $trace], JSON_INVALID_UTF8_SUBSTITUTE);
+        error_log('STAFF_SMOKE_UNREAD_500 '.$entry);
+        $artifact = '/tmp/staff-notifications-browser/unread-500.ndjson';
+        if (is_dir(dirname($artifact)) && (! is_file($artifact) || filesize($artifact) < 32768)) {
+            file_put_contents($artifact, $entry.PHP_EOL, FILE_APPEND | LOCK_EX);
+        }
+        $response->headers->set('X-Staff-Smoke-Error-Class', $trace[0]['class'] ?? 'none');
+        $response->headers->set('X-Staff-Smoke-Error-Code', $trace[0]['code'] ?? 'none');
+    }
     // После штатной авторизации и обработки удерживаем только ответ тестового GET.
     // Мьютекс сессии и транзакция БД в этом месте не удерживаются.
     if ($request->isMethod('GET') && $request->is('office/staff-notifications/unread')

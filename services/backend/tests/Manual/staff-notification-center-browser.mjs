@@ -1,10 +1,31 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const origin = 'http://127.0.0.1:19845';
 assert.equal(process.env.ADMIN_SESSION_BROWSER_SMOKE, '1');
+const selectedScenario = Number(process.env.STAFF_BROWSER_SCENARIO || 0);
+if (!selectedScenario) {
+  // A rejected Playwright waiter or a stuck browser must never hide the other
+  // regressions. Use the same Laravel stand, but isolate each browser process.
+  const failed = [];
+  for (const id of [1, 2, 3, 4, 5]) {
+    const result = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], {
+      env: { ...process.env, STAFF_BROWSER_SCENARIO: String(id) },
+      stdio: 'inherit',
+      timeout: 180000,
+    });
+    if (result.status !== 0 || result.error) {
+      failed.push(id);
+      console.error('FAIL: процесс Chromium #' + id, result.error ?? result.signal ?? result.status);
+    }
+  }
+  assert.deepEqual(failed, [], 'Независимые сценарии Chromium должны пройти все пять проверок.');
+  process.exit(0);
+}
+assert([1, 2, 3, 4, 5].includes(selectedScenario), 'Неизвестный сценарий Chromium.');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
 const helper = 'tests/Manual/AdminSessionBrowserFixture.php';
 const fixture = 'tests/Manual/StaffNotificationCenterBrowserFixture.php';
@@ -23,7 +44,9 @@ const historyLoads = response => {
   return Number(value);
 };
 
+let scenarioIndex = 0;
 async function scenario(name, seed, run) {
+  if (++scenarioIndex !== selectedScenario) return;
   let context;
   const cleanup = [];
   try {
@@ -378,7 +401,10 @@ try {
       const serverAfterMarkAll = await page.request.get(origin + '/office/staff-notifications/unread', {
         headers: { Accept: 'application/json' },
       });
-      assert.equal(serverAfterMarkAll.status(), 200);
+      assert.equal(serverAfterMarkAll.status(), 200, 'GET после массовой отметки: ' + JSON.stringify({
+        errorClass: serverAfterMarkAll.headers()['x-staff-smoke-error-class'],
+        code: serverAfterMarkAll.headers()['x-staff-smoke-error-code'],
+      }));
       assert.equal((await serverAfterMarkAll.json()).count, 0, 'После успешного POST серверный счётчик должен быть пуст.');
       const markAllPayload = await afterMarkAll.json();
       const dispatchedCount = markAllPayload.components
