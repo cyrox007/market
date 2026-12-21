@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
@@ -17,6 +17,8 @@ const port = Number(process.env.A06_API_PORT ?? '19450');
 const origin = `http://127.0.0.1:${port + 1}`;
 const baseline = process.env.A08_BASELINE === '1';
 const engine = process.env.ENGINE ?? 'chromium';
+const compare = process.env.A08_COMPARE_REPORT ? JSON.parse(readFileSync(process.env.A08_COMPARE_REPORT,'utf8')) : null;
+if (engine === 'webkit' && !baseline) assert(compare?.baseline, 'Для WebKit требуется профиль исходной витрины');
 const fixture = spawn(process.execPath, [fileURLToPath(new URL('./check-a06-review.mjs', import.meta.url))], {
   env: { ...process.env, A06_API_PORT: String(port), A06_APP: app, A06_OUTPUT: out, A06_FIXTURE_ONLY: '1',
     A06_WAIT_ATTEMPTS: '1000', AUTH_MODE: 'guest', A07_FIXTURE: '1', A08_FIXTURE: '1',
@@ -95,17 +97,26 @@ try {
     await open('/catalog/chairs');
     for (const width of widthMatrix) {
       await page.setViewportSize({width,height:720});
+      await page.waitForFunction(width => innerWidth === width, width);
+      await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
       const row = await page.evaluate((selector) => {
         const cards = [...document.querySelectorAll(selector)];
         const first = cards[0].getBoundingClientRect();
         const photo = cards[0].querySelector('.storefront-card-photo').getBoundingClientRect();
         return { count: cards.filter(c => Math.abs(c.getBoundingClientRect().top-first.top)<1).length,
-          width: photo.width, height:photo.height, overflow: document.documentElement.scrollWidth>innerWidth };
+          width: photo.width, height:photo.height, innerWidth, clientWidth:document.documentElement.clientWidth, overflow: document.documentElement.scrollWidth>innerWidth };
       },cardSelector);
       assert(Math.abs(row.width-row.height)<1, `Геометрия фото ${width}: ${JSON.stringify(row)}`);
       assert(!row.overflow, `Горизонтальный скролл на ${width}px`);
-      if (width>=1023) assert.equal(row.count,width<1024?3:width<1920?4:5);
-      report.responsive.push({width,...row});
+      report.responsive.push({...row, photoWidth:row.width, width});
+      if (engine === 'webkit' && compare) {
+        const expected = compare.responsive.find(sample=>sample.width===width);
+        assert(expected, 'Нет исходного замера WebKit для '+width+'px');
+        assert.equal(row.count,expected.count, 'Количество колонок WebKit при '+width+'px');
+        assert(Math.abs(row.width-expected.photoWidth)<1, 'Ширина фото WebKit при '+width+'px');
+      } else if (engine !== 'webkit' && width>=1023) {
+        assert.equal(row.count,width<1024?3:width<1920?4:5, 'Количество колонок при '+width+'px');
+      }
     }
     await page.setViewportSize({width:1024,height:680});
     const card = page.locator(cardSelector).first();
