@@ -243,11 +243,20 @@ try {
         document.querySelector(selector)?.querySelector('.storefront-card-photo img:not(.invisible)')?.getAttribute('src')?.includes(suffix),
       {suffix,selector:cardSelector});
       await page.mouse.move(1,1);
-      const noHit = await next.evaluate(el => {
+      const offCardArrow = await next.evaluate(el => {
         const {x,y,width,height} = el.getBoundingClientRect();
-        return !el.contains(document.elementFromPoint(x+width/2,y+height/2));
+        const hits = el.contains(document.elementFromPoint(x+width/2,y+height/2));
+        return {hits, opacity:Number(getComputedStyle(el.parentElement).opacity), canHover:matchMedia('(hover: hover)').matches};
       });
-      assert(noHit,'Невидимая стрелка не должна перехватывать клик');
+      if (offCardArrow.canHover || offCardArrow.opacity === 0) {
+        assert.equal(offCardArrow.opacity,0,'Стрелки не видны вне наведения или фокуса');
+        assert.equal(offCardArrow.hits,false,'Невидимая стрелка не должна перехватывать клик');
+      } else {
+        // Некоторые headless-движки сообщают hover:none. В этом режиме
+        // стрелки видимы без наведения и должны оставаться нажимаемыми.
+        assert(offCardArrow.opacity>0 && offCardArrow.hits);
+      }
+      report.flow.arrowOutsideHover=offCardArrow;
       await prev.focus();
       await page.keyboard.press('Tab');
       assert(await next.evaluate(el=>el===document.activeElement));
