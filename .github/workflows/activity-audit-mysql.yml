@@ -71,6 +71,23 @@ jobs:
         run: vendor/bin/phpunit tests/Feature/Admin/ActivityAuditTest.php
       - name: 1C permissions migration on MySQL
         run: vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
+      - name: Служебные уведомления на MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php
+          vendor/bin/phpunit tests/Feature/Services/StaffNotificationInboxTest.php
+          if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then
+            echo "Expected isolated MySQL CI services" >&2
+            exit 1
+          fi
+          php artisan migrate:fresh --force
+          set -o pipefail
+          race_log=$(mktemp)
+          php tests/Manual/StaffNotificationsMysqlRace.php | tee "$race_log"
+          grep -Fxq N01_MYSQL_RACE_PASS "$race_log"
+      - name: Регрессия тайм-аутов админки
+        run: |
+          vendor/bin/phpunit tests/Feature/Admin/CatalogCardAttentionTest.php
+          vendor/bin/phpunit tests/Feature/Admin/AdminSessionRecoveryTest.php
       - name: Bounded synthetic audit workload
         run: php artisan migrate --force && php tests/Manual/ActivityAuditMysqlSmoke.php
 

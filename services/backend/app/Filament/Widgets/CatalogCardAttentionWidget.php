@@ -28,13 +28,17 @@ class CatalogCardAttentionWidget extends Widget
         abort_unless(static::canView(), 403);
         $run = CatalogCardAuditRun::latestCompleted();
         $lastAttempt = CatalogCardAuditRun::query()->latest('id')->first();
-        $imports = DB::table('catalog_transfer_rows as imported')
+        // Последняя Ozon-строка определяется до фильтрации ошибок: успешный
+        // повторный импорт должен скрывать предыдущую проблему.
+        $latestOzonRows = DB::table('catalog_transfer_rows')
+            ->selectRaw('MAX(id) as id')
+            ->whereNotNull('applied_product_id')
+            ->whereNotNull('source->ozon_product_id')
+            ->groupBy('applied_product_id');
+        $imports = DB::query()->fromSub($latestOzonRows, 'latest_ozon')
+            ->join('catalog_transfer_rows as imported', 'imported.id', '=', 'latest_ozon.id')
             ->join('products', 'products.id', '=', 'imported.applied_product_id')
-            ->whereNotNull('imported.source->ozon_product_id')
-            ->whereJsonLength('imported.result->issues', '>', 0)
-            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('catalog_transfer_rows as newer')
-                ->whereColumn('newer.applied_product_id', 'imported.applied_product_id')->whereColumn('newer.id', '>', 'imported.id')
-                ->whereNotNull('newer.source->ozon_product_id'));
+            ->whereJsonLength('imported.result->issues', '>', 0);
         $importCount = (clone $imports)->count();
         $importItems = $imports->orderByDesc('imported.id')->limit(10)->get([
             'products.id', 'products.name', 'imported.code', 'imported.result',
