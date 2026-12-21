@@ -403,6 +403,16 @@ try {
     await new Promise(resolve => setTimeout(resolve, 75));
   };
   const countResponse = (status, tab = other) => tab.waitForResponse(res => isPoll(res.request()) && res.status() === status, { timeout: 8000 });
+  const stage = async (promise, description) => {
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(description)), 6500);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   let otherAttempts = 0;
   let mainAttempts = 0;
   let maxOtherInFlight = 0;
@@ -426,8 +436,14 @@ try {
     if (!mode) return route.continue();
     responseMode = undefined;
     if (mode === 'stale') {
-      const response = await route.fetch();
-      heldPollStarted(await response.json());
+      let response;
+      try {
+        response = await route.fetch({ timeout: 5000 });
+        heldPollStarted({ status: response.status(), payload: await response.json() });
+      } catch (error) {
+        heldPollStarted({ error: error.message });
+        return route.abort().catch(() => {});
+      }
       await heldPollBarrier;
       return route.fulfill({ response });
     }
@@ -467,14 +483,20 @@ try {
   let heldPoll = new Promise(resolve => { heldPollStarted = resolve; });
   heldPollBarrier = new Promise(resolve => { releaseHeldPoll = resolve; });
   responseMode = 'stale';
-  const staleResponse = countResponse(200);
+  let staleResponse;
   const beforeStale = otherAttempts;
   try {
     await advance();
-    assert.equal((await heldPoll).count, 2);
+    const held = await stage(heldPoll, 'Не достигнут обработчик задержанного GET счётчика.');
+    assert.equal(held.status, 200, held.error ?? 'Задержанный GET должен быть штатным, успешным запросом.');
+    assert.equal(held.payload.count, 2);
     assert.equal(otherAttempts - beforeStale, 1);
-    await other.getByTestId('staff-notification-read').first().click();
-    await badgeOn(1);
+    const marked = other.waitForResponse(item => calls(item.request(), 'markRead'), { timeout: 6500 });
+    await other.getByTestId('staff-notification-read').first().click({ timeout: 6500 });
+    assert.equal((await marked).status(), 200, 'Открытый центр должен успешно отметить одну запись.');
+    await stage(badgeOn(1), 'Новый результат отметки не отрисован до отложенного GET.');
+    // Measure delivery only after the prior, intentionally held transfer is released.
+    staleResponse = countResponse(200);
   } finally {
     releaseHeldPoll();
   }
