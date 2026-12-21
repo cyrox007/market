@@ -16,7 +16,8 @@ let lock;
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
   const trigger = page.getByTestId('staff-notifications-trigger');
-  const tray = page.getByTestId('staff-notifications-tray');
+  // Filament's teleported outer wrapper has a zero-sized box; its native fixed window is visible.
+  const tray = page.getByTestId('staff-notifications-tray').locator('.fi-modal-window');
   const badge = page.getByTestId('staff-notifications-count');
   const rows = page.getByTestId('staff-notification-row');
   const seenPolls = [];
