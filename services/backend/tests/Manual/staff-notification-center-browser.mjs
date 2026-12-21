@@ -192,12 +192,30 @@ try {
   });
   assert.equal(serverAfterMarkAll.status(), 200);
   assert.equal((await serverAfterMarkAll.json()).count, 0, 'После успешного POST серверный счётчик должен быть пуст.');
+  const markAllPayload = await afterMarkAll.json();
+  const dispatchedCount = markAllPayload.components
+    ?.flatMap(component => component.effects?.dispatches ?? [])
+    .find(event => event.name === 'staff-notification-count-updated')?.params?.count;
+  assert.equal(dispatchedCount, 0, 'Успешная массовая отметка должна доставить клиенту событие с нулём.');
   try {
     await waitBadge(0);
   } catch (error) {
+    const browserBadge = await trigger.evaluate(button => {
+      let root = button;
+      while (root && !root.hasAttribute('wire:id')) root = root.parentElement;
+      const state = window.Alpine.$data(root);
+      return {
+        componentBadge: window.Livewire.find(root.getAttribute('wire:id')).$get('badge'),
+        alpineCount: state.count,
+        blocked: state.blocked,
+        disposed: state.disposed,
+        label: button.getAttribute('aria-label'),
+      };
+    });
     throw new Error('Счётчик сервера 0, но браузер сохранил видимый бейдж: ' + JSON.stringify({
       badge: await badge.allTextContents(),
       polls: seenPolls.slice(-5),
+      browserBadge,
     }), { cause: error });
   }
   await page.reload();

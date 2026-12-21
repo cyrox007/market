@@ -15,6 +15,8 @@
         retryAt: 0,
         init() {
             this.interval = window.setInterval(() => this.refreshBadge(), 30000)
+            // Livewire reconciles its badge in the snapshot independently of the event.
+            this.$watch('$wire.badge', value => this.receiveCount(value))
 
             // Livewire handles the expiry prompt for its own requests. Redact this center
             // on a denied request that belongs solely to it, not to another panel action.
@@ -136,7 +138,7 @@
         x-bind:aria-label="blocked ? 'Служебные уведомления недоступны. Обновите страницу.' : (count > 0 ? 'Служебные уведомления. Непрочитанных: ' + count : 'Служебные уведомления')"
     >
         <x-slot name="badge">
-            <span x-cloak x-show="count > 0" aria-live="polite">
+            <span wire:ignore x-cloak x-show="count > 0" aria-live="polite">
                 <x-filament::badge size="xs">
                     <span x-text="count" data-testid="staff-notifications-count">{{ $badge }}</span>
                 </x-filament::badge>
