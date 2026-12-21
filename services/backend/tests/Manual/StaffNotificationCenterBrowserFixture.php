@@ -7,6 +7,7 @@ use App\Services\StaffNotifications\LinksStaffNotificationTarget;
 use App\Services\StaffNotifications\StaffNotificationTarget;
 use App\Services\StaffNotifications\StaffNotifications;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
@@ -83,7 +84,17 @@ if (PHP_SAPI === 'cli-server') {
     }
 
     define('LARAVEL_START', microtime(true));
-    $app->booted($register);
+    $historyQueries = 0;
+    $app->booted(static function () use ($register, &$historyQueries): void {
+        $register();
+        DB::listen(static function (QueryExecuted $query) use (&$historyQueries): void {
+            // Отдельно считаем загрузку полных записей по ID. Проекция счётчика не входит.
+            $sql = strtolower($query->sql);
+            if (str_starts_with($sql, 'select * from "notifications"') && str_contains($sql, '"notifications"."id" in (')) {
+                $historyQueries++;
+            }
+        });
+    });
     $request = Request::capture();
     $coordination = getenv('STAFF_SMOKE_OVERLAP_DIR');
     $expectedDirectory = dirname((string) getenv('DB_DATABASE')).'/market-staff-overlap';
@@ -112,6 +123,7 @@ if (PHP_SAPI === 'cli-server') {
         }
     }
     $response->headers->set('X-Staff-Smoke-Worker', (string) getmypid());
+    $response->headers->set('X-Staff-Smoke-History-Queries', (string) $historyQueries);
     $response->send();
     $kernel->terminate($request, $response);
     return true;
@@ -119,6 +131,16 @@ if (PHP_SAPI === 'cli-server') {
 
 $app->make(Kernel::class)->bootstrap();
 $register();
+if (in_array($argv[1] ?? null, ['revoke-panel', 'restore-panel'], true)) {
+    $operator = User::query()->where('email', 'admin-session-smoke@example.test')->sole();
+    if ($argv[1] === 'revoke-panel') {
+        $operator->removeRole('super_admin');
+    } else {
+        $operator->assignRole('super_admin');
+    }
+
+    exit(0);
+}
 $product = Product::query()->where('sku', 'ADMIN-SESSION-SMOKE')->sole();
 $offset = (int) ($argv[1] ?? 0);
 $count = (int) ($argv[2] ?? 0);

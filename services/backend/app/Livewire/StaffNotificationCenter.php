@@ -20,7 +20,7 @@ final class StaffNotificationCenter extends Component
     #[Locked]
     public int $badge = 0;
 
-    #[Locked]
+    // The browser may defer a close until its next Livewire request. Only openCenter may open it.
     public bool $opened = false;
 
     #[Locked]
@@ -42,10 +42,19 @@ final class StaffNotificationCenter extends Component
     public function openCenter(): void
     {
         $this->syncBadge($this->recipient());
+        $this->resetCenter();
         $this->opened = true;
-        $this->unreadOnly = false;
-        $this->before = null;
         $this->dispatch('open-modal', id: 'staff-notifications-center');
+    }
+
+    public function updatingOpened(mixed $value): void
+    {
+        abort_unless($value === false, 404);
+    }
+
+    public function updatedOpened(): void
+    {
+        $this->resetCenter();
     }
 
     public function showMore(): void
@@ -95,6 +104,7 @@ final class StaffNotificationCenter extends Component
         $url = $this->inbox()->targetUrlFor($recipient, $id);
         abort_unless($url !== null, 404);
 
+        $this->resetCenter();
         $this->redirect($url);
     }
 
@@ -113,6 +123,14 @@ final class StaffNotificationCenter extends Component
         }
 
         return view('livewire.staff-notification-center', compact('notifications', 'targetTypes'));
+    }
+
+    private function resetCenter(): void
+    {
+        $this->opened = false;
+        $this->unreadOnly = false;
+        $this->before = null;
+        $this->next = null;
     }
 
     private function recipient(): User

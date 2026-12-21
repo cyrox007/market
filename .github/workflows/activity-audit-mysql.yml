@@ -368,3 +368,80 @@ jobs:
             /tmp/catalog-split-benchmark/fpm-workers.txt
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Сравнение HTTP-счётчика N02 до и после
+        env:
+          STAFF_INBOX_HTTP_PROFILE: '1'
+          APP_URL: http://127.0.0.1:19847
+          CACHE_STORE: database
+          SESSION_DRIVER: database
+          SESSION_BLOCK_STORE: database
+          SESSION_SECURE_COOKIE: 'false'
+          APP_DEBUG: 'false'
+        run: |
+          set -euo pipefail
+          if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then
+            echo "Expected isolated MySQL CI services" >&2
+            exit 1
+          fi
+          base=ed4a9b0cfed28cc579e8f4454cfdf9fb0b3b3abf
+          git fetch --no-tags --depth=1 origin "$base"
+          test "$(git rev-parse FETCH_HEAD)" = "$base"
+          root=$(mktemp -d)
+          output=/tmp/staff-inbox-http-profile
+          mkdir -p "$output"
+          chmod 700 "$root"
+          controller=app/Http/Controllers/Admin/StaffNotificationCountController.php
+          inbox=app/Services/StaffNotifications/StaffNotificationInbox.php
+          cp "$controller" "$root/controller.after"
+          cp "$inbox" "$root/inbox.after"
+          server_pid=
+          stop_server() {
+            if [[ -n "$server_pid" ]]; then
+              kill -- "-$server_pid" 2>/dev/null || true
+              wait "$server_pid" 2>/dev/null || true
+              server_pid=
+            fi
+          }
+          clean() {
+            stop_server
+            cp "$root/controller.after" "$controller"
+            cp "$root/inbox.after" "$inbox"
+            rm -rf "$root"
+          }
+          trap clean EXIT
+          fixture=tests/Manual/StaffNotificationInboxHttpFixture.php
+          (umask 077; php "$fixture" seed > "$root/fixture.json")
+          test -s "$root/fixture.json"
+          step() {
+            local phase=$1
+            setsid env PHP_CLI_SERVER_WORKERS=12 php -d opcache.enable_cli=0 \
+              -S 127.0.0.1:19847 "$fixture" > "$root/server-$phase.log" 2>&1 &
+            server_pid=$!
+            curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:19847/up >/dev/null
+            python3 tests/Manual/staff-notification-inbox-http-profile.py "$root/fixture.json" "$output/$phase.json"
+            stop_server
+          }
+          git show "$base:services/backend/$controller" > "$controller"
+          git show "$base:services/backend/$inbox" > "$inbox"
+          step before
+          cp "$root/controller.after" "$controller"
+          cp "$root/inbox.after" "$inbox"
+          step after
+          git diff --exit-code -- "$controller" "$inbox"
+          python3 - "$output" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          for filename in ("before.json", "after.json"):
+              print(filename)
+              print(json.dumps(json.loads((root / filename).read_text()), ensure_ascii=False))
+          PY
+
+      - name: Upload staff inbox HTTP evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-notification-inbox-http
+          path: /tmp/staff-inbox-http-profile/*.json
+          if-no-files-found: ignore
+          retention-days: 7

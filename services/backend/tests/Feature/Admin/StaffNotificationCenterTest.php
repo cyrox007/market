@@ -11,6 +11,7 @@ use App\Services\StaffNotifications\StaffNotifications;
 use App\Services\StaffNotifications\StaffNotificationTarget;
 use Filament\Facades\Filament;
 use Illuminate\Notifications\DatabaseNotification;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -23,6 +24,57 @@ final class StaffNotificationCenterTest extends TestCase
         parent::setUp();
         Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
         config(['staff_notifications.events' => ['center-test.product' => StaffCenterFixtureType::class]]);
+    }
+
+    public function test_closing_defers_a_reset_and_closed_updates_do_not_read_history(): void
+    {
+        $actor = $this->staff('viewer');
+        $first = $this->createNotification($actor, Product::factory()->create());
+        $this->actingAs($actor, 'web');
+
+        $component = Livewire::test(StaffNotificationCenter::class)
+            ->call('openCenter')
+            ->call('toggleUnread')
+            ->assertSet('opened', true)
+            ->assertSet('unreadOnly', true)
+            ->assertSee((string) $first->id);
+
+        DB::enableQueryLog();
+        try {
+            $component->set('opened', false)
+                ->call('$refresh')
+                ->assertSet('unreadOnly', false)
+                ->assertSet('before', null)
+                ->assertSet('next', null)
+                ->assertDontSee((string) $first->id);
+
+            $history = array_filter(DB::getQueryLog(), static fn (array $query): bool => str_contains($query['query'], 'notifications'));
+            $this->assertSame([], $history, 'A closed center must not read notification rows.');
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+
+        $new = $this->createNotification($actor, Product::factory()->create());
+        $component->call('openCenter')->assertSee((string) $new->id)->assertSet('opened', true);
+        $component->set('opened', false)->set('opened', true)->assertStatus(404);
+    }
+
+    public function test_unread_route_can_recover_only_with_current_authenticated_panel_access(): void
+    {
+        $route = route('admin.staff-notifications.unread');
+        $this->getJson($route)->assertUnauthorized();
+
+        $actor = $this->staff('viewer');
+        $this->actingAs($actor, 'web');
+        $this->getJson($route)->assertOk()->assertExactJson(['count' => 0]);
+
+        $this->createNotification($actor, Product::factory()->create());
+        $actor->removeRole('viewer');
+        $this->getJson($route)->assertForbidden();
+
+        $actor->assignRole('viewer');
+        $this->getJson($route)->assertOk()->assertExactJson(['count' => 1]);
     }
 
     public function test_center_authenticates_direct_read_and_target_actions_by_recipient(): void

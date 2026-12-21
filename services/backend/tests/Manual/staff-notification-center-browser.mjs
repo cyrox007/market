@@ -182,7 +182,13 @@ try {
   await page.goto(origin + '/office');
   await trigger.click();
   await rows.first().waitFor();
+  const targetResponse = page.waitForResponse(item =>
+    item.request().method() === 'POST' && item.request().url().includes('/livewire/')
+      && (item.request().postDataJSON()?.components ?? [])
+        .some(component => component.calls?.some(call => call.method === 'openTarget')));
   await page.getByTestId('staff-notification-target').first().click();
+  assert.equal((await targetResponse).headers()['x-staff-smoke-history-queries'], '0',
+    'Переход к объекту не должен повторно читать историю.');
   await page.waitForURL(url => /\/office\/products\/1\/edit$/.test(url.pathname));
   assert.deepEqual(await getSession(), session);
 
@@ -235,6 +241,318 @@ try {
   assert.equal(saved.status(), 200);
   assert.equal(JSON.parse(execFileSync('php', [helper, 'name'], { encoding: 'utf8' })), productName);
   assert.deepEqual(await getSession(), session);
+
+  // Force a real Livewire rerender after each close and prove that its SQL
+  // does not load the history. The fixture only emits a count, never SQL or IDs.
+  const livewireUpdate = req => req.method() === 'POST' && req.url().includes('/livewire/');
+  const calls = (req, method) => livewireUpdate(req)
+    && (req.postDataJSON()?.components ?? []).some(component => component.calls?.some(call => call.method === method));
+  const historyLoads = response => {
+    const value = response.headers()['x-staff-smoke-history-queries'];
+    assert.match(value, /^\d+$/, 'Стенд должен измерить SQL чтения истории.');
+    return Number(value);
+  };
+  const openHistory = async () => {
+    const response = page.waitForResponse(item => calls(item.request(), 'openCenter'));
+    await trigger.click();
+    assert(historyLoads(await response) > 0, 'Открытый центр должен загрузить историю.');
+    await tray.waitFor({ state: 'visible' });
+    await rows.first().waitFor();
+  };
+  let wireRequests = 0;
+  page.on('request', request => { if (livewireUpdate(request)) wireRequests++; });
+  const assertClosedHistory = async (requestsBeforeClose = wireRequests) => {
+    await tray.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => {
+      const bell = document.querySelector('[data-testid=staff-notifications-trigger]');
+      return bell?.getAttribute('aria-expanded') === 'false' && document.activeElement === bell
+        && (() => {
+          let root = bell;
+          while (root && !root.hasAttribute('wire:id')) root = root.parentElement;
+          return !!root && window.Livewire.find(root.getAttribute('wire:id')).$get('opened') === false;
+        })();
+    });
+    assert.equal(wireRequests, requestsBeforeClose, 'Закрытие не должно отправлять дополнительный POST.');
+    const refresh = page.waitForResponse(item => livewireUpdate(item.request()));
+    await trigger.evaluate(async button => {
+      let root = button;
+      while (root && !root.hasAttribute('wire:id')) root = root.parentElement;
+      await window.Livewire.find(root.getAttribute('wire:id')).$refresh();
+    });
+    assert.equal(historyLoads(await refresh), 0);
+    assert.equal(await rows.count(), 0);
+  };
+  for (const [label, close] of [
+    ['кнопка', () => tray.locator('.fi-modal-close-btn').click()],
+    ['Escape', () => page.keyboard.press('Escape')],
+    ['внешний клик', async () => {
+      if (!(await page.getByTestId('staff-notifications-tray').locator('.fi-modal-window-ctn.fi-clickable').count())) return false;
+      await page.mouse.click(24, 240);
+    }],
+    ['штатное событие', () => page.evaluate(() => window.dispatchEvent(new CustomEvent('close-modal', {
+      detail: { id: 'staff-notifications-center' },
+    })))],
+  ]) {
+    await openHistory();
+    const requestsBeforeClose = wireRequests;
+    const didClose = await close();
+    if (didClose === false) {
+      await page.keyboard.press('Escape');
+      console.log('SKIP: внешний клик закрытия отключён у Filament.');
+    }
+    await assertClosedHistory(requestsBeforeClose);
+    console.log('PASS: закрытие (' + label + '), восстановление фокуса, SQL истории 0 при повторном рендере.');
+  }
+
+  execFileSync('php', [fixture, '101', '3']);
+  await openHistory();
+  await waitBadge(3);
+  assert((await rows.first().textContent()).match(/запись 10[123]/), 'После открытия виден вновь созданный набор.');
+
+  // A read already accepted by the server may finish after the user closes the tray.
+  // Hold only the HTTP response, not the database/session or actual Livewire action.
+  let markStarted;
+  let releaseMark;
+  const markHeld = new Promise(resolve => { markStarted = resolve; });
+  const heldMarkBarrier = new Promise(resolve => { releaseMark = resolve; });
+  const holdMarkResponse = async route => {
+    if (!calls(route.request(), 'markRead')) return route.continue();
+    try {
+      const response = await route.fetch();
+      markStarted(response.status());
+      await heldMarkBarrier;
+      await route.fulfill({ response });
+    } catch (error) {
+      markStarted(error);
+      throw error;
+    }
+  };
+  await page.route('**/livewire/update', holdMarkResponse);
+  const beforeRead = readRequests;
+  const beforeRace = wireRequests;
+  const markDone = page.waitForResponse(item => calls(item.request(), 'markRead'));
+  try {
+    await page.getByTestId('staff-notification-read').first().click();
+    assert.equal(await Promise.race([markHeld, new Promise(resolve => setTimeout(() => resolve('timeout'), 7000))]), 200);
+    await page.keyboard.press('Escape');
+    await tray.waitFor({ state: 'hidden' });
+  } finally {
+    releaseMark();
+  }
+  assert.equal((await markDone).status(), 200);
+  await page.unroute('**/livewire/update', holdMarkResponse);
+  await assertClosedHistory(beforeRace + 1);
+  assert.equal(readRequests - beforeRead, 1);
+  await waitBadge(2);
+
+  // Browser timers run in Chromium. Advance its clock rather than shorten
+  // production polling, Retry-After or AbortController timings.
+  const other = await page.context().newPage();
+  const otherBell = other.getByTestId('staff-notifications-trigger');
+  const otherTray = other.getByTestId('staff-notifications-tray').locator('.fi-modal-window');
+  const otherRows = other.getByTestId('staff-notification-row');
+  const badgeOn = (expected, tab = other) => tab.waitForFunction(n => {
+    const element = document.querySelector('[data-testid=staff-notifications-count]');
+    return n === 0 ? !element?.getClientRects().length : element?.textContent.trim() === String(n);
+  }, expected);
+  const advance = async (ms = 30001, tab = other) => {
+    await tab.clock.fastForward(ms);
+    // Allow Chromium's network instrumentation to deliver a dispatched request.
+    await new Promise(resolve => setTimeout(resolve, 75));
+  };
+  const countResponse = (status, tab = other) => tab.waitForResponse(res => isPoll(res.request()) && res.status() === status, { timeout: 8000 });
+  let otherAttempts = 0;
+  let mainAttempts = 0;
+  let maxOtherInFlight = 0;
+  const otherInFlight = new Set();
+  page.on('request', req => { if (isPoll(req)) mainAttempts++; });
+  other.on('request', req => {
+    if (!isPoll(req)) return;
+    otherAttempts++;
+    otherInFlight.add(req);
+    maxOtherInFlight = Math.max(maxOtherInFlight, otherInFlight.size);
+  });
+  other.on('requestfinished', req => otherInFlight.delete(req));
+  other.on('requestfailed', req => otherInFlight.delete(req));
+  const countRoute = '**/office/staff-notifications/unread';
+  let responseMode;
+  let heldPollStarted;
+  let releaseHeldPoll;
+  let heldPollBarrier;
+  await other.route(countRoute, async route => {
+    const mode = responseMode;
+    if (!mode) return route.continue();
+    responseMode = undefined;
+    if (mode === 'stale') {
+      const response = await route.fetch();
+      heldPollStarted(await response.json());
+      await heldPollBarrier;
+      return route.fulfill({ response });
+    }
+    if (mode === 'timeout') {
+      heldPollStarted();
+      await heldPollBarrier;
+      return route.abort().catch(() => {});
+    }
+    if (mode === 429) return route.fulfill({ status: mode, headers: { 'Retry-After': '65' }, json: {} });
+    return route.fulfill({ status: mode, json: {} });
+  });
+
+  await page.clock.install();
+  await page.reload();
+  await waitBadge(2);
+  await other.clock.install();
+  await other.goto(origin + '/office/products/1/edit');
+  await other.bringToFront();
+  await otherBell.waitFor();
+  await badgeOn(2);
+  // Two tabs share the same login. Each active tab can reach the real endpoint.
+  const beforeMain = mainAttempts;
+  await page.bringToFront();
+  const fromMain = countResponse(200, page);
+  await advance(30001, page);
+  assert.equal((await (await fromMain).json()).count, 2);
+  assert.equal(mainAttempts - beforeMain, 1);
+  await other.bringToFront();
+  const fromOther = countResponse(200);
+  await advance();
+  assert.equal((await (await fromOther).json()).count, 2);
+
+  // An older HTTP count must not overwrite the newer count produced by a real
+  // markRead action in that very component.
+  await otherBell.click();
+  await otherTray.waitFor({ state: 'visible' });
+  let heldPoll = new Promise(resolve => { heldPollStarted = resolve; });
+  heldPollBarrier = new Promise(resolve => { releaseHeldPoll = resolve; });
+  responseMode = 'stale';
+  const staleResponse = countResponse(200);
+  const beforeStale = otherAttempts;
+  try {
+    await advance();
+    assert.equal((await heldPoll).count, 2);
+    assert.equal(otherAttempts - beforeStale, 1);
+    await other.getByTestId('staff-notification-read').first().click();
+    await badgeOn(1);
+  } finally {
+    releaseHeldPoll();
+  }
+  await staleResponse;
+  await advance(1000);
+  assert.equal((await other.getByTestId('staff-notifications-count').textContent()).trim(), '1', 'Старый ответ не заменяет свежий счётчик.');
+
+  responseMode = 429;
+  const throttled = countResponse(429);
+  await advance();
+  await throttled;
+  const after429 = otherAttempts;
+  await advance();
+  await advance();
+  assert.equal(otherAttempts, after429, 'Retry-After: 65 должен подавить два регулярных опроса.');
+  const afterThrottle = countResponse(200);
+  await advance();
+  await afterThrottle;
+  assert.equal(otherAttempts - after429, 1);
+
+  responseMode = 503;
+  const unavailable = countResponse(503);
+  await advance();
+  await unavailable;
+  await badgeOn(1);
+  const afterUnavailable = countResponse(200);
+  await advance();
+  await afterUnavailable;
+
+  heldPoll = new Promise(resolve => { heldPollStarted = resolve; });
+  heldPollBarrier = new Promise(resolve => { releaseHeldPoll = resolve; });
+  responseMode = 'timeout';
+  const timeoutFailure = other.waitForEvent('requestfailed', { predicate: isPoll, timeout: 8000 });
+  try {
+    await advance();
+    await heldPoll;
+    await advance(8001);
+    assert.match((await timeoutFailure).failure()?.errorText, /ERR_ABORTED/);
+  } finally {
+    releaseHeldPoll();
+  }
+  const afterTimeout = countResponse(200);
+  await advance();
+  await afterTimeout;
+
+  // Terminal authorization response: history must disappear from the DOM,
+  // not merely be obscured; subsequent polling stays suspended until reload.
+  const denyAndVerify = async (status, requestDenial) => {
+    if (!(await otherTray.isVisible())) {
+      await otherBell.click();
+      await otherTray.waitFor({ state: 'visible' });
+    }
+    await otherRows.first().waitFor();
+    await requestDenial();
+    const denied = countResponse(status);
+    await advance();
+    await denied;
+    await badgeOn(0);
+    await otherTray.waitFor({ state: 'hidden' });
+    await other.waitForFunction(() => !document.querySelector('[data-testid=staff-notification-row]'));
+    const afterDenial = otherAttempts;
+    await advance(90001);
+    assert.equal(otherAttempts, afterDenial, 'Старый компонент не возобновляет опрос сам.');
+  };
+  await denyAndVerify(401, () => { responseMode = 401; });
+  await other.reload();
+  await badgeOn(1);
+  try {
+    await denyAndVerify(403, () => execFileSync('php', [fixture, 'revoke-panel']));
+  } finally {
+    execFileSync('php', [fixture, 'restore-panel']);
+  }
+  const beforeRestoredReload = otherAttempts;
+  await advance(60001);
+  assert.equal(otherAttempts, beforeRestoredReload);
+  await other.reload();
+  await badgeOn(1);
+  const restored = countResponse(200);
+  await advance();
+  await restored;
+  await otherBell.click();
+  await otherRows.first().waitFor();
+
+  responseMode = 419;
+  const expired = countResponse(419);
+  const confirmReload = other.waitForEvent('dialog').then(async dialog => {
+    assert.equal(dialog.type(), 'confirm', '419 запрашивает штатное подтверждение перезагрузки.');
+    await dialog.accept();
+  });
+  const nativeReload = other.waitForEvent('framenavigated', {
+    predicate: frame => frame === other.mainFrame(),
+  });
+  await advance();
+  await expired;
+  await confirmReload;
+  await nativeReload;
+  await badgeOn(1);
+  const recovered = countResponse(200);
+  await advance();
+  await recovered;
+  responseMode = 419;
+  const refused = countResponse(419);
+  const dismissReload = other.waitForEvent('dialog').then(async dialog => {
+    assert.equal(dialog.type(), 'confirm');
+    await dialog.dismiss();
+  });
+  let refusedNavigations = 0;
+  other.on('framenavigated', frame => { if (frame === other.mainFrame()) refusedNavigations++; });
+  await advance();
+  await refused;
+  await dismissReload;
+  await badgeOn(0);
+  const afterRefusal = otherAttempts;
+  await advance(90001);
+  assert.equal(otherAttempts, afterRefusal, 'Отклонённая перезагрузка не запускает цикл 419.');
+  assert.equal(refusedNavigations, 0);
+  assert.equal(maxOtherInFlight, 1, 'Один компонент не запускает параллельные чтения счётчика.');
+  await other.close();
+  console.log('PASS: параллельные вкладки, устаревший ответ, 401/403 с очисткой, восстановление прав, 419, Retry-After 429, 503 и 8-секундная отмена.');
+
   console.log('PASS: реальный центр Filament, Chromium, 375/768/1024/1440, polling после сбоя, история/прочтение/навигация, 503 с прежним CSRF.');
 } finally {
   if (lock) lock.stdin.end('release\n');

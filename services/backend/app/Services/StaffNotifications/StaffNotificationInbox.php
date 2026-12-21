@@ -66,9 +66,14 @@ final class StaffNotificationInbox
 
     public function unreadCountFor(User $user): int
     {
+        return $this->unreadCountIfAuthorized($user) ?? 0;
+    }
+
+    public function unreadCountIfAuthorized(User $user): ?int
+    {
         $recipient = $this->access->freshRecipient($user);
         if (! $recipient) {
-            return 0;
+            return null;
         }
 
         $count = 0;

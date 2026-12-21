@@ -3,25 +3,82 @@
     data-unread-endpoint="{{ route('admin.staff-notifications.unread', [], false) }}"
     x-data="{
         count: @js($badge),
+        modalId: 'staff-notifications-center',
         expanded: false,
         interval: null,
         request: null,
+        unhook: null,
+        unhookMorph: null,
+        disposed: false,
         epoch: 0,
-        blocked: false,
+        blocked: null,
+        retryAt: 0,
         init() {
             this.interval = window.setInterval(() => this.refreshBadge(), 30000)
+
+            // Livewire handles the expiry prompt for its own requests. Redact this center
+            // on a denied request that belongs solely to it, not to another panel action.
+            this.unhook = window.Livewire.hook('request', ({ payload, fail }) => {
+                fail(({ status }) => {
+                    if (status !== 401 && status !== 403) return
+                    const components = JSON.parse(payload).components
+                    if (components.length === 1 && JSON.parse(components[0].snapshot).memo.id === this.$wire.$id) {
+                        this.suspend(status)
+                    }
+                })
+            })
+
+            // A response already in flight when access was denied may still morph the tray.
+            this.unhookMorph = window.Livewire.hook('morph.updating', ({ el, skip }) => {
+                if (this.blocked && el.id === 'staff-notifications-history') skip()
+            })
         },
         destroy() {
+            this.disposed = true
+            this.unhook?.()
+            this.unhookMorph?.()
             window.clearInterval(this.interval)
             this.request?.abort()
         },
         receiveCount(value) {
-            if (! Number.isSafeInteger(value) || value < 0) return
+            if (this.blocked || this.disposed || ! Number.isSafeInteger(value) || value < 0) return
             this.epoch++
             this.count = value
         },
+        modalOpened() {
+            if (this.blocked) {
+                this.$dispatch('close-modal', { id: this.modalId })
+                return
+            }
+            this.expanded = true
+        },
+        modalClosed() {
+            if (! this.expanded) return
+            this.expanded = false
+
+            // Defer this change: the next normal Livewire request carries it.
+            // A close must not compete with, cancel or repeat a pending mutation.
+            if (! this.blocked) this.$wire.$set('opened', false, false)
+            this.$nextTick(() => this.$refs.trigger?.focus())
+        },
+        suspend(status) {
+            if (this.blocked || this.disposed) return
+            this.blocked = status
+            this.epoch++
+            this.count = 0
+            window.clearInterval(this.interval)
+            this.request?.abort()
+            document.getElementById('staff-notifications-history')?.replaceChildren()
+            this.$dispatch('close-modal', { id: this.modalId })
+        },
+        retryAfter(value) {
+            const now = Date.now()
+            const header = (value || '').trim()
+            const deadline = /^\d+$/.test(header) ? now + Number(header) * 1000 : Date.parse(header)
+            this.retryAt = Number.isNaN(deadline) ? now + 30000 : Math.max(now + 30000, deadline)
+        },
         async refreshBadge() {
-            if (document.visibilityState !== 'visible' || this.request || this.blocked) return
+            if (document.visibilityState !== 'visible' || this.request || this.blocked || Date.now() < this.retryAt) return
             const epoch = this.epoch
             const request = new AbortController()
             this.request = request
@@ -33,16 +90,21 @@
                     cache: 'no-store',
                     signal: request.signal,
                 })
+                if (this.disposed || this.blocked) return
+
                 if (response.status === 401 || response.status === 403) {
-                    this.receiveCount(0)
-                    this.blocked = true
-                    this.$dispatch('close-modal', { id: 'staff-notifications-center' })
+                    this.suspend(response.status)
+                } else if (response.status === 419) {
+                    this.suspend(419)
+                    if (window.confirm('Срок действия страницы истёк. Обновить страницу?')) window.location.reload()
+                } else if (response.status === 429) {
+                    this.retryAfter(response.headers.get('Retry-After'))
                 } else if (response.ok && epoch === this.epoch) {
                     const { count } = await response.json()
-                    if (epoch === this.epoch) this.receiveCount(count)
+                    if (epoch === this.epoch && ! request.signal.aborted) this.receiveCount(count)
                 }
             } catch {
-                // A failed count read does not affect the session or retry a mutation.
+                // Transport errors resume at the next normal tick; never retry a mutation.
             } finally {
                 window.clearTimeout(timeout)
                 this.request = null
@@ -50,8 +112,9 @@
         },
     }"
     x-on:staff-notification-count-updated.window="receiveCount($event.detail.count)"
-    x-on:open-modal.window="if ($event.detail.id === 'staff-notifications-center') expanded = true"
-    x-on:modal-closed.window="if ($event.detail.id === 'staff-notifications-center') { expanded = false; $refs.trigger.focus() }"
+    x-on:x-modal-opened.window="if ($event.detail.id === modalId) modalOpened()"
+    x-on:modal-closed.window="if ($event.detail.id === modalId) modalClosed()"
+    x-on:close-modal-quietly.window="if ($event.detail.id === modalId) modalClosed()"
 >
     <x-filament::icon-button
         :icon="\Filament\Support\Icons\Heroicon::OutlinedBell"
@@ -65,10 +128,12 @@
         aria-controls="staff-notifications-center"
         x-bind:aria-expanded="expanded.toString()"
         x-ref="trigger"
+        x-bind:aria-disabled="Boolean(blocked).toString()"
+        x-on:click.capture="if (blocked) { $event.preventDefault(); $event.stopImmediatePropagation() }"
         wire:click="openCenter"
         wire:loading.attr="disabled"
         wire:target="openCenter"
-        x-bind:aria-label="count > 0 ? 'Служебные уведомления. Непрочитанных: ' + count : 'Служебные уведомления'"
+        x-bind:aria-label="blocked ? 'Служебные уведомления недоступны. Обновите страницу.' : (count > 0 ? 'Служебные уведомления. Непрочитанных: ' + count : 'Служебные уведомления')"
     >
         <x-slot name="badge">
             <span x-cloak x-show="count > 0" aria-live="polite">
@@ -88,7 +153,7 @@
         teleport="body"
         width="md"
     >
-        <div class="space-y-4">
+        <div id="staff-notifications-history" class="space-y-4" x-show="!blocked" x-bind:inert="Boolean(blocked)">
             <div class="flex flex-wrap gap-2">
                 <x-filament::button
                     color="gray"
