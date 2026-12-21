@@ -13,6 +13,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN }
 let holder;
 try {
   const page = await browser.newPage();
+  page.on('pageerror', error => console.error('Ошибка страницы браузера:', error.message));
   const writes = [];
   const isSave = request => {
     if (request.method() !== 'POST' || !new URL(request.url()).pathname.includes('/livewire/update')) return false;
@@ -27,7 +28,13 @@ try {
     page.locator('form button[type=submit]').click(),
   ]);
   await page.goto(edit);
-  const title = page.getByLabel('Название', { exact: true }).first();
+  // Required labels include the asterisk in their accessible name; the
+  // Filament state-path ID is stable independently of UI translations.
+  const title = page.locator('input[id="data.name"]:visible, input[id$=".data.name"]:visible').first();
+  if (await title.count() === 0) {
+    console.error('Поля формы:', await page.locator('input:visible').evaluateAll(inputs =>
+      inputs.map(input => ({ id: input.id, name: input.name, type: input.type })).slice(0, 20)));
+  }
   const save = page.getByRole('button', { name: 'Сохранить', exact: true });
   const session = async () => {
     const response = await page.request.get(origin + '/office/session-status', { headers: { Accept: 'application/json' } });
