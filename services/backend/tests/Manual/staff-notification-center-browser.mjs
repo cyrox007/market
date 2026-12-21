@@ -309,8 +309,12 @@ try {
       window.addEventListener(type, event => {
         if (type === 'keydown' && event.key !== 'Escape') return;
         const active = document.activeElement;
+        const bell = document.querySelector('[data-staff-trigger]');
+        const root = window.Alpine.$data(bell?.closest('[data-unread-endpoint]'));
         window.__staffSmokeFocusTrace.push([type, active?.tagName,
-          active?.getAttribute('data-testid'), !!active?.closest('[data-testid=staff-notifications-tray]')]);
+          active?.getAttribute('data-testid'), !!active?.closest('[data-testid=staff-notifications-tray]'),
+          { disabled: bell?.disabled, inert: !!bell?.closest('[inert]'), expanded: root?.expanded,
+            armed: root?.restoreTrayFocus, disposed: root?.disposed }]);
         if (window.__staffSmokeFocusTrace.length > 30) window.__staffSmokeFocusTrace.shift();
       }, true);
     }

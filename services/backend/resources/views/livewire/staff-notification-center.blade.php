@@ -10,6 +10,7 @@
         request: null,
         unhook: null,
         unhookMorph: null,
+        unhookMorphed: null,
         disposed: false,
         epoch: 0,
         blocked: null,
@@ -36,11 +37,16 @@
             this.unhookMorph = window.Livewire.hook('morph.updating', ({ el, skip }) => {
                 if (this.blocked && el.id === 'staff-notifications-history') skip()
             })
+            this.unhookMorphed = window.Livewire.hook('morphed', ({ component }) => {
+                if (component.id !== this.$wire.$id || ! this.restoreTrayFocus) return
+                this.restoreTriggerFocus()
+            })
         },
         destroy() {
             this.disposed = true
             this.unhook?.()
             this.unhookMorph?.()
+            this.unhookMorphed?.()
             window.clearInterval(this.interval)
             this.request?.abort()
         },
@@ -92,7 +98,12 @@
 
             const focused = document.activeElement
             this.restoreTrayFocus = focused === document.body || Boolean(this.trayContains(focused))
-            this.$nextTick(() => this.restoreTriggerFocus())
+            // A pending write can disable the selected row while Escape closes
+            // the drawer. Restore synchronously, then after Alpine settles.
+            if (this.restoreTrayFocus) this.restoreTriggerFocus()
+            this.$nextTick(() => {
+                if (this.restoreTrayFocus) this.restoreTriggerFocus()
+            })
         },
         trayContains(element) {
             return document.getElementById(this.modalId)?.contains(element) ?? false
