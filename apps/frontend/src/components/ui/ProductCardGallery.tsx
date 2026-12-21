@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { HTMLAttributes } from 'react';
-import { ChevronLeft, ChevronRight, ImageIcon } from 'lucide-react';
+import { ImageIcon } from 'lucide-react';
 import { cn } from '../../lib/cn';
 
 const MAX_EXTRA = 5;
@@ -21,6 +21,7 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
   const key = JSON.stringify([id, sources]);
   const hydrated = useSyncExternalStore(subscribeToHydration, clientSnapshot, serverSnapshot);
   const [state, setState] = useState(() => initialState(key));
+  const [photoHovered, setPhotoHovered] = useState(false);
   const media = useRef<HTMLDivElement>(null);
   const hover = useRef<{ zone: number; timer: number | null }>({ zone: -1, timer: null });
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -39,19 +40,24 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
     return clearHover;
   }, [key]);
 
-  const select = (i: number, retry = false) => setState((s) => {
-    if (s.key !== key) return s;
-    if (s.failed.includes(i) && !retry) return { ...s, pending: null, retry: i };
-    if (s.shown === i && s.pending === null && s.retry === null) return s;
-    if (s.ready.includes(i)) return { ...s, shown: i, pending: null, retry: null };
-    if (s.pending === i) return s;
+  const select = (i: number, deliberate = false) => setState((s) => {
+    if (s.key !== key || s.pending === i) return s;
+    if (s.failed.includes(i)) {
+      // Сброс к обложке при уходе мыши никогда не повторяет сетевой запрос.
+      if (!deliberate) return s.pending === null ? s : { ...s, pending: null };
+      if (i === 0) return {
+        ...s, pending: 0, heroWaiting: true, failed: s.failed.filter(index => index !== 0),
+      };
+    }
+    if (i === 0 && s.heroWaiting) return { ...s, pending: 0 };
+    if (s.shown === i && s.pending === null) return s;
+    if (s.ready.includes(i)) return { ...s, shown: i, pending: null };
     return {
       ...s,
       pending: i,
-      retry: null,
       // Если курсор вернётся в зону ещё загружаемого кадра, используем тот же <img>.
       loading: s.loading.includes(i) ? s.loading : [...s.loading, i],
-      failed: retry ? s.failed.filter(failed => failed !== i) : s.failed,
+      failed: deliberate ? s.failed.filter(index => index !== i) : s.failed,
     };
   });
 
@@ -60,42 +66,30 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
     const latest = s.pending === i;
     const loading = s.loading.filter(index => index !== i);
     if (loaded) return {
-      ...s,
-      loading,
-      ready: [...s.ready, i],
-      ...(latest ? { shown: i, pending: null, retry: null } : {}),
+      ...s, loading, ready: [...s.ready, i],
+      ...(latest ? { shown: i, pending: null } : {}),
     };
     return {
-      ...s,
-      loading,
-      failed: [...s.failed, i],
-      ...(latest ? { pending: null, retry: i } : {}),
+      ...s, loading, failed: [...s.failed, i],
+      ...(latest ? { pending: null } : {}),
     };
   });
 
   const failHero = () => setState((s) => {
     if (s.key !== key || s.failed.includes(0)) return s;
-    return { ...s, heroWaiting: false, failed: [0, ...s.failed], ...(s.shown === 0 && s.pending === null ? { retry: 0 } : {}) };
+    return {
+      ...s, heroWaiting: false, failed: [0, ...s.failed],
+      ...(s.pending === 0 ? { pending: null } : {}),
+    };
   });
 
-  const retryPreview = () => {
-    clearHover();
-    if (state.retry === 0) {
-      setState(s => ({ ...s, failed: s.failed.filter(i => i !== 0), retry: null, heroWaiting: true }));
-    } else if (state.retry !== null) select(state.retry, true);
-  };
-
-  const finishHero = () => setState(s => s.heroWaiting ? { ...s, heroWaiting: false } : s);
+  const finishHero = () => setState((s) => s.key === key && s.heroWaiting ? {
+    ...s, heroWaiting: false, ...(s.pending === 0 ? { shown: 0, pending: null } : {}),
+  } : s);
 
   const move = (delta: -1 | 1) => {
     clearHover();
-    for (let step = 1; step < sources.length; step++) {
-      const i = ((state.pending ?? state.shown) + delta * step + sources.length) % sources.length;
-      if (state.retry !== i) {
-        select(i);
-        return;
-      }
-    }
+    select(((state.pending ?? state.shown) + delta + sources.length) % sources.length, true);
   };
 
   const photoBounds = (x: number, y: number) => {
@@ -113,10 +107,12 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
       if (e.pointerType !== 'mouse') return;
       const rect = photoBounds(e.clientX, e.clientY);
       if (!rect) {
-        if (hover.current.zone !== -1) select(0);
+        if (photoHovered || hover.current.zone !== -1) select(0);
+        setPhotoHovered(false);
         clearHover();
         return;
       }
+      setPhotoHovered(true);
       if (interactive(e.target)) {
         clearHover();
         return;
@@ -124,11 +120,14 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
       const zone = Math.floor(((e.clientX - rect.left) / rect.width) * sources.length);
       if (hover.current.zone === zone) return;
       clearHover();
-      hover.current = { zone, timer: window.setTimeout(() => select(zone), HOVER_DWELL) };
+      hover.current = { zone, timer: window.setTimeout(() => select(zone, true), HOVER_DWELL) };
     },
     onPointerLeave: (e) => {
       clearHover();
-      if (e.pointerType === 'mouse') select(0);
+      if (e.pointerType === 'mouse') {
+        setPhotoHovered(false);
+        select(0);
+      }
     },
     onPointerDownCapture: () => { suppressClick.current = false; },
   };
@@ -159,11 +158,18 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
     e.stopPropagation();
   };
 
-  return { sources, hydrated, media, state, move, retryPreview, finishImage, failHero, finishHero, eventHandlers, gestureHandlers, onLinkClickCapture };
+  const onLinkKeyDown: HTMLAttributes<HTMLAnchorElement>['onKeyDown'] = (e) => {
+    if (!hydrated || sources.length < 2 || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    move(e.key === 'ArrowLeft' ? -1 : 1);
+  };
+
+  return { sources, hydrated, photoHovered, media, state, finishImage, failHero, finishHero, eventHandlers, gestureHandlers, onLinkClickCapture, onLinkKeyDown };
 }
 
 function initialState(key: string) {
-  return { key, shown: 0, pending: null as number | null, ready: [0], failed: [] as number[], loading: [] as number[], retry: null as number | null, heroWaiting: false };
+  return { key, shown: 0, pending: null as number | null, ready: [0], failed: [] as number[], loading: [] as number[], heroWaiting: false };
 }
 
 const imageClass = 'absolute inset-0 size-full object-cover transition-transform duration-slow ease-out [@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:group-hover:scale-[1.02]';
@@ -175,10 +181,8 @@ interface Props {
 
 export function ProductCardGallery({ gallery, priority }: Props) {
   const [hero, ...extra] = gallery.sources;
-  const { shown, loading, ready, failed, retry, heroWaiting } = gallery.state;
+  const { shown, loading, ready, failed, heroWaiting } = gallery.state;
   const count = gallery.sources.length;
-  const pointer = 'pointer-events-none focus:pointer-events-auto [@media(hover:none)]:pointer-events-auto [@media(hover:hover)]:group-hover:pointer-events-auto';
-  const controls = cn(pointer, 'absolute top-1/2 -translate-y-1/2 rounded-full bg-black/70 p-2 text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white');
   return (
     <>
       {(!hero || failed.includes(0) || heroWaiting) && (
@@ -215,19 +219,26 @@ export function ProductCardGallery({ gallery, priority }: Props) {
           />
         );
       })}
-      {gallery.hydrated && (count > 1 || retry !== null) && (
-        <div className="pointer-events-none absolute inset-0 z-10 opacity-0 focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
-          {count > 1 && <button type="button" className={cn(controls, 'left-2')} aria-label="Предыдущее фото"
-            onClick={() => gallery.move(-1)}><ChevronLeft className="size-5" aria-hidden="true" /></button>}
-          {count > 1 && <button type="button" className={cn(controls, 'right-2')} aria-label="Следующее фото"
-            onClick={() => gallery.move(1)}><ChevronRight className="size-5" aria-hidden="true" /></button>}
-          {retry === null ? (
-            <span className="absolute inset-x-0 bottom-14 mx-auto w-fit rounded-full bg-black/70 px-2 py-0.5 text-xs leading-tight text-white tabular-nums"
-              role="status"><span className="sr-only">Фото {shown + 1} из {count}</span><span aria-hidden="true">{shown + 1}/{count}</span></span>
-          ) : (
-            <button type="button" className={cn(pointer, 'absolute inset-x-0 bottom-14 mx-auto min-h-9 w-fit max-w-[90%] rounded-full bg-black/80 px-3 text-xs text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white')}
-              aria-label="Повторить загрузку фото" onClick={gallery.retryPreview}>Повторить</button>
-          )}
+      {gallery.hydrated && count > 1 && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-1 z-10 flex justify-center">
+          <span role="status" className="sr-only">Фото {shown + 1} из {count}</span>
+          <div
+            aria-hidden="true"
+            data-card-gallery-indicator
+            className={cn(
+              'flex gap-0.5 rounded-full bg-black/60 px-1 py-0.5 [@media(hover:none)]:opacity-100',
+              gallery.photoHovered ? 'opacity-100' : 'opacity-0',
+            )}
+          >
+            {gallery.sources.map((url, index) => (
+              <span
+                key={url}
+                data-card-gallery-segment
+                aria-current={index === shown ? true : undefined}
+                className={cn('h-0.5 w-3 rounded-full', index === shown ? 'bg-white' : 'bg-white/40')}
+              />
+            ))}
+          </div>
         </div>
       )}
     </>

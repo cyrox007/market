@@ -28,6 +28,9 @@ const fixture = spawn(process.execPath, [fileURLToPath(new URL('./check-a06-revi
 
 const report = { sha: process.env.A08_SHA, engine, baseline, responsive: [], payload: [], flow: {} };
 const cardSelector = 'main [data-product-shop] .storefront-listing-card';
+const galleryLink = card => card.locator('a[href^="/product/fixture-chair-"]');
+const currentSegment = card => card.locator('[data-card-gallery-indicator] [data-card-gallery-segment][aria-current="true"]');
+const galleryButtons = card => card.getByRole('button',{name:/^(Предыдущее фото|Следующее фото|Повторить загрузку фото)$/,includeHidden:true});
 const extra = (url) => new URL(url).pathname.startsWith('/img/card-');
 const widthMatrix = (process.env.A08_WIDTHS ?? '320,360,390,550,768,980,1023,1024,1280,1366,1536,1919,1920,2560').split(',').map(Number);
 const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -88,7 +91,7 @@ try {
   assert.equal(await ssrPage.locator(`${cardSelector} img[src*="/img/card-"]`).count(), 0);
   const serverCard = ssrPage.locator(cardSelector).first();
   assert.equal(await serverCard.locator('a[href="/product/fixture-chair-0"]').count(),1);
-  assert.equal(await serverCard.getByRole('button',{name:'Следующее фото'}).count(),0);
+  assert.equal(await galleryButtons(serverCard).count(),0);
   assert.equal(await serverCard.locator('[data-card-gallery-gesture]').count(),0);
   await disabled.close();
 
@@ -185,21 +188,18 @@ try {
                 if (!baseline) {
                   const first = list.first();
                   const photo = first.locator('.storefront-card-photo');
-                  const next = first.getByRole('button',{name:'Следующее фото'});
-                  const prev = first.getByRole('button',{name:'Предыдущее фото'});
+                  const link = galleryLink(first);
                   // Return to card one before measuring; keyboard cannot overlap another control.
                   await first.scrollIntoViewIfNeeded();
-                  await next.focus();
+                  await link.focus();
                   const switchFrom = requests.length;
                   const t = performance.now();
-                  await measured.keyboard.press('Enter');
+                  await measured.keyboard.press('ArrowRight');
                   await photo.locator('img:not(.invisible)[src*="/img/card-thumb-0-0"]').waitFor();
                   const elapsed = Math.round(performance.now()-t);
-                  await prev.focus();
-                  await measured.keyboard.press('Enter');
+                  await measured.keyboard.press('ArrowLeft');
                   await photo.locator('img:not(.invisible)[src*="/img/product-0"]').waitFor();
-                  await next.focus();
-                  await measured.keyboard.press('Enter');
+                  await measured.keyboard.press('ArrowRight');
                   await photo.locator('img:not(.invisible)[src*="/img/card-thumb-0-0"]').waitFor();
                   const switchHits = requests.slice(switchFrom);
                   const entries = await measured.evaluate(()=>performance.getEntriesByType('resource').filter(e=>e.name.includes('card-thumb-0-0')).map(e=>e.transferSize));
@@ -246,75 +246,54 @@ try {
     }
 
     if (!baseline) {
-      const current = card.getByRole('status');
-      const prev = card.getByRole('button',{name:'Предыдущее фото'});
-      const next = card.getByRole('button',{name:'Следующее фото'});
+      const link = galleryLink(card);
+      const indicator = card.locator('[data-card-gallery-indicator]');
       const visibleImage = () => photo.locator('img:not(.invisible)');
       const waitShot = async suffix => page.waitForFunction(({suffix,selector}) =>
         document.querySelector(selector)?.querySelector('.storefront-card-photo img:not(.invisible)')?.getAttribute('src')?.includes(suffix),
       {suffix,selector:cardSelector});
       await page.mouse.move(1,1);
-      const offCardArrow = await next.evaluate(el => {
-        const {x,y,width,height} = el.getBoundingClientRect();
-        const hits = el.contains(document.elementFromPoint(x+width/2,y+height/2));
-        return {hits, opacity:Number(getComputedStyle(el.parentElement).opacity), canHover:matchMedia('(hover: hover)').matches};
-      });
-      if (offCardArrow.canHover || offCardArrow.opacity === 0) {
-        assert.equal(offCardArrow.opacity,0,'Стрелки не видны вне наведения или фокуса');
-        assert.equal(offCardArrow.hits,false,'Невидимая стрелка не должна перехватывать клик');
-      } else {
-        // Некоторые headless-движки сообщают hover:none. В этом режиме
-        // стрелки видимы без наведения и должны оставаться нажимаемыми.
-        assert(offCardArrow.opacity>0 && offCardArrow.hits);
-      }
-      report.flow.arrowOutsideHover=offCardArrow;
-      await prev.focus();
-      await page.keyboard.press('Tab');
-      assert(await next.evaluate(el=>el===document.activeElement));
-      await page.waitForFunction(selector=>{
-        const el=document.querySelector(selector)?.querySelector('button[aria-label="Следующее фото"]');
-        return el && Number(getComputedStyle(el.parentElement).opacity)>0;
-      },cardSelector);
-      await page.keyboard.press('Tab');
-      assert(await card.getByRole('button',{name:'Добавить в сравнение'}).evaluate(el=>el===document.activeElement));
-      await page.keyboard.press('Tab');
-      assert(await card.getByRole('button',{name:'Добавить в избранное'}).evaluate(el=>el===document.activeElement));
-      await next.focus();
+      assert.equal(await galleryButtons(card).count(),0,'Галерея не добавляет кнопок');
+      await link.focus();
       const netStart = requests.length;
-      await page.keyboard.press('Enter');
+      await page.keyboard.press('ArrowRight');
       await waitShot('card-thumb-0-0');
-      assert.equal(await next.evaluate(el=>el===document.activeElement),true);
-      assert.match(await current.textContent(), /Фото 2 из 6/);
+      assert(await link.evaluate(el=>el===document.activeElement));
+      assert.equal(await indicator.locator('[data-card-gallery-segment]').count(),6);
+      assert.equal(await currentSegment(card).count(),1);
+      assert.equal(await indicator.locator('[data-card-gallery-segment]').nth(1).getAttribute('aria-current'),'true');
       const start = performance.now();
-      await page.keyboard.press('Enter');
+      await page.keyboard.press('ArrowRight');
       assert.match(await visibleImage().getAttribute('src'), /card-thumb-0-0/);
       await waitShot('card-thumb-1-0');
       report.flow.delayedPhotoMs = Math.round(performance.now()-start);
-      await page.keyboard.press('Enter'); // Первый запрос того же URL возвращает временный 503.
-      await page.waitForFunction(()=>performance.getEntriesByType('resource').some(r=>r.name.includes('card-err-0')));
-      const retry = card.getByRole('button',{name:'Повторить загрузку фото'});
-      await retry.waitFor();
+      const failed = page.waitForResponse(r=>r.url().includes('card-err-0') && r.status()===503);
+      await page.keyboard.press('ArrowRight');
+      await (await failed).finished();
       assert.match(await visibleImage().getAttribute('src'), /card-thumb-1-0/);
-      await wait(300);
-      assert.equal(requests.slice(netStart).filter(url=>url.includes('card-err-0')).length,1);
-      await retry.focus();
-      await page.keyboard.press('Enter');
+      await wait(350);
+      assert.equal(requests.slice(netStart).filter(url=>url.includes('card-err-0')).length,1,'После ошибки не должно быть автоповтора');
+      assert.equal(await galleryButtons(card).count(),0);
+      const b=await photo.boundingBox();
+      const zone = index => page.mouse.move(b.x+(index+.5)/6*b.width,b.y+b.height*.32);
+      await zone(2); // Уходим с ошибочного кадра на предыдущий видимый.
+      await wait(180);
+      await zone(3); // Повторная явная попытка выбрать тот же кадр.
       await waitShot('card-err-0');
       assert.equal(requests.slice(netStart).filter(url=>url.includes('card-err-0')).length,2);
-      await prev.focus();
-      await page.keyboard.press('Enter');
+      await link.focus();
+      await page.keyboard.press('ArrowLeft');
       await waitShot('card-thumb-1-0');
-      await page.keyboard.press('Enter');
+      await page.keyboard.press('ArrowLeft');
       await waitShot('card-thumb-0-0');
       assert.equal(requests.slice(netStart).filter(url=>url.includes('card-thumb-0-0')).length,1);
-      const b=await photo.boundingBox();
-      await page.mouse.move(b.x+b.width*0.91,b.y+b.height*0.32);
+      await zone(5);
       await waitShot('card-thumb-4-0');
       assert.equal(new URL(page.url()).pathname,'/catalog/chairs');
-      assert.equal(await page.locator(cardSelector).nth(1).getByRole('button',{name:'Следующее фото'}).count(),0);
+      assert.equal(await page.locator(cardSelector).nth(1).locator('[data-card-gallery-indicator]').count(),0);
       assert.equal(await page.locator(cardSelector).nth(2).locator('img').count(),0);
       if (process.env.A08_SHOTS === '1') await page.screenshot({path:join(out,'desktop-gallery.png')});
-      // Ordinary photo click is still the existing product link.
+      // Обычный клик по фото по-прежнему открывает товар.
       await page.mouse.click(b.x+b.width/2,b.y+b.height*0.28);
       await page.waitForURL('**/product/fixture-chair-0');
       await page.goBack();
@@ -322,14 +301,14 @@ try {
       await page.waitForFunction(()=>document.querySelector('main [data-product-shop] .storefront-listing-card'));
       await open('/search?q=стул');
       const searchCard = page.locator(cardSelector).first();
-      await searchCard.getByRole('button',{name:'Следующее фото'}).focus();
-      await page.keyboard.press('Enter');
+      await galleryLink(searchCard).focus();
+      await page.keyboard.press('ArrowRight');
       await searchCard.locator('img[src*="/img/card-thumb-0-0"]').waitFor();
       if (engine === 'chromium') {
         await open('/catalog/chairs');
         const prior = page.locator(cardSelector).first();
-        await prior.getByRole('button',{name:'Следующее фото'}).focus();
-        await page.keyboard.press('Enter');
+        await galleryLink(prior).focus();
+        await page.keyboard.press('ArrowRight');
         await prior.locator('img:not(.invisible)[src*="/img/card-thumb-0-0"]').waitFor();
         await page.getByRole('button',{name:'По популярности'}).click();
         await page.getByText('Сначала дороже',{exact:true}).click();
@@ -384,8 +363,8 @@ try {
       const otherFrom=requests.length;
       for(const i of [3,4,5]) {
         const other=page.locator(cardSelector).nth(i);
-        await other.getByRole('button',{name:'Следующее фото'}).focus();
-        await page.keyboard.press('Enter');
+        await galleryLink(other).focus();
+        await page.keyboard.press('ArrowRight');
         await other.locator(`img:not(.invisible)[src*="/img/card-thumb-0-${i}-"]`).waitFor();
       }
       const otherHits=requests.slice(otherFrom);
@@ -403,6 +382,7 @@ try {
       await page.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
       const card=page.locator(cardSelector).first(), photo=card.locator('.storefront-card-photo');
       await photo.scrollIntoViewIfNeeded();
+      assert.equal(await galleryButtons(card).count(),0);
       const surface=card.locator('[data-card-gallery-gesture]');
       assert.equal(await surface.evaluate(el=>getComputedStyle(el).touchAction),'pan-y pinch-zoom');
       assert.equal(await card.evaluate(el=>getComputedStyle(el).touchAction),'auto');
@@ -419,6 +399,8 @@ try {
       const x=box.x+box.width*.72,y=box.y+box.height*.52;
       await swipe(x,y,-110,0);
       await photo.locator('img:not(.invisible)[src*="/img/card-thumb-0-0"]').waitFor();
+      assert.equal(await currentSegment(card).count(),1);
+      assert.equal(await card.locator('[data-card-gallery-segment]').nth(1).getAttribute('aria-current'),'true');
       assert.equal(new URL(page.url()).pathname,'/catalog/chairs');
       if (process.env.A08_SHOTS === '1') await page.screenshot({path:join(out,'mobile-swiped.png')});
       await swipe(x-70,y,105,0);

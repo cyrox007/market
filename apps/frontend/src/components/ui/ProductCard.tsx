@@ -286,6 +286,8 @@ function ProductCard({
             to={`/product/${product.slug}`}
             onClick={handleProductLinkClick}
             onClickCapture={gallery.onLinkClickCapture}
+            onKeyDown={gallery.onLinkKeyDown}
+            aria-keyshortcuts={gallery.hydrated && gallery.sources.length > 1 ? 'ArrowLeft ArrowRight' : undefined}
             className={cn(
               PRODUCT_CARD_LAYOUT.title,
               'peer/title text-ink outline-none after:absolute after:inset-0 focus-visible:underline',

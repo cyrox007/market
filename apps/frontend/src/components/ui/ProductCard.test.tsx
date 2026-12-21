@@ -135,7 +135,7 @@ describe('ProductCard: фотографии витрины', () => {
     expect(cover.getAttribute('src')).toBe('/cover.jpg');
     expect(host.querySelector('a')?.getAttribute('href')).toBe('/product/stol');
     expect(host.querySelector('a [data-card-gallery-gesture]')).toBeNull();
-    expect(host.querySelector('button[aria-label="Следующее фото"]')).toBeNull();
+    expect(host.querySelector('[data-card-gallery-indicator]')).toBeNull();
     expect(photos(host)).toEqual(['/cover.jpg']);
     const recoverable = vi.fn();
     const root = hydrateRoot(host, <MemoryRouter initialEntries={['/catalog']}>
@@ -145,22 +145,26 @@ describe('ProductCard: фотографии витрины', () => {
       await act(async () => {});
       expect(host.querySelector('img')).toBe(cover);
       expect(host.querySelector('a [data-card-gallery-gesture]')).not.toBeNull();
-      const next = host.querySelector('button[aria-label="Следующее фото"]')!;
-      expect(next).not.toBeNull();
+      expect(host.querySelector('[data-card-gallery-indicator]')).not.toBeNull();
       expect(photos(host)).toEqual(['/cover.jpg']);
-      fireEvent.click(next);
+      fireEvent.keyDown(host.querySelector('a')!, { key: 'ArrowRight' });
       expect(photos(host)).toEqual(['/cover.jpg', '/photo-2.jpg']);
       expect(recoverable).not.toHaveBeenCalled();
     } finally { act(() => root.unmount()); }
   });
 
-  it('до первого действия загружает только обложку; управление не вложено в ссылку', () => {
+  it('до первого действия загружает только обложку; клавиатура и сегменты не добавляют остановок Tab', () => {
     const { container } = render(<MemoryRouter><ProductCard product={withPhotos} priority /></MemoryRouter>);
     expect(photos(container)).toEqual(['/cover.jpg']);
     expect(container.querySelector('img')).toHaveAttribute('fetchpriority', 'high');
-    const next = screen.getByRole('button', { name: 'Следующее фото' });
-    expect(next.closest('a')).toBeNull();
-    fireEvent.click(next);
+    const link = screen.getByRole('link');
+    expect(link).toHaveAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight');
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(container.querySelectorAll('a, [tabindex]:not([tabindex="-1"])')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-card-gallery-segment]')).toHaveLength(3);
+    const indicator = container.querySelector('[data-card-gallery-indicator]')!;
+    expect(indicator.parentElement).toHaveClass('pointer-events-none');
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
     expect(photos(container)).toEqual(['/cover.jpg', '/photo-2.jpg']);
     expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Фото 1 из 3');
     const extra = container.querySelector('img[src="/photo-2.jpg"]')!;
@@ -169,23 +173,23 @@ describe('ProductCard: фотографии витрины', () => {
     fireEvent.load(extra);
     expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Фото 2 из 3');
     expect(extra).not.toHaveClass('invisible');
-    fireEvent.click(screen.getByRole('button', { name: 'Предыдущее фото' }));
-    fireEvent.click(next);
+    expect(indicator.children[1]).toHaveAttribute('aria-current', 'true');
+    fireEvent.keyDown(link, { key: 'ArrowLeft' });
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
     expect(container.querySelector('img[src="/photo-2.jpg"]')).toBe(extra);
     expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Фото 2 из 3');
   });
 
   it('оставляет запросы в работе, но показывает только последнее выбранное фото', () => {
     const { container } = render(<MemoryRouter><ProductCard product={withPhotos} /></MemoryRouter>);
-    const next = screen.getByRole('button', { name: 'Следующее фото' });
-    const prev = screen.getByRole('button', { name: 'Предыдущее фото' });
-    fireEvent.click(next);
+    const link = screen.getByRole('link');
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
     const older = container.querySelector('img[src="/photo-2.jpg"]')!;
-    fireEvent.click(next);
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
     const latest = container.querySelector('img[src="/photo-3.jpg"]')!;
-    fireEvent.click(prev);
+    fireEvent.keyDown(link, { key: 'ArrowLeft' });
     expect(container.querySelector('img[src="/photo-2.jpg"]')).toBe(older);
-    fireEvent.click(next);
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
     expect(container.querySelector('img[src="/photo-3.jpg"]')).toBe(latest);
     fireEvent.load(older);
     expect(screen.getByText('Фото 1 из 3')).toBeInTheDocument();
@@ -216,24 +220,46 @@ describe('ProductCard: фотографии витрины', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('оставляет обложку при временной ошибке, повторяет только по явной кнопке', () => {
+  it('после ошибки сохраняет обложку и повторяет только новое нажатие клавиши', () => {
     const { container } = render(<MemoryRouter><ProductCard product={withPhotos} /></MemoryRouter>);
-    const next = screen.getByRole('button', { name: 'Следующее фото' });
-    fireEvent.click(next);
+    const link = screen.getByRole('link');
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
     const failed = container.querySelector('img[src="/photo-2.jpg"]')!;
     fireEvent.error(failed);
     expect(photos(container)).toEqual(['/cover.jpg']);
-    const retry = screen.getByRole('button', { name: 'Повторить загрузку фото' });
-    fireEvent.click(retry);
+    fireEvent.keyDown(link, { key: 'ArrowRight', repeat: true });
+    expect(photos(container)).toEqual(['/cover.jpg']);
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
     const retried = container.querySelector('img[src="/photo-2.jpg"]')!;
     expect(retried).not.toBe(failed);
     expect(retried).toHaveClass('invisible');
-    fireEvent.error(retried);
-    expect(photos(container)).toEqual(['/cover.jpg']);
-    fireEvent.click(screen.getByRole('button', { name: 'Повторить загрузку фото' }));
-    fireEvent.load(container.querySelector('img[src="/photo-2.jpg"]')!);
+    fireEvent.load(retried);
     expect(screen.getByText('Фото 2 из 3')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Повторить загрузку фото' })).toBeNull();
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('не повторяет запрос в прежней зоне курсора; разрешает его после нового входа в зону', () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<MemoryRouter><ProductCard product={withPhotos} /></MemoryRouter>);
+      const photo = container.querySelector('.storefront-card-photo')!;
+      vi.spyOn(photo, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 300));
+      const hitArea = container.querySelector('[data-card-gallery-gesture]')!;
+      const hoverAt = (x: number) => fireEvent(hitArea, Object.assign(
+        new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: 100 }),
+        { pointerType: 'mouse' },
+      ));
+      hoverAt(140);
+      act(() => vi.advanceTimersByTime(95));
+      fireEvent.error(container.querySelector('img[src="/photo-2.jpg"]')!);
+      hoverAt(145);
+      act(() => vi.advanceTimersByTime(400));
+      expect(photos(container)).toEqual(['/cover.jpg']);
+      hoverAt(50);
+      hoverAt(140);
+      act(() => vi.advanceTimersByTime(95));
+      expect(photos(container)).toEqual(['/cover.jpg', '/photo-2.jpg']);
+    } finally { vi.useRealTimers(); }
   });
 
   it('ограничивает жесты изображением и сохраняет независимые действия карточки', () => {
@@ -246,7 +272,7 @@ describe('ProductCard: фотографии витрины', () => {
     expect(link.contains(area)).toBe(true);
     expect(container.querySelector('.storefront-listing-card')).not.toHaveClass('[touch-action:pan-y_pinch-zoom]');
     expect(area).toHaveClass('[touch-action:pan-y_pinch-zoom]');
-    expect(screen.getByRole('button', { name: 'Следующее фото' })).toHaveClass('pointer-events-none');
+    expect(container.querySelector('[data-card-gallery-indicator]')?.parentElement).toHaveClass('pointer-events-none');
     fireEvent.click(screen.getByRole('button', { name: 'Добавить в избранное' }));
     fireEvent.click(screen.getByRole('button', { name: 'Добавить в сравнение' }));
     fireEvent.click(screen.getByRole('button', { name: 'В корзину' }));
@@ -260,7 +286,7 @@ describe('ProductCard: фотографии витрины', () => {
       <MemoryRouter><ProductCard product={p} cartQuantity={quantity} /></MemoryRouter>
     );
     const { container, rerender } = render(view(withPhotos, 0));
-    fireEvent.click(screen.getByRole('button', { name: 'Следующее фото' }));
+    fireEvent.keyDown(screen.getByRole('link'), { key: 'ArrowRight' });
     fireEvent.load(container.querySelector('img[src="/photo-2.jpg"]')!);
     rerender(view({ ...withPhotos, card_gallery: [...withPhotos.card_gallery] }, 1));
     expect(screen.getByText('Фото 2 из 3')).toBeInTheDocument();
@@ -271,12 +297,12 @@ describe('ProductCard: фотографии витрины', () => {
 
   it('убирает управление для одного фото и показывает заглушку, если обложки нет или она сломана', () => {
     const { container, rerender } = render(<MemoryRouter><ProductCard product={{ ...withPhotos, card_gallery: [] }} /></MemoryRouter>);
-    expect(screen.queryByRole('button', { name: 'Следующее фото' })).toBeNull();
+    expect(container.querySelector('[data-card-gallery-indicator]')).toBeNull();
     fireEvent.error(container.querySelector('img')!);
     expect(photos(container)).toEqual([]);
     rerender(<MemoryRouter><ProductCard product={{ ...withPhotos, thumbnail: null, image: null }} /></MemoryRouter>);
     expect(photos(container)).toEqual([]);
-    expect(screen.queryByRole('button', { name: 'Следующее фото' })).toBeNull();
+    expect(container.querySelector('[data-card-gallery-indicator]')).toBeNull();
     expect(container.querySelector('.bg-surface-grey svg')).toBeInTheDocument();
   });
 });
