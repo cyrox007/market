@@ -127,7 +127,10 @@ try {
   assert(ids.every(id => !firstIds.includes(id)), 'Две страницы с одинаковой датой не перекрываются.');
   assert.equal(new Set([...firstIds, ...ids]).size, 40, 'Страницы покрывают все 40 уведомлений.');
 
-  lock = spawn('php', [helper, 'lock']);
+  const cookieName = JSON.parse(execFileSync('php', [helper, 'cookie-name'], { encoding: 'utf8' }));
+  const browserSession = (await page.context().cookies(page.url())).find(cookie => cookie.name === cookieName);
+  assert(browserSession?.value, 'У тестового браузера должна быть cookie текущей сессии.');
+  lock = spawn('php', [helper, 'lock-cookie']);
   const stopped = once(lock, 'exit');
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Стендовая блокировка не получена')), 5000);
@@ -136,6 +139,8 @@ try {
     });
     lock.once('exit', code => { clearTimeout(timer); reject(new Error('Блокировка: '+code)); });
     lock.stderr.pipe(process.stderr);
+    // Передаём синтетическую cookie только через stdin, не в аргументах и не в журнал.
+    lock.stdin.write(browserSession.value + '\n');
   });
   let readRequests = 0;
   page.on('request', request => {
