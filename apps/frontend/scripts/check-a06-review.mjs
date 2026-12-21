@@ -65,6 +65,7 @@ const place={externalId:'1234567890123',name:region.name,label:'Сахалинс
 const kinds=['regular','variable','bundle'];
 const customerPath=(process.env.AUTH_MODE||'restored')==='restored';
 let cartCount=0, items=[];
+const selected = {wishlist:new Set(),compare:new Set()};
 const variants=[['pine','Сосна',8500],['oak','Дуб',9800]].map(([key,name,price],i)=>({
  id:900+i,sku:'TEST-0'+i,price,old_price:11990,stock:8,in_stock:true,stock_known:true,specifications:[],
  variation_attributes:[{attribute_slug:'variant',value_slug:key,value_name:name}],
@@ -128,6 +129,7 @@ const slide = (role, i) => ({
   image: resource(role,i,'desktop'), image_mobile: i === 3 ? null : resource(role,i,'mobile'),
   link: '/catalog', button_text: 'Смотреть каталог', badge_text: 'Акция',
 });
+const galleryAttempts = new Map();
 const api = createServer((req,res)=>{
   const parsed = new URL(req.url,'http://127.0.0.1');
   const path=parsed.pathname;
@@ -135,12 +137,17 @@ const api = createServer((req,res)=>{
   res.setHeader('Access-Control-Allow-Origin',origin);
   res.setHeader('Access-Control-Allow-Credentials','true');
   res.setHeader('Access-Control-Allow-Headers',req.headers['access-control-request-headers'] ?? 'content-type');
-  res.setHeader('Access-Control-Allow-Methods','GET, POST, PUT, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods','GET, POST, PUT, DELETE, OPTIONS');
   if(req.method==='OPTIONS')return res.writeHead(204).end();
   res.setHeader('Timing-Allow-Origin',origin);
   if(path.startsWith('/img/')) {
     imageEvents.push({path,at:Date.now()});
-    if((productContract&&path.includes('broken-img'))||(galleryFixture&&path.includes('card-err')))return res.writeHead(404).end();
+    if (productContract && path.includes('broken-img')) return res.writeHead(404).end();
+    if (galleryFixture && path.includes('card-err')) {
+      const previous = galleryAttempts.get(path) ?? 0;
+      galleryAttempts.set(path, previous + 1);
+      if (previous % 2 === 0) return res.writeHead(503, {'Cache-Control':'no-store'}).end();
+    }
     const send=()=>{
       if(res.destroyed) return;
       const err=broken[path];
@@ -170,11 +177,21 @@ const api = createServer((req,res)=>{
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...categoryData(cartCount),item:items[0],count:cartCount,requested_quantity:quantity,updated_quantity:quantity,was_adjusted:false,message:'Количество обновлено'}));
     });return;
   }
+  const selectionMatch = galleryFixture && path.match(/\/(wishlist|compare)\/(\d+)(?:\/toggle)?$/);
+  if (selectionMatch && ['POST','DELETE'].includes(req.method)) {
+    const [,kind,idString] = selectionMatch;
+    const id = Number(idString), set = selected[kind];
+    if (req.method === 'DELETE' || (path.endsWith('/toggle') && set.has(id))) set.delete(id);
+    else set.add(id);
+    return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
+      message:'Список обновлён', count:set.size, in_wishlist:set.has(id),
+    }));
+  }
   if(path.endsWith('/storefront/bootstrap')) body={user:productContract&&customerPath?customer:null,counters:{cart:cartCount,wishlist:0,compare:0},cart:categoryData(cartCount),wishlist:{data:[]},compare:{products:[],count:0}};
   if(path.endsWith('/counters'))body={cart:cartCount,wishlist:0,compare:0};
   if(path.endsWith('/cart'))body=categoryData(cartCount);
-  if(path.endsWith('/wishlist'))body={data:[]};
-  if(path.endsWith('/compare'))body={products:[],count:0};
+  if(path.endsWith('/wishlist'))body={data:[...selected.wishlist].map(id=>({product_id:id}))};
+  if(path.endsWith('/compare'))body={products:products.filter(it=>selected.compare.has(it.id)),count:selected.compare.size};
   if(path.endsWith('/auth/me'))body={user:productContract&&customerPath?customer:null};
   if(path.endsWith('/localities/regions'))body={data:[{externalId:'test-region-47',name:'Сахалинская область',label:'Сахалинская область'}]};
   if(path.endsWith('/address-directory/localities'))body={data:[place]};

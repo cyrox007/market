@@ -37,7 +37,7 @@ jobs:
   catalog-gallery:
     if: github.event_name == 'pull_request' && github.head_ref == 'feature/a08-catalog-product-gallery'
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 26
     permissions:
       contents: read
     env:
