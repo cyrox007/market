@@ -428,6 +428,7 @@ try {
   other.on('requestfailed', req => otherInFlight.delete(req));
   const countRoute = '**/office/staff-notifications/unread';
   let responseMode;
+  let staleRequest;
   let heldPollStarted;
   let releaseHeldPoll;
   let heldPollBarrier;
@@ -436,16 +437,8 @@ try {
     if (!mode) return route.continue();
     responseMode = undefined;
     if (mode === 'stale') {
-      let response;
-      try {
-        response = await route.fetch({ timeout: 5000 });
-        heldPollStarted({ status: response.status(), payload: await response.json() });
-      } catch (error) {
-        heldPollStarted({ error: error.message });
-        return route.abort().catch(() => {});
-      }
-      await heldPollBarrier;
-      return route.fulfill({ response });
+      staleRequest = route.request();
+      return route.continue({ headers: { ...staleRequest.headers(), 'X-Staff-Smoke-Overlap': 'stale' } });
     }
     if (mode === 'timeout') {
       heldPollStarted();
@@ -480,27 +473,49 @@ try {
   // markRead action in that very component.
   await otherBell.click();
   await otherTray.waitFor({ state: 'visible' });
-  let heldPoll = new Promise(resolve => { heldPollStarted = resolve; });
-  heldPollBarrier = new Promise(resolve => { releaseHeldPoll = resolve; });
+  const staleReady = coordination + '/stale-ready';
+  const staleRelease = coordination + '/stale-release';
   responseMode = 'stale';
   let staleResponse;
   const beforeStale = otherAttempts;
+  let staleFailure;
+  const observeStaleFailure = request => {
+    if (request === staleRequest) staleFailure = request.failure()?.errorText;
+  };
+  other.on('requestfailed', observeStaleFailure);
   try {
     await advance();
-    const held = await stage(heldPoll, 'Не достигнут обработчик задержанного GET счётчика.');
-    assert.equal(held.status, 200, held.error ?? 'Задержанный GET должен быть штатным, успешным запросом.');
-    assert.equal(held.payload.count, 2);
+    const deadline = Date.now() + 5000;
+    while ((!existsSync(staleReady) || !readFileSync(staleReady, 'utf8').trim()) && Date.now() < deadline) {
+      if (staleFailure) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert(existsSync(staleReady) && staleRequest && !staleFailure,
+      'Штатный устаревающий GET должен завершить серверный расчёт: ' + (staleFailure ?? 'нет отметки воркера'));
     assert.equal(otherAttempts - beforeStale, 1);
     const marked = other.waitForResponse(item => calls(item.request(), 'markRead'), { timeout: 6500 });
     await other.getByTestId('staff-notification-read').first().click({ timeout: 6500 });
-    assert.equal((await marked).status(), 200, 'Открытый центр должен успешно отметить одну запись.');
+    const mutation = await marked;
+    assert.equal(mutation.status(), 200, 'Открытый центр должен успешно отметить одну запись.');
+    assert.notEqual(mutation.headers()['x-staff-smoke-worker'], readFileSync(staleReady, 'utf8').trim(),
+      'Отметку должен выполнить другой HTTP-воркер.');
     await stage(badgeOn(1), 'Новый результат отметки не отрисован до отложенного GET.');
-    // Measure delivery only after the prior, intentionally held transfer is released.
-    staleResponse = countResponse(200);
+    assert(!staleFailure, 'Отложенный настоящий GET не должен быть отменён до доставки: ' + staleFailure);
+    staleResponse = other.waitForResponse(response => response.request() === staleRequest, { timeout: 8000 });
   } finally {
-    releaseHeldPoll();
+    writeFileSync(staleRelease, '');
   }
-  await staleResponse;
+  let delivered;
+  try {
+    delivered = await staleResponse;
+  } catch (error) {
+    throw new Error('В Chromium не доставлен отложенный настоящий ответ: ' + (staleFailure ?? 'нет сетевого завершения'), { cause: error });
+  } finally {
+    other.off('requestfailed', observeStaleFailure);
+  }
+  assert.equal(delivered.status(), 200);
+  assert.equal((await delivered.json()).count, 2, 'Доставленный ответ действительно содержит старое значение.');
+  let heldPoll;
   await advance(1000);
   assert.equal((await other.getByTestId('staff-notifications-count').textContent()).trim(), '1', 'Старый ответ не заменяет свежий счётчик.');
 
