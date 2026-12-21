@@ -3,7 +3,8 @@
         <section class="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
             <h2 class="text-lg font-semibold">Доступ 1С к заказам</h2>
             <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">
-                Чтение: GET <code>/api/v1/integration/1c/orders</code> и GET <code>/api/v1/integration/1c/products</code>, право <code>orders:read</code>.
+                Чтение заказов: GET <code>/api/v1/integration/1c/orders</code> с правом <code>orders:read</code>.<br>
+                Чтение товаров: GET <code>/api/v1/integration/1c/products</code> с правом <code>products:read</code>.
                 Обновление статуса: POST <code>/api/v1/integration/1c/orders/{orderId}/status</code>,
                 отдельное право <code>orders:status:write</code> и серверный флаг включения.
                 Токен чтения не разрешает запись, а токен записи не даёт доступа к спискам заказов и товаров.
@@ -68,15 +69,17 @@
                            placeholder="Например: 1С — основная база" wire:model="name">
                     @error('name') <p role="alert" class="text-sm text-red-600">{{ $message }}</p> @enderror
                 </div>
-                <div>
-                    <label for="one-c-token-scope" class="block text-sm font-medium">Право доступа</label>
-                    <select id="one-c-token-scope" wire:model="scope"
-                            class="mt-1 w-full rounded-lg border border-gray-400 bg-white p-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white">
-                        <option value="orders:read">Чтение заказов и товаров</option>
-                        <option value="orders:status:write">Только обновление статуса</option>
-                    </select>
-                    @error('scope') <p role="alert" class="text-sm text-red-600">{{ $message }}</p> @enderror
-                </div>
+                <fieldset>
+                    <legend class="text-sm font-medium">Права токена</legend>
+                    @foreach (\App\Filament\Pages\OneCOrdersAccessPage::ABILITY_LABELS as $ability => $label)
+                        <label class="mt-2 flex items-center gap-2 text-sm">
+                            <input type="checkbox" wire:model="abilities" value="{{ $ability }}">
+                            <span>{{ $label }}</span>
+                        </label>
+                    @endforeach
+                    @error('abilities') <p role="alert" class="text-sm text-red-600">{{ $message }}</p> @enderror
+                    @error('abilities.*') <p role="alert" class="text-sm text-red-600">{{ $message }}</p> @enderror
+                </fieldset>
                 <div>
                     <label for="one-c-token-expiry" class="block text-sm font-medium">Дата истечения (UTC)</label>
                     <input id="one-c-token-expiry" type="date"
@@ -98,7 +101,7 @@
                 </div>
                 <div class="md:col-span-2">
                     <x-filament::button type="submit" wire:loading.attr="disabled" wire:target="issueToken">
-                        Выпустить токен с выбранным правом
+                        Выпустить токен с выбранными правами
                     </x-filament::button>
                 </div>
             </form>

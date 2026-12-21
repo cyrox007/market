@@ -35,7 +35,13 @@ class OneCOrdersAccessPage extends Page
     /** Optional comma-separated exact IPv4/IPv6 addresses. */
     public string $allowedIps = '';
 
-    public string $scope = 'orders:read';
+    public array $abilities = [OneCOrdersAccessTokens::READ_ABILITY];
+
+    public const ABILITY_LABELS = [
+        OneCOrdersAccessTokens::READ_ABILITY => 'Чтение заказов',
+        OneCOrdersAccessTokens::READ_PRODUCTS_ABILITY => 'Чтение товаров',
+        OneCOrdersAccessTokens::WRITE_STATUS_ABILITY => 'Обновление статусов заказов',
+    ];
 
     /** Visible only until this page is refreshed or explicitly dismissed. */
     #[Locked]
@@ -61,7 +67,8 @@ class OneCOrdersAccessPage extends Page
         abort_unless(static::canAccess(), 403);
         $this->validate([
             'name' => ['required', 'string', 'max:120'],
-            'scope' => ['required', 'in:orders:read,orders:status:write'],
+            'abilities' => ['required', 'array', 'list', 'min:1', 'max:3'],
+            'abilities.*' => ['string', 'distinct', \Illuminate\Validation\Rule::in(array_keys(self::ABILITY_LABELS))],
             'expiresOn' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:today'],
             'allowedIps' => ['nullable', 'string', 'max:1000'],
         ]);
@@ -75,11 +82,11 @@ class OneCOrdersAccessPage extends Page
             $ips,
             (int) auth()->id(),
             request()->ip(),
-            [$this->scope]
+            $this->abilities
         );
         $this->issuedToken = $created['token'];
         $this->issuedTokenId = $created['id'];
-        $this->reset('name', 'expiresOn', 'allowedIps', 'scope');
+        $this->reset('name', 'expiresOn', 'allowedIps', 'abilities');
 
         Notification::make()->title('Токен выпущен')
             ->body('Скопируйте новый секрет сейчас: после закрытия страницы его нельзя получить повторно.')
