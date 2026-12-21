@@ -1,4 +1,5 @@
 import useSWR from 'swr';
+import { useSSR } from '../../../contexts/ssr-context';
 import { api } from '../../../lib/api';
 import type { Slider } from '../../../lib/api';
 import type { PromoItem } from '../components/PromoBoard/lib/promo-types';
@@ -7,7 +8,9 @@ import type { PromoItem } from '../components/PromoBoard/lib/promo-types';
 export const HOME_SLIDERS_KEY = '/api/sliders/home';
 
 export function useHomeSliders() {
+  const initial = useSSR()?.home?.sliders;
   const { data, isLoading } = useSWR(HOME_SLIDERS_KEY, () => api.sliders.home(), {
+    revalidateIfStale: initial === undefined,
     revalidateOnFocus: false,
   });
   return { sliders: data?.data, isLoading };

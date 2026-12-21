@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { useMediaMatch } from '../../../../hooks/useMediaQuery';
 import type { FiltersMeta } from '../../../../lib/api';
 import { cn } from '../../../../lib/cn';
 import {
@@ -26,6 +28,8 @@ export interface CatalogToolbarProps {
   total: number | null;
   countProducts: (query: CatalogQuery) => Promise<number>;
   onOpenAllFilters: () => void;
+  /** Метаданные догружаются отдельно от товарной сетки */
+  loadingFilters?: boolean;
   /** Выбран пункт — есть «Сначала ближе» */
   nearby: boolean;
 }
@@ -38,7 +42,8 @@ const DROPDOWNS: Record<BasicFilterKey, { label: string; className: string }> = 
 
 /**
  * Строка фильтров над списком (market-docs/44, «Фильтры»): от 980 — кнопки с окнами,
- * ниже — сортировка слева, «Фильтры (N)» справа.
+ * ниже — сортировка слева, «Фильтры (N)» справа. В узком десктопном
+ * контейнере габариты и производители доступны через «Все фильтры».
  */
 export default function CatalogToolbar({
   compact,
@@ -48,6 +53,7 @@ export default function CatalogToolbar({
   total,
   countProducts,
   onOpenAllFilters,
+  loadingFilters,
   nearby,
 }: CatalogToolbarProps) {
   const draft = useFilterDraft({
@@ -56,6 +62,15 @@ export default function CatalogToolbar({
     onApply: onQueryChange,
     countProducts,
   });
+  // На 980 px поля контейнера оставляют 780 px. Если добавить сюда все
+  // кнопки после ответа фасетов, строка переносится и сдвигает товары.
+  const fullQuickFilters = useMediaMatch('(min-width: 1240px)');
+  const secondaryOpen = draft.surface === 'dimensions' || draft.surface === 'manufacturers';
+  const discard = draft.discard;
+  useEffect(() => {
+    if (fullQuickFilters === false && secondaryOpen) discard();
+  }, [fullQuickFilters, secondaryOpen, discard]);
+
   const available = filterAvailability(meta, query);
   const applyNow = (patch: Partial<CatalogQuery>) => onQueryChange({ ...query, ...patch, page: 1 });
 
@@ -69,7 +84,11 @@ export default function CatalogToolbar({
     />
   );
   const allFilters = (
-    <AllFiltersButton count={activeFilterCount(query)} onClick={onOpenAllFilters} />
+    <AllFiltersButton
+      count={activeFilterCount(query)}
+      loading={loadingFilters}
+      onClick={onOpenAllFilters}
+    />
   );
 
   const phone = (
@@ -84,17 +103,24 @@ export default function CatalogToolbar({
     <div className={cn('flex flex-wrap items-center gap-2', compact === null && 'max-md:hidden')}>
       {allFilters}
       {sort}
-      {basicFilters(available, draft.draft, draft.set).map(({ key, body }) => (
-        <FilterDropdown
-          key={key}
-          label={DROPDOWNS[key].label}
-          surface={key}
-          draft={draft}
-          className={DROPDOWNS[key].className}
-        >
-          {body}
-        </FilterDropdown>
-      ))}
+      {basicFilters(available, draft.draft, draft.set).map(({ key, body }) => {
+        if (key !== 'price' && fullQuickFilters === false) return null;
+        const dropdown = (
+          <FilterDropdown
+            key={key}
+            label={DROPDOWNS[key].label}
+            surface={key}
+            draft={draft}
+            className={DROPDOWNS[key].className}
+          >
+            {body}
+          </FilterDropdown>
+        );
+        // До определения viewport на клиенте решение принимает CSS.
+        return key === 'price' ? dropdown : (
+          <div key={key} className="hidden min-[1240px]:contents">{dropdown}</div>
+        );
+      })}
       {(meta?.colors?.length || query.colors.length) ? (
         <FilterDropdown label="Цвет" surface="colors" draft={draft} className="w-[264px]">
           <ColorList

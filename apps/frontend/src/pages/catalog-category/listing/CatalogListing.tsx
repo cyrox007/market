@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigationType } from 'react-router-dom';
 import type { Category } from '../../../lib/api';
 import { resetFilters, type CatalogScope } from '../../../lib/catalog-query';
-import { BELOW_MD, PAGE_CONTAINER } from '../../../lib/layout';
+import { BELOW_MD, STOREFRONT_CONTAINER } from '../../../lib/layout';
 import { scrollToTop } from '../../../lib/motion';
 import { useMediaMatch } from '../../../hooks/useMediaQuery';
 import CatalogHeader from './CatalogHeader';
@@ -20,6 +20,7 @@ import Button from '../../../components/ui/primitives/Button';
 import CatalogToolbar from './toolbar/CatalogToolbar';
 import { useCatalogListing, type CatalogListingOptions } from './useCatalogListing';
 import { useUrlCatalogQuery } from './useUrlCatalogQuery';
+import { useListingScrollRestoration } from '../../../lib/catalog-listing/historyRestoration';
 
 interface CatalogListingProps {
   category: Category | null;
@@ -42,13 +43,20 @@ export default function CatalogListing({
   timingStart,
 }: CatalogListingProps) {
   const [query, setQuery] = useUrlCatalogQuery();
+  const location = useLocation();
+  const isPop = useNavigationType() === 'POP';
+  const navigation = useMemo(() => ({
+    key: location.key, url: location.pathname + location.search + location.hash, pop: isPop,
+  }), [location.key, location.pathname, location.search, location.hash, isPop]);
   const listing = useCatalogListing({
     scope,
     query,
     onQueryChange: setQuery,
     initial,
     paused,
+    navigation,
   });
+  useListingScrollRestoration(!paused && !listing.isLoading && !listing.isLoadingMore);
   const measuredStart = useRef<number | null>(null);
   const firstProductsReady = !listing.error && !listing.isLoading && !listing.availabilityUnconfirmed && listing.products.length > 0;
   useEffect(() => {
@@ -67,6 +75,7 @@ export default function CatalogListing({
       window.cancelAnimationFrame(nextFrame);
     };
   }, [firstProductsReady, timingStart]);
+  const loadingFilters = listing.isLoadingFilters || listing.isRefreshingFilters;
   const shownTotal = listing.isLoading || listing.error || listing.availabilityUnconfirmed ? null : listing.total;
   // Пока новый список не пришёл, на экране прежний — его число для «Показать N» уже неверно
   const settledTotal = listing.isLoading || listing.isRefreshing || listing.error || listing.availabilityUnconfirmed ? null : listing.total;
@@ -98,7 +107,7 @@ export default function CatalogListing({
   return (
     <main className="bg-surface">
       <div
-        className={`${PAGE_CONTAINER} pb-16 pt-6 max-md:pb-12 max-md:pt-5 max-vsm:pb-10 max-vsm:pt-4`}
+        className={`${STOREFRONT_CONTAINER} pb-16 pt-6 max-md:pb-12 max-md:pt-5 max-vsm:pb-10 max-vsm:pt-4`}
       >
         <CatalogHeader
           category={category}
@@ -127,10 +136,10 @@ export default function CatalogListing({
           </div>
         )}
 
-        <div className="mt-6 max-vsm:mt-5" aria-busy={listing.isLoadingFilters || listing.isRefreshingFilters}>
-          {listing.isLoadingFilters && (
-            <p className="mb-3 text-sm text-ink-secondary" role="status">Загружаем параметры фильтрации…</p>
-          )}
+        <p className="sr-only" role="status">
+          {loadingFilters ? 'Загружаем параметры фильтрации…' : ''}
+        </p>
+        <div className="mt-6 max-vsm:mt-5" aria-busy={loadingFilters}>
           {listing.filtersError && (
             <div className="mb-3 flex items-center gap-3 text-sm" role="alert">
               <span>Не удалось загрузить параметры фильтрации.</span>
@@ -147,6 +156,7 @@ export default function CatalogListing({
             total={settledTotal}
             countProducts={countProducts}
             onOpenAllFilters={openAllFilters}
+            loadingFilters={loadingFilters}
             nearby={Boolean(scope.localityId && scope.nearby)}
           />
         </div>
@@ -213,6 +223,7 @@ export default function CatalogListing({
           ) : (
             <ProductGrid
               products={listing.products}
+              productPages={listing.productPages}
               availabilityUnconfirmed={listing.availabilityUnconfirmed}
               isLoading={listing.isLoading}
               isLoadingMore={listing.isLoadingMore}

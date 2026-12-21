@@ -33,4 +33,13 @@ describe('запрос каталога в адресе', () => {
     expect(window.location.search).toBe('?sort=cheap');
     expect(window.history.length).toBe(length + 1);
   });
+
+  it('сохраняет явный контекст предложения при переходе на другую страницу', () => {
+    window.history.replaceState(null, '', '/catalog/divany?offer=42');
+    const { result } = renderHook(() => useUrlCatalogQuery(), { wrapper });
+
+    act(() => result.current[1](parseCatalogQuery('?sort=cheap&page=2')));
+
+    expect(window.location.search).toBe('?sort=cheap&page=2&offer=42');
+  });
 });

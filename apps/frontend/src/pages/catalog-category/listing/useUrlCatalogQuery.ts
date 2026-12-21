@@ -7,13 +7,14 @@ import { parseCatalogQuery, toCatalogSearch, type CatalogQuery } from '../../../
 export function useUrlCatalogQuery() {
   const [searchParams, setSearchParams] = useSearchParams();
   const search = searchParams.toString();
+  const offer = searchParams.get('offer');
   const query = useMemo(() => parseCatalogQuery(search), [search]);
   const setQuery = useCallback(
     (next: CatalogQuery) =>
-      setSearchParams(new URLSearchParams(toCatalogSearch(next)), {
+      setSearchParams(new URLSearchParams(toCatalogSearch(next, offer)), {
         replace: isSheetHistoryEntry(),
       }),
-    [setSearchParams],
+    [setSearchParams, offer],
   );
   return [query, setQuery] as const;
 }

@@ -24,11 +24,11 @@ export default function CatalogPagination({
   onLoadMore,
   onPage,
 }: CatalogPaginationProps) {
-  const { pathname } = useLocation();
+  const { pathname, search: currentSearch } = useLocation();
   if (lastPage <= 1) return null;
 
   const hrefOf = (page: number) => {
-    const search = toCatalogSearch({ ...query, page });
+    const search = toCatalogSearch({ ...query, page }, new URLSearchParams(currentSearch).get('offer'));
     return search ? `${pathname}?${search}` : pathname;
   };
 

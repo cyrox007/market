@@ -34,6 +34,14 @@ describe('ssr-to-swr utilities', () => {
     expect(key).toContain('region_id=9');
   });
 
+  it('does not expose a personalized search snapshot through a shared key', () => {
+    const fallback = ssrToSwrFallback({
+      authChecked: true, privateOfferContext: '7',
+      search: { query: 'chair', sort: 'cheap', products: { data: [], meta: { current_page: 2 } } },
+    } as Parameters<typeof ssrToSwrFallback>[0]);
+    expect(Object.keys(fallback).some((key) => key.startsWith('/api/products/search'))).toBe(false);
+  });
+
   it('hydrates regional home fallback keys', () => {
     const fallback = ssrToSwrFallback({
       region: { id: 2 } as any,
@@ -60,9 +68,13 @@ describe('ssr-to-swr utilities', () => {
     expect(fallback['/api/interior-ideas']).toBeUndefined();
   });
 
-  it('never hydrates a normal product cache key with the private offer price', () => {
-    const fallback = ssrToSwrFallback({ privateOfferContext: '7', product: { product: { slug: 'chair', price: 1000 } } });
-    expect(fallback['/api/products/chair|offer:7']).toBeTruthy();
-    expect(fallback['/api/products/chair']).toBeUndefined();
+  it.each([null, '7'])('does not put product snapshots in the global fallback, offer %s', (offer) => {
+    const fallback = ssrToSwrFallback({
+      privateOfferContext: offer, product: { product: { slug: 'chair', price: 1000 } },
+      region: { id: 3 },
+    });
+    expect(Object.keys(fallback)).not.toContain('/api/products/chair');
+    expect(Object.keys(fallback)).not.toContain(getProductKey('chair', { region_id: 3 }));
+    expect(Object.keys(fallback).some(key => key.startsWith('/api/products/chair'))).toBe(false);
   });
 });

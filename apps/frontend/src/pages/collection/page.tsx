@@ -4,7 +4,7 @@ import EmptyState from '../../components/catalog/EmptyState';
 import ProductGrid from '../../components/catalog/ProductGrid';
 import Button from '../../components/ui/primitives/Button';
 import { api } from '../../lib/api';
-import { PAGE_CONTAINER } from '../../lib/layout';
+import { STOREFRONT_CONTAINER } from '../../lib/layout';
 import { useRegion } from '../../hooks/useRegion';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
@@ -45,7 +45,7 @@ export default function CollectionPage() {
   const catalogLink = <Button to="/catalog" shape="rounded">Перейти в каталог</Button>;
 
   return (
-    <div className={`${PAGE_CONTAINER} pb-16 pt-6 max-md:pb-12 max-vsm:pb-10 max-vsm:pt-4`}>
+    <div className={`${STOREFRONT_CONTAINER} pb-16 pt-6 max-md:pb-12 max-vsm:pb-10 max-vsm:pt-4`}>
       <CatalogHeader category={null} title={title} total={data && !error ? products.length : null} showMobileTitle />
       <div className="mt-6">
         {notFound ? (

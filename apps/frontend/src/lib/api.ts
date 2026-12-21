@@ -1,7 +1,7 @@
 import type { DimensionKey } from './catalog-query';
 import { checkoutIdempotencyKey } from './checkout-idempotency';
 import { guestOrderHeaders, saveGuestOrderToken } from './guest-order-access';
-import { retryWithoutDirectory, toProductListSearch } from './product-list-search';
+import { retryWithoutDirectory, toProductDetailSearch, toProductListSearch, type ProductDetailReadParams } from './product-list-search';
 import { markSessionChanged } from './session-queue';
 import {
   createApiHttpError,
@@ -26,7 +26,7 @@ const needsTimeout = (endpoint: string) =>
       endpoint === prefix || endpoint.startsWith(`${prefix}/`) || endpoint.startsWith(`${prefix}?`),
   );
 
-async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> {
+async function fetchAPI<T>(endpoint: string, options?: RequestInit, privateOffer?: string | null): Promise<T> {
   // Убеждаемся, что endpoint начинается с /, а API_BASE_URL не заканчивается на /
   const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const cleanBaseUrl = API_BASE_URL.endsWith('/') ? API_BASE_URL.slice(0, -1) : API_BASE_URL;
@@ -41,7 +41,7 @@ async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> 
   const controller = !options?.signal && needsTimeout(cleanEndpoint) ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), API_TIMEOUT_MS) : undefined;
   try {
-    const result = await request<T>(url, { ...options, signal: controller?.signal ?? options?.signal }, cleanEndpoint, method);
+    const result = await request<T>(url, { ...options, signal: controller?.signal ?? options?.signal }, cleanEndpoint, method, privateOffer);
     if (method !== 'GET' && method !== 'HEAD') {
       const path = cleanEndpoint.split('?')[0];
       if (/^\/cart(?:\/|$)/.test(path) || path === '/orders') markSessionChanged('cart');
@@ -65,14 +65,18 @@ async function request<T>(
   options: RequestInit,
   endpoint: string,
   method: string,
+  privateOffer?: string | null,
 ): Promise<T> {
+  // Product reads bind the offer to their SWR key rather than a later browser location.
+  const offer = privateOffer === undefined && typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('offer')
+    : privateOffer;
   const response = await fetch(url, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      ...(typeof window !== 'undefined' && /^\d+$/.test(new URLSearchParams(window.location.search).get('offer') || '')
-        ? { 'X-Private-Price-Context': new URLSearchParams(window.location.search).get('offer')! } : {}),
+      ...(offer && /^\d+$/.test(offer) ? { 'X-Private-Price-Context': offer } : {}),
       ...options?.headers,
     },
     credentials: 'include', // Для поддержки Sanctum cookie-based auth
@@ -436,26 +440,21 @@ export const api = {
   },
   products: {
     /** Справочник адресов ответил 503 — повтор без пункта (market-docs/15) */
-    list: (params: ProductListParams = {}, signal?: AbortSignal) =>
+    list: (params: ProductListParams = {}, signal?: AbortSignal, offer?: string | null) =>
       retryWithoutDirectory(
-        (p) => fetchAPI<ProductListResponse>(`/products?${toProductListSearch(p)}`, { signal }),
+        (p) => fetchAPI<ProductListResponse>(`/products?${toProductListSearch(p)}`, { signal }, offer),
         (response) => ({ ...response, location_resolved: false, availability_confirmed: false }),
       )(params),
     /** Только фасеты: не загружает карточки и не зависит от страницы/сортировки */
-    filters: (params: ProductListParams = {}, signal?: AbortSignal) =>
+    filters: (params: ProductListParams = {}, signal?: AbortSignal, offer?: string | null) =>
       retryWithoutDirectory(
-        (p) => fetchAPI<ProductFiltersResponse>(`/products/filters?${toProductListSearch(p)}`, { signal }),
+        (p) => fetchAPI<ProductFiltersResponse>(`/products/filters?${toProductListSearch(p)}`, { signal }, offer),
       )(params),
     /** Только число карточек — те же фильтры, без товаров и meta.filters */
-    count: (params: ProductListParams = {}, signal?: AbortSignal) =>
-      fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(params)}`, { signal }),
-    get: (slug: string, params?: { color?: string; size?: string } & LocationParams) =>
-      {
-        const query = new URLSearchParams();
-        if (params?.color) query.append('color', params.color);
-        if (params?.size) query.append('size', params.size);
-        return fetchAPI<ProductPagePayload>(`/products/${slug}${locationSearch(params, query)}`);
-      },
+    count: (params: ProductListParams = {}, signal?: AbortSignal, offer?: string | null) =>
+      fetchAPI<{ total: number }>(`/products/count?${toProductListSearch(params)}`, { signal }, offer),
+    get: (slug: string, params?: ProductDetailReadParams, offer: string | null = null) =>
+      fetchAPI<ProductPagePayload>(`/products/${slug}${toProductDetailSearch(params)}`, undefined, offer),
     featured: (params?: LocationParams) => productList('/products/featured', params),
     new: (params?: LocationParams) => productList('/products/new', params),
     sale: (params?: LocationParams) => productList('/products/sale', params),
@@ -465,12 +464,8 @@ export const api = {
         `/products/collections/${slug}${suffix}`,
       );
     },
-    related: (id: number, params?: { region_id?: number }) => {
-      const query = new URLSearchParams();
-      if (params?.region_id) query.append('region_id', params.region_id.toString());
-      const suffix = query.toString() ? `?${query.toString()}` : '';
-      return fetchAPI<{ data: Product[] }>(`/products/${id}/related${suffix}`);
-    },
+    related: (id: number, params?: LocationParams, offer: string | null = null) =>
+      fetchAPI<{ data: Product[] }>(`/products/${id}/related${locationSearch(params)}`, undefined, offer),
     bundle: (id: number, params?: { region_id?: number }) => {
       const query = new URLSearchParams();
       if (params?.region_id) query.append('region_id', params.region_id.toString());
@@ -487,6 +482,7 @@ export const api = {
         region_id?: number;
         directory_external_id?: string;
       },
+      offer?: string | null,
     ) => {
       const searchParams = new URLSearchParams();
       searchParams.append('q', query);
@@ -508,7 +504,7 @@ export const api = {
           suggestions?: string[];
         };
         links?: any;
-      }>(`/products/search?${searchParams.toString()}`);
+      }>(`/products/search?${searchParams.toString()}`, undefined, offer);
     },
   },
   articles: {

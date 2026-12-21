@@ -8,10 +8,10 @@ export function preloadCatalogPage(scope: CatalogScope, query: CatalogQuery) {
   const params = toApiParams(query, scope);
   // Через общий fetchCatalogPage: список монтируется раньше, чем придёт ответ, и без этого
   // уходил второй такой же запрос
-  fetchCatalogPage(sectionOf(scope), params)
+  fetchCatalogPage(sectionOf(scope), params, scope.offer ?? null)
     // Ответ только что с сервера — без revalidate, иначе тот, кто уже ждёт ключ, запросит его ещё раз
     .then((response) =>
-      mutate(pageKey(scope, params), { section: sectionOf(scope), response } as LoadedPage, {
+      mutate(pageKey(scope, params), { section: sectionOf(scope), response, loadedAt: Date.now() } as LoadedPage, {
         revalidate: false,
       }),
     )

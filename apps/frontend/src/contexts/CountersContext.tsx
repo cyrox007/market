@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
+import { startTransition, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import { runSessionRead, sessionWriteVersion, STOREFRONT_SESSION_CHANGED, STOREFRONT_DATA_CHANGED } from '../lib/session-queue';
 import { useStorefrontReader } from './ssr-context';
@@ -55,8 +55,9 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
     const version = sessionWriteVersion();
     refreshVersionRef.current = version;
     lastRefreshAtRef.current = Date.now();
+    const publish = (commit: () => void) => initial ? startTransition(commit) : commit();
     const load = async () => {
-      setIsLoading(!loadedRef.current);
+      publish(() => setIsLoading(!loadedRef.current));
       try {
         const fallback = () => runSessionRead(() => api.counters.all(), '/api/counters');
         const data = await (initial && storefrontRead ? storefrontRead('counters', (value) => value, fallback) : fallback());
@@ -68,17 +69,19 @@ export function CountersProvider({ children, initialCounters }: CountersProvider
           return;
         }
         loadedRef.current = true;
-        setHasLoaded(true);
-        setError(null);
-        setCartCountValue(data.cart || 0);
-        setWishlistCount(data.wishlist || 0);
-        setCompareCount(data.compare || 0);
+        publish(() => {
+          setHasLoaded(true);
+          setError(null);
+          setCartCountValue(data.cart || 0);
+          setWishlistCount(data.wishlist || 0);
+          setCompareCount(data.compare || 0);
+        });
       } catch (problem) {
-        setError(problem);
+        publish(() => setError(problem));
         lastRefreshAtRef.current = 0;
       } finally {
         inFlightRef.current = null;
-        setIsLoading(false);
+        publish(() => setIsLoading(false));
       }
     };
     inFlightRef.current = load();

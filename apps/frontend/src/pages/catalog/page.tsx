@@ -7,7 +7,7 @@ import { useSSR } from '../../contexts/ssr-context';
 import { usePrefetchCategory } from '../../hooks/usePrefetchCategory';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
-import { PAGE_CONTAINER } from '../../lib/layout';
+import { STOREFRONT_CONTAINER } from '../../lib/layout';
 import CategoryTiles from '../catalog-category/components/CategoryTiles';
 
 const CATEGORIES_KEY = '/api/categories';
@@ -17,7 +17,7 @@ export default function Catalog() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const ssrData = useSSR();
-  const initialCategories = ssrData?.home?.categories || [];
+  const initialCategories = ssrData?.home?.categories;
   const prefetchCategory = usePrefetchCategory();
 
   usePageSeo({
@@ -41,8 +41,8 @@ export default function Catalog() {
     CATEGORIES_KEY,
     () => api.categories.list(),
     {
-      fallbackData: initialCategories.length > 0 ? { data: initialCategories } : undefined,
-      revalidateOnMount: initialCategories.length === 0,
+      fallbackData: initialCategories !== undefined ? { data: initialCategories } : undefined,
+      revalidateOnMount: initialCategories === undefined,
       revalidateIfStale: true,
       revalidateOnFocus: false,
       dedupingInterval: 60_000,
@@ -55,7 +55,7 @@ export default function Catalog() {
   return (
     <main className="bg-surface">
       <div
-        className={`${PAGE_CONTAINER} pb-16 pt-6 max-md:pb-12 max-md:pt-5 max-vsm:pb-10 max-vsm:pt-4`}
+        className={`${STOREFRONT_CONTAINER} pb-16 pt-6 max-md:pb-12 max-md:pt-5 max-vsm:pb-10 max-vsm:pt-4`}
       >
         <nav
           aria-label="Хлебные крошки"

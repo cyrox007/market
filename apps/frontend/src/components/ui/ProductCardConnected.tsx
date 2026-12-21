@@ -6,11 +6,11 @@ import {
   productIdForWishlist,
   useWishlistAndCompare,
 } from '../../hooks/useWishlistAndCompare';
-import { usePrefetchProduct } from '../../hooks/usePrefetchProduct';
 import { getCartQuantityForProduct } from '../../utils/cartProduct';
 
 interface ProductCardConnectedProps {
   product: Product;
+  listingPage?: number;
   /** Первый ряд — картинка с высоким приоритетом для LCP */
   priority?: boolean;
   availabilityUnconfirmed?: boolean;
@@ -21,20 +21,19 @@ interface ProductCardConnectedProps {
  * Карточка, которая сама знает своё состояние: корзина, избранное, сравнение.
  * Страницы передают только товар. market-docs/34 §1, 35
  */
-export default function ProductCardConnected({ product, priority, className, availabilityUnconfirmed }: ProductCardConnectedProps) {
+export default function ProductCardConnected({ product, listingPage, priority, className, availabilityUnconfirmed }: ProductCardConnectedProps) {
   const { cart, addProductToCart, changeProductQuantity } = useCartActions();
   const { wishlistProductIds, compareProductIds, toggleWishlist, toggleCompare } = useWishlistAndCompare();
   const wishlistId = productIdForWishlist(product);
   const compareId = productIdForCompare(product);
-  const prefetchProduct = usePrefetchProduct();
 
   return (
     <ProductCard
       product={product}
+      listingPage={listingPage}
       priority={priority}
       availabilityUnconfirmed={availabilityUnconfirmed}
       className={className}
-      onMouseEnter={() => prefetchProduct(product.slug)}
       cartQuantity={getCartQuantityForProduct(cart?.items, product)}
       onAddToCart={() => void addProductToCart(product, 1)}
       onIncreaseCart={() => changeProductQuantity(product, 1)}

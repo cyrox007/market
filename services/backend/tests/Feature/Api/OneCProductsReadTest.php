@@ -29,7 +29,7 @@ class OneCProductsReadTest extends TestCase
             ->getJson(self::URL.($query ? '?'.http_build_query($query) : ''));
     }
 
-    public function test_reuses_existing_read_token_but_rejects_write_only_and_revoked_tokens(): void
+    public function test_product_scope_is_independent_and_rejects_revoked_tokens(): void
     {
         $this->getJson(self::URL)->assertUnauthorized();
         $this->withHeader('X-1C-Orders-Token', 'wrong')->getJson(self::URL)->assertUnauthorized();
@@ -39,12 +39,14 @@ class OneCProductsReadTest extends TestCase
 
         $actor = User::factory()->create();
         $tokens = app(OneCOrdersAccessTokens::class);
-        $read = $tokens->issue('Reader', null, [], $actor->id);
+        $orders = $tokens->issue('Orders reader', null, [], $actor->id);
+        $read = $tokens->issue('Product reader', null, [], $actor->id, null, [OneCOrdersAccessTokens::READ_PRODUCTS_ABILITY]);
+        $this->withHeader('X-1C-Orders-Token', $orders['token'])->getJson(self::URL)->assertUnauthorized();
         $write = $tokens->issue('Writer', null, [], $actor->id, null, [OneCOrdersAccessTokens::WRITE_STATUS_ABILITY]);
         $this->withHeader('X-1C-Orders-Token', $write['token'])->getJson(self::URL)->assertUnauthorized();
         $response = $this->withHeader('X-1C-Orders-Token', $read['token'])->getJson(self::URL)->assertOk();
         $this->assertTrue($response->headers->hasCacheControlDirective('no-store'));
-        $this->getJson('/api/v1/integration/1c/orders')->assertOk();
+        $this->getJson('/api/v1/integration/1c/orders')->assertUnauthorized();
         $tokens->revoke($read['id'], $actor->id);
         $this->getJson(self::URL)->assertUnauthorized();
     }

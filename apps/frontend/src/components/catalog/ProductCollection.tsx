@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeftRight, Heart } from 'lucide-react';
 import chevron from '../../pages/compare/assets/imgFiChevronRight.svg';
 import { plural } from '../../lib/plural';
-import { PAGE_CONTAINER } from '../../lib/layout';
+import { STOREFRONT_CONTAINER } from '../../lib/layout';
 import { buildTitle } from '../../constants/seo';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import CollectionEmptyState from './CollectionEmptyState';
@@ -48,7 +48,7 @@ export default function ProductCollection({
     robots: 'noindex, follow',
   });
   return (
-    <div className={`${PAGE_CONTAINER} pb-16 pt-6 text-ink max-vsm:pb-10`}>
+    <div className={`${STOREFRONT_CONTAINER} pb-16 pt-6 text-ink max-vsm:pb-10`}>
       <nav aria-label="Хлебные крошки" className="mb-6 flex items-center gap-2 text-14">
         <Link to="/" className="hover:text-brand-green">
           Главная

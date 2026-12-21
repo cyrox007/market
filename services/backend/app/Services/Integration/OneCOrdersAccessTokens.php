@@ -8,7 +8,7 @@ use Illuminate\Validation\ValidationException;
 use stdClass;
 
 /**
- * Service credentials for the read-only 1C orders API.
+ * Service credentials for the 1C integration API.
  *
  * Plaintext is returned once on creation; only SHA-256 is persisted.
  * This does not use a customer Sanctum token or the outgoing ONEC_API_KEY.
@@ -17,7 +17,13 @@ class OneCOrdersAccessTokens
 {
     public const READ_ABILITY = 'orders:read';
 
+    public const READ_PRODUCTS_ABILITY = 'products:read';
+
     public const WRITE_STATUS_ABILITY = 'orders:status:write';
+
+    public const ABILITY_VERSION = 2;
+
+    public const ABILITIES = [self::READ_ABILITY, self::READ_PRODUCTS_ABILITY, self::WRITE_STATUS_ABILITY];
 
     /** @return array{token: string, id: int} */
     public function issue(
@@ -50,9 +56,15 @@ class OneCOrdersAccessTokens
             }
         }
 
-        $abilities = array_values(array_unique($abilities));
-        if ($abilities === [] || array_diff($abilities, [self::READ_ABILITY, self::WRITE_STATUS_ABILITY]) !== []) {
-            throw ValidationException::withMessages(['abilities' => 'Недопустимые права токена 1С.']);
+        $seen = [];
+        if ($abilities === [] || ! array_is_list($abilities)) {
+            throw ValidationException::withMessages(['abilities' => 'Выберите права токена 1С.']);
+        }
+        foreach ($abilities as $ability) {
+            if (! is_string($ability) || ! in_array($ability, self::ABILITIES, true) || isset($seen[$ability])) {
+                throw ValidationException::withMessages(['abilities' => 'Недопустимые или повторяющиеся права токена 1С.']);
+            }
+            $seen[$ability] = true;
         }
 
         $plaintext = 'onec_'.bin2hex(random_bytes(32));
@@ -62,6 +74,7 @@ class OneCOrdersAccessTokens
                 'token_hash' => hash('sha256', $plaintext),
                 'token_hint' => substr($plaintext, 0, 12),
                 'abilities' => json_encode($abilities, JSON_THROW_ON_ERROR),
+                'ability_version' => self::ABILITY_VERSION,
                 'allowed_ips' => json_encode($allowedIps, JSON_THROW_ON_ERROR),
                 'expires_at' => $expiresAt,
                 'created_by' => $actorId,

@@ -1,5 +1,5 @@
 import type { CatalogSort } from '../lib/catalog-query';
-import type { Category, DocumentsPageResponse, HomeSliders, ProductListParams, ProductListResponse, Review } from '../lib/api';
+import type { Category, ContactInfo, DocumentsPageResponse, HomeSliders, ProductListParams, ProductListResponse, Review } from '../lib/api';
 
 /** SEO для текущей страницы (товар, категория и т.д.) — подставляется в <head> при SSR */
 export interface SeoMetaSSR {
@@ -15,6 +15,9 @@ export interface SeoMetaSSR {
 export interface SSRContext {
   documents?: DocumentsPageResponse;
   privateOfferContext?: string | null;
+  /** Client provider mount time for the initial product snapshot. */
+  productSnapshotReceivedAt?: number;
+  productNotFoundSlug?: string;
   /** SEO текущей страницы (для подстановки в head при SSR) */
   seo?: SeoMetaSSR | null;
   user?: any;
@@ -41,6 +44,7 @@ export interface SSRContext {
   roomTree?: Category[];
   // Главная страница
   home?: {
+    contact?: { contact: ContactInfo };
     categories?: any[];
     featuredProducts?: any[];
     newProducts?: any[];

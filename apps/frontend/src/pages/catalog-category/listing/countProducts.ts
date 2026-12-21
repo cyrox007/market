@@ -5,4 +5,4 @@ import { toApiParams, type CatalogQuery, type CatalogScope } from '../../../lib/
 export const countProductsIn =
   (scope: CatalogScope) =>
   (query: CatalogQuery, signal?: AbortSignal): Promise<number> =>
-    api.products.count(toApiParams(query, scope), signal).then((response) => response.total);
+    api.products.count(toApiParams(query, scope), signal, scope.offer ?? null).then((response) => response.total);

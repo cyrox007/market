@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from 'vitest';
 import ProductCard from './ProductCard';
 import type { Product } from '../../lib/api';
 
-vi.mock('../../hooks/usePrefetchProduct', () => ({ usePrefetchProduct: () => () => {} }));
 
 const product = {
   id: 7,

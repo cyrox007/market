@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\Integration\OneCOrdersAccessTokens;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -105,6 +106,27 @@ class OneCOrdersAccessPageTest extends TestCase
 
         $this->withHeader('X-1C-Orders-Token', $plaintext)
             ->getJson('/api/v1/integration/1c/orders')->assertUnauthorized();
+    }
+
+    public function test_checkbox_scope_validation_and_reset(): void
+    {
+        $user = $this->admin();
+        $component = Livewire::test(OneCOrdersAccessPage::class)->set('name', 'Комбинация');
+        foreach ([[], ['unknown:read'], ['orders:read', 'orders:read'], ['bad' => 'orders:read']] as $invalid) {
+            $component->set('abilities', $invalid)->call('issueToken')->assertHasErrors();
+            $this->assertDatabaseCount('onec_orders_access_tokens', 0);
+            try {
+                app(OneCOrdersAccessTokens::class)->issue('Invalid', null, [], $user->id, null, $invalid);
+                $this->fail('Invalid permissions were accepted by the service.');
+            } catch (ValidationException $error) {
+                $this->assertArrayHasKey('abilities', $error->errors());
+            }
+        }
+        $selected = ['products:read', 'orders:status:write'];
+        $component->set('abilities', $selected)->call('issueToken')->assertHasNoErrors()
+            ->assertSet('abilities', ['orders:read']);
+        $row = DB::table('onec_orders_access_tokens')->find($component->get('issuedTokenId'));
+        $this->assertSame($selected, json_decode($row->abilities, true));
     }
 
     public function test_expiry_ability_and_ip_restrictions_are_enforced_at_the_api(): void

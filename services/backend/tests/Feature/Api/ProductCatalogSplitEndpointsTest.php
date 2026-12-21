@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api;
 
+use App\Models\Pricing\PrivatePriceLink;
 use App\Models\Product\Category;
 use App\Models\Product\Product;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -90,5 +91,37 @@ class ProductCatalogSplitEndpointsTest extends TestCase
         $ids = collect($products->json('data'))->pluck('id')->map(fn ($id) => (int) $id);
         $this->assertTrue($ids->contains($matching->id));
         $this->assertFalse($ids->contains($other->id));
+    }
+
+    public function test_explicit_private_offer_context_applies_to_catalog_search_facets_and_count(): void
+    {
+        $category = Category::factory()->create(['slug' => 'catalog-private-offer']);
+        $sku = Product::factory()->create([
+            'name' => 'Offerbound Chair', 'sku' => 'OFFERBOUND-TEST', 'price' => 1500,
+            'original_price' => null, 'state' => Product::ACTIVE, 'parent_product_id' => null,
+        ]);
+        $sku->taxons()->attach($category->id);
+        $link = PrivatePriceLink::create([
+            'name' => 'Offerbound test', 'product_id' => $sku->id, 'price' => 980,
+            'expires_at' => now()->addDay(),
+        ]);
+        $context = ['X-Private-Price-Context' => (string) $link->id];
+        $scope = 'category_slug='.$category->slug;
+        $checks = function (int $price, array $headers = []) use ($scope, $sku): void {
+            $this->getJson('/api/v1/products?'.$scope.'&include_filters=0', $headers)
+                ->assertOk()->assertJsonPath('data.0.id', $sku->id)->assertJsonPath('data.0.price', $price);
+            $this->getJson('/api/v1/products/search?q=OFFERBOUND-TEST&include_filters=0', $headers)
+                ->assertOk()->assertJsonPath('data.0.id', $sku->id)->assertJsonPath('data.0.price', $price);
+            $this->getJson('/api/v1/products/filters?'.$scope, $headers)
+                ->assertOk()->assertJsonPath('filters.price.min', $price);
+            $this->getJson('/api/v1/products/count?'.$scope.'&price_max=1000', $headers)
+                ->assertOk()->assertJsonPath('total', $price === 980 ? 1 : 0);
+        };
+        $checks(1500, $context); // ID alone is not a grant.
+        $this->postJson('/api/v1/private-offers/activate', ['token' => $link->rotateToken()])->assertOk();
+        $checks(980, $context);
+        $checks(1500); // Nothing from the previous request may reach the public key.
+        $link->update(['is_active' => false]);
+        $checks(1500, $context);
     }
 }

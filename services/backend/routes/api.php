@@ -42,9 +42,9 @@ Route::prefix('v1')->group(function () {
     Route::get('/integration/1c/orders', [\App\Http\Controllers\Api\OneCOrdersReadController::class, 'index'])
         ->middleware([\App\Http\Middleware\AuthorizeOneCOrdersRead::class]);
 
-    // Same read credentials as orders; catalog access cannot write anything.
+    // Catalog read is independent of permission to read and update orders.
     Route::get('/integration/1c/products', [\App\Http\Controllers\Api\OneCProductsReadController::class, 'index'])
-        ->middleware([\App\Http\Middleware\AuthorizeOneCOrdersRead::class]);
+        ->middleware([\App\Http\Middleware\AuthorizeOneCOrdersRead::class.':'.\App\Services\Integration\OneCOrdersAccessTokens::READ_PRODUCTS_ABILITY]);
 
     // Machine-only inbound 1C status update. Distinct from the GET/read permission.
     Route::post('/integration/1c/orders/{orderId}/status',

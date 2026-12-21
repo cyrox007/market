@@ -3,8 +3,8 @@
  * Передает cookies из Express request в Laravel API
  */
 
-import type { DocumentsPageResponse, HomeSliders, ProductListParams, ProductListResponse, Review, StorefrontSummary } from './api';
-import { toProductListSearch } from './product-list-search';
+import type { ContactInfo, DocumentsPageResponse, HomeSliders, ProductListParams, ProductListResponse, Review, StorefrontSummary } from './api';
+import { toProductDetailSearch, toProductListSearch, type ProductDetailReadParams } from './product-list-search';
 import {
   createApiHttpError,
   createInvalidApiResponseError,
@@ -40,7 +40,7 @@ const SSR_API_TIMEOUT_MS = process.env.SSR_API_TIMEOUT_MS
 /**
  * Создает fetch функцию для SSR, которая передает cookies из запроса
  */
-export function createSSRFetch(req: IncomingMessage) {
+export function createSSRFetch(req: IncomingMessage, onRequest?: () => void) {
   return async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> {
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
     const cleanBaseUrl = API_BASE_URL.endsWith('/') ? API_BASE_URL.slice(0, -1) : API_BASE_URL;
@@ -54,6 +54,7 @@ export function createSSRFetch(req: IncomingMessage) {
 
     let response: Response;
     try {
+      onRequest?.();
       response = await fetch(url, {
         ...options,
         headers: {
@@ -125,14 +126,14 @@ export function createSSRFetch(req: IncomingMessage) {
  * Создает API клиент для SSR с передачей cookies
  * Использует тот же интерфейс, что и обычный api.ts
  */
-export function createSSRApi(req: IncomingMessage) {
-  const fetchAPI = createSSRFetch(req);
+export function createSSRApi(req: IncomingMessage, onRequest?: () => void) {
+  const fetchAPI = createSSRFetch(req, onRequest);
 
   return {
     storefront: { summary: () => fetchAPI<StorefrontSummary>('/storefront/bootstrap?summary=1') },
     documents: { get: () => fetchAPI<DocumentsPageResponse>('/documents') },
     contact: {
-      get: () => fetchAPI<{ contact: { home_meta_title?: string | null } }>('/contact'),
+      get: () => fetchAPI<{ contact: ContactInfo }>('/contact'),
     },
     auth: {
       me: () => fetchAPI<{ user: any }>('/auth/me'),
@@ -150,14 +151,8 @@ export function createSSRApi(req: IncomingMessage) {
       count: () => fetchAPI<{ count: number }>('/compare/count'),
     },
     products: {
-      get: (slug: string, params?: { color?: string; size?: string; region_id?: number }) => {
-        const query = new URLSearchParams();
-        if (params?.color) query.append('color', params.color);
-        if (params?.size) query.append('size', params.size);
-        if (params?.region_id) query.append('region_id', params.region_id.toString());
-        const suffix = query.toString() ? `?${query.toString()}` : '';
-        return fetchAPI<{ product: any; variant_info?: any }>(`/products/${slug}${suffix}`);
-      },
+      get: (slug: string, params?: ProductDetailReadParams) =>
+        fetchAPI<{ product: any; variant_info?: any }>(`/products/${slug}${toProductDetailSearch(params)}`),
       list: (params?: ProductListParams) =>
         fetchAPI<ProductListResponse>(`/products?${toProductListSearch({ ...params, include_filters: false })}`),
       featured: (params?: { region_id?: number }) => {

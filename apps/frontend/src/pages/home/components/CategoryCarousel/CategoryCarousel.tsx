@@ -1,9 +1,12 @@
+import type { CSSProperties } from 'react';
 import { Swiper, SwiperSlide } from 'swiper/react';
+import type { Swiper as SwiperInstance } from 'swiper/types';
 import CategoryCard from './CategoryCard';
 import type { CategoryCardItem } from './CategoryCard';
 import { CarouselArrow, CarouselFade } from '../../../../components/ui/composites/Carousel';
 import { useCarouselEdges } from '../../../../components/ui/composites/useCarouselEdges';
 import { cn } from '../../../../lib/cn';
+import { STOREFRONT_BLEED } from '../../../../lib/layout';
 
 import 'swiper/css';
 
@@ -14,61 +17,44 @@ interface CategoryCarouselProps {
 
 /** Дробное число карточек — намеренно: край следующей подсказывает, что список едет */
 const PER_VIEW = { base: 7.14, md: 4.2, sm: 3.2 };
+const GAP = 16;
 
-/** Карусель идёт от края до края: боковых отступов страницы у неё нет */
-const FULL_WIDTH = 'mx-auto w-full max-w-[1440px]';
-
-/**
- * Отступы по краям прокрутки. В крайних положениях карточка встаёт вровень с колонкой
- * страницы — те же 100, что у остальных блоков. В середине прокрутки карточки уходят
- * под оба края.
- * Swiper применяет только один брейкпойнт, наибольший подходящий, и незаданное в нём
- * берёт из базовых значений, а не у соседа снизу. Поэтому оба смещения указаны в каждом.
+/** Читаем фактическое CSS-смещение до первой раскладки и при изменении размера.
+ * То же правило уже применяется к HTML до гидратации: состояние в React не требуется.
  */
-const EDGE = {
-  vsm: { before: 16, after: 16 },
-  sm: { before: 24, after: 24 },
-  md: { before: 24, after: 24 },
-  base: { before: 100, after: 100 },
-};
+function syncOffsets(swiper: SwiperInstance) {
+  const offset = Number.parseFloat(
+    getComputedStyle(swiper.el.parentElement!, '::before').width,
+  ) || 0;
+  swiper.params.slidesOffsetBefore = offset;
+  swiper.params.slidesOffsetAfter = offset;
+}
+
+const geometry = {
+  '--category-gap': `${GAP}px`,
+  '--category-cards-small': PER_VIEW.sm,
+  '--category-cards-medium': PER_VIEW.md,
+  '--category-cards-large': PER_VIEW.base,
+} as CSSProperties;
 
 export default function CategoryCarousel({ items = [], className }: CategoryCarouselProps) {
-  const { isBeginning, isEnd, slideWidth, swiperProps, prev, next } = useCarouselEdges();
+  const { isBeginning, isEnd, swiperProps, prev, next } = useCarouselEdges();
 
   if (!items.length) return null;
 
-  // Полоса вдвое шире карточки: узкой не хватает, чтобы увести край в белый
-  const fadeWidth = slideWidth * 2;
-
   return (
-    <section className={cn(FULL_WIDTH, 'relative pt-[54px] max-md:pt-8', className)}>
-      <div className="relative">
+    <section className={cn(STOREFRONT_BLEED, 'relative pt-[54px] max-md:pt-8', className)}>
+      <div className="category-carousel-layout relative" style={geometry}>
         <Swiper
-          spaceBetween={16}
+          className="category-carousel"
+          spaceBetween={GAP}
           slidesPerView="auto"
-          slidesOffsetBefore={EDGE.vsm.before}
-          slidesOffsetAfter={EDGE.vsm.after}
-          breakpoints={{
-            550: {
-              slidesPerView: PER_VIEW.sm,
-              slidesOffsetBefore: EDGE.sm.before,
-              slidesOffsetAfter: EDGE.sm.after,
-            },
-            769: {
-              slidesPerView: PER_VIEW.md,
-              slidesOffsetBefore: EDGE.md.before,
-              slidesOffsetAfter: EDGE.md.after,
-            },
-            980: {
-              slidesPerView: PER_VIEW.base,
-              slidesOffsetBefore: EDGE.base.before,
-              slidesOffsetAfter: EDGE.base.after,
-            },
-          }}
+          onBeforeInit={syncOffsets}
+          onBeforeResize={syncOffsets}
           {...swiperProps}
         >
           {items.map((item) => (
-            <SwiperSlide key={item.id} className="max-vsm:!w-[150px]">
+            <SwiperSlide key={item.id}>
               <CategoryCard item={item} />
             </SwiperSlide>
           ))}
@@ -77,10 +63,9 @@ export default function CategoryCarousel({ items = [], className }: CategoryCaro
         <CarouselFade
           side="left"
           hidden={isBeginning}
-          width={fadeWidth}
-          className="max-md:hidden"
+          className="category-carousel-fade max-md:hidden"
         />
-        <CarouselFade side="right" hidden={isEnd} width={fadeWidth} className="max-md:hidden" />
+        <CarouselFade side="right" hidden={isEnd} className="category-carousel-fade category-carousel-fade-end max-md:hidden" />
 
         <CarouselArrow
           side="prev"
@@ -88,14 +73,14 @@ export default function CategoryCarousel({ items = [], className }: CategoryCaro
           label="Предыдущие категории"
           onClick={prev}
           // Центр по картинке, а не по карточке: под ней ещё зазор 8 и строка подписи 17
-          className="top-[calc(50%-12.5px)] left-[114px] max-md:left-4 max-vsm:left-2"
+          className="top-[calc(50%-12.5px)] left-[calc(var(--category-offset)+14px)] max-md:left-4 max-vsm:left-2"
         />
         <CarouselArrow
           side="next"
           hidden={isEnd}
           label="Следующие категории"
           onClick={next}
-          className="top-[calc(50%-12.5px)] right-[114px] max-md:right-4 max-vsm:right-2"
+          className="top-[calc(50%-12.5px)] right-[calc(var(--category-offset)+14px)] max-md:right-4 max-vsm:right-2"
         />
       </div>
     </section>

@@ -1,12 +1,13 @@
-import { useRef, useState } from 'react';
+import { STOREFRONT_BLEED } from '../../../../lib/layout';
+import { useEffect } from 'react';
 import { SmartLink } from '../../../../components/ui/primitives';
 import { ChevronRight } from 'lucide-react';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import { Autoplay } from 'swiper/modules';
-import type { Swiper as SwiperType } from 'swiper';
 import { cn } from '../../../../lib/cn';
 import type { PromoItem } from '../PromoBoard/lib/promo-types';
 import SlideImage from '../SlideImage';
+import { PROMO_AUTOPLAY, usePromoCarousel, usePromoViewport } from '../../lib/use-promo-carousel';
 
 import 'swiper/css';
 
@@ -15,32 +16,47 @@ interface PromoBannerProps {
   className?: string;
 }
 
-const AUTOPLAY_DELAY = 6000;
-
 /** Баннер под «Хит продаж» во всю ширину. Замеры из Figma — market-docs/24-promo-banner.md */
 export default function PromoBanner({ slides = [], className }: PromoBannerProps) {
-  const swiperRef = useRef<SwiperType | null>(null);
-  const progressRef = useRef<HTMLSpanElement>(null);
-  const [active, setActive] = useState(0);
+  const { ref, near, visible } = usePromoViewport(slides.length > 0);
+  const carousel = usePromoCarousel(slides, { canLoad: near || visible, canPreload: visible });
+  const { active, swiperRef, progressRef } = carousel;
+  const canAutoplay = slides.length > 1 && visible;
+
+  useEffect(() => {
+    const swiper = swiperRef.current;
+    const autoplay = swiper?.autoplay;
+    if (!autoplay) return;
+    if (canAutoplay && !autoplay.running) {
+      autoplay.start();
+      if (autoplay.paused) autoplay.resume();
+      if (swiper.el.matches(':hover')) autoplay.pause();
+    } else if (!canAutoplay && autoplay.running) {
+      autoplay.stop();
+    }
+  }, [canAutoplay, swiperRef]);
 
   if (!slides.length) return null;
 
   return (
-    <section className={cn('mx-auto w-full max-w-[1440px]', className)}>
-      <div className="relative isolate overflow-hidden">
+    <section ref={ref} className={cn(STOREFRONT_BLEED, className)}>
+      <div className="relative isolate overflow-hidden bg-surface-grey">
         <Swiper
           modules={[Autoplay]}
-          onSwiper={(instance) => (swiperRef.current = instance)}
-          loop={slides.length > 1}
-          autoplay={{ delay: AUTOPLAY_DELAY, disableOnInteraction: false, pauseOnMouseEnter: true }}
-          onSlideChange={(instance) => setActive(instance.realIndex)}
-          onAutoplayTimeLeft={(_instance, _timeLeft, progress) => {
-            if (progressRef.current) progressRef.current.style.width = `${(1 - progress) * 100}%`;
+          onSwiper={(instance) => {
+            carousel.onSwiper(instance);
+            if (!canAutoplay && instance.autoplay.running) instance.autoplay.stop();
           }}
+          loop={slides.length > 1}
+          autoplay={slides.length > 1 ? PROMO_AUTOPLAY : false}
+          onSlideChange={carousel.onSlideChange}
+          onSlideChangeTransitionStart={carousel.onSlideChangeTransitionStart}
+          onSlideChangeTransitionEnd={carousel.onSlideChangeTransitionEnd}
+          onAutoplayTimeLeft={carousel.onAutoplayTimeLeft}
         >
-          {slides.map((slide) => (
+          {slides.map((slide, index) => (
             <SwiperSlide key={slide.id}>
-              <BannerSlide slide={slide} />
+              <BannerSlide slide={slide} imageProps={carousel.imageProps(slide, index)} />
             </SwiperSlide>
           ))}
         </Swiper>
@@ -53,6 +69,7 @@ export default function PromoBanner({ slides = [], className }: PromoBannerProps
                 <button
                   key={slide.id}
                   type="button"
+                  disabled={!carousel.controlsReady}
                   aria-label={`Слайд ${index + 1}`}
                   aria-current={isActive}
                   onClick={() => swiperRef.current?.slideToLoop(index)}
@@ -80,12 +97,18 @@ export default function PromoBanner({ slides = [], className }: PromoBannerProps
   );
 }
 
-function BannerSlide({ slide }: { slide: PromoItem }) {
+function BannerSlide({
+  slide,
+  imageProps,
+}: {
+  slide: PromoItem;
+  imageProps: Pick<React.ComponentProps<typeof SlideImage>, 'mode' | 'onSettled'>;
+}) {
   const { title, description, badge, image, imageMobile, to, linkText } = slide;
 
   return (
-    <div className="relative isolate flex flex-col items-start justify-end gap-4 px-[100px] pb-10 pt-[54px] max-md:px-6 max-vsm:px-4 max-vsm:pb-6 max-vsm:pt-[38px]">
-      <SlideImage image={image} imageMobile={imageMobile} lazy />
+    <div className="storefront-banner-copy relative isolate flex flex-col items-start justify-end gap-4 px-[100px] pb-10 pt-[54px] max-md:px-6 max-vsm:px-4 max-vsm:pb-6 max-vsm:pt-[38px]">
+      <SlideImage image={image} imageMobile={imageMobile} {...imageProps} />
       <div className="absolute inset-0 -z-10 bg-black/[0.28]" />
       {/* Только на мобильном: текст ближе к низу, и макет темнит низ сильнее */}
       <div

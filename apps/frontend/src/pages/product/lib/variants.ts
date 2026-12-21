@@ -1,5 +1,8 @@
 import type { ProductDetail, ProductVariant } from '../../../lib/api';
 import { canOrder } from '../../../lib/availability';
+import { isUnconfiguredKit } from '../../../utils/cartProduct';
+
+export const VARIANT_PARAM = 'variant';
 
 /** Выбор варианта без React (market-docs/57): сочетание — вариант, которое есть у товара */
 
@@ -36,6 +39,35 @@ export function variantFromParam(
 ): ProductVariant | null {
   if (!param || !/^\d+$/.test(param)) return null;
   return variants.find((v) => v.id === Number(param)) ?? null;
+}
+
+/** Собственный SKU для прямой ссылки; для родителя — выбранное или штатное предложение. */
+export function resolveProductVariant(product: ProductDetail, param: string | null) {
+  const variants = product.is_variable || product.is_variant ? (product.variants ?? []) : [];
+  const selectedVariant =
+    variantFromParam(variants, param) ??
+    (product.is_variant ? variants.find((v) => v.id === product.id) : undefined) ??
+    defaultVariant(variants, Boolean(product.is_sellable_bundle));
+  return { variants, selectedVariant };
+}
+
+export function productOfferNeedsPriceConfirmation(
+  product: ProductDetail,
+  selectedVariant: ProductVariant | null,
+) {
+  return selectedVariant
+    ? !isSellableOffer(selectedVariant, Boolean(product.is_sellable_bundle))
+    : isUnconfiguredKit(product);
+}
+
+export const productOfferArticle = (product: ProductDetail, selectedVariant: ProductVariant | null) =>
+  (selectedVariant ?? product).external_id?.trim();
+
+export function productOfferImages(product: ProductDetail, selectedVariant: ProductVariant | null) {
+  if (selectedVariant?.images?.length) return selectedVariant.images;
+  if (product.images?.length) return product.images;
+  const image = product.image_hd || product.image;
+  return image ? [image] : [];
 }
 
 /** Совпадающих с текущим вариантом значений, кроме меняемого атрибута */

@@ -3,6 +3,7 @@ import { createRoot, hydrateRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import './index.css';
 import App from './App.tsx';
+import { isChunkLoadError, reloadAfterChunkError } from './lib/chunk-reload';
 import type { SSRContext } from './types/ssr';
 
 declare global {
@@ -21,17 +22,7 @@ window.addEventListener(
     const target = event.target as HTMLElement | null;
     const isScriptChunk =
       target?.tagName === 'SCRIPT' && (target as HTMLScriptElement).src?.includes('/assets/');
-    const message = event.message || '';
-    if (
-      isScriptChunk ||
-      message.includes('Failed to fetch dynamically imported module') ||
-      message.includes('Loading chunk')
-    ) {
-      if (!sessionStorage.getItem('chunk_reload')) {
-        sessionStorage.setItem('chunk_reload', '1');
-        window.location.reload();
-      }
-    }
+    if (isScriptChunk || isChunkLoadError(event.message)) reloadAfterChunkError();
   },
   true,
 );
@@ -40,19 +31,16 @@ window.addEventListener(
 // и hasChildNodes() принимал её за серверную разметку. Разбор — market-docs/16.
 const hasRenderedContent = rootElement.children.length > 0;
 
-if (hasRenderedContent) {
-  hydrateRoot(
-    rootElement,
-    <StrictMode>
-      <App ssrContext={initialState} Router={BrowserRouter} />
-    </StrictMode>,
-  );
-} else {
-  createRoot(rootElement).render(
-    <StrictMode>
-      <App ssrContext={initialState} Router={BrowserRouter} />
-    </StrictMode>,
-  );
-}
+const app = (
+  <StrictMode>
+    <App ssrContext={initialState} Router={BrowserRouter} />
+  </StrictMode>
+);
 
-sessionStorage.removeItem('chunk_reload');
+if (hasRenderedContent) {
+  // The route owns its SSR Suspense boundary; its chunk must not delay shell hydration.
+  performance.mark('storefront-hydration-start');
+  hydrateRoot(rootElement, app);
+} else {
+  createRoot(rootElement).render(app);
+}

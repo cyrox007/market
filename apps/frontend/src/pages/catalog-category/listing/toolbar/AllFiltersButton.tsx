@@ -1,15 +1,16 @@
-import { Filter } from 'lucide-react';
+import { Filter, LoaderCircle } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '../../../../lib/cn';
 import FilterPill from '../../../../components/catalog/FilterPill';
 
 interface AllFiltersButtonProps {
   count: number;
+  loading?: boolean;
   onClick: () => void;
 }
 
 /** «Фильтры» с числом выбранных — открывает панель «Все фильтры» (задача 04) */
-export default function AllFiltersButton({ count, onClick }: AllFiltersButtonProps) {
+export default function AllFiltersButton({ count, loading = false, onClick }: AllFiltersButtonProps) {
   // Число уходит вместе с местом под него — показываем последнее, пока ширина схлопывается
   const [shown, setShown] = useState(count);
   if (count > 0 && count !== shown) setShown(count);
@@ -19,7 +20,13 @@ export default function AllFiltersButton({ count, onClick }: AllFiltersButtonPro
     <FilterPill
       chevron={false}
       textBelowMd
-      icon={<Filter aria-hidden className="size-4 shrink-0" />}
+      icon={
+        loading ? (
+          <LoaderCircle aria-hidden className="size-4 shrink-0 motion-safe:animate-spin" />
+        ) : (
+          <Filter aria-hidden className="size-4 shrink-0" />
+        )
+      }
       aria-label={count ? `Фильтры, выбрано ${count}` : 'Фильтры'}
       onClick={onClick}
     >

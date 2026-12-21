@@ -2,8 +2,9 @@
  * Утилиты для преобразования SSR данных в SWR fallback data
  */
 
-import { DEFAULT_SORT, SORT_TO_API } from '../lib/catalog-query';
 import type { SSRContext } from '../types/ssr';
+import { toProductDetailSearch, type ProductDetailReadParams } from '../lib/product-list-search';
+import type { LocationParams } from '../lib/api';
 
 /**
  * Преобразует SSR контекст в объект fallback данных для SWR
@@ -17,18 +18,19 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
   if (ssrContext.documents) fallback['/api/documents'] = ssrContext.documents;
 
   // Шапка: дерево категорий есть на любом маршруте
-  if (ssrContext.categoryTree?.length) {
+  if (ssrContext.categoryTree !== undefined) {
     fallback['/api/categories/tree?view=menu'] = { tree: ssrContext.categoryTree };
   }
 
   // Шапка: дерево комнат — вторая таксономия, тоже на любом маршруте
-  if (ssrContext.roomTree?.length) {
+  if (ssrContext.roomTree !== undefined) {
     fallback['/api/rooms/tree?view=menu'] = { tree: ssrContext.roomTree };
   }
 
   // Главная страница
   if (ssrContext.home) {
     const regionId = ssrContext.region?.id;
+    if (ssrContext.home.contact) fallback['/contact'] = ssrContext.home.contact;
     if (ssrContext.home.categories) {
       fallback['/api/categories'] = { data: ssrContext.home.categories };
     }
@@ -54,20 +56,7 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
     }
   }
 
-  // Страница товара
-  if (ssrContext.product) {
-    const productSlug = ssrContext.product.product?.slug;
-    const regionId = ssrContext.region?.id;
-    if (productSlug) {
-      const productKey = getProductKey(productSlug, { region_id: regionId });
-      if (ssrContext.privateOfferContext) {
-        fallback[`${productKey}|offer:${ssrContext.privateOfferContext}`] = ssrContext.product;
-      } else {
-        fallback[productKey] = ssrContext.product;
-        fallback[`/api/products/${productSlug}`] = ssrContext.product;
-      }
-    }
-  }
+  // Product snapshots are matched to the current pricing context in useProductPage.
 
   // Страница категории
   if (ssrContext.category) {
@@ -77,29 +66,7 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
     }
   }
 
-  // Поиск
-  if (ssrContext.search) {
-    const query = ssrContext.search.query;
-    if (query) {
-      const regionId = ssrContext.region?.id;
-      const page = ssrContext.search.products?.meta?.current_page ?? 1;
-      const canonicalSearchKey = getSearchKey(query, {
-        page,
-        ...SORT_TO_API[ssrContext.search.sort ?? DEFAULT_SORT],
-        region_id: regionId,
-      });
-
-      fallback[canonicalSearchKey] = {
-        data: ssrContext.search.products?.data || [],
-        meta: ssrContext.search.products?.meta,
-      };
-      // Legacy key для обратной совместимости.
-      fallback[`/api/products/search?q=${encodeURIComponent(query)}`] = {
-        data: ssrContext.search.products?.data || [],
-        meta: ssrContext.search.products?.meta,
-      };
-    }
-  }
+  // Search snapshots are matched to the current buyer and destination by the page.
 
   // Наборы
   if (ssrContext.sets) {
@@ -121,15 +88,9 @@ export function ssrToSwrFallback(ssrContext?: SSRContext): Record<string, any> {
  */
 export function getProductKey(
   slug: string,
-  options?: { color?: string; size?: string; region_id?: number; directory_external_id?: string },
+  options?: ProductDetailReadParams,
 ): string {
-  const params = new URLSearchParams();
-  if (options?.color) params.append('color', options.color);
-  if (options?.size) params.append('size', options.size);
-  if (options?.region_id) params.append('region_id', options.region_id.toString());
-  if (options?.directory_external_id) params.append('directory_external_id', options.directory_external_id);
-  const query = params.toString();
-  return `/api/products/${slug}${query ? `?${query}` : ''}`;
+  return `/api/products/${slug}${toProductDetailSearch(options)}`;
 }
 
 export function getProductBundleKey(productId: number, regionId?: number): string {
@@ -139,11 +100,8 @@ export function getProductBundleKey(productId: number, regionId?: number): strin
   return `/api/products/${productId}/bundle${query ? `?${query}` : ''}`;
 }
 
-export function getProductRelatedKey(productId: number, regionId?: number): string {
-  const params = new URLSearchParams();
-  if (regionId) params.append('region_id', regionId.toString());
-  const query = params.toString();
-  return `/api/products/${productId}/related${query ? `?${query}` : ''}`;
+export function getProductRelatedKey(productId: number, params?: LocationParams): string {
+  return `/api/products/${productId}/related${toProductDetailSearch(params)}`;
 }
 
 /**

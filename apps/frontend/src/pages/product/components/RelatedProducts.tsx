@@ -1,6 +1,9 @@
 import { useId } from 'react';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import ProductCardConnected from '../../../components/ui/ProductCardConnected';
+import ProductCardSkeleton from '../../../components/ui/ProductCardSkeleton';
+import Button from '../../../components/ui/primitives/Button';
+import { useProductRelated } from '../hooks/useProductPage';
 import { CarouselArrow, CarouselFade } from '../../../components/ui/composites/Carousel';
 import { useCarouselEdges } from '../../../components/ui/composites/useCarouselEdges';
 import type { Product } from '../../../lib/api';
@@ -57,4 +60,29 @@ export default function RelatedProducts({ products }: { products: Product[] }) {
       </div>
     </section>
   );
+}
+
+export function ProductRecommendations({ productId }: { productId: number }) {
+  const { items, pending, error, retry } = useProductRelated(productId);
+  if (pending) {
+    return (
+      <section aria-label="Похожие товары загружаются" aria-busy="true" className="mb-12">
+        <div aria-hidden className="mb-3 h-7 w-48 max-w-full rounded-badge bg-surface-grey" />
+        <div className="flex gap-4 overflow-hidden">
+          {[1, 2, 3, 4].map((item) => (
+            <div key={item} className="w-[298px] shrink-0"><ProductCardSkeleton /></div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+  if (error) {
+    return (
+      <section aria-label="Похожие товары" className="mb-12 min-h-[360px] rounded-card bg-surface-grey p-6">
+        <p role="status" className="mb-3">Не удалось загрузить похожие товары.</p>
+        <Button variant="outline" onClick={() => void retry().catch(() => {})}>Повторить</Button>
+      </section>
+    );
+  }
+  return <RelatedProducts products={items} />;
 }

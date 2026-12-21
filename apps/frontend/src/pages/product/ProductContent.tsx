@@ -1,6 +1,7 @@
+import { PRODUCT_CONTAINER, PRODUCT_LAYOUT_GRID } from '../../lib/layout';
 import { useState } from 'react';
 import { prefersReducedMotion } from '../../lib/motion';
-import type { Product, ProductDetail } from '../../lib/api';
+import type { ProductDetail } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
 import { useRegion } from '../../hooks/useRegion';
 import BuyBlock from './components/BuyBlock';
@@ -14,7 +15,7 @@ import { ReviewsEmpty } from './components/ProductEmptyState';
 import ReviewModal from './components/ReviewModal';
 import ReviewsSection from './components/ReviewsSection';
 import ProductTabs, { PRODUCT_DETAILS_ID, type ProductTabId } from './components/ProductTabs';
-import RelatedProducts from './components/RelatedProducts';
+import { ProductRecommendations } from './components/RelatedProducts';
 import WishlistCompareButtons from './components/WishlistCompareButtons';
 import { useDeliveryQuote } from './hooks/useDeliveryQuote';
 import { useProductContacts } from './hooks/useProductContacts';
@@ -22,18 +23,17 @@ import { useProductCartActions } from './hooks/useProductCartActions';
 import { useProductReviews } from './hooks/useProductReviews';
 import { useWriteReview } from './hooks/useWriteReview';
 import { useVariantSelection } from './hooks/useVariantSelection';
-import { isVariableParent } from './lib/variants';
+import { isVariableParent, productOfferImages } from './lib/variants';
 import { bundleCheckout } from './lib/bundle';
 import { getSpecificationsArray } from './lib/productText';
 
 interface Props {
   product: ProductDetail;
-  related: Product[];
   isRefreshing: boolean;
 }
 
 /** Страница одного товара; на другой товар — новый экземпляр (key), состояние не переносится */
-export default function ProductContent({ product, related, isRefreshing }: Props) {
+export default function ProductContent({ product, isRefreshing }: Props) {
   const selection = useVariantSelection(product);
   const { selectedVariant } = selection;
   const cart = useProductCartActions({
@@ -59,15 +59,7 @@ export default function ProductContent({ product, related, isRefreshing }: Props
     isVariableParent(product) && !selectedVariant ? null : (selectedVariant?.id ?? product.id);
 
   // Фото варианта, если они есть; иначе — товара
-  const images = selectedVariant?.images?.length
-    ? selectedVariant.images
-    : product.images?.length
-      ? product.images
-      : product.image_hd
-        ? [product.image_hd]
-        : product.image
-          ? [product.image]
-          : [];
+  const images = productOfferImages(product, selectedVariant);
   const [image, setImage] = useState(0);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [prevVariantId, setPrevVariantId] = useState(selectedVariant?.id);
@@ -99,10 +91,10 @@ export default function ProductContent({ product, related, isRefreshing }: Props
   return (
     // overflow-x-clip: «Похожие» выходят за колонку до края экрана, а полоса прокрутки входит в 100vw
     <div className="min-h-screen overflow-x-clip bg-surface">
-      <div className="max-w-[1280px] mx-auto px-4 py-6">
+      <div className={`${PRODUCT_CONTAINER} py-6`}>
         <ProductBreadcrumbs product={product} />
 
-        <div className="mb-12 grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_441.5px]">
+        <div className={`${PRODUCT_LAYOUT_GRID} mb-12`}>
           <div className="min-w-0">
             <Gallery
               images={images}
@@ -183,7 +175,7 @@ export default function ProductContent({ product, related, isRefreshing }: Props
         )}
 
         <div className="space-y-16">
-          <RelatedProducts products={related} />
+          <ProductRecommendations productId={product.id} />
         </div>
       </div>
     </div>

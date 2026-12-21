@@ -1,12 +1,16 @@
-import { useState, useEffect, useMemo } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import useSWR from 'swr';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import useSWR, { unstable_serialize, useSWRConfig } from 'swr';
 import { isSheetHistoryEntry, SearchInput } from '../../components/ui/primitives';
 import SortControl from '../../components/catalog/SortControl';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { api } from '../../lib/api';
 import { useSSR } from '../../contexts/ssr-context';
 import { useRegion } from '../../hooks/useRegion';
+import { useListingPricingContext } from '../../hooks/useListingPricingContext';
+import { useListingScrollRestoration } from '../../lib/catalog-listing/historyRestoration';
+import { listingCacheIsFresh } from '../../lib/catalog-listing/pageKey';
+import { snapshotTime } from '../../lib/catalog-listing/viewFreshness';
 import { getSearchKey } from '../../utils/ssr-to-swr';
 import { isDirectoryUnavailable } from '../../lib/product-list-search';
 import Button from '../../components/ui/primitives/Button';
@@ -20,7 +24,7 @@ import {
   withSort,
   type CatalogSort,
 } from '../../lib/catalog-query';
-import { BELOW_MD, PAGE_CONTAINER } from '../../lib/layout';
+import { BELOW_MD, STOREFRONT_CONTAINER } from '../../lib/layout';
 import { scrollToTop } from '../../lib/motion';
 import CategoryBreadcrumbs from '../../components/catalog/CategoryBreadcrumbs';
 import ProductCount from '../../components/catalog/ProductCount';
@@ -31,6 +35,9 @@ import ProductGrid from '../../components/catalog/ProductGrid';
 export default function Search() {
   const [searchParams, setSearchParams] = useSearchParams();
   const ssrData = useSSR();
+  const entryKey = useLocation().key;
+  const pricing = useListingPricingContext();
+  const { cache } = useSWRConfig();
   const { region, locality, locationReady } = useRegion();
   // Сортировка ниже 980 — шторкой снизу, как в каталоге
   const compact = useMediaQuery(BELOW_MD);
@@ -39,10 +46,11 @@ export default function Search() {
   const initialSearchQuery = ssrData?.search?.query || '';
   const initialProducts = ssrData?.search?.products || null;
 
-  const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
-  useEffect(() => {
-    setSearchQuery(searchParams.get('q') || '');
-  }, [searchParams]);
+  const query = searchParams.get('q') || '';
+  const [input, setInput] = useState({ query, value: query });
+  if (input.query !== query) setInput({ query, value: query });
+  const searchQuery = input.query === query ? input.value : query;
+  const setSearchQuery = (value: string) => setInput({ query, value });
 
   usePageSeo(SEARCH_SEO);
 
@@ -51,7 +59,8 @@ export default function Search() {
     const q = searchParams.get('q');
     if (!q || q.trim().length < 2) return null;
 
-    const page = parseInt(searchParams.get('page') || '1', 10);
+    const rawPage = Number.parseInt(searchParams.get('page') || '1', 10);
+    const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
     const { sort, sort_by, sort_order } = searchSort(searchParams);
 
     return {
@@ -65,41 +74,64 @@ export default function Search() {
     };
   }, [searchParams, region?.id, locality?.externalId]);
 
-  // Используем SWR для загрузки результатов поиска
-  const swrKey = searchParamsForSWR
-    ? getSearchKey(searchParamsForSWR.query, searchParamsForSWR)
+  // The result key is scoped to the same buyer/session/offer as the request.
+  const key = searchParamsForSWR
+    ? [getSearchKey(searchParamsForSWR.query, searchParamsForSWR), pricing.key, pricing.offer] as const
     : null;
-  const shouldUseSSRSearch =
-    initialProducts &&
+  const shouldUseSSRSearch = Boolean(
+    pricing.canUseSsr && initialProducts &&
+    listingCacheIsFresh({ loadedAt: snapshotTime(initialProducts) }) &&
     initialSearchQuery === searchParamsForSWR?.query &&
     searchParamsForSWR &&
     !searchParamsForSWR.directory_external_id && searchParamsForSWR.region_id === ssrData?.region?.id &&
     searchParamsForSWR.page === (initialProducts.meta?.current_page || 1) &&
-    searchParamsForSWR.sort === (ssrData?.search?.sort ?? DEFAULT_SORT);
-
-  // Всегда передаём ключ SWR при наличии searchParamsForSWR, чтобы кэш обновлялся (revalidateInterval/revalidateOnFocus).
-  // При SSR используем fallbackData — данные показываются сразу, SWR ревалидирует в фоне.
-  // Пока сохранённый пункт не прочитан — без запроса (ответ сервера, если есть, уже на экране)
-  const { data: searchData, error, isValidating, mutate } = useSWR(
-    swrKey && (locationReady || shouldUseSSRSearch) ? swrKey : null,
-    swrKey
-      ? () =>
-          api.products.search(searchParamsForSWR!.query, {
+    searchParamsForSWR.sort === (ssrData?.search?.sort ?? DEFAULT_SORT),
+  );
+  const fallback = shouldUseSSRSearch && initialProducts
+    ? { response: initialProducts, loadedAt: snapshotTime(initialProducts) }
+    : undefined;
+  const activeKey = key && !pricing.authPending && (locationReady || shouldUseSSRSearch) ? key : null;
+  const serializedKey = activeKey ? unstable_serialize(activeKey) : '';
+  const cached = serializedKey ? cache.get(serializedKey)?.data : undefined;
+  const { data: result, error, isValidating, mutate } = useSWR(
+    activeKey,
+    activeKey && searchParamsForSWR
+      ? async ([, , offer]) => ({
+          response: await api.products.search(searchParamsForSWR.query, {
             per_page: CATALOG_PER_PAGE,
-            page: searchParamsForSWR!.page,
-            sort_by: searchParamsForSWR!.sort_by,
-            sort_order: searchParamsForSWR!.sort_order,
-            region_id: searchParamsForSWR!.region_id,
-            directory_external_id: searchParamsForSWR!.directory_external_id,
-          })
+            page: searchParamsForSWR.page,
+            sort_by: searchParamsForSWR.sort_by,
+            sort_order: searchParamsForSWR.sort_order,
+            region_id: searchParamsForSWR.region_id,
+            directory_external_id: searchParamsForSWR.directory_external_id,
+          }, offer),
+          loadedAt: Date.now(),
+        })
       : null,
     {
-      fallbackData: shouldUseSSRSearch ? initialProducts : undefined,
-      revalidateOnMount: !shouldUseSSRSearch,
-      revalidateIfStale: true,
+      fallbackData: fallback,
+      revalidateIfStale: !listingCacheIsFresh(cached ?? fallback),
+      revalidateOnFocus: false,
       shouldRetryOnError: false,
     },
   );
+  useEffect(() => {
+    if (serializedKey && fallback && cache.get(serializedKey)?.data === undefined) {
+      void mutate(fallback, { revalidate: false }).catch(() => {});
+    }
+  }, [cache, fallback, mutate, serializedKey]);
+  const previousVisit = useRef({ key: serializedKey, entryKey });
+  useEffect(() => {
+    const previous = previousVisit.current;
+    previousVisit.current = { key: serializedKey, entryKey };
+    // A same-key browser navigation keeps SWR mounted. Recheck only on entry
+    // transitions; do not make timestamp expiry a new polling mechanism.
+    if (serializedKey && previous.key === serializedKey && previous.entryKey !== entryKey &&
+      !listingCacheIsFresh(cache.get(serializedKey)?.data ?? fallback)) {
+      void mutate().catch(() => {});
+    }
+  }, [cache, entryKey, fallback, mutate, serializedKey]);
+  const searchData = activeKey ? result?.response : undefined;
 
   const searchMeta = searchData?.meta;
   const products = error ? [] : searchData?.data ?? [];
@@ -107,6 +139,7 @@ export default function Search() {
   const currentPage = searchParamsForSWR?.page ?? 1;
   const totalPages = searchMeta?.last_page ?? 1;
   const total = searchMeta?.total ?? 0;
+  useListingScrollRestoration(Boolean(!searchParamsForSWR || error || searchData));
 
   // Wishlist и compare загружаются через централизованный хук useWishlistAndCompare
 
@@ -115,6 +148,7 @@ export default function Search() {
       const newParams = new URLSearchParams();
       newParams.set('q', value);
       newParams.set('page', '1');
+      if (pricing.offer) newParams.set('offer', pricing.offer);
       setSearchParams(newParams);
     }
   };
@@ -131,8 +165,6 @@ export default function Search() {
     setSearchParams(withSort(searchParams, sort), { replace: isSheetHistoryEntry() });
   };
 
-  const query = searchParams.get('q') || '';
-
   const hrefOf = (page: number) => {
     const next = new URLSearchParams(searchParams);
     if (page > 1) next.set('page', String(page));
@@ -145,7 +177,7 @@ export default function Search() {
   return (
     <main className="bg-surface">
       <div
-        className={`${PAGE_CONTAINER} pb-16 pt-6 max-md:pb-12 max-md:pt-5 max-vsm:pb-10 max-vsm:pt-4`}
+        className={`${STOREFRONT_CONTAINER} pb-16 pt-6 max-md:pb-12 max-md:pt-5 max-vsm:pb-10 max-vsm:pt-4`}
       >
         <CategoryBreadcrumbs name="Поиск" inCatalog={false} />
         <div className="mt-7 flex flex-wrap items-baseline gap-x-3 gap-y-2 max-md:mt-5">

@@ -69,6 +69,8 @@ jobs:
         run: php -r '$pdo=new PDO("mysql:host=127.0.0.1;dbname=activity_audit_ci","audit_test","audit_test"); echo $pdo->query("SELECT VERSION()")->fetchColumn(), PHP_EOL;'
       - name: Audit feature tests on MySQL
         run: vendor/bin/phpunit tests/Feature/Admin/ActivityAuditTest.php
+      - name: 1C permissions migration on MySQL
+        run: vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
       - name: Bounded synthetic audit workload
         run: php artisan migrate --force && php tests/Manual/ActivityAuditMysqlSmoke.php
 

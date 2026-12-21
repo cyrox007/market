@@ -42,7 +42,9 @@ export function useCatalogCategory(slug: string | undefined, isRooms: boolean) {
 
   // Название и SEO: фрагментный кэш → category → ответ API → «Каталог» (slug в заголовке не показываем)
   const fragment = slug ? getCategoryFragment(slug) : null;
-  const effective = category ?? data?.category ?? null;
+  // A warm history entry can already have matching SWR metadata before the state effect.
+  const loaded = data?.category;
+  const effective = loaded && loaded.slug === slug ? loaded : category?.slug === slug ? category : null;
 
   return {
     category,

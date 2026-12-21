@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolvePageRange, type PageRange } from './pageRange';
+import { rangeForHistoryPop, resolvePageRange, type PageRange } from './pageRange';
 
 const shown: PageRange = { from: 2, to: 3, filters: 'sort=cheap' };
 
@@ -34,5 +34,20 @@ describe('какие страницы на экране', () => {
       to: 4,
       filters: 'on_sale=1',
     });
+  });
+});
+
+describe('rangeForHistoryPop', () => {
+  it.each([19, 20, 21, 25])('restores early, middle and late anchors in %i pages', (length) => {
+    const from = 3,
+      to = from + length - 1,
+      middle = from + Math.floor(length / 2);
+    for (const anchor of [from, middle, to]) {
+      const window = rangeForHistoryPop({ from, to }, anchor);
+      expect(window.from).toBeLessThanOrEqual(anchor);
+      expect(window.to).toBeGreaterThanOrEqual(anchor);
+      expect(window.to - window.from + 1).toBe(length <= 20 ? length : 5);
+      if (length <= 20) expect(window).toEqual({ from, to });
+    }
   });
 });

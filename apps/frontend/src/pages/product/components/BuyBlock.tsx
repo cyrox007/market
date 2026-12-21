@@ -11,10 +11,9 @@ import { plural } from '../../../lib/plural';
 import type { VariantAttributeView } from '../hooks/useVariantSelection';
 import { availabilityOf } from '../../../lib/availability';
 import type { AvailabilityStatus } from '../../../lib/availability';
-import { isUnconfiguredKit } from '../../../utils/cartProduct';
 import { bundleParts } from '../lib/bundle';
 import { formatPrice, formatRating } from '../lib/productText';
-import { isSellableOffer } from '../lib/variants';
+import { productOfferArticle, productOfferNeedsPriceConfirmation } from '../lib/variants';
 import BundleComposition from './BundleComposition';
 import VariantPicker from './VariantPicker';
 import SelectedColors from '../../../components/ui/composites/SelectedColors';
@@ -70,14 +69,12 @@ export default function BuyBlock({
 }: Props) {
   const item = selectedVariant ?? product;
   const availability = availabilityOf(item);
-  const sku = (selectedVariant ? selectedVariant.external_id : product.external_id)?.trim();
+  const sku = productOfferArticle(product, selectedVariant);
   const price = item.price ?? 0;
   const oldPrice = item.old_price && item.old_price > price ? item.old_price : null;
   const discount = oldPrice ? Math.round((1 - price / oldPrice) * 100) : 0;
   const reviews = product.reviews_count ?? 0;
-  const notForSale = selectedVariant
-    ? Boolean(product.is_sellable_bundle) && !isSellableOffer(selectedVariant, true)
-    : isUnconfiguredKit(product);
+  const notForSale = productOfferNeedsPriceConfirmation(product, selectedVariant);
   const parts = notForSale ? [] : bundleParts(product, selectedVariant);
 
   return (
@@ -167,7 +164,7 @@ export default function BuyBlock({
           </p>
         )}
         {cart.quantity > 0 && !notForSale ? (
-          <div className="flex items-center gap-2 animate-fadeIn motion-reduce:animate-none">
+          <div className="flex min-w-0 items-center gap-2 animate-fadeIn motion-reduce:animate-none">
             <QuantityStepper
               tone="yellow"
               value={cart.quantity}
@@ -178,14 +175,14 @@ export default function BuyBlock({
             />
             <CartLink
               className={cn(
-                'inline-flex h-[52px] flex-1 items-center justify-center gap-1 rounded-btn bg-brand-yellow px-4',
-                'whitespace-nowrap text-16 font-medium text-ink shadow-card outline-none',
+                'inline-flex h-[52px] min-w-0 flex-1 items-center justify-center gap-1 rounded-btn bg-brand-yellow px-4 max-vsm:px-2',
+                'text-center text-16 leading-tight font-medium text-ink shadow-card outline-none',
                 'transition-colors motion-reduce:transition-none',
                 'hover:bg-brand-green hover:text-ink-inverse focus-visible:bg-brand-green focus-visible:text-ink-inverse',
               )}
             >
-              Перейти в корзину
-              <ChevronsRight aria-hidden="true" className="size-5" />
+              <span className="min-w-0">Перейти в корзину</span>
+              <ChevronsRight aria-hidden="true" className="size-5 shrink-0 max-vsm:hidden" />
             </CartLink>
           </div>
         ) : (

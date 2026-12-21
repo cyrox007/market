@@ -1,11 +1,18 @@
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
 import ProductPage from './page';
+import { deferred } from '../../test/deferred';
+import { AuthProvider } from '../../contexts/AuthContext';
 
 // Плашка наличия у вариативной карточки: productUtils настоящий, чтобы страница отрисовалась целиком.
-const productsGet = vi.hoisted(() => vi.fn());
+const { productsGet, relatedGet, reviewsGet, addToCart } = vi.hoisted(() => ({
+  productsGet: vi.fn(),
+  relatedGet: vi.fn(async () => ({ data: [] as never[] })),
+  reviewsGet: vi.fn(async () => ({ data: [] as never[] })),
+  addToCart: vi.fn(async () => ({ was_adjusted: false })),
+}));
 
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<any>('react-router-dom');
@@ -27,7 +34,7 @@ vi.mock('../../components/product/VariantAttributeSelector', () => ({ default: (
 vi.mock('../../hooks/useCart', () => ({
   useCart: () => ({
     cart: { items: [] },
-    addToCart: vi.fn(),
+    addToCart,
     updateQuantity: vi.fn(),
     removeFromCart: vi.fn(),
   }),
@@ -71,11 +78,11 @@ vi.mock('../../lib/api', () => ({
   api: {
     products: {
       get: productsGet,
-      related: vi.fn(async () => ({ data: [] })),
+      related: relatedGet,
       bundle: vi.fn(async () => ({ data: [] })),
     },
     reviews: {
-      list: vi.fn(async () => ({ data: [] })),
+      list: reviewsGet,
     },
     stockSettings: {
       get: vi.fn(async () => ({
@@ -103,7 +110,7 @@ const renderPage = () =>
   render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <MemoryRouter>
-        <ProductPage />
+        <AuthProvider authChecked><ProductPage /></AuthProvider>
       </MemoryRouter>
     </SWRConfig>,
   );
@@ -159,6 +166,8 @@ const mergedProduct = {
 describe('Product page — плашка наличия вариативной карточки', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    relatedGet.mockReset().mockResolvedValue({ data: [] });
+    reviewsGet.mockReset().mockResolvedValue({ data: [] });
     // jsdom без matchMedia, а окно «1 клик» по нему выбирает вид (Modal → Sheet)
     window.matchMedia = ((query: string) => ({
       matches: false,
@@ -181,4 +190,56 @@ describe('Product page — плашка наличия вариативной к
     expect(await screen.findByText('В наличии')).toBeInTheDocument();
     expect(screen.queryByText('Нет в наличии')).toBeNull();
   });
+  it('keeps buying available while both secondary HTTP responses are pending', async () => {
+    const recommendations = deferred<{ data: never[] }>();
+    const reviews = deferred<{ data: never[] }>();
+    productsGet.mockResolvedValue({ product: {
+      ...mergedProduct,
+      reviews_count: 1,
+      variants: [...mergedProduct.variants, variant(435, '158236', 'oak', 'Дуб', 2)],
+      variation_attributes: [{
+        ...mergedProduct.variation_attributes[0],
+        values: [...mergedProduct.variation_attributes[0].values, { slug: 'oak', name: 'Дуб', code: null }],
+      }],
+    } });
+    relatedGet.mockReturnValueOnce(recommendations.promise);
+    reviewsGet.mockReturnValueOnce(reviews.promise);
+    renderPage();
+
+    expect(await screen.findByRole('heading', { name: mergedProduct.name })).toBeVisible();
+    expect(screen.getByText('В наличии')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Похожие товары загружаются' })).toBeVisible();
+    await waitFor(() => expect(reviewsGet).toHaveBeenCalledTimes(1));
+    expect(relatedGet).toHaveBeenCalledExactlyOnceWith(536, { region_id: 1 }, null);
+    const choice = screen.getByRole('combobox', { name: 'Вариант:' });
+    fireEvent.change(choice, { target: { value: 'oak' } });
+    expect(choice).toHaveValue('oak');
+    const buy = screen.getAllByRole('button', { name: /в корзину/i })[0];
+    expect(buy).toBeEnabled();
+    fireEvent.click(buy);
+    await waitFor(() => expect(addToCart).toHaveBeenCalledExactlyOnceWith(536, 1, [{ attribute_slug: 'variant', value_slug: 'oak' }]));
+    expect(productsGet).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('region', { name: 'Похожие товары загружаются' })).toBeVisible();
+    await act(async () => {
+      recommendations.resolve({ data: [] });
+      reviews.resolve({ data: [] });
+    });
+    expect(screen.queryByRole('region', { name: 'Похожие товары' })).toBeNull();
+  });
+
+  it.each([500, 504])('retries only recommendations after HTTP %s, leaving the product and reviews intact', async (status) => {
+    productsGet.mockResolvedValue({ product: { ...mergedProduct, reviews_count: 1 } });
+    relatedGet.mockRejectedValueOnce({ status }).mockResolvedValueOnce({ data: [] });
+    reviewsGet.mockRejectedValueOnce({ status });
+    renderPage();
+    expect(await screen.findByText('Не удалось загрузить похожие товары.')).toBeVisible();
+    expect(screen.getByRole('heading', { name: mergedProduct.name })).toBeVisible();
+    const region = screen.getByRole('region', { name: 'Похожие товары' });
+    fireEvent.click(region.querySelector('button')!);
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Похожие товары' })).toBeNull());
+    expect(productsGet).toHaveBeenCalledTimes(1);
+    expect(relatedGet).toHaveBeenCalledTimes(2);
+    expect(reviewsGet).toHaveBeenCalledTimes(1);
+  });
+
 });

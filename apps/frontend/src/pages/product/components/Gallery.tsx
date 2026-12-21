@@ -1,3 +1,4 @@
+import { PRODUCT_GALLERY_TRACKS, PRODUCT_MAIN_PHOTO } from '../../../lib/layout';
 import { useEffect, useRef, useState } from 'react';
 import { ImageIcon } from 'lucide-react';
 import { cn } from '../../../lib/cn';
@@ -30,7 +31,7 @@ export default function Gallery({
 }: Props) {
   if (images.length === 0) {
     return (
-      <div className="flex aspect-square w-full flex-col items-center justify-center gap-2 rounded-btn bg-surface-grey text-14 text-ink-secondary">
+      <div className={`${PRODUCT_MAIN_PHOTO} flex w-full flex-col items-center justify-center gap-2 rounded-btn bg-surface-grey text-14 text-ink-secondary`}>
         <ImageIcon aria-hidden="true" className="size-8" />
         Фото скоро появится
       </div>
@@ -78,7 +79,7 @@ function DesktopGallery({ images, productName, selectedIndex, onSelectIndex, onO
     <div
       className={cn(
         'hidden gap-3 md:grid',
-        hasThumbs ? 'grid-cols-[minmax(0,146.5fr)_minmax(0,616fr)]' : 'grid-cols-1',
+        hasThumbs ? PRODUCT_GALLERY_TRACKS : 'grid-cols-1',
       )}
     >
       {hasThumbs && (
@@ -130,14 +131,14 @@ function DesktopGallery({ images, productName, selectedIndex, onSelectIndex, onO
         type="button"
         aria-label={`Открыть фото ${selectedIndex + 1} на весь экран`}
         onClick={() => onOpen(selectedIndex)}
-        className="relative aspect-square w-full cursor-zoom-in overflow-hidden rounded-btn bg-surface-grey outline-none focus-visible:ring-2 focus-visible:ring-brand-green focus-visible:ring-offset-2"
+        className={`${PRODUCT_MAIN_PHOTO} relative w-full cursor-zoom-in overflow-hidden rounded-btn bg-surface-grey outline-none focus-visible:ring-2 focus-visible:ring-brand-green focus-visible:ring-offset-2`}
       >
         <img
           key={current}
           src={current}
           alt={photoAlt(productName, selectedIndex)}
           fetchPriority="high"
-          className="absolute inset-0 size-full animate-photoIn object-cover motion-reduce:animate-none"
+          className="absolute inset-0 size-full animate-photoIn object-contain motion-reduce:animate-none"
         />
       </button>
     </div>

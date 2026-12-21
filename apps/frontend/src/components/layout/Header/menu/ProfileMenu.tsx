@@ -6,7 +6,6 @@ import type { AuthMode } from '../../../auth/AuthSheet';
 import { useAuth } from '../../../../hooks/useAuth';
 import { useMediaQuery } from '../../../../hooks/useMediaQuery';
 import { useOrderSummary } from '../../../../hooks/useOrderSummary';
-import { runSessionTask } from '../../../../lib/session-queue';
 
 import { usePublicAuthSettings } from '../../../../hooks/usePublicAuthSettings';
 
@@ -44,7 +43,7 @@ export default function ProfileMenu({ onAuth }: { onAuth: (mode: AuthMode) => vo
     if (isLoggingOut) return;
     setIsLoggingOut(true);
     try {
-      await runSessionTask(logout);
+      await logout();
       close();
       navigate(loginEnabled ? '/login' : '/', { replace: true });
     } finally {

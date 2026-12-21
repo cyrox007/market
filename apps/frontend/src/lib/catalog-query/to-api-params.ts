@@ -16,6 +16,8 @@ export interface CatalogScope {
   localityId?: string;
   /** У пункта есть точка — бэк может сортировать по расстоянию (hasSettlementPoint) */
   nearby?: boolean;
+  pricingKey?: string;
+  offer?: string | null;
 }
 
 /** Подкатегория — параметрами, которые API уже понимает (market-docs/46); производители — характеристикой */
