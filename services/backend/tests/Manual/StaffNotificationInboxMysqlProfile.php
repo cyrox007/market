@@ -37,6 +37,8 @@ config(['staff_notifications.events' => ['staff.inbox-profile' => StaffInboxProf
 $inbox = $app->make(StaffNotificationInbox::class);
 $results = [];
 $plans = [];
+$notificationIndexes = array_unique(array_column(DB::select('SHOW INDEX FROM notifications'), 'Key_name'));
+$newIndexes = array_values(array_intersect(['notifications_inbox_timeline', 'notifications_inbox_unread'], $notificationIndexes));
 
 function profiled(Closure $call): array
 {
@@ -103,7 +105,13 @@ foreach ([0, 100, 1000, 10000] as $size) {
                         || isset($explained[$sql])) {
                         continue;
                     }
-                    $explained[$sql] = DB::select('EXPLAIN '.$sql, $query['bindings']);
+                    $plan = ['chosen' => DB::select('EXPLAIN '.$sql, $query['bindings'])];
+                    if ($newIndexes && str_contains($sql, 'from `notifications`')) {
+                        $baseline = preg_replace('/from \x60notifications\x60/i',
+                            'from `notifications` IGNORE INDEX ('.implode(', ', $newIndexes).')', $sql, 1);
+                        $plan['without_n02_indexes'] = DB::select('EXPLAIN '.$baseline, $query['bindings']);
+                    }
+                    $explained[$sql] = $plan;
                 }
                 $plans[$size][$kind] = array_values($explained);
             }
