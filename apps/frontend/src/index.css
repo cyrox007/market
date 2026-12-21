@@ -230,8 +230,8 @@
   }
 }
 
-/* Five columns are reserved for a window wider than a Full HD display. */
-@media (min-width: 2048px) {
+/* Five columns from 1920 CSS px: comparison confirmed the 293px card. */
+@media (min-width: 1920px) {
   .storefront-grid.grid {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }

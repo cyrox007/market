@@ -24,14 +24,14 @@ const fixture = spawn(process.execPath, [fixtureScript], {
 });
 const widths = [[320,568],[390,844],[768,1024],[979,700],[980,700],[1023,700],[1024,600],[1152,648],
   [1239,720],[1240,720],[1280,600],[1280,720],[1366,650],[1366,768],[1439,900],[1440,900],
-  [1441,900],[1459,900],[1460,900],[1536,864],[1229,691],[1024,576],[1599,900],[1600,900],[1920,1080],[2047,1080],[2048,1080],[2560,1440]];
+  [1441,900],[1459,900],[1460,900],[1536,864],[1229,691],[1024,576],[1599,900],[1600,900],[1919,1080],[1920,1080],[2047,1080],[2048,1080],[2560,1440]];
 const fhdProfiles = [[1920,960,1],[1536,768,1.25],[1280,640,1.5],[960,540,2]];
 const compareColumns = process.env.A07_COMPARE_COLUMNS;
 assert.ok(compareColumns === undefined || (version === 'C' && /^[45]$/.test(compareColumns)),
   'A07_COMPARE_COLUMNS requires C and either four or five columns');
 const expectedColumns = width => width >= 1460 && compareColumns
   ? Number(compareColumns)
-  : width < 550 ? 1 : width < 769 ? 2 : width < 1024 ? 3 : width < 2048 ? 4 : 5;
+  : width < 550 ? 1 : width < 769 ? 2 : width < 1024 ? 3 : width < 1920 ? 4 : 5;
 const fhd = process.env.A07_FHD_SCALES === '1';
 const shotSizes = new Set(['320x568','390x844','979x700','980x700','1024x600','1280x600',
   '1366x650','1366x768','1440x900','1920x1080']);
