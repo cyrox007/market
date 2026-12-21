@@ -254,6 +254,12 @@ try {
       {suffix,selector:cardSelector});
       await page.mouse.move(1,1);
       assert.equal(await galleryButtons(card).count(),0,'Галерея не добавляет кнопок');
+      const outside = await indicator.evaluate(el=>({
+        opacity:Number(getComputedStyle(el).opacity), pointer:getComputedStyle(el).pointerEvents,
+        desktop:matchMedia('(hover:hover)').matches,
+      }));
+      assert.equal(outside.pointer,'none');
+      assert.equal(outside.opacity,outside.desktop?0:1);
       await link.focus();
       const netStart = requests.length;
       await page.keyboard.press('ArrowRight');
@@ -289,10 +295,24 @@ try {
       assert.equal(requests.slice(netStart).filter(url=>url.includes('card-thumb-0-0')).length,1);
       await zone(5);
       await waitShot('card-thumb-4-0');
+      assert.equal(await indicator.evaluate(el=>Number(getComputedStyle(el).opacity)),1);
+      const placements = await photo.evaluate(el=>{
+        const display=el.querySelector('[data-card-gallery-indicator]');
+        const marker=display.getBoundingClientRect();
+        const frame=el.getBoundingClientRect();
+        const overlap = (a,b)=>a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top;
+        return {height:marker.height, outside:marker.top<frame.top || marker.bottom>frame.bottom,
+          overlaps:[...el.querySelectorAll('button')].map(button=>overlap(marker,button.getBoundingClientRect()))};
+      });
+      assert(placements.height<=8 && !placements.outside && placements.overlaps.every(hit=>!hit));
+      report.flow.indicator={outsideHover:outside.opacity,hover:1,segments:6,hitTesting:outside.pointer,layout:placements};
       assert.equal(new URL(page.url()).pathname,'/catalog/chairs');
       assert.equal(await page.locator(cardSelector).nth(1).locator('[data-card-gallery-indicator]').count(),0);
       assert.equal(await page.locator(cardSelector).nth(2).locator('img').count(),0);
       if (process.env.A08_SHOTS === '1') await page.screenshot({path:join(out,'desktop-gallery.png')});
+      await page.mouse.move(1,1);
+      await waitShot('product-0-desktop');
+      assert.equal(await indicator.evaluate(el=>Number(getComputedStyle(el).opacity)),outside.desktop?0:1);
       // Обычный клик по фото по-прежнему открывает товар.
       await page.mouse.click(b.x+b.width/2,b.y+b.height*0.28);
       await page.waitForURL('**/product/fixture-chair-0');
@@ -383,6 +403,7 @@ try {
       const card=page.locator(cardSelector).first(), photo=card.locator('.storefront-card-photo');
       await photo.scrollIntoViewIfNeeded();
       assert.equal(await galleryButtons(card).count(),0);
+      assert.equal(await card.locator('[data-card-gallery-indicator]').evaluate(el=>Number(getComputedStyle(el).opacity)),1);
       const surface=card.locator('[data-card-gallery-gesture]');
       assert.equal(await surface.evaluate(el=>getComputedStyle(el).touchAction),'pan-y pinch-zoom');
       assert.equal(await card.evaluate(el=>getComputedStyle(el).touchAction),'auto');
