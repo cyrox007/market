@@ -118,3 +118,69 @@ describe('ProductCard', () => {
     expect(screen.queryByText('Цена уточняется')).not.toBeInTheDocument();
   });
 });
+
+describe('ProductCard: фотографии витрины', () => {
+  const withPhotos = { ...product, thumbnail: '/cover.jpg', card_gallery: ['/photo-2.jpg', '/photo-3.jpg'] };
+  const photos = (container: HTMLElement) => Array.from(container.querySelectorAll('img')).map((image) => image.getAttribute('src'));
+
+  it('до первого действия загружает только обложку; управление не вложено в ссылку', () => {
+    const { container } = render(<MemoryRouter><ProductCard product={withPhotos} priority /></MemoryRouter>);
+    expect(photos(container)).toEqual(['/cover.jpg']);
+    expect(container.querySelector('img')).toHaveAttribute('fetchpriority', 'high');
+    const next = screen.getByRole('button', { name: 'Следующее фото' });
+    expect(next.closest('a')).toBeNull();
+    fireEvent.click(next);
+    expect(photos(container)).toEqual(['/cover.jpg', '/photo-2.jpg']);
+    expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Фото 1 из 3');
+    const extra = container.querySelector('img[src="/photo-2.jpg"]')!;
+    expect(extra).not.toHaveAttribute('fetchpriority');
+    expect(extra).toHaveClass('invisible');
+    fireEvent.load(extra);
+    expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Фото 2 из 3');
+    expect(extra).not.toHaveClass('invisible');
+    fireEvent.click(screen.getByRole('button', { name: 'Предыдущее фото' }));
+    fireEvent.click(next);
+    expect(container.querySelector('img[src="/photo-2.jpg"]')).toBe(extra);
+    expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Фото 2 из 3');
+  });
+
+  it('игнорирует отменённую загрузку и не повторяет запрос нерабочего фото', () => {
+    const { container } = render(<MemoryRouter><ProductCard product={withPhotos} /></MemoryRouter>);
+    const next = screen.getByRole('button', { name: 'Следующее фото' });
+    fireEvent.click(next);
+    const stale = container.querySelector('img[src="/photo-2.jpg"]')!;
+    fireEvent.click(next);
+    expect(photos(container)).toEqual(['/cover.jpg', '/photo-3.jpg']);
+    fireEvent.load(stale);
+    expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Фото 1 из 3');
+    fireEvent.error(container.querySelector('img[src="/photo-3.jpg"]')!);
+    expect(photos(container)).toEqual(['/cover.jpg']);
+    fireEvent.click(screen.getByRole('button', { name: 'Предыдущее фото' }));
+    expect(photos(container)).toEqual(['/cover.jpg', '/photo-2.jpg']);
+  });
+
+  it('меняет галерею при обновлении URL с прежним ID, но не при изменении корзины', () => {
+    const view = (p: Product, quantity: number) => (
+      <MemoryRouter><ProductCard product={p} cartQuantity={quantity} /></MemoryRouter>
+    );
+    const { container, rerender } = render(view(withPhotos, 0));
+    fireEvent.click(screen.getByRole('button', { name: 'Следующее фото' }));
+    fireEvent.load(container.querySelector('img[src="/photo-2.jpg"]')!);
+    rerender(view({ ...withPhotos, card_gallery: [...withPhotos.card_gallery] }, 1));
+    expect(screen.getByText('Фото 2 из 3')).toBeInTheDocument();
+    rerender(view({ ...withPhotos, card_gallery: ['/new.jpg'] }, 1));
+    expect(screen.getByText('Фото 1 из 2')).toBeInTheDocument();
+    expect(photos(container)).toEqual(['/cover.jpg']);
+  });
+
+  it('убирает управление для одного фото и показывает заглушку, если обложки нет или она сломана', () => {
+    const { container, rerender } = render(<MemoryRouter><ProductCard product={{ ...withPhotos, card_gallery: [] }} /></MemoryRouter>);
+    expect(screen.queryByRole('button', { name: 'Следующее фото' })).toBeNull();
+    fireEvent.error(container.querySelector('img')!);
+    expect(photos(container)).toEqual([]);
+    rerender(<MemoryRouter><ProductCard product={{ ...withPhotos, thumbnail: null, image: null }} /></MemoryRouter>);
+    expect(photos(container)).toEqual([]);
+    expect(screen.queryByRole('button', { name: 'Следующее фото' })).toBeNull();
+    expect(container.querySelector('.bg-surface-grey svg')).toBeInTheDocument();
+  });
+});

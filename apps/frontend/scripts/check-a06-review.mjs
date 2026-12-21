@@ -27,6 +27,17 @@ const port = Number(process.env.A06_API_PORT || 19255);
 const resource = (role, ix, size) => 'http://127.0.0.1:' + port + '/img/' + role + '-' + ix + '-' + size + '.jpg';
 const products = Array.from({length:324},(_,i)=>({id:100+i,on_sale:i%2===1, name:i%2?'Удлинённое название товара — обеденный стул для гостиной из массива дуба №'+i:'Тестовый товар '+i,slug:'fixture-chair-'+i,sku:'TEST-'+i, price:i%2?1234567+i:8500+i,old_price:i%2?1987654:null, stock:8,in_stock:true,stock_known:true,rating:4.5,reviews_count:0,images:[resource('product',i,'desktop')],image:resource('product',i,'desktop'),variants:[],colors:[],specifications:[]}));
 const a07Fixture = process.env.A07_FIXTURE === '1';
+const galleryFixture = process.env.A08_FIXTURE === '1';
+const galleryCount = Number(process.env.A08_URL_COUNT ?? 5);
+if (galleryFixture) products.forEach((product, index) => {
+  product.thumbnail = product.image;
+  if (index === 2) { product.thumbnail = null; product.image = null; }
+  if (index !== 1 && index !== 2 && galleryCount > 0) {
+    product.card_gallery = Array.from({length:galleryCount},(_,photo)=>
+      resource(index === 0 && photo === 2 ? 'card-err' : 'card-thumb-'+photo, index, 'desktop'));
+  }
+});
+
 const fixtureProducts = [
   'Стул обеденный «Лион» из массива дуба, мягкая обивка цвета слоновой кости',
   'Обеденный стол «Севилья» с раздвижной столешницей, 140 × 80 см',
@@ -129,13 +140,14 @@ const api = createServer((req,res)=>{
   res.setHeader('Timing-Allow-Origin',origin);
   if(path.startsWith('/img/')) {
     imageEvents.push({path,at:Date.now()});
-    if(productContract&&path.includes('broken-img'))return res.writeHead(404).end();
+    if((productContract&&path.includes('broken-img'))||(galleryFixture&&path.includes('card-err')))return res.writeHead(404).end();
     const send=()=>{
       if(res.destroyed) return;
       const err=broken[path];
       res.writeHead(err||200,{'Content-Type':a07Fixture?'image/jpeg':fixtureMime,'Cache-Control':'public, max-age=3600'}).end(err?'':imageFor(path));
     };
-    return delayImage?setTimeout(send,delayImage):send();
+    const imageDelay = galleryFixture && path.includes("card-thumb-1-0-") ? Number(process.env.A08_IMG_DELAY ?? 750) : delayImage;
+    return imageDelay ? setTimeout(send,imageDelay) : send();
   }
   const hit={path, query:parsed.search, via: req.headers.origin ? 'browser' : 'SSR', at:Date.now(), method:req.method}; apiRequests.push(hit);
   let body={data:[]};
@@ -227,7 +239,7 @@ const server = spawn(process.execPath,['--import','tsx','--input-type=module','-
 let stderr='';
 server.stderr.on('data',d=>stderr+=d);
 async function ready() {
-  for(let n=0;n<80;n++) {
+  for(let n=0;n<Number(process.env.A06_WAIT_ATTEMPTS ?? 80);n++) {
     try {const r=await fetch(origin+'/');if(r.ok) return await r.text();}catch {}
     await new Promise(r=>setTimeout(r,150));
   }

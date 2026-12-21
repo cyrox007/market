@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Models\Product\Product;
 use App\Models\Shipping\ShippingLocation;
 use App\Services\Inventory\WarehouseStockResolver;
 use App\Services\Product\ProductColors;
@@ -207,9 +208,11 @@ class ProductResource extends JsonResource
             : ($isConcreteSku
                 ? (float) array_sum(array_column($stocks, 'quantity'))
                 : $warehouseStockResolver->resolveForProduct($this->resource, $region));
-        $imageMedia = $this->resource->getFirstMedia('images');
+        $imageOwner = $this->resource;
+        $imageMedia = $imageOwner->getFirstMedia('images');
         if (! $imageMedia && $this->isVariant()) {
-            $imageMedia = $this->resource->parentProduct?->getFirstMedia('images');
+            $imageOwner = $this->resource->parentProduct;
+            $imageMedia = $imageOwner?->getFirstMedia('images');
         }
         if (! $imageMedia && $this->isVariable() && ! $this->isVariant()) {
             $imageVariants = $this->relationLoaded('variants')
@@ -217,10 +220,16 @@ class ProductResource extends JsonResource
                 : $this->variants()->active()->with('media')->orderBy('id')->get();
             foreach ($imageVariants->filter(fn ($variant) => $variant->getRawOriginal('state') === 'active')->sortBy('id') as $variant) {
                 if ($imageMedia = $variant->getFirstMedia('images')) {
+                    $imageOwner = $variant;
                     break;
                 }
             }
         }
+        $thumbnail = $imageMedia?->getAvailableUrl(['thumb']);
+        $cardGallery = $isListView && $imageMedia && $request->attributes->get('include_catalog_card_gallery')
+            ? $this->catalogCardGallery($imageOwner, $thumbnail)
+            : [];
+
         return [
             'id' => $this->id,
             'name' => $this->name,
@@ -239,7 +248,8 @@ class ProductResource extends JsonResource
             'image' => $imageMedia?->getUrl(),
             'image_hd' => $isListView ? null : $imageMedia?->getAvailableUrl(['hd']),
             'image_fullhd' => $isListView ? null : $imageMedia?->getAvailableUrl(['fullhd']),
-            'thumbnail' => $imageMedia?->getAvailableUrl(['thumb']),
+            'thumbnail' => $thumbnail,
+            ...($cardGallery ? ['card_gallery' => $cardGallery] : []),
             'in_stock' => $resolvedStock > 0,
             'available_in_region' => $regionalIds === null ? null : in_array($this->id, $regionalIds, true),
             'available_to_order' => ($isVariableKit || $isSimpleKit) ? ($kitAvailableSets > 0 || (isset($kit) && app(\App\Services\Product\SellableBundle::class)->canOrder($kit['items'])))
@@ -285,5 +295,32 @@ class ProductResource extends JsonResource
             'is_visible_in_region' => $isVisibleInRegion,
             'seo' => $isListView ? null : SeoApiTransformer::forModel($this->resource),
         ];
+    }
+
+    /** @return list<string> */
+    private function catalogCardGallery(Product $imageOwner, ?string $thumbnail): array
+    {
+        // Каталог уже загрузил media, включая media родителя. Галерея не запускает ленивых запросов.
+        if (! $imageOwner->relationLoaded('media')) {
+            return [];
+        }
+
+        $urls = [];
+        foreach ($imageOwner->getOrderedGalleryMedia() as $media) {
+            // Отсутствие сгенерированного thumb не должно выдавать тяжёлый оригинал.
+            if (! $media->hasGeneratedConversion('thumb')) {
+                continue;
+            }
+
+            $url = $media->getUrl('thumb');
+            if ($url !== $thumbnail && $url !== '') {
+                $urls[$url] = $url;
+            }
+            if (count($urls) === 5) {
+                break;
+            }
+        }
+
+        return array_values($urls);
     }
 }

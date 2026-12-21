@@ -786,6 +786,8 @@ export interface Product extends WarehouseStockInfo {
   discount_percent: number | null;
   image: string | null;
   thumbnail: string | null;
+  /** Дополнительные упорядоченные миниатюры витрины; основное фото уже в thumbnail. */
+  card_gallery?: string[];
   in_stock: boolean;
   stock: number;
   stock_label?: string | null;

@@ -1382,6 +1382,14 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         return $media ? $media->getUrl('fullhd') : null;
     }
 
+    /** Фотографии галереи в порядке редактора. */
+    public function getOrderedGalleryMedia(): Collection
+    {
+        return $this->getMedia('gallery')->sortBy(
+            fn (Media $media) => [$media->order_column ?? PHP_INT_MAX, $media->id]
+        );
+    }
+
     /**
      * Get all images URLs (main image + gallery).
      */
@@ -1396,10 +1404,7 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         }
 
         // Gallery images
-        $galleryImages = $this->getMedia('gallery')
-            ->sortBy(function ($media) {
-                return [$media->order_column ?? PHP_INT_MAX, $media->id];
-            });
+        $galleryImages = $this->getOrderedGalleryMedia();
         foreach ($galleryImages as $image) {
             $urls[] = $image->getUrl();
         }
@@ -1421,10 +1426,7 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         }
 
         // Gallery images
-        $galleryImages = $this->getMedia('gallery')
-        ->sortBy(function ($media) {
-            return [$media->order_column ?? PHP_INT_MAX, $media->id];
-        });
+        $galleryImages = $this->getOrderedGalleryMedia();
         foreach ($galleryImages as $image) {
             $urls[] = $image->getUrl('hd');
         }
