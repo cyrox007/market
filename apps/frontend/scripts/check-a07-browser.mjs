@@ -25,7 +25,13 @@ const fixture = spawn(process.execPath, [fixtureScript], {
 const widths = [[320,568],[390,844],[768,1024],[979,700],[980,700],[1023,700],[1024,600],[1152,648],
   [1239,720],[1240,720],[1280,600],[1280,720],[1366,650],[1366,768],[1439,900],[1440,900],
   [1441,900],[1459,900],[1460,900],[1536,864],[1229,691],[1024,576],[1599,900],[1600,900],[1920,1080],[2047,1080],[2048,1080],[2560,1440]];
-const fhdProfiles = [[1920,960,1],[1536,768,1.25],[1280,640,1.5]];
+const fhdProfiles = [[1920,960,1],[1536,768,1.25],[1280,640,1.5],[960,540,2]];
+const compareColumns = process.env.A07_COMPARE_COLUMNS;
+assert.ok(compareColumns === undefined || (version === 'C' && /^[45]$/.test(compareColumns)),
+  'A07_COMPARE_COLUMNS requires C and either four or five columns');
+const expectedColumns = width => width >= 1460 && compareColumns
+  ? Number(compareColumns)
+  : width < 550 ? 1 : width < 769 ? 2 : width < 1024 ? 3 : width < 2048 ? 4 : 5;
 const fhd = process.env.A07_FHD_SCALES === '1';
 const shotSizes = new Set(['320x568','390x844','979x700','980x700','1024x600','1280x600',
   '1366x650','1366x768','1440x900','1920x1080']);
@@ -85,7 +91,7 @@ async function checkDenseCard(page,kind) {
   assert.equal(initial.badge,'В наличии на складе в регионе');
   assert.match(inCart.price,/1.234.568/);
   assert.match(inCart.oldPrice,/1.987.654/);
-  assert.match(inCart.count,/^\d{1,3}$/);
+  assert.match(inCart.count,/^\d{3}$/);
   assert.deepEqual(initial.clipped,[],'card clipping before cart: '+JSON.stringify(initial));
   assert.deepEqual(inCart.clipped,[],'card clipping in cart: '+JSON.stringify(inCart));
   if (kind==='search') return {initial,inCart};
@@ -108,7 +114,7 @@ async function checkDenseCard(page,kind) {
       const rect=el=>{const b=el.getBoundingClientRect();return [b.width,b.height];};
       return {colCount:getComputedStyle(el).gridTemplateColumns.split(' ').length,real:rect(real),skeletons:skeletons.map(rect)};
     });
-    assert.equal(pending.colCount,await page.evaluate(()=>innerWidth>=1460?5:4));
+    assert.equal(pending.colCount, expectedColumns(page.viewportSize().width));
     assert.equal(pending.skeletons.length,4);
     assert.ok(pending.skeletons.every(s=>s.every((n,i)=>Math.abs(n-pending.real[i])<1)));
   } finally {release();}
@@ -160,11 +166,13 @@ try {
         if (url.pathname.startsWith('/api/v1/') && Number(url.port)!==port) {
           return r.fulfill({response:await r.fetch({url:'http://127.0.0.1:'+port+url.pathname+url.search})});
         }
-        if (version==='B' && url.origin===origin && /^\/assets\/main-[A-Za-z0-9_-]+\.css$/.test(url.pathname)) {
+        if ((version==='B' || (compareColumns && ['catalog','search'].includes(kind))) && url.origin===origin && /^\/assets\/main-[A-Za-z0-9_-]+\.css$/.test(url.pathname)) {
           // Modify only the first-paint stylesheet. Replaying a streamed SSR
           // document can alter the browser's image request/error sequence.
           const css=readFileSync(join(app,'dist/client',url.pathname.slice(1)),'utf8');
-          return r.fulfill({contentType:'text/css',body:css+widthOnly});
+          const experiment = version==='B' ? widthOnly :
+            `@media(min-width:1460px){.storefront-grid.grid{grid-template-columns:repeat(${compareColumns},minmax(0,1fr))}}`;
+          return r.fulfill({contentType:'text/css',body:css+experiment});
         }
         return r.continue();
       });
@@ -223,6 +231,25 @@ try {
           const actions=[...main.querySelectorAll('button,a')].filter(b=>b.getBoundingClientRect().width);
           const primary=actions.find(b=>['В корзину','Добавить в корзину'].includes(b.textContent.trim()))??actions.find(b=>b.textContent.trim()==='Купить в 1 клик');
           const gridRects=grid?[...grid.children].map(e=>e.matches('fieldset')?e.firstElementChild:e).filter(e=>e?.getBoundingClientRect().width):[];
+          const details=gridRects.filter(card => (rect(card)?.y ?? Infinity) < innerHeight).map(card=>{
+            const title=pick('[data-product-title]',card), photo=pick('.storefront-card-photo',card);
+            const prices=pick('.storefront-card-pricing',card);
+            const badge=pick('.storefront-card-stock',card);
+            const cta=pick('button[aria-label="В корзину"],button[aria-label="Перейти в корзину"]',photo);
+            const visible = node => {
+              const b=rect(node), outer=rect(card);
+              return Boolean(b?.w && b.h && b.y>=0 && b.bottom<=innerHeight+.5
+                && b.x>=outer.x-.5 && b.right<=outer.right+.5);
+            };
+            const titleBox=rect(title);
+            return {card:rect(card), photo:rect(photo), image:rect(pick('img',photo)),
+              titleLines:titleBox?.h ? Math.max(1,Math.round(titleBox.h/(parseFloat(getComputedStyle(title).lineHeight)
+                || parseFloat(getComputedStyle(title).fontSize)*1.2))) : 0,
+              titleTruncated:Boolean(title&&title.scrollWidth>title.clientWidth+1),
+              priceVisible:visible(pick('.text-20',prices)), oldPriceVisible:visible(pick('s',prices)),
+              oldPricePresent:Boolean(pick('s',prices)), ctaVisible:visible(cta), badgeVisible:visible(badge), badge:rect(badge)};
+          });
+          const footer=rect(pick('footer'));
           const cardImgs=grid?[...grid.querySelectorAll('img')]:[];
           const productBox=pick('[class~="max-w-[1280px]"][class~="px-4"]',main);
           const content=kind==='home'?homeBox:kind==='product'?productBox:grid;
@@ -236,7 +263,7 @@ try {
           const price=buy ? [...buy.querySelectorAll('span')].find(e=>e.childElementCount===0&&/₽/.test(e.textContent)&&e.getBoundingClientRect().width):null;
           const resource=performance.getEntriesByType('resource').filter(v=>v.name.includes('/img/'));
           return {viewport:[innerWidth,innerHeight],clientWidth:w,dpr:devicePixelRatio,scrollWidth:document.documentElement.scrollWidth,
-            rootFont: parseFloat(getComputedStyle(document.documentElement).fontSize), content:actualContent,header,hero:rect(heroSwiper),promoSide:sideBounds.map(rect),promoClips,
+            rootFont: parseFloat(getComputedStyle(document.documentElement).fontSize), content:actualContent,header,footer,cardDetails:details,hero:rect(heroSwiper),promoSide:sideBounds.map(rect),promoClips,
             category:rect(carousel),firstCategory:rect(firstSlide),grid:rect(grid),firstCard:rect(tile??gridRects[0]),cardImage:rect(cardImgs[0]),
             firstRowCards:gridRects.filter(el=>Math.abs(el.getBoundingClientRect().top-gridRects[0].getBoundingClientRect().top)<1).length,
             visibleCards:gridRects.filter(el=>el.getBoundingClientRect().top<innerHeight&&el.getBoundingClientRect().bottom>0).length,
@@ -255,18 +282,17 @@ try {
           assert.equal(titleFont, 18, 'fixed card title font size');
           assert.equal(priceFont, width >= 980 && width < 1320 ? 18 : 20, 'fixed card price font size');
           Object.assign(data, { titleFont, priceFont });
-          const expected = width<550 ? 1 : width<769 ? 2 : width<1024 ? 3 : width<2048 ? 4 : 5;
+          const expected = expectedColumns(width);
           assert.equal(data.grid?.cols?.split(' ').length,expected,'unexpected catalogue column count');
           assert.equal(data.firstRowCards,expected,'unexpected rendered first-row product count');
           if (fhd) {
             assert.equal(data.dpr,deviceScaleFactor,'unexpected device scale factor');
-            assert.equal(expected,4,'Full HD stays four-column at all tested scales');
             assert.ok(data.firstCard.w>=280,'Full HD card is too narrow');
           }
           assert.ok(data.scrollWidth<=data.clientWidth,'horizontal document overflow');
           assert.deepEqual(errors,[],'page or hydration errors');
         }
-        if(fhd || shotSizes.has(dim)) await page.screenshot({path:join(out,`${version}-${kind}-${dim}.jpg`),type:'jpeg',quality:85,animations:'disabled'});
+        if(fhd || compareColumns || process.env.A07_SCREENSHOTS_ALL === '1' || shotSizes.has(dim)) await page.screenshot({path:join(out,`${version}-${kind}-${dim}.jpg`),type:'jpeg',quality:85,animations:'disabled'});
         if (fhd && version === 'C') {
           assert.ok(data.scrollWidth <= data.clientWidth, 'horizontal document overflow');
           assert.deepEqual(errors, [], 'page or hydration errors');
@@ -275,13 +301,20 @@ try {
             await description.evaluate(el => el.scrollIntoView({block: 'center', behavior: 'instant'}));
             const fontSize = await description.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
             assert.equal(fontSize, 16, 'product description should be 16px');
-            data.descriptionFont = fontSize;
+            const specsTab = page.locator('[aria-controls="product-panel-specs"]').first();
+            await specsTab.click();
+            const spec = page.locator('#product-panel-specs .text-16').first();
+            const specsFont = await spec.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+            assert.equal(specsFont, 16, 'product specifications should be 16px');
+            Object.assign(data, {descriptionFont:fontSize, specsFont});
+            await page.locator('[aria-controls="product-panel-description"]').first().click();
+            await description.evaluate(el => el.scrollIntoView({block: 'center', behavior: 'instant'}));
             await page.screenshot({path:join(out,`${version}-description-${dim}.jpg`),type:'jpeg',quality:85,animations:'disabled'});
           }
         }
         const denseCard = process.env.A07_CARD_PRESSURE === '1' && width>=980 && ['catalog','search'].includes(kind)
           ? await checkDenseCard(page,kind) : null;
-        records.push({version,kind,path,width,height,...data,denseCard,errors,requests:observed});
+        records.push({version,compareColumns:compareColumns ? Number(compareColumns) : null,kind,path,width,height,...data,denseCard,errors,requests:observed});
         console.log(version,kind,dim,Math.round(data.content?.w??0),Math.max(0,data.scrollWidth-data.clientWidth),data.errors??errors.length);
       } catch(error) {
         records.push({version,kind,path,width,height,error:String(error),errors, requests:observed});

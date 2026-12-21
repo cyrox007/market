@@ -143,8 +143,10 @@ const api = createServer((req,res)=>{
   if(productContract&&path.endsWith('/cart')&&req.method==='POST') {
     let chunks='';req.on('data',x=>chunks+=x);req.on('end',()=>{
       const payload=JSON.parse(chunks), quantity=payload.quantity||1;
-      cartCount+=quantity;
-      items=[{id:1,product_id:payload.product_id,name:'Тестовая покупка',slug:'fixture-regular',price:1234567,quantity:cartCount,total:cartCount*1234567,image:null,sku:'TEST-0',in_stock:true,stock:8,stock_known:true,available_to_order:true}];
+      const pressure = process.env.A07_CARD_PRESSURE === '1';
+      // A07 exercises three-digit quantities without sending dozens of writes.
+      cartCount += (pressure && cartCount===0 ? 99 : 0) + quantity;
+      items=[{id:1,product_id:payload.product_id,name:'Тестовая покупка',slug:'fixture-regular',price:1234567,quantity:cartCount,total:cartCount*1234567,image:null,sku:'TEST-0',in_stock:true,stock:pressure?999:8,stock_known:true,available_to_order:true}];
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...categoryData(cartCount),cart:categoryData(cartCount),item:items[0],count:cartCount,requested_quantity:quantity,added_quantity:quantity,was_adjusted:false,message:'Товар добавлен'}));
     }); return;
   }
@@ -205,7 +207,7 @@ const api = createServer((req,res)=>{
   }
   if(/\/products\/fixture-chair-\d+$/.test(path)) {
     const i=Number(path.split('-').at(-1));
-    body={product:products[i]?{...products[i],description:"<p>Пример длинного описания товара для тестовой прокрутки.</p>".repeat(32),images:[0,1,2,3].map(n=>resource("product",a07Fixture?i+n:i*4+n,"desktop"))}:null};
+    body={product:products[i]?{...products[i],description:"<p>Пример длинного описания товара для тестовой прокрутки.</p>".repeat(32),...(a07Fixture?{specifications:[{slug:"material",name:"Материал",value:"Массив дуба"}]}:{}),images:[0,1,2,3].map(n=>resource("product",a07Fixture?i+n:i*4+n,"desktop"))}:null};
   }
   if(process.env.FAIL_FACETS&&path.endsWith('/products/filters')){
     return res.writeHead(503,{'Content-Type':'application/json'}).end('{"message":"fixture filters unavailable"}');
