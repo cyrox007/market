@@ -155,11 +155,17 @@ final class StaffNotifications
         $user = $user->fresh();
         $notification = $user?->notifications()->whereNotNull('staff_event_id')->find($id);
         $event = $notification ? StaffNotificationEvent::query()->find($notification->staff_event_id) : null;
-        if (! $event || ! $this->allows($this->registry->event($event->type), $user, $event->payload)) {
+        if (! $event) {
             return null;
         }
 
-        return $notification;
+        try {
+            $type = $this->registry->event($event->type);
+        } catch (InvalidArgumentException) {
+            return null;
+        }
+
+        return $this->allows($type, $user, $event->payload) ? $notification : null;
     }
 
     public function markRead(User $user, string $id): bool

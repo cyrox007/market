@@ -77,6 +77,28 @@ final class StaffNotificationsTest extends TestCase
         self::assertNull($second->notifications()->firstOrFail()->read_at);
     }
 
+    public function test_exhausted_channel_is_terminal_and_retired_type_fails_closed(): void
+    {
+        $user = $this->manager();
+        $this->service->register('test.created', '12', ['id' => 12]);
+        StaffFixtureChannel::$fail = true;
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $this->service->recover();
+            $this->travel(35)->minutes();
+        }
+
+        $delivery = StaffNotificationDelivery::firstOrFail();
+        self::assertSame(5, $delivery->attempts);
+        self::assertNotNull($delivery->failed_at);
+        $this->service->recover();
+        self::assertCount(5, StaffFixtureChannel::$keys);
+        self::assertNotNull($this->service->findFor($user, $delivery->notification_id));
+
+        $withoutType = new StaffNotifications(new Registry([], []));
+        self::assertNull($withoutType->findFor($user, $delivery->notification_id));
+        self::assertFalse($withoutType->markRead($user, $delivery->notification_id));
+    }
+
     public function test_transient_failures_are_resumable_and_permission_is_rechecked(): void
     {
         $user = $this->manager();
