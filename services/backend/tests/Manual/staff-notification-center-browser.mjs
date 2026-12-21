@@ -609,6 +609,7 @@ try {
   await advance();
   await afterThrottle;
   assert.equal(otherAttempts - after429, 1);
+  console.log('PASS: HTTP 429 соблюдает Retry-After: 65 с без преждевременного GET.');
 
   responseMode = 503;
   const unavailable = countResponse(503);
@@ -618,6 +619,7 @@ try {
   const afterUnavailable = countResponse(200);
   await advance();
   await afterUnavailable;
+  console.log('PASS: HTTP 503 не блокирует следующий штатный GET.');
 
   heldPoll = new Promise(resolve => { heldPollStarted = resolve; });
   heldPollBarrier = new Promise(resolve => { releaseHeldPoll = resolve; });
@@ -634,6 +636,7 @@ try {
   const afterTimeout = countResponse(200);
   await advance();
   await afterTimeout;
+  console.log('PASS: Chromium отменил зависший GET и выполнил следующий GET.');
 
   // Terminal authorization response: history must disappear from the DOM,
   // not merely be obscured; subsequent polling stays suspended until reload.
@@ -643,10 +646,47 @@ try {
       await otherTray.waitFor({ state: 'visible' });
     }
     await otherRows.first().waitFor();
+    await other.bringToFront();
+    await waitIdle();
     await requestDenial();
     const denied = countResponse(status);
-    await advance();
-    await denied;
+    const processed = await otherBell.evaluate(async button => {
+      const root = button.closest('[data-unread-endpoint]');
+      const old = window.Alpine.$data(root);
+      const nativeFetch = window.fetch;
+      const probe = { received: null, statusReads: 0 };
+      window.fetch = async (...args) => {
+        window.fetch = nativeFetch;
+        const response = await nativeFetch.call(window, ...args);
+        const nativeStatus = Object.getOwnPropertyDescriptor(Response.prototype, 'status').get;
+        probe.received = nativeStatus.call(response);
+        Object.defineProperty(response, 'status', { get() {
+          probe.statusReads++;
+          return nativeStatus.call(this);
+        } });
+        return response;
+      };
+      try {
+        await old.refreshBadge();
+      } finally {
+        window.fetch = nativeFetch;
+      }
+      const currentRoot = document.querySelector('[data-unread-endpoint]');
+      const current = window.Alpine.$data(currentRoot);
+      const currentBell = currentRoot.querySelector('[data-staff-trigger]');
+      const currentBadge = currentBell.querySelector('[data-staff-badge]');
+      return { ...probe, sameRoot: currentRoot === root, tabVisibility: document.visibilityState,
+        old: { count: old.count, blocked: old.blocked, disposed: old.disposed, active: !!old.request },
+        current: { count: current.count, blocked: current.blocked, disposed: current.disposed, active: !!current.request },
+        badge: { hidden: currentBadge.hidden, rects: currentBadge.getClientRects().length, label: currentBell.getAttribute('aria-label') } };
+    });
+    const respondedWith = (await denied).status();
+    assert.equal(respondedWith, status);
+    assert(processed.received === status && processed.statusReads > 0 && responseMode === undefined,
+      'Штатный компонент должен получить и разобрать HTTP ' + status + ': ' + JSON.stringify(processed));
+    assert(processed.current.blocked === status && processed.current.count === 0 && !processed.current.active
+      && processed.badge.hidden && processed.badge.rects === 0,
+    'Текущая панель должна скрыть счётчик после HTTP ' + status + ': ' + JSON.stringify(processed));
     await badgeOn(0);
     await otherTray.waitFor({ state: 'hidden' });
     await other.waitForFunction(() => !document.querySelector('[data-testid=staff-notification-row]'));
