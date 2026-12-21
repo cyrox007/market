@@ -118,14 +118,36 @@ try {
       images:performance.getEntriesByType('resource').filter(r=>r.initiatorType==='img').map(r=>({name:r.name,transfer:r.transferSize})),
     }));
 
+    if (process.env.A08_MEASURE === '1') {
+      report.flow.scales=[];
+      for (const target of [12,24,60]) {
+        const cards=page.locator(cardSelector);
+        for(let clicks=0; await cards.count()<target && clicks<8; clicks++) {
+          const previous=await cards.count();
+          await page.getByRole('button',{name:'Показать ещё'}).click();
+          await cards.nth(previous).waitFor();
+        }
+        const sample=await page.evaluate(selector=>{
+          const photos=performance.getEntriesByType('resource').filter(e=>e.initiatorType==='img');
+          return {cards:document.querySelectorAll(selector).length, lcp:window.a08.lcp, cls:window.a08.cls,
+            heap:performance.memory?.usedJSHeapSize, requests:photos.length,
+            bytes:photos.reduce((sum,e)=>sum+e.transferSize,0)};
+        },cardSelector);
+        assert.equal(sample.cards,target);
+        assert.equal(requests.filter(extra).length,0);
+        report.flow.scales.push(sample);
+      }
+      await open('/catalog/chairs');
+    }
+
     if (!baseline) {
       const current = card.getByRole('status');
       const prev = card.getByRole('button',{name:'Предыдущее фото'});
       const next = card.getByRole('button',{name:'Следующее фото'});
       const visibleImage = () => photo.locator('img:not(.invisible)');
       const waitShot = async suffix => page.waitForFunction(({suffix,selector}) =>
-        document.querySelector(selector)?.getAttribute('src')?.includes(suffix),
-      {suffix,selector:`${cardSelector}:first-child .storefront-card-photo img:not(.invisible)`});
+        document.querySelector(selector)?.querySelector('.storefront-card-photo img:not(.invisible)')?.getAttribute('src')?.includes(suffix),
+      {suffix,selector:cardSelector});
       await next.focus();
       const netStart = requests.length;
       await page.keyboard.press('Enter');
