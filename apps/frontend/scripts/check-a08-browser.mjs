@@ -275,7 +275,10 @@ try {
       report.flow.delayedPhotoMs = Math.round(performance.now()-start);
       const failed = page.waitForResponse(r=>r.url().includes('card-err-0') && r.status()===503);
       await page.keyboard.press('ArrowRight');
-      await (await failed).finished();
+      assert.equal((await failed).status(),503);
+      // Дожидаемся обработки ошибки интерфейсом; WebKit может не сообщить
+      // Playwright о завершении тела отменённой загрузки изображения.
+      await photo.locator('img[src*="card-err-0"]').waitFor({state:'detached',timeout:8000});
       assert.match(await visibleImage().getAttribute('src'), /card-thumb-1-0/);
       await wait(350);
       assert.equal(requests.slice(netStart).filter(url=>url.includes('card-err-0')).length,1,'После ошибки не должно быть автоповтора');
@@ -373,8 +376,11 @@ try {
       await hover(5);
       const latest = photo.locator('img:not(.invisible)[src*="/img/card-thumb-4-0"]');
       await latest.waitFor();
-      await (await slowResponse).finished();
-      await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+      assert.equal((await slowResponse).status(),200);
+      await page.waitForFunction(selector=>{
+        const old=document.querySelector(selector)?.querySelector('img[src*="card-thumb-1-0"]');
+        return old?.complete && old.naturalWidth>0;
+      },cardSelector,{timeout:8000});
       assert.equal(await latest.count(),1,'Устаревший ответ не должен заменять последнее намерение');
       await hover(2);
       await photo.locator('img:not(.invisible)[src*="/img/card-thumb-1-0"]').waitFor();

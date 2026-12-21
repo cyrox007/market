@@ -78,6 +78,7 @@ jobs:
           A06_APP="$RUNNER_TEMP/a08-baseline/apps/frontend" A08_SHA="$baseline" A08_BASELINE=1 A08_MEASURE=1 A08_OUTPUT="$RUNNER_TEMP/a08-evidence/baseline" node apps/frontend/scripts/check-a08-browser.mjs
           A06_APP="$RUNNER_TEMP/a08-baseline/apps/frontend" A08_SHA="$baseline" A08_BASELINE=1 ENGINE=webkit A08_OUTPUT="$RUNNER_TEMP/a08-evidence/baseline-webkit" node apps/frontend/scripts/check-a08-browser.mjs
       - name: Check SSR, network and gallery in Chromium
+        id: chromium_gallery
         env:
           A08_SHA: ${{ github.event.pull_request.head.sha }}
           A08_OUTPUT: ${{ runner.temp }}/a08-evidence/chromium
@@ -85,12 +86,24 @@ jobs:
           A08_VIDEO: '1'
           A08_SHOTS: '1'
         run: node apps/frontend/scripts/check-a08-browser.mjs
-      - name: Check Gecko and WebKit
+      - name: Upload screenshots and videos
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-a08-visuals
+          path: |
+            ${{ runner.temp }}/a08-evidence/chromium/*.png
+            ${{ runner.temp }}/a08-evidence/chromium/**/*.webm
+      - name: Check Gecko
+        timeout-minutes: 4
         env:
           A08_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          ENGINE=firefox A08_OUTPUT="$RUNNER_TEMP/a08-evidence/firefox" node apps/frontend/scripts/check-a08-browser.mjs
-          ENGINE=webkit A08_COMPARE_REPORT="$RUNNER_TEMP/a08-evidence/baseline-webkit/report.json" A08_OUTPUT="$RUNNER_TEMP/a08-evidence/webkit" node apps/frontend/scripts/check-a08-browser.mjs
+        run: ENGINE=firefox A08_OUTPUT="$RUNNER_TEMP/a08-evidence/firefox" node apps/frontend/scripts/check-a08-browser.mjs
+      - name: Check WebKit
+        if: always() && steps.chromium_gallery.outcome == 'success'
+        timeout-minutes: 4
+        env:
+          A08_SHA: ${{ github.event.pull_request.head.sha }}
+        run: ENGINE=webkit A08_COMPARE_REPORT="$RUNNER_TEMP/a08-evidence/baseline-webkit/report.json" A08_OUTPUT="$RUNNER_TEMP/a08-evidence/webkit" node apps/frontend/scripts/check-a08-browser.mjs
       - name: Summarize paired measurements
         run: node apps/frontend/scripts/summarize-a08-profile.mjs "$RUNNER_TEMP/a08-evidence" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload gallery evidence
