@@ -145,14 +145,16 @@
             if (probe) return probe;
             probe = (async () => {
                 const started = Date.now();
+                const clientId = config.diagnosticsUrl ? win.crypto.randomUUID() : null;
                 try {
                     const response = await originalFetch(config.statusUrl, { credentials: 'same-origin', cache: 'no-store', headers: {
                         Accept: 'application/json',
                         'X-Operator-Expected-User': config.userId,
+                        ...(clientId ? { 'X-Operator-Client-Request-ID': clientId } : {}),
                         'X-Operator-Action': ['upload', 'mutation'].includes(action) ? action : 'background',
                     } });
                     const diagnostic = { status: response.status, duration_ms: Math.min(3600000, Date.now() - started),
-                        request_id: response.headers.get('X-Operator-Request-ID'), redirected: response.redirected,
+                        request_id: response.headers.get('X-Request-ID') || response.headers.get('X-Operator-Request-ID'), client_request_id: clientId, redirected: response.redirected,
                         json: /application\/json/i.test(response.headers.get('Content-Type') || '') };
                     if (!response.ok) {
                         diagnose('heartbeat_http', diagnostic);
@@ -169,14 +171,14 @@
                     loginNotice?.remove(); loginNotice = null;
                     connectionNotice?.remove(); connectionNotice = null;
                     return data.csrf_token;
-                } catch (_) { diagnose('heartbeat_network', { duration_ms: Math.min(3600000, Date.now() - started) }); return null; } finally { probe = null; }
+                } catch (_) { diagnose('heartbeat_network', { duration_ms: Math.min(3600000, Date.now() - started), client_request_id: clientId }); return null; } finally { probe = null; }
             })();
             return probe;
         }
         // Refresh CSRF BEFORE a Livewire action, including after sleep. Never replay mutations.
         win.fetch = async function (input, options) {
             const headers = new win.Headers(options?.headers);
-            let monitored = false;
+            let monitored = false, clientId = null;
             if (headers.has('X-Livewire') && typeof options?.body === 'string') {
                 const url = new win.URL(typeof input === 'string' ? input : input.url, win.location.href);
                 if (url.origin === win.location.origin) {
@@ -193,15 +195,20 @@
                     }
                     body._token = token;
                     headers.set('X-Operator-Action', action);
+                    if (config.diagnosticsUrl) {
+                        clientId = win.crypto.randomUUID();
+                        headers.set('X-Operator-Client-Request-ID', clientId);
+                    }
                     options = { ...options, headers, body: JSON.stringify(body) };
                 }
             }
+            const started = Date.now();
             try {
                 const response = await originalFetch(input, options);
-                if (monitored && !response.ok) diagnose('mutation_http', { status: response.status, request_id: response.headers.get('X-Operator-Request-ID') });
+                if (monitored && !response.ok) diagnose('mutation_http', { status: response.status, duration_ms: Math.min(3600000, Date.now() - started), request_id: response.headers.get('X-Request-ID') || response.headers.get('X-Operator-Request-ID'), client_request_id: clientId });
                 return response;
             } catch (error) {
-                if (monitored) diagnose('mutation_network');
+                if (monitored) diagnose('mutation_network', { duration_ms: Math.min(3600000, Date.now() - started), client_request_id: clientId });
                 throw error;
             }
         };
@@ -224,10 +231,12 @@
             prototype.send = function () {
                 if (uploads.has(this)) {
                     const started = Date.now();
+                    const clientId = win.crypto.randomUUID();
+                    this.setRequestHeader?.('X-Operator-Client-Request-ID', clientId);
                     this.addEventListener('loadend', () => {
                         let requestId = null;
-                        try { requestId = this.getResponseHeader('X-Operator-Request-ID'); } catch (_) {}
-                        diagnose('upload_http', { status: this.status, duration_ms: Math.min(3600000, Date.now() - started), request_id: requestId });
+                        try { requestId = this.getResponseHeader('X-Request-ID') || this.getResponseHeader('X-Operator-Request-ID'); } catch (_) {}
+                        diagnose('upload_http', { status: this.status, duration_ms: Math.min(3600000, Date.now() - started), request_id: requestId, client_request_id: clientId });
                     }, { once: true });
                 }
                 return send.apply(this, arguments);

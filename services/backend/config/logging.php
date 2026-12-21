@@ -53,6 +53,15 @@ return [
 
     'channels' => [
 
+        'http_diagnostics' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/http-diagnostics.log'),
+            'level' => 'info',
+            'days' => 14,
+            'permission' => 0600,
+            'locking' => true,
+        ],
+
         'operator_diagnostics' => [
             'driver' => 'daily',
             'path' => storage_path('logs/operator-diagnostics.log'),

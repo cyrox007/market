@@ -14,7 +14,7 @@ function memoryStorage() {
         key: n => [...map.keys()][n], get length() { return map.size; }, map };
 }
 const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(resolve => setTimeout(resolve, 5)); };
-function boot({ status = 200, userId = '1', storage = memoryStorage(), data = { name: 'Original' }, actions = [], diagnostics = false, xhr } = {}) {
+function boot({ status = 200, mutationStatus = 200, userId = '1', storage = memoryStorage(), data = { name: 'Original' }, actions = [], diagnostics = false, xhr } = {}) {
     const events = {}, hooks = {}, notices = [], requests = [];
     const listeners = {};
     let tick, watch, state = structuredClone(data);
@@ -34,7 +34,7 @@ function boot({ status = 200, userId = '1', storage = memoryStorage(), data = { 
         fetch: async (url, options) => {
             requests.push({ url, options });
             if (url === '/office/session-status') return new Response(JSON.stringify({ user_id: userId, csrf_token: 'fresh-token' }), { status: typeof status === 'function' ? status() : status });
-            return new Response('{}', { status: 200 });
+            return new Response('{}', { status: url === '/livewire/update' ? mutationStatus : 200 });
         },
     };
     start(win, { userId: '1', draftKey: key, statusUrl: '/office/session-status', interval: 60000, loginUrl: '/office/login', diagnosticsUrl: diagnostics ? '/office/operator-diagnostics' : null });
@@ -118,6 +118,20 @@ test('diagnostics retain the failed preflight across refresh and deliver only te
     assert.equal(storage.getItem('admin-diagnostics:v1:1'), '[]');
 });
 
+test('gateway 504 is correlated with the client request ID even without response headers', async () => {
+    const app = boot({ diagnostics: true, mutationStatus: 504 });
+    const response = await app.win.fetch('/livewire/update', { method: 'POST', headers: { 'X-Livewire': '' },
+        body: JSON.stringify({ components: [{ calls: [{ method: 'save', params: ['private-input'] }] }] }) });
+    assert.equal(response.status, 504);
+    await settle();
+    const mutation = app.requests.find(request => request.url === '/livewire/update');
+    const report = app.requests.find(request => request.url === '/office/operator-diagnostics');
+    const event = JSON.parse(report.options.body).events.find(item => item.event === 'mutation_http');
+    assert.equal(event.status, 504);
+    assert.equal(event.client_request_id, mutation.options.headers.get('X-Operator-Client-Request-ID'));
+    assert.ok(event.duration_ms >= 0);
+    assert.ok(!report.options.body.includes('private-input'));
+});
 test('diagnostics capture an upload rejected by the proxy without inspecting its body or signed URL', async () => {
     class Xhr {
         open(method, url) { this.nativeUrl = url; }

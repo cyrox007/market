@@ -60,6 +60,7 @@ class StartBlockingSession extends StartSession
     protected function handleRequestWhileBlocking(Request $request, $session, Closure $next)
     {
         $lockStarted = microtime(true);
+        \App\Services\Diagnostics\HttpRequestTrace::current()?->checkpoint('session_lock_wait');
         try {
             $lock = $this->cache($this->manager->blockDriver())
                 ->lock('session:'.$session->getId(), self::LOCK_SECONDS)
@@ -69,11 +70,12 @@ class StartBlockingSession extends StartSession
             report($e);
             $lock = null;
         }
-        if ($request->attributes->has('operator_diagnostic')) {
+        if ($request->attributes->has('operator_diagnostic') || $request->attributes->has(\App\Services\Diagnostics\HttpRequestTrace::ATTRIBUTE)) {
             $request->attributes->set('operator_lock_wait_ms', (int) round((microtime(true) - $lockStarted) * 1000));
             $request->attributes->set('operator_lock_acquired', $lock !== null);
         }
 
+        \App\Services\Diagnostics\HttpRequestTrace::current()?->checkpoint('session_lock_finished');
         try {
             return $this->handleStatefulRequest($request, $session, $next);
         } finally {
