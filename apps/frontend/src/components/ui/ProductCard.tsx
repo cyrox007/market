@@ -167,7 +167,6 @@ function ProductCard({
       {...gallery.eventHandlers}
       className={cn(
         'storefront-listing-card group relative isolate',
-        gallery.sources.length > 1 && '[touch-action:pan-y_pinch-zoom]',
         // Приподнятая карточка идёт поверх соседних — иначе её тень подрезает следующая
         '[@media(hover:hover)]:hover:z-10',
         className,
@@ -286,11 +285,17 @@ function ProductCard({
           <ProductLink
             to={`/product/${product.slug}`}
             onClick={handleProductLinkClick}
+            onClickCapture={gallery.onLinkClickCapture}
             className={cn(
               PRODUCT_CARD_LAYOUT.title,
               'peer/title text-ink outline-none after:absolute after:inset-0 focus-visible:underline',
             )}
           >
+            {gallery.sources.length > 1 && (
+              <span aria-hidden="true" data-card-gallery-gesture
+                className="absolute inset-x-0 top-0 z-[1] aspect-square [touch-action:pan-y_pinch-zoom]"
+                {...gallery.gestureHandlers} />
+            )}
             <span className="relative z-10 block w-fit max-w-full truncate" data-product-title>{product.name}</span>
           </ProductLink>
           <span
