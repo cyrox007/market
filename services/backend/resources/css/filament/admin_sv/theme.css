@@ -4,6 +4,7 @@
 /* Filament disables automatic Tailwind scanning; include application widgets and forms. */
 @source "../../../../app/Filament/**/*.php";
 @source "../../../../resources/views/filament/**/*.blade.php";
+@source "../../../../resources/views/livewire/staff-notification-center.blade.php";
 
 /* Primary #dc2626 + лёгкие бордеры, тени, скругления, компактные таблицы */
 :root {

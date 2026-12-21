@@ -68,18 +68,16 @@
         wire:click="openCenter"
         wire:loading.attr="disabled"
         wire:target="openCenter"
-    />
-    <span
-        x-cloak
-        x-show="count > 0"
-        class="pointer-events-none absolute -right-1 -top-1"
-        aria-live="polite"
+        x-bind:aria-label="count > 0 ? 'Служебные уведомления. Непрочитанных: ' + count : 'Служебные уведомления'"
     >
-        <x-filament::badge size="xs">
-            <span class="sr-only">Непрочитанных: </span>
-            <span x-text="count" data-testid="staff-notifications-count">{{ $badge }}</span>
-        </x-filament::badge>
-    </span>
+        <x-slot name="badge">
+            <span x-cloak x-show="count > 0" aria-live="polite">
+                <x-filament::badge size="xs">
+                    <span x-text="count" data-testid="staff-notifications-count">{{ $badge }}</span>
+                </x-filament::badge>
+            </span>
+        </x-slot>
+    </x-filament::icon-button>
 
     <x-filament::modal
         id="staff-notifications-center"
