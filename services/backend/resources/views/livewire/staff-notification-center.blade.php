@@ -5,6 +5,7 @@
         count: @js($badge),
         modalId: 'staff-notifications-center',
         expanded: false,
+        restoreTrayFocus: false,
         interval: null,
         request: null,
         unhook: null,
@@ -72,6 +73,7 @@
             this.paintTrigger()
         },
         modalOpened() {
+            this.restoreTrayFocus = false
             if (this.blocked) {
                 this.$dispatch('close-modal', { id: this.modalId })
                 return
@@ -87,7 +89,29 @@
             // A close must not compete with, cancel or repeat a pending mutation.
             if (! this.blocked) this.$wire.$set('opened', false, false)
             this.paintTrigger()
-            this.$nextTick(() => this.trigger()?.focus())
+
+            const focused = document.activeElement
+            this.restoreTrayFocus = focused === document.body || Boolean(this.trayContains(focused))
+            this.$nextTick(() => this.restoreTriggerFocus())
+        },
+        trayContains(element) {
+            return document.getElementById(this.modalId)?.contains(element) ?? false
+        },
+        restoreTriggerFocus() {
+            if (this.expanded || this.disposed) return
+            const focused = document.activeElement
+            if (focused === document.body || this.trayContains(focused)) this.trigger()?.focus()
+        },
+        guardTrayFocus(event) {
+            if (! this.restoreTrayFocus || this.expanded || this.disposed) return
+            if (event.target === this.trigger()) return
+            this.restoreTrayFocus = false
+            if (! this.trayContains(event.target)) return
+
+            // Filament may finish activating its focus trap after a rapid close.
+            // Keep focus on the opener without trapping focus outside this drawer.
+            event.stopImmediatePropagation()
+            window.queueMicrotask(() => this.restoreTriggerFocus())
         },
         suspend(status) {
             if (this.blocked || this.disposed) return
@@ -143,6 +167,7 @@
     x-on:staff-notification-count-updated.window="receiveCount($event.detail.count)"
     x-on:click.capture="if (blocked && $event.target.closest?.('[data-staff-trigger]')) { $event.preventDefault(); $event.stopImmediatePropagation() }"
     x-on:x-modal-opened.window="if ($event.detail.id === modalId) modalOpened()"
+    x-on:focusin.window.capture="guardTrayFocus($event)"
     x-on:modal-closed.window="if ($event.detail.id === modalId) modalClosed()"
     x-on:close-modal-quietly.window="if ($event.detail.id === modalId) modalClosed()"
 >
