@@ -610,6 +610,7 @@ class ProductController extends Controller
 
         $stageStarted = $this->catalogTiming($request, 'catalog_availability_pricing', $stageStarted);
         $request->attributes->set('catalog_serialization_start_ns', $stageStarted);
+        $request->attributes->set('include_catalog_card_gallery', true);
 
         return ProductResource::collection($products)->additional([
             'meta' => [

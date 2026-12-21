@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeftRight, ChevronsRight, Heart, ImageIcon, ShoppingCart } from 'lucide-react';
+import { ArrowLeftRight, ChevronsRight, Heart, ShoppingCart } from 'lucide-react';
 import ProductLink from './ProductLink';
 import { Badge, IconButton, Tooltip } from './primitives';
 import { ColorSwatches, Price, QuantityStepper } from './composites';
@@ -11,6 +11,7 @@ import { availabilityOf } from '../../lib/availability';
 import { cn } from '../../lib/cn';
 import { useCartPanel } from '../../contexts/cart-panel-context';
 import { PRODUCT_CARD_LAYOUT } from './product-card-layout';
+import { ProductCardGallery, sameCardGallery, useProductCardGallery } from './ProductCardGallery';
 
 interface ProductCardProps {
   product: Product;
@@ -105,7 +106,7 @@ function ProductCard({
   const choiceRequired = needsVariantChoice(product);
   const inCart = !availabilityUnconfirmed && cartQuantity > 0 && !choiceRequired;
   // image_hd в списке товаров API отдаёт null намеренно — в цепочке он лишний
-  const image = product.thumbnail || product.image;
+  const gallery = useProductCardGallery(product.id, product.thumbnail || product.image, product.card_gallery);
   const swatches = toSwatches(product);
   const availability = availabilityOf(product);
   const unavailable = availabilityUnconfirmed || (!variableParent && availability.status === 'out');
@@ -163,6 +164,7 @@ function ProductCard({
   return (
     <div
       data-listing-page={listingPage}
+      {...gallery.eventHandlers}
       className={cn(
         'storefront-listing-card group relative isolate',
         // Приподнятая карточка идёт поверх соседних — иначе её тень подрезает следующая
@@ -186,21 +188,9 @@ function ProductCard({
             PRODUCT_CARD_LAYOUT.media,
             'border-surface-stroke/[0.08] transition-shadow duration-slow ease-out motion-reduce:transition-none [@media(hover:hover)]:group-hover:shadow-lifted',
           )}
+          ref={gallery.media}
         >
-          {image ? (
-            <img
-              src={image}
-              alt=""
-              className="absolute inset-0 size-full object-cover transition-transform duration-slow ease-out [@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:group-hover:scale-[1.02]"
-              loading={priority ? 'eager' : 'lazy'}
-              decoding="async"
-              fetchPriority={priority ? 'high' : undefined}
-            />
-          ) : (
-            <div className="absolute inset-0 flex items-center justify-center bg-surface-grey">
-              <ImageIcon className="size-8 text-ink-secondary" />
-            </div>
-          )}
+          <ProductCardGallery gallery={gallery} priority={priority} />
 
           <div className={cn(OVERLAY, 'flex items-start justify-between')}>
             {availabilityUnconfirmed ? (
@@ -295,11 +285,19 @@ function ProductCard({
           <ProductLink
             to={`/product/${product.slug}`}
             onClick={handleProductLinkClick}
+            onClickCapture={gallery.onLinkClickCapture}
+            onKeyDown={gallery.onLinkKeyDown}
+            aria-keyshortcuts={gallery.hydrated && gallery.sources.length > 1 ? 'ArrowLeft ArrowRight' : undefined}
             className={cn(
               PRODUCT_CARD_LAYOUT.title,
               'peer/title text-ink outline-none after:absolute after:inset-0 focus-visible:underline',
             )}
           >
+            {gallery.hydrated && gallery.sources.length > 1 && (
+              <span aria-hidden="true" data-card-gallery-gesture
+                className="absolute inset-x-0 top-0 z-[1] aspect-square [touch-action:pan-y_pinch-zoom]"
+                {...gallery.gestureHandlers} />
+            )}
             <span className="relative z-10 block w-fit max-w-full truncate" data-product-title>{product.name}</span>
           </ProductLink>
           <span
@@ -359,6 +357,7 @@ function areEqual(prev: ProductCardProps, next: ProductCardProps): boolean {
     prev.product.stock_label === next.product.stock_label &&
     prev.product.thumbnail === next.product.thumbnail &&
     prev.product.image === next.product.image &&
+    sameCardGallery(prev.product.card_gallery, next.product.card_gallery) &&
     prev.product.colors === next.product.colors &&
     prev.product.palette === next.product.palette &&
     prev.cartQuantity === next.cartQuantity &&

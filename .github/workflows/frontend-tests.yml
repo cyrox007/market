@@ -15,6 +15,13 @@ on:
       - 'package-lock.json'
       - '.github/workflows/frontend-tests.yml'
 
+  workflow_dispatch:
+    inputs:
+      compare_profiles:
+        description: Run paired cold/warm performance profiles (optional)
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -33,3 +40,84 @@ jobs:
         run: npm run test --workspace=apps/frontend
       - name: Build frontend
         run: npm run build --workspace=apps/frontend
+
+  catalog-gallery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    permissions:
+      contents: read
+    env:
+      VITE_API_BASE_URL: http://127.0.0.1:19450/api/v1
+      A06_API_PORT: '19450'
+      A08_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      A08_MEASURE: ${{ github.event_name == 'workflow_dispatch' && inputs.compare_profiles && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - name: Install isolated browsers
+        run: |
+          npm install --prefix "$RUNNER_TEMP/a08-browser" --no-audit --no-fund --save-exact playwright@1.58.2
+          "$RUNNER_TEMP/a08-browser/node_modules/.bin/playwright" install --with-deps chromium firefox webkit
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/a08-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Build storefront and SSR
+        working-directory: apps/frontend
+        run: |
+          npm exec -- vite build --outDir dist/client --manifest
+          npm exec -- vite build --ssr src/entry-server.tsx --outDir dist/server
+          npm exec -- vite build --ssr src/lib/api-ssr.ts --outDir dist/server/lib
+      - name: Build WebKit reference and optionally measure the pre-A08 storefront
+        run: |
+          baseline=41baee6977fd0ac2770778f2708595916549e9b1
+          git fetch origin "$baseline" --depth 1
+          git worktree add --detach "$RUNNER_TEMP/a08-baseline" "$baseline"
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/a08-baseline/node_modules"
+          (
+            cd "$RUNNER_TEMP/a08-baseline/apps/frontend"
+            "$GITHUB_WORKSPACE/node_modules/.bin/vite" build --outDir dist/client --manifest
+            "$GITHUB_WORKSPACE/node_modules/.bin/vite" build --ssr src/entry-server.tsx --outDir dist/server
+            "$GITHUB_WORKSPACE/node_modules/.bin/vite" build --ssr src/lib/api-ssr.ts --outDir dist/server/lib
+          )
+          if [[ "$A08_MEASURE" == '1' ]]; then
+            A06_APP="$RUNNER_TEMP/a08-baseline/apps/frontend" A08_SHA="$baseline" A08_BASELINE=1 A08_OUTPUT="$RUNNER_TEMP/a08-evidence/baseline" node apps/frontend/scripts/check-a08-browser.mjs
+          fi
+          A06_APP="$RUNNER_TEMP/a08-baseline/apps/frontend" A08_SHA="$baseline" A08_BASELINE=1 A08_MEASURE=0 ENGINE=webkit A08_OUTPUT="$RUNNER_TEMP/a08-evidence/baseline-webkit" node apps/frontend/scripts/check-a08-browser.mjs
+      - name: Check SSR, network and gallery in Chromium
+        id: chromium_gallery
+        env:
+          A08_OUTPUT: ${{ runner.temp }}/a08-evidence/chromium
+          A08_VIDEO: '1'
+          A08_SHOTS: '1'
+        run: node apps/frontend/scripts/check-a08-browser.mjs
+      - name: Upload screenshots and videos
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-a08-visuals
+          path: |
+            ${{ runner.temp }}/a08-evidence/chromium/*.png
+            ${{ runner.temp }}/a08-evidence/chromium/**/*.webm
+      - name: Check Gecko
+        timeout-minutes: 4
+        env:
+          A08_MEASURE: '0'
+        run: ENGINE=firefox A08_OUTPUT="$RUNNER_TEMP/a08-evidence/firefox" node apps/frontend/scripts/check-a08-browser.mjs
+      - name: Check WebKit
+        if: always() && steps.chromium_gallery.outcome == 'success'
+        timeout-minutes: 4
+        env:
+          A08_MEASURE: '0'
+        run: ENGINE=webkit A08_COMPARE_REPORT="$RUNNER_TEMP/a08-evidence/baseline-webkit/report.json" A08_OUTPUT="$RUNNER_TEMP/a08-evidence/webkit" node apps/frontend/scripts/check-a08-browser.mjs
+      - name: Summarize paired measurements
+        if: github.event_name == 'workflow_dispatch' && inputs.compare_profiles
+        run: node apps/frontend/scripts/summarize-a08-profile.mjs "$RUNNER_TEMP/a08-evidence" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload gallery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-a08-browser
+          path: ${{ runner.temp }}/a08-evidence

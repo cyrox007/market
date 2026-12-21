@@ -1,5 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, StaticRouter } from 'react-router-dom';
+import { renderToString } from 'react-dom/server';
+import { hydrateRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import ProductCard from './ProductCard';
 import type { Product } from '../../lib/api';
@@ -116,5 +118,239 @@ describe('ProductCard', () => {
       </MemoryRouter>,
     );
     expect(screen.queryByText('Цена уточняется')).not.toBeInTheDocument();
+  });
+});
+
+describe('ProductCard: фотографии витрины', () => {
+  const withPhotos = { ...product, thumbnail: '/cover.jpg', card_gallery: ['/photo-2.jpg', '/photo-3.jpg'] };
+  const photos = (container: HTMLElement) => Array.from(container.querySelectorAll('img')).map((image) => image.getAttribute('src'));
+
+  it('SSR отдает обложку и ссылку сразу, а управление появляется после гидратации без повторной загрузки', async () => {
+    const html = renderToString(<StaticRouter location="/catalog">
+      <ProductCard product={withPhotos} priority />
+    </StaticRouter>);
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    const cover = host.querySelector('img')!;
+    expect(cover.getAttribute('src')).toBe('/cover.jpg');
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('/product/stol');
+    expect(host.querySelector('a [data-card-gallery-gesture]')).toBeNull();
+    expect(host.querySelector('[data-card-gallery-indicator]')).toBeNull();
+    expect(photos(host)).toEqual(['/cover.jpg']);
+    const recoverable = vi.fn();
+    const root = hydrateRoot(host, <MemoryRouter initialEntries={['/catalog']}>
+      <ProductCard product={withPhotos} priority />
+    </MemoryRouter>, { onRecoverableError: recoverable });
+    try {
+      await act(async () => {});
+      expect(host.querySelector('img')).toBe(cover);
+      expect(host.querySelector('a [data-card-gallery-gesture]')).not.toBeNull();
+      expect(host.querySelector('[data-card-gallery-indicator]')).not.toBeNull();
+      expect(photos(host)).toEqual(['/cover.jpg']);
+      fireEvent.keyDown(host.querySelector('a')!, { key: 'ArrowRight' });
+      expect(photos(host)).toEqual(['/cover.jpg', '/photo-2.jpg']);
+      expect(recoverable).not.toHaveBeenCalled();
+    } finally { act(() => root.unmount()); }
+  });
+
+  it('до первого действия загружает только обложку; клавиатура и сегменты не добавляют остановок Tab', () => {
+    const { container } = render(<MemoryRouter><ProductCard product={withPhotos} priority /></MemoryRouter>);
+    expect(photos(container)).toEqual(['/cover.jpg']);
+    expect(container.querySelector('img')).toHaveAttribute('fetchpriority', 'high');
+    const link = screen.getByRole('link');
+    expect(link).toHaveAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight');
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(container.querySelectorAll('a, [tabindex]:not([tabindex="-1"])')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-card-gallery-segment]')).toHaveLength(3);
+    const indicator = container.querySelector('[data-card-gallery-indicator]')!;
+    expect(indicator.parentElement).toHaveClass('pointer-events-none');
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
+    expect(photos(container)).toEqual(['/cover.jpg', '/photo-2.jpg']);
+    expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Фото 1 из 3');
+    const extra = container.querySelector('img[src="/photo-2.jpg"]')!;
+    expect(extra).not.toHaveAttribute('fetchpriority');
+    expect(extra).toHaveClass('invisible');
+    fireEvent.load(extra);
+    expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Фото 2 из 3');
+    expect(extra).not.toHaveClass('invisible');
+    expect(indicator.children[1]).toHaveAttribute('aria-current', 'true');
+    fireEvent.keyDown(link, { key: 'ArrowLeft' });
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
+    expect(container.querySelector('img[src="/photo-2.jpg"]')).toBe(extra);
+    expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Фото 2 из 3');
+  });
+
+  it('оставляет запросы в работе, но показывает только последнее выбранное фото', () => {
+    const { container } = render(<MemoryRouter><ProductCard product={withPhotos} /></MemoryRouter>);
+    const link = screen.getByRole('link');
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
+    const older = container.querySelector('img[src="/photo-2.jpg"]')!;
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
+    const latest = container.querySelector('img[src="/photo-3.jpg"]')!;
+    fireEvent.keyDown(link, { key: 'ArrowLeft' });
+    expect(container.querySelector('img[src="/photo-2.jpg"]')).toBe(older);
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
+    expect(container.querySelector('img[src="/photo-3.jpg"]')).toBe(latest);
+    fireEvent.load(older);
+    expect(screen.getByText('Фото 1 из 3')).toBeInTheDocument();
+    expect(older).toHaveClass('invisible');
+    fireEvent.load(latest);
+    expect(screen.getByText('Фото 3 из 3')).toBeInTheDocument();
+    expect(latest).not.toHaveClass('invisible');
+  });
+
+  it('при быстром движении курсора запрашивает только зону, в которой он задержался', () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<MemoryRouter><ProductCard product={withPhotos} /></MemoryRouter>);
+      const photo = container.querySelector('.storefront-card-photo')!;
+      vi.spyOn(photo, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 300));
+      const hitArea = container.querySelector('[data-card-gallery-gesture]')!;
+      const hoverAt = (x: number) => fireEvent(hitArea, Object.assign(
+        new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: 100 }),
+        { pointerType: 'mouse' },
+      ));
+      hoverAt(140);
+      act(() => vi.advanceTimersByTime(50));
+      hoverAt(250);
+      act(() => vi.advanceTimersByTime(50));
+      expect(photos(container)).toEqual(['/cover.jpg']);
+      act(() => vi.advanceTimersByTime(40));
+      expect(photos(container)).toEqual(['/cover.jpg', '/photo-3.jpg']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('после ошибки сохраняет обложку и повторяет только новое нажатие клавиши', () => {
+    const { container } = render(<MemoryRouter><ProductCard product={withPhotos} /></MemoryRouter>);
+    const link = screen.getByRole('link');
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
+    const failed = container.querySelector('img[src="/photo-2.jpg"]')!;
+    fireEvent.error(failed);
+    expect(photos(container)).toEqual(['/cover.jpg']);
+    fireEvent.keyDown(link, { key: 'ArrowRight', repeat: true });
+    expect(photos(container)).toEqual(['/cover.jpg']);
+    fireEvent.keyDown(link, { key: 'ArrowRight' });
+    const retried = container.querySelector('img[src="/photo-2.jpg"]')!;
+    expect(retried).not.toBe(failed);
+    expect(retried).toHaveClass('invisible');
+    fireEvent.load(retried);
+    expect(screen.getByText('Фото 2 из 3')).toBeInTheDocument();
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('не повторяет запрос в прежней зоне курсора; разрешает его после нового входа в зону', () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<MemoryRouter><ProductCard product={withPhotos} /></MemoryRouter>);
+      const photo = container.querySelector('.storefront-card-photo')!;
+      vi.spyOn(photo, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 300));
+      const hitArea = container.querySelector('[data-card-gallery-gesture]')!;
+      const hoverAt = (x: number) => fireEvent(hitArea, Object.assign(
+        new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: 100 }),
+        { pointerType: 'mouse' },
+      ));
+      hoverAt(140);
+      act(() => vi.advanceTimersByTime(95));
+      fireEvent.error(container.querySelector('img[src="/photo-2.jpg"]')!);
+      hoverAt(145);
+      act(() => vi.advanceTimersByTime(400));
+      expect(photos(container)).toEqual(['/cover.jpg']);
+      hoverAt(50);
+      hoverAt(140);
+      act(() => vi.advanceTimersByTime(95));
+      expect(photos(container)).toEqual(['/cover.jpg', '/photo-2.jpg']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('ограничивает жесты изображением и сохраняет независимые действия карточки', () => {
+    const favorite = vi.fn(), compare = vi.fn(), cart = vi.fn();
+    const { container } = render(<MemoryRouter>
+      <ProductCard product={withPhotos} onToggleFavorite={favorite} onToggleCompare={compare} onAddToCart={cart} />
+    </MemoryRouter>);
+    const link = screen.getByRole('link', { name: withPhotos.name });
+    const area = container.querySelector('[data-card-gallery-gesture]')!;
+    expect(link.contains(area)).toBe(true);
+    expect(container.querySelector('.storefront-listing-card')).not.toHaveClass('[touch-action:pan-y_pinch-zoom]');
+    expect(area).toHaveClass('[touch-action:pan-y_pinch-zoom]');
+    expect(container.querySelector('[data-card-gallery-indicator]')?.parentElement).toHaveClass('pointer-events-none');
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить в избранное' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить в сравнение' }));
+    fireEvent.click(screen.getByRole('button', { name: 'В корзину' }));
+    expect(favorite).toHaveBeenCalledWith(withPhotos);
+    expect(compare).toHaveBeenCalledWith(withPhotos);
+    expect(cart).toHaveBeenCalledWith(withPhotos.id);
+  });
+
+  it('меняет галерею при обновлении URL с прежним ID, но не при изменении корзины', () => {
+    const view = (p: Product, quantity: number) => (
+      <MemoryRouter><ProductCard product={p} cartQuantity={quantity} /></MemoryRouter>
+    );
+    const { container, rerender } = render(view(withPhotos, 0));
+    fireEvent.keyDown(screen.getByRole('link'), { key: 'ArrowRight' });
+    fireEvent.load(container.querySelector('img[src="/photo-2.jpg"]')!);
+    rerender(view({ ...withPhotos, card_gallery: [...withPhotos.card_gallery] }, 1));
+    expect(screen.getByText('Фото 2 из 3')).toBeInTheDocument();
+    rerender(view({ ...withPhotos, card_gallery: ['/new.jpg'] }, 1));
+    expect(screen.getByText('Фото 1 из 2')).toBeInTheDocument();
+    expect(photos(container)).toEqual(['/cover.jpg']);
+  });
+
+  it.each([true, false])('явный повтор обложки, приоритет %s: ждёт загрузку и не убирает превью', (priority) => {
+    const { container } = render(<MemoryRouter><ProductCard product={withPhotos} priority={priority} /></MemoryRouter>);
+    const link = screen.getByRole('link');
+    const original = container.querySelector('img[src="/cover.jpg"]')!;
+    expect(original).toHaveAttribute('loading', priority ? 'eager' : 'lazy');
+    fireEvent.error(original);
+    expect(container.querySelector('img[src="/cover.jpg"]')).toBeNull();
+    fireEvent.keyDown(link, {key:'ArrowRight'});
+    const preview = container.querySelector('img[src="/photo-2.jpg"]')!;
+    fireEvent.load(preview);
+    expect(container.querySelector('img[src="/cover.jpg"]')).toBeNull();
+
+    fireEvent.keyDown(link, {key:'ArrowLeft'});
+    const retried = container.querySelector('img[src="/cover.jpg"]')!;
+    expect(retried).not.toBe(original);
+    expect(retried).toHaveAttribute('loading','eager');
+    if (!priority) expect(retried).not.toHaveAttribute('fetchpriority');
+    expect(retried).toHaveClass('invisible');
+    expect(preview).not.toHaveClass('invisible');
+    fireEvent.error(retried);
+    expect(preview).not.toHaveClass('invisible');
+    expect(container.querySelector('img[src="/cover.jpg"]')).toBeNull();
+
+    fireEvent.keyDown(link, {key:'ArrowLeft'});
+    const recovered = container.querySelector('img[src="/cover.jpg"]')!;
+    fireEvent.load(recovered);
+    expect(recovered).not.toHaveClass('invisible');
+    expect(preview).toHaveClass('invisible');
+    expect(screen.getByText('Фото 1 из 3')).toBeInTheDocument();
+  });
+
+  it('не заменяет превью на ещё не загруженную исходную обложку', () => {
+    const { container } = render(<MemoryRouter><ProductCard product={withPhotos} /></MemoryRouter>);
+    const link = screen.getByRole('link');
+    const cover = container.querySelector('img[src="/cover.jpg"]')!;
+    fireEvent.keyDown(link,{key:'ArrowRight'});
+    const preview = container.querySelector('img[src="/photo-2.jpg"]')!;
+    fireEvent.load(preview);
+    fireEvent.keyDown(link,{key:'ArrowLeft'});
+    expect(container.querySelector('img[src="/cover.jpg"]')).toBe(cover);
+    expect(cover).toHaveAttribute('loading','eager');
+    expect(cover).toHaveClass('invisible');
+    expect(preview).not.toHaveClass('invisible');
+    fireEvent.load(cover);
+    expect(cover).not.toHaveClass('invisible');
+    expect(preview).toHaveClass('invisible');
+  });
+
+  it('убирает управление для одного фото и показывает заглушку, если обложки нет или она сломана', () => {
+    const { container, rerender } = render(<MemoryRouter><ProductCard product={{ ...withPhotos, card_gallery: [] }} /></MemoryRouter>);
+    expect(container.querySelector('[data-card-gallery-indicator]')).toBeNull();
+    fireEvent.error(container.querySelector('img')!);
+    expect(photos(container)).toEqual([]);
+    rerender(<MemoryRouter><ProductCard product={{ ...withPhotos, thumbnail: null, image: null }} /></MemoryRouter>);
+    expect(photos(container)).toEqual([]);
+    expect(container.querySelector('[data-card-gallery-indicator]')).toBeNull();
+    expect(container.querySelector('.bg-surface-grey svg')).toBeInTheDocument();
   });
 });

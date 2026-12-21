@@ -27,6 +27,17 @@ const port = Number(process.env.A06_API_PORT || 19255);
 const resource = (role, ix, size) => 'http://127.0.0.1:' + port + '/img/' + role + '-' + ix + '-' + size + '.jpg';
 const products = Array.from({length:324},(_,i)=>({id:100+i,on_sale:i%2===1, name:i%2?'Удлинённое название товара — обеденный стул для гостиной из массива дуба №'+i:'Тестовый товар '+i,slug:'fixture-chair-'+i,sku:'TEST-'+i, price:i%2?1234567+i:8500+i,old_price:i%2?1987654:null, stock:8,in_stock:true,stock_known:true,rating:4.5,reviews_count:0,images:[resource('product',i,'desktop')],image:resource('product',i,'desktop'),variants:[],colors:[],specifications:[]}));
 const a07Fixture = process.env.A07_FIXTURE === '1';
+const galleryFixture = process.env.A08_FIXTURE === '1';
+const galleryCount = Number(process.env.A08_URL_COUNT ?? 5);
+if (galleryFixture) products.forEach((product, index) => {
+  product.thumbnail = product.image;
+  if (index === 2) { product.thumbnail = null; product.image = null; }
+  if (index !== 1 && index !== 2 && galleryCount > 0) {
+    product.card_gallery = Array.from({length:galleryCount},(_,photo)=>
+      resource(index === 0 && photo === 2 ? 'card-err' : 'card-thumb-'+photo, index, 'desktop'));
+  }
+});
+
 const fixtureProducts = [
   'Стул обеденный «Лион» из массива дуба, мягкая обивка цвета слоновой кости',
   'Обеденный стол «Севилья» с раздвижной столешницей, 140 × 80 см',
@@ -54,6 +65,7 @@ const place={externalId:'1234567890123',name:region.name,label:'Сахалинс
 const kinds=['regular','variable','bundle'];
 const customerPath=(process.env.AUTH_MODE||'restored')==='restored';
 let cartCount=0, items=[];
+const selected = {wishlist:new Set(),compare:new Set()};
 const variants=[['pine','Сосна',8500],['oak','Дуб',9800]].map(([key,name,price],i)=>({
  id:900+i,sku:'TEST-0'+i,price,old_price:11990,stock:8,in_stock:true,stock_known:true,specifications:[],
  variation_attributes:[{attribute_slug:'variant',value_slug:key,value_name:name}],
@@ -117,25 +129,50 @@ const slide = (role, i) => ({
   image: resource(role,i,'desktop'), image_mobile: i === 3 ? null : resource(role,i,'mobile'),
   link: '/catalog', button_text: 'Смотреть каталог', badge_text: 'Акция',
 });
+const galleryAttempts = new Map();
+const heroRetryAllowed = new Set();
+let heroFaultArmed = false;
 const api = createServer((req,res)=>{
   const parsed = new URL(req.url,'http://127.0.0.1');
   const path=parsed.pathname;
+  if (galleryFixture && process.env.A08_HERO_RECOVERY === '1' && path === '/__fixture/a08-arm-hero-fault' && req.method === 'POST') {
+    heroRetryAllowed.clear();
+    heroFaultArmed = true;
+    return res.writeHead(204).end();
+  }
+  if (heroFaultArmed && path === '/__fixture/a08-allow-hero-retry' && req.method === 'POST') {
+    const index = parsed.searchParams.get('index');
+    if (!['0','4'].includes(index)) return res.writeHead(400).end();
+    heroRetryAllowed.add(`/img/product-${index}-desktop.jpg`);
+    return res.writeHead(204).end();
+  }
   if(path==='/audit-other')return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end('<!doctype html><title>Distinct synthetic document</title><p>Navigation fixture</p>');
   res.setHeader('Access-Control-Allow-Origin',origin);
   res.setHeader('Access-Control-Allow-Credentials','true');
   res.setHeader('Access-Control-Allow-Headers',req.headers['access-control-request-headers'] ?? 'content-type');
-  res.setHeader('Access-Control-Allow-Methods','GET, POST, PUT, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods','GET, POST, PUT, DELETE, OPTIONS');
   if(req.method==='OPTIONS')return res.writeHead(204).end();
   res.setHeader('Timing-Allow-Origin',origin);
   if(path.startsWith('/img/')) {
     imageEvents.push({path,at:Date.now()});
-    if(productContract&&path.includes('broken-img'))return res.writeHead(404).end();
+    if (productContract && path.includes('broken-img')) return res.writeHead(404).end();
+    const heroFault = heroFaultArmed && /^\/img\/product-(0|4)-desktop\.jpg$/.test(path);
+    if (heroFault && !heroRetryAllowed.has(path)) {
+      return res.writeHead(503, {'Cache-Control':'no-store'}).end();
+    }
+    if (galleryFixture && path.includes('card-err')) {
+      const previous = galleryAttempts.get(path) ?? 0;
+      galleryAttempts.set(path, previous + 1);
+      if (previous % 2 === 0) return res.writeHead(503, {'Cache-Control':'no-store'}).end();
+    }
     const send=()=>{
       if(res.destroyed) return;
       const err=broken[path];
       res.writeHead(err||200,{'Content-Type':a07Fixture?'image/jpeg':fixtureMime,'Cache-Control':'public, max-age=3600'}).end(err?'':imageFor(path));
     };
-    return delayImage?setTimeout(send,delayImage):send();
+    const imageDelay = heroFault ? 1250
+      : galleryFixture && path.includes("card-thumb-1-0-") ? Number(process.env.A08_IMG_DELAY ?? 750) : delayImage;
+    return imageDelay ? setTimeout(send,imageDelay) : send();
   }
   const hit={path, query:parsed.search, via: req.headers.origin ? 'browser' : 'SSR', at:Date.now(), method:req.method}; apiRequests.push(hit);
   let body={data:[]};
@@ -158,11 +195,21 @@ const api = createServer((req,res)=>{
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...categoryData(cartCount),item:items[0],count:cartCount,requested_quantity:quantity,updated_quantity:quantity,was_adjusted:false,message:'Количество обновлено'}));
     });return;
   }
+  const selectionMatch = galleryFixture && path.match(/\/(wishlist|compare)\/(\d+)(?:\/toggle)?$/);
+  if (selectionMatch && ['POST','DELETE'].includes(req.method)) {
+    const [,kind,idString] = selectionMatch;
+    const id = Number(idString), set = selected[kind];
+    if (req.method === 'DELETE' || (path.endsWith('/toggle') && set.has(id))) set.delete(id);
+    else set.add(id);
+    return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
+      message:'Список обновлён', count:set.size, in_wishlist:set.has(id),
+    }));
+  }
   if(path.endsWith('/storefront/bootstrap')) body={user:productContract&&customerPath?customer:null,counters:{cart:cartCount,wishlist:0,compare:0},cart:categoryData(cartCount),wishlist:{data:[]},compare:{products:[],count:0}};
   if(path.endsWith('/counters'))body={cart:cartCount,wishlist:0,compare:0};
   if(path.endsWith('/cart'))body=categoryData(cartCount);
-  if(path.endsWith('/wishlist'))body={data:[]};
-  if(path.endsWith('/compare'))body={products:[],count:0};
+  if(path.endsWith('/wishlist'))body={data:[...selected.wishlist].map(id=>({product_id:id}))};
+  if(path.endsWith('/compare'))body={products:products.filter(it=>selected.compare.has(it.id)),count:selected.compare.size};
   if(path.endsWith('/auth/me'))body={user:productContract&&customerPath?customer:null};
   if(path.endsWith('/localities/regions'))body={data:[{externalId:'test-region-47',name:'Сахалинская область',label:'Сахалинская область'}]};
   if(path.endsWith('/address-directory/localities'))body={data:[place]};
@@ -201,7 +248,7 @@ const api = createServer((req,res)=>{
     const p=Math.max(1,Number(parsed.searchParams.get('page')||1)||1);
     const sort=parsed.searchParams.get('sort_by')||parsed.searchParams.get('sort')||'';
     const direction=parsed.searchParams.get('sort_order')||'';
-    const source=parsed.searchParams.get('on_sale')==='1' ? products.filter(p=>p.on_sale) : products;
+    const source=['1','true'].includes(parsed.searchParams.get('on_sale')) ? products.filter(p=>p.on_sale) : products;
     const list=sort==='price'?[...source].sort((a,b)=>(direction==='desc'?-1:1)*(a.price-b.price)):source;
     body={data:list.slice((p-1)*per,p*per),meta:{current_page:p,last_page:Math.ceil(list.length/per),per_page:per,total:list.length}};
   }
@@ -227,7 +274,7 @@ const server = spawn(process.execPath,['--import','tsx','--input-type=module','-
 let stderr='';
 server.stderr.on('data',d=>stderr+=d);
 async function ready() {
-  for(let n=0;n<80;n++) {
+  for(let n=0;n<Number(process.env.A06_WAIT_ATTEMPTS ?? 80);n++) {
     try {const r=await fetch(origin+'/');if(r.ok) return await r.text();}catch {}
     await new Promise(r=>setTimeout(r,150));
   }
