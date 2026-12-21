@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { HTMLAttributes } from 'react';
 import { ChevronLeft, ChevronRight, ImageIcon } from 'lucide-react';
 import { cn } from '../../lib/cn';
@@ -6,6 +6,11 @@ import { cn } from '../../lib/cn';
 const MAX_EXTRA = 5;
 const SWIPE_THRESHOLD = 32;
 const HOVER_DWELL = 90;
+// Ссылку и основное фото отдаем сразу; интерактивный слой не нужен
+// до гидратации и не должен увеличивать HTML каждой карточки.
+const subscribeToHydration = () => () => {};
+const clientSnapshot = () => true;
+const serverSnapshot = () => false;
 
 export function sameCardGallery(a?: string[], b?: string[]): boolean {
   return a === b || (a?.length === b?.length && (a?.every((url, i) => url === b?.[i]) ?? true));
@@ -14,6 +19,7 @@ export function sameCardGallery(a?: string[], b?: string[]): boolean {
 export function useProductCardGallery(id: number, hero: string | null | undefined, extra?: string[]) {
   const sources = hero ? [...new Set([hero, ...(extra ?? []).filter(Boolean)])].slice(0, MAX_EXTRA + 1) : [];
   const key = JSON.stringify([id, sources]);
+  const hydrated = useSyncExternalStore(subscribeToHydration, clientSnapshot, serverSnapshot);
   const [state, setState] = useState(() => initialState(key));
   const media = useRef<HTMLDivElement>(null);
   const hover = useRef<{ zone: number; timer: number | null }>({ zone: -1, timer: null });
@@ -102,7 +108,7 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
   const interactive = (target: EventTarget | null) =>
     target instanceof Element && Boolean(target.closest('button,input,select,textarea,[role="button"]'));
 
-  const eventHandlers: HTMLAttributes<HTMLDivElement> = sources.length < 2 ? {} : {
+  const eventHandlers: HTMLAttributes<HTMLDivElement> = !hydrated || sources.length < 2 ? {} : {
     onPointerMove: (e) => {
       if (e.pointerType !== 'mouse') return;
       const rect = photoBounds(e.clientX, e.clientY);
@@ -153,7 +159,7 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
     e.stopPropagation();
   };
 
-  return { sources, media, state, move, retryPreview, finishImage, failHero, finishHero, eventHandlers, gestureHandlers, onLinkClickCapture };
+  return { sources, hydrated, media, state, move, retryPreview, finishImage, failHero, finishHero, eventHandlers, gestureHandlers, onLinkClickCapture };
 }
 
 function initialState(key: string) {
@@ -209,7 +215,7 @@ export function ProductCardGallery({ gallery, priority }: Props) {
           />
         );
       })}
-      {(count > 1 || retry !== null) && (
+      {gallery.hydrated && (count > 1 || retry !== null) && (
         <div className="pointer-events-none absolute inset-0 z-10 opacity-0 focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
           {count > 1 && <button type="button" className={cn(controls, 'left-2')} aria-label="Предыдущее фото"
             onClick={() => gallery.move(-1)}><ChevronLeft className="size-5" aria-hidden="true" /></button>}

@@ -291,7 +291,7 @@ function ProductCard({
               'peer/title text-ink outline-none after:absolute after:inset-0 focus-visible:underline',
             )}
           >
-            {gallery.sources.length > 1 && (
+            {gallery.hydrated && gallery.sources.length > 1 && (
               <span aria-hidden="true" data-card-gallery-gesture
                 className="absolute inset-x-0 top-0 z-[1] aspect-square [touch-action:pan-y_pinch-zoom]"
                 {...gallery.gestureHandlers} />

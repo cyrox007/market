@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, StaticRouter } from 'react-router-dom';
+import { renderToString } from 'react-dom/server';
+import { hydrateRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import ProductCard from './ProductCard';
 import type { Product } from '../../lib/api';
@@ -122,6 +124,35 @@ describe('ProductCard', () => {
 describe('ProductCard: фотографии витрины', () => {
   const withPhotos = { ...product, thumbnail: '/cover.jpg', card_gallery: ['/photo-2.jpg', '/photo-3.jpg'] };
   const photos = (container: HTMLElement) => Array.from(container.querySelectorAll('img')).map((image) => image.getAttribute('src'));
+
+  it('SSR отдает обложку и ссылку сразу, а управление появляется после гидратации без повторной загрузки', async () => {
+    const html = renderToString(<StaticRouter location="/catalog">
+      <ProductCard product={withPhotos} priority />
+    </StaticRouter>);
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    const cover = host.querySelector('img')!;
+    expect(cover.getAttribute('src')).toBe('/cover.jpg');
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('/product/stol');
+    expect(host.querySelector('a [data-card-gallery-gesture]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Следующее фото"]')).toBeNull();
+    expect(photos(host)).toEqual(['/cover.jpg']);
+    const recoverable = vi.fn();
+    const root = hydrateRoot(host, <MemoryRouter initialEntries={['/catalog']}>
+      <ProductCard product={withPhotos} priority />
+    </MemoryRouter>, { onRecoverableError: recoverable });
+    try {
+      await act(async () => {});
+      expect(host.querySelector('img')).toBe(cover);
+      expect(host.querySelector('a [data-card-gallery-gesture]')).not.toBeNull();
+      const next = host.querySelector('button[aria-label="Следующее фото"]')!;
+      expect(next).not.toBeNull();
+      expect(photos(host)).toEqual(['/cover.jpg']);
+      fireEvent.click(next);
+      expect(photos(host)).toEqual(['/cover.jpg', '/photo-2.jpg']);
+      expect(recoverable).not.toHaveBeenCalled();
+    } finally { act(() => root.unmount()); }
+  });
 
   it('до первого действия загружает только обложку; управление не вложено в ссылку', () => {
     const { container } = render(<MemoryRouter><ProductCard product={withPhotos} priority /></MemoryRouter>);
