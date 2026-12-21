@@ -63,6 +63,60 @@ class AdminSessionRecoveryTest extends TestCase
         $this->assertAuthenticatedAs($user, 'web');
     }
 
+    public function test_contended_write_does_not_run_or_change_session_and_can_be_retried(): void
+    {
+        config([
+            'session.driver' => 'database',
+            'session.block_store' => 'array',
+            'http_diagnostics.enabled' => true,
+            'operator_diagnostics.enabled' => true,
+            'operator_diagnostics.until' => date(DATE_ATOM, time() + 300),
+        ]);
+        $user = User::factory()->create();
+        $user->assignRole(Role::findOrCreate('manager', 'web'));
+        Route::middleware('web')->post('/_test/operator-lock-login', static function () use ($user) {
+            Auth::guard('web')->login($user);
+
+            return response()->noContent();
+        });
+        Route::middleware(['web', EnforceCsrfDuringSessionTest::class])->post('/livewire/update', static function () {
+            abort_unless(Auth::id() !== null, 401);
+            session()->put('tested_write', session()->get('tested_write', 0) + 1);
+
+            return response()->noContent();
+        });
+        $login = $this->post('/_test/operator-lock-login')->assertNoContent();
+        $cookie = $login->getCookie(config('session.cookie'))->getValue();
+        $id = session()->getId();
+        $table = \Illuminate\Support\Facades\DB::table('sessions')->where('id', $id);
+        $stored = $table->first();
+        $this->assertNotNull($stored);
+        $token = session()->token();
+
+        $lock = \Illuminate\Support\Facades\Cache::store('array')->lock('session:'.$id, 10);
+        $this->assertTrue($lock->get());
+        try {
+            $this->withCookie(config('session.cookie'), $cookie)
+                ->postJson('/livewire/update', [], ['X-CSRF-TOKEN' => $token])
+                ->assertStatus(503)
+                ->assertHeader('Retry-After', '1')
+                ->assertHeader('X-Request-ID')
+                ->assertHeader('X-Operator-Request-ID')
+                ->assertCookieMissing(config('session.cookie'));
+            $this->assertEquals($stored, $table->first());
+        } finally {
+            $lock->release();
+        }
+        $this->withCookie(config('session.cookie'), $cookie)
+            ->postJson('/livewire/update', [], ['X-CSRF-TOKEN' => $token])
+            ->assertNoContent()
+            ->assertSessionHas('_token', $token)
+            ->assertSessionHas('tested_write', 1);
+        $this->withCookie(config('session.cookie'), $cookie)
+            ->postJson('/livewire/update', [], ['X-CSRF-TOKEN' => 'wrong-token'])
+            ->assertStatus(419);
+    }
+
     public function test_drafts_are_cleared_only_after_successful_form_save(): void
     {
         Role::findOrCreate('super_admin', 'web');
@@ -200,5 +254,15 @@ class AdminSessionRecoveryTest extends TestCase
         $this->assertStringContainsString('adminWorkspaceConfig', $html);
         $this->assertStringContainsString('/js/admin-workspace.js', $html);
         $this->assertStringNotContainsString((string) config('app.key'), $html);
+    }
+}
+
+
+/** Laravel обычно пропускает CSRF в feature-тестах; здесь проверяем настоящий контракт. */
+final class EnforceCsrfDuringSessionTest extends \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken
+{
+    protected function runningUnitTests(): bool
+    {
+        return false;
     }
 }

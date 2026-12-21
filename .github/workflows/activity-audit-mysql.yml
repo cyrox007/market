@@ -76,6 +76,10 @@ jobs:
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php
           php artisan migrate --force
           php tests/Manual/StaffNotificationsMysqlRace.php
+      - name: Регрессия тайм-аутов админки
+        run: |
+          vendor/bin/phpunit tests/Feature/Admin/CatalogCardAttentionTest.php
+          vendor/bin/phpunit tests/Feature/Admin/AdminSessionRecoveryTest.php
       - name: Bounded synthetic audit workload
         run: php artisan migrate --force && php tests/Manual/ActivityAuditMysqlSmoke.php
 
