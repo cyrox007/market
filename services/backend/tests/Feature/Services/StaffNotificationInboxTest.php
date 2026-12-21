@@ -2,16 +2,23 @@
 
 namespace Tests\Feature\Services;
 
+use App\Filament\Resources\Products\ProductResource;
+use App\Models\Product\Product;
 use App\Models\StaffNotificationEvent;
 use App\Models\User;
-use App\Services\StaffNotifications\EventType;
+use App\Services\StaffNotifications\BatchAuthorizesStaffNotifications;
+use App\Services\StaffNotifications\LinksStaffNotificationTarget;
 use App\Services\StaffNotifications\Registry;
 use App\Services\StaffNotifications\StaffNotificationAccess;
 use App\Services\StaffNotifications\StaffNotificationInbox;
+use App\Services\StaffNotifications\StaffNotificationTarget;
 use App\Services\StaffNotifications\StaffNotifications;
 use Filament\Notifications\Notification as FilamentNotification;
 use Illuminate\Notifications\DatabaseNotification;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -92,6 +99,104 @@ final class StaffNotificationInboxTest extends TestCase
         $this->assertSame(1, $this->inbox->unreadCountFor($manager));
     }
 
+    public function test_keyset_same_timestamp_and_bulk_apply_only_to_authorized_owner_rows(): void
+    {
+        $manager = $this->manager();
+        $colleague = $this->manager();
+        $stamp = now()->subMinute();
+        $ids = [];
+        for ($i = 0; $i < 25; $i++) {
+            $ids[] = $this->insertNotification($manager, 1, $stamp, 'filament')->id;
+        }
+        $hidden = $this->insertNotification($manager, 999, $stamp, 'filament');
+        $foreign = $this->insertNotification($colleague, 1, $stamp, 'filament');
+        $badFormat = $this->insertNotification($manager, 1, $stamp, 'other');
+        $newest = $this->insertNotification($manager, 1, now(), 'filament')->id;
+
+        rsort($ids, SORT_STRING);
+        array_unshift($ids, $newest);
+        $seen = [];
+        $cursor = null;
+        do {
+            $page = $this->inbox->pageFor($manager, 7, true, $cursor);
+            self::assertLessThanOrEqual(7, $page['notifications']->count());
+            $seen = array_merge($seen, $page['notifications']->modelKeys());
+            $cursor = $page['next'];
+        } while ($cursor);
+        self::assertSame($ids, $seen);
+        self::assertSame(26, $this->inbox->unreadCountFor($manager));
+
+        self::assertFalse($this->writer->markRead($manager, $foreign->id));
+        self::assertFalse($this->writer->markRead($manager, $badFormat->id));
+        self::assertFalse($this->writer->markRead($manager, $hidden->id));
+        self::assertSame(26, $this->inbox->markAllRead($manager));
+        self::assertSame(0, $this->inbox->unreadCountFor($manager));
+        self::assertSame(0, $this->inbox->markAllRead($manager));
+        self::assertSame(1, $this->inbox->unreadCountFor($colleague));
+        self::assertNull($hidden->fresh()->read_at);
+        self::assertNull($badFormat->fresh()->read_at);
+        self::assertNull($foreign->fresh()->read_at);
+
+        $manager->removeRole('manager');
+        self::assertSame(0, $this->inbox->markAllRead($manager));
+    }
+
+    public function test_badge_uses_projected_batches_without_n_plus_one_or_body_models(): void
+    {
+        $manager = $this->manager();
+        $stamp = now();
+        for ($i = 0; $i < 201; $i++) {
+            $this->insertNotification($manager, $i % 3 ? 1 : 999, $stamp, 'filament');
+        }
+        StaffInboxFixtureType::$batches = 0;
+        DB::enableQueryLog();
+        try {
+            self::assertSame(134, $this->inbox->unreadCountFor($manager));
+            $queries = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+        self::assertSame(2, StaffInboxFixtureType::$batches);
+        self::assertLessThanOrEqual(8, count($queries));
+        $reads = array_filter($queries, static fn (array $statement): bool => str_contains($statement['query'], 'notifications'));
+        self::assertCount(2, $reads);
+        foreach ($reads as $statement) {
+            self::assertStringNotContainsString('select *', strtolower($statement['query']));
+        }
+    }
+
+    public function test_target_requires_authenticated_owner_current_event_and_real_resource_permission(): void
+    {
+        $manager = $this->manager();
+        $manager->givePermissionTo(Permission::findOrCreate('update products', 'web'));
+        $colleague = $this->manager();
+        $product = Product::factory()->create();
+        StaffInboxFixtureType::$visibleObjects = [$product->getKey()];
+        $mine = $this->insertNotification($manager, $product->getKey(), now(), 'filament');
+        $foreign = $this->insertNotification($colleague, $product->getKey(), now(), 'filament');
+
+        self::assertTrue($this->inbox->hasTarget('inbox.fixture'));
+        self::assertFalse($this->inbox->hasTarget('unregistered'));
+        self::assertNull($this->inbox->targetUrlFor($manager, $mine->id));
+        $this->actingAs($manager, 'web');
+        self::assertSame(
+            ProductResource::getUrl('edit', ['record' => $product], isAbsolute: false, panel: 'admin_sv'),
+            $this->inbox->targetUrlFor($manager, $mine->id),
+        );
+        self::assertNull($this->inbox->targetUrlFor($manager, $foreign->id));
+        self::assertNull($this->inbox->targetUrlFor($colleague, $foreign->id));
+
+        StaffInboxFixtureType::$visibleObjects = [];
+        self::assertNull($this->inbox->targetUrlFor($manager, $mine->id));
+        StaffInboxFixtureType::$visibleObjects = [$product->getKey()];
+        $manager->revokePermissionTo('update products');
+        self::assertNull($this->inbox->targetUrlFor($manager, $mine->id));
+        $manager->givePermissionTo('update products');
+        $product->delete();
+        self::assertNull($this->inbox->targetUrlFor($manager, $mine->id));
+    }
+
     private function manager(): User
     {
         return User::factory()->create()->assignRole(Role::findOrCreate('manager', 'web'));
@@ -118,10 +223,12 @@ final class StaffNotificationInboxTest extends TestCase
     }
 }
 
-final class StaffInboxFixtureType implements EventType
+final class StaffInboxFixtureType implements BatchAuthorizesStaffNotifications, LinksStaffNotificationTarget
 {
     /** @var list<int> */
     public static array $visibleObjects = [];
+
+    public static int $batches = 0;
 
     public function code(): string
     {
@@ -146,6 +253,19 @@ final class StaffInboxFixtureType implements EventType
     public function allows(User $user, array $payload): bool
     {
         return $user->hasRole('manager') && in_array($payload['object'], self::$visibleObjects, true);
+    }
+
+    public function allowedEventIds(User $user, Collection $events): array
+    {
+        self::$batches++;
+
+        return $events->filter(fn (StaffNotificationEvent $event): bool => $this->allows($user, $event->payload))
+            ->pluck('id')->all();
+    }
+
+    public function target(array $payload): ?StaffNotificationTarget
+    {
+        return new StaffNotificationTarget(ProductResource::class, (int) $payload['object'], 'edit');
     }
 
     public function message(array $payload): array

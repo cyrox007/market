@@ -84,6 +84,17 @@ jobs:
           race_log=$(mktemp)
           php tests/Manual/StaffNotificationsMysqlRace.php | tee "$race_log"
           grep -Fxq N01_MYSQL_RACE_PASS "$race_log"
+
+      - name: Профиль истории и счётчика уведомлений на MySQL
+        run: php tests/Manual/StaffNotificationInboxMysqlProfile.php
+
+      - name: Upload staff inbox MySQL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-notification-inbox-mysql
+          path: /tmp/staff-notification-inbox-mysql.json
+          if-no-files-found: ignore
       - name: Регрессия тайм-аутов админки
         run: |
           vendor/bin/phpunit tests/Feature/Admin/CatalogCardAttentionTest.php

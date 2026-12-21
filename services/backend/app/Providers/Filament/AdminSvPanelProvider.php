@@ -35,6 +35,12 @@ class AdminSvPanelProvider extends PanelProvider
             ])
             ->id('admin_sv')
             ->path('office')
+            ->databaseNotifications(
+                condition: fn (): bool => auth('web')->user()?->canAccessPanel($panel) === true,
+                livewireComponent: \App\Livewire\StaffNotificationCenter::class,
+                isLazy: false,
+            )
+            ->databaseNotificationsPolling(null)
             ->login()
             ->plugin(ThemeEdinburghPlugin::make())
             ->viteTheme('resources/css/filament/admin_sv/theme.css')
