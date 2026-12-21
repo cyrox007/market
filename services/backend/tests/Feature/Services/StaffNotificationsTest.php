@@ -67,6 +67,8 @@ final class StaffNotificationsTest extends TestCase
         self::assertCount(1, StaffFixtureChannel::$keys);
         self::assertNotNull(StaffNotificationDelivery::firstOrFail()->sent_at);
         $notification = $first->notifications()->firstOrFail();
+        self::assertSame('filament', $notification->data['format']);
+        self::assertSame('persistent', $notification->data['duration']);
 
         self::assertSame($notification->id, $this->service->findFor($first, $notification->id)?->id);
         self::assertNull($this->service->findFor($second, $notification->id));

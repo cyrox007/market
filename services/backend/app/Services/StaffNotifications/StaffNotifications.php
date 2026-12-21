@@ -6,6 +6,7 @@ use App\Models\StaffNotificationDelivery;
 use App\Models\StaffNotificationEvent;
 use App\Models\StaffNotificationPreference;
 use App\Models\User;
+use Filament\Notifications\Notification as FilamentNotification;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -70,6 +71,11 @@ final class StaffNotifications
                     $type = $this->registry->event($event->type);
                     $definition = $type->definition();
                     $message = $type->message($event->payload);
+                    $data = FilamentNotification::make()
+                        ->title(e($message['title']))
+                        ->body(e($message['body']))
+                        ->getDatabaseMessage();
+                    $data['category'] = $definition['category'];
                     $seen = [];
                     foreach ($type->recipients($event->payload) as $recipient) {
                         $userId = $recipient->getKey();
@@ -84,12 +90,7 @@ final class StaffNotifications
                             'staff_event_id' => $event->id,
                             'notifiable_type' => $recipient->getMorphClass(),
                             'notifiable_id' => $userId,
-                            'data' => json_encode([
-                                'format' => 'filament',
-                                'title' => $message['title'],
-                                'body' => $message['body'],
-                                'category' => $definition['category'],
-                            ], JSON_THROW_ON_ERROR),
+                            'data' => json_encode($data, JSON_THROW_ON_ERROR),
                         ], ['staff_event_id', 'notifiable_type', 'notifiable_id'], ['staff_event_id']);
 
                         $notificationId = $recipient->notifications()->where('staff_event_id', $event->id)->value('id');
