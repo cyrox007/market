@@ -25,6 +25,11 @@ class CreateProduct extends CreateRecord
      */
     protected function mutateFormDataBeforeCreate(array $data): array
     {
+        if (auth()->check() && ! auth()->user()->can('update product_commercial')) {
+            $data['price'] = 0;
+            unset($data['original_price'], $data['bundle_price']);
+        }
+
         $this->manufacturerName = $data['manufacturer_name'] ?? null;
         unset($data['manufacturer_name']);
         $this->productAttributesData = $data['product_attributes'] ?? [];
@@ -65,6 +70,7 @@ class CreateProduct extends CreateRecord
     {
         return [
             Action::make('syncFrom1C')
+                ->authorize(fn (): bool => auth()->user()?->can('update product_commercial') ?? false)
                 ->label('Загрузить из 1С')
                 ->icon('heroicon-o-arrow-down-tray')
                 ->color('primary')

@@ -13,10 +13,6 @@ class ProductCollectionPolicy
             return true;
         }
 
-        if ($user->hasRole('manager')) {
-            return $user->hasPermissionTo('viewAny product_collections');
-        }
-
         return false;
     }
 

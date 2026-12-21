@@ -161,6 +161,8 @@ class RolesAndPermissionsSeeder extends Seeder
             ->get();
         $viewer->syncPermissions($viewerPermissions);
 
+        \App\Support\ProductRolePermissions::apply();
+
         $this->command->info('Роли и разрешения успешно созданы!');
         $this->command->info('Создано ролей: ' . Role::count());
         $this->command->info('Создано разрешений: ' . Permission::count());

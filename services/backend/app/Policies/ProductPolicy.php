@@ -42,6 +42,11 @@ class ProductPolicy
     /**
      * Determine whether the user can delete the model.
      */
+    public function updateCommercial(User $user, Product $product): bool
+    {
+        return $user->can('update product_commercial');
+    }
+
     public function delete(User $user, Product $product): bool
     {
         return $user->can('delete products');

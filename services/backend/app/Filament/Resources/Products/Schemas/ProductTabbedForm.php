@@ -200,6 +200,7 @@ class ProductTabbedForm extends ProductForm
                     ->columnSpanFull(),
 
                 DecimalProductInput::make('price')
+                    ->disabled(fn (): bool => auth()->check() && ! auth()->user()->can('update product_commercial'))
                     ->label(__('filament/admin_sv/product_resource.price'))
                     ->prefix('₽')
                     ->required()
@@ -207,6 +208,7 @@ class ProductTabbedForm extends ProductForm
                     ->columnSpanFull(),
 
                 DecimalProductInput::make('original_price')
+                    ->disabled(fn (): bool => auth()->check() && ! auth()->user()->can('update product_commercial'))
                     ->label(__('filament/admin_sv/product_resource.original_price'))
                     ->prefix('₽')
                     ->helperText('Цена до скидки')

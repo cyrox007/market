@@ -54,6 +54,10 @@ class ProductResource extends Resource
 
     public static function getRelations(): array
     {
+        if (auth()->user() && ! auth()->user()->can('update products')) {
+            return [];
+        }
+
         return [
             \App\Filament\Resources\Products\RelationManagers\ProductVariantsRelationManager::class,
             \App\Filament\Resources\Products\RelationManagers\ProductVariationAttributeSelectionRelationManager::class,

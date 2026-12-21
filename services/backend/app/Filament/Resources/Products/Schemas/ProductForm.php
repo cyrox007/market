@@ -179,6 +179,7 @@ class ProductForm
                     ->columnSpanFull(),
 
                 DecimalProductInput::make('price')
+                    ->disabled(fn (): bool => auth()->check() && ! auth()->user()->can('update product_commercial'))
                     ->label(__('filament/admin_sv/product_resource.price'))
                     ->prefix('₽')
                     ->required()
@@ -186,6 +187,7 @@ class ProductForm
                     ->columnSpanFull(),
 
                 DecimalProductInput::make('original_price')
+                    ->disabled(fn (): bool => auth()->check() && ! auth()->user()->can('update product_commercial'))
                     ->label(__('filament/admin_sv/product_resource.original_price'))
                     ->prefix('₽')
                     ->helperText('Цена до скидки')
@@ -457,6 +459,7 @@ class ProductForm
                             : 'Укажите идентификатор товара из 1С. После сохранения изменить его в этой форме нельзя.')),
 
                 Action::make('load_from_1c')
+                    ->authorize(fn (): bool => auth()->user()?->can('update product_commercial') ?? false)
                     ->label('Загрузить данные из 1С')
                     ->icon('heroicon-o-arrow-down-tray')
                     ->color('primary')

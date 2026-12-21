@@ -111,6 +111,7 @@ class AppServiceProvider extends ServiceProvider
         foreach ([\App\Models\Pricing\PricingRule::class, \App\Models\Pricing\PricingProductGroup::class, \App\Models\Pricing\PricingCustomerGroup::class] as $pricingModel) {
             \Illuminate\Support\Facades\Gate::policy($pricingModel, \App\Policies\PricingRulePolicy::class);
         }
+        Gate::policy(\App\Models\Product\Product::class, \App\Policies\ProductPolicy::class);
         Gate::policy(\App\Models\Order\OneClickLead::class, \App\Policies\OneClickLeadPolicy::class);
         foreach ([BaseColor::class, ColorSolution::class, ColorElement::class] as $colorModel) {
             Gate::policy($colorModel, ColorDictionaryPolicy::class);

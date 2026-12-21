@@ -14,6 +14,7 @@ class ViewProduct extends ViewRecord
     {
         return [
             EditAction::make(),
+            \App\Filament\Resources\Products\Actions\EditProductPricesAction::make(),
         ];
     }
     public function getTitle(): string

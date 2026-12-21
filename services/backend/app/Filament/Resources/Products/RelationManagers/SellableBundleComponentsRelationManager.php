@@ -38,6 +38,7 @@ class SellableBundleComponentsRelationManager extends RelationManager
             ])
             ->headerActions([
                 Action::make('bundlePrice')
+                    ->authorize(fn (): bool => auth()->user()?->can('update product_commercial') ?? false)
                     ->label('Цена комплекта')
                     ->form([\App\Filament\Forms\BundlePriceField::make()])
                     ->fillForm(fn (): array => ['bundle_price' => $this->getOwnerRecord()->bundle_price])

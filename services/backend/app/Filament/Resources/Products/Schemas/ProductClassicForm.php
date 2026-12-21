@@ -127,6 +127,7 @@ class ProductClassicForm extends ProductForm
             ->description('Цена продажи и цена до скидки')
             ->schema([
                 DecimalProductInput::make('price')
+                    ->disabled(fn (): bool => auth()->check() && ! auth()->user()->can('update product_commercial'))
                     ->label(__('filament/admin_sv/product_resource.price'))
                     ->prefix('₽')
                     // У вариативного цена «от» считается по вариантам
@@ -134,6 +135,7 @@ class ProductClassicForm extends ProductForm
                     ->helperText('Цена продажи. Показывается на карточке товара и в заказе.'),
 
                 DecimalProductInput::make('original_price')
+                    ->disabled(fn (): bool => auth()->check() && ! auth()->user()->can('update product_commercial'))
                     ->label(__('filament/admin_sv/product_resource.original_price'))
                     ->prefix('₽')
                     ->helperText('Старая цена — отображается зачёркнутой рядом с ценой продажи.'),

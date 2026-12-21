@@ -21,10 +21,10 @@ class PrivatePriceLinkResource extends Resource
 
     protected static ?int $navigationSort = 20;
 
-    public static function canViewAny(): bool { return (bool) auth()->user()?->hasRole('super_admin'); }
+    public static function canViewAny(): bool { return (bool) auth()->user()?->can('update private_price_links'); }
     public static function canCreate(): bool { return static::canViewAny(); }
     public static function canEdit(\Illuminate\Database\Eloquent\Model $record): bool { return static::canViewAny(); }
-    public static function canDelete(\Illuminate\Database\Eloquent\Model $record): bool { return static::canViewAny(); }
+    public static function canDelete(\Illuminate\Database\Eloquent\Model $record): bool { return (bool) auth()->user()?->hasRole('super_admin'); }
 
     public static function form(Schema $schema): Schema
     {
@@ -56,6 +56,7 @@ class PrivatePriceLinkResource extends Resource
             \Filament\Actions\EditAction::make(),
             \Filament\Actions\Action::make('link')->label('Выпустить новую ссылку')->requiresConfirmation()
                 ->modalDescription('Предыдущая ссылка и доступ по ней перестанут действовать. Новую ссылку сохраните из уведомления.')
+                ->authorize(fn (PrivatePriceLink $record): bool => static::canEdit($record))
                 ->action(function (PrivatePriceLink $record): void {
                     $url = url('/offer/'.$record->rotateToken());
                     \Filament\Notifications\Notification::make()->title('Новая ссылка')->body($url)->persistent()->success()->send();

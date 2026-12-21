@@ -43,7 +43,7 @@ class ProductsTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->recordUrl(fn($record) => ProductResource::getUrl('edit', ['record' => $record]))
+            ->recordUrl(fn (Product $record): string => ProductResource::getUrl(ProductResource::canEdit($record) ? 'edit' : 'view', ['record' => $record]))
             ->modifyQueryUsing(function ($query, $livewire) {
                 $search = trim((string) $livewire->getTableSearch());
                 $query
@@ -421,11 +421,13 @@ class ProductsTable
             ->defaultSort('updated_at', 'desc')
             ->recordActions([
                 EditAction::make(),
+                \App\Filament\Resources\Products\Actions\EditProductPricesAction::make(),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
                     BulkAction::make('link_selected_related')
                         ->label('Связать выбранные товары между собой')
+                        ->visible(fn (): bool => auth()->user()?->can('update products') ?? false)
                         ->icon('heroicon-o-link')
                         ->modalHeading('Взаимные рекомендации выбранных товаров')
                         ->modalDescription('Каждый отмеченный товар будет рекомендовать все остальные отмеченные товары. Существующие связи сохранятся. Выберите от 2 до 25 активных родительских карточек; цветовые предложения выбирать не нужно. Режимы «Выключено» и «Автоматическая подборка» не меняются.')
@@ -454,6 +456,7 @@ class ProductsTable
                         }),
                     BulkAction::make('bulk_related_products')
                         ->label('Массово назначить сопутствующие')
+                        ->visible(fn (): bool => auth()->user()?->can('update products') ?? false)
                         ->icon('heroicon-o-link')
                         ->modalHeading('Рекомендуемые товары для выбранных карточек')
                         ->modalDescription('Выберите, какие товары показывать рядом с отмеченными карточками. Связи двусторонние. Это не комплекты для продажи и не цветовые торговые предложения.')
@@ -530,6 +533,7 @@ class ProductsTable
                         }),
                     BulkAction::make('merge_into_variable')
                         ->label('Объединить в вариативный товар')
+                        ->visible(fn (): bool => auth()->user()?->can('update products') && ProductResource::canCreate())
                         ->icon('heroicon-o-squares-plus')
                         ->requiresConfirmation()
                         ->modalWidth(Width::FiveExtraLarge)
@@ -539,6 +543,10 @@ class ProductsTable
                         ->deselectRecordsAfterCompletion()
                         ->form(fn(Collection $records): array => self::mergeIntoVariableForm($records))
                         ->action(function (Collection $records, array $data) {
+                            Gate::authorize('create', Product::class);
+                            foreach ($records as $record) {
+                                Gate::authorize('update', $record);
+                            }
                             if ($records->count() < 2) {
                                 Notification::make()
                                     ->title('Выберите минимум 2 товара')
