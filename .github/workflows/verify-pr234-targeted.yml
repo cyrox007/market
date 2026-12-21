@@ -1,0 +1,99 @@
+name: Targeted verification of Market PR 234
+on:
+  push:
+    branches: [verification/pr234-targeted]
+permissions:
+  contents: read
+jobs:
+  typescript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '8c10aed940673aeb968d45849d4048d75671d157'
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Compare TypeScript diagnostics on the two exact revisions
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '8c10aed940673aeb968d45849d4048d75671d157'
+          git worktree add --detach "$RUNNER_TEMP/market-develop" 'dea110cc62b46f7b61e118a2ed5f1f05dcda8549'
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/market-develop/node_modules"
+          for entry in "develop:$RUNNER_TEMP/market-develop" "integration:$PWD"; do
+            name="${entry%%:*}"
+            root="${entry#*:}"
+            status=0
+            (cd "$root/apps/frontend"; ../../node_modules/.bin/tsc --noEmit --pretty false -p tsconfig.app.json) >"$RUNNER_TEMP/$name-tsc.log" 2>&1 || status=$?
+            cat "$RUNNER_TEMP/$name-tsc.log"
+            if [ "$status" -ne 0 ]; then grep -q 'error TS' "$RUNNER_TEMP/$name-tsc.log"; fi
+          done
+          python - "$RUNNER_TEMP" <<'PY'
+          import collections, pathlib, re, sys
+          root = pathlib.Path(sys.argv[1])
+          def diagnostics(name):
+              lines = (root / f"{name}-tsc.log").read_text().splitlines()
+              return collections.Counter(re.sub(r"\(\d+,\d+\):", ":", line) for line in lines if "error TS" in line)
+          a, b = diagnostics("develop"), diagnostics("integration")
+          print(f"Develop diagnostics: {a.total()}; Integration diagnostics: {b.total()}; New: {(b-a).total()}")
+          for diagnostic, count in (b-a).items():
+              print(count, diagnostic)
+          if b-a:
+              sys.exit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr234-typescript
+          path: ${{ runner.temp }}/*-tsc.log
+          retention-days: 7
+  targeted-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '8c10aed940673aeb968d45849d4048d75671d157'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium test runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/market-browser" --no-save playwright@1.58.2
+          "$RUNNER_TEMP/market-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Verify contracts and build the exact SSR/client candidate
+        env:
+          VITE_API_BASE_URL: http://127.0.0.1:19450/api/v1
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '8c10aed940673aeb968d45849d4048d75671d157'
+          node scripts/check-openapi-routes.mjs
+          time npm run build:ssr --workspace=apps/frontend
+      - name: Run existing targeted browser fixtures
+        working-directory: apps/frontend
+        env:
+          A06_SHA: '8c10aed940673aeb968d45849d4048d75671d157'
+          A06_API_PORT: '19450'
+          VITE_API_BASE_URL: http://127.0.0.1:19450/api/v1
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/market-browser/node_modules/playwright-core/index.mjs"
+          export A05_CHROME="$(node -e 'console.log(require(process.argv[1]).chromium.executablePath())' "$RUNNER_TEMP/market-browser/node_modules/playwright")"
+          export A06_APP="$PWD"
+          export A07_VIEWPORTS=1024x600,1919x1080,1920x1080 A07_ROUTES=catalog,search A07_OUTPUT="$RUNNER_TEMP/pr234-browser/grid"
+          time node scripts/check-a07-browser.mjs C "$PWD"
+          A06_OUTPUT="$RUNNER_TEMP/pr234-browser/history" MATRIX=range PAGES=25 TARGETS=middle time node scripts/check-a06-review.mjs integrated
+          A06_OUTPUT="$RUNNER_TEMP/pr234-browser/context" PRODUCT_CONTRACT=1 time node scripts/check-a06-context.mjs integrated
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr234-targeted-browser
+          path: ${{ runner.temp }}/pr234-browser
+          retention-days: 7
