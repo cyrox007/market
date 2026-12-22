@@ -258,7 +258,7 @@ try {
       throw outcome.error;
     }
     const result=outcome.value;
-    const diagnostics={status:result.status(),errors:[]};
+    const diagnostics={status:result.status(),errors:[],errorClass:result.headers()['x-staff-smoke-error-class']??null,errorCode:result.headers()['x-staff-smoke-error-code']??null};
     if(result.status()===200){
       try{const json=await result.json();diagnostics.errors=(json.components??[]).flatMap(c=>Object.keys(JSON.parse(c.snapshot??'{}').memo?.errors??{}));}catch{}
     }

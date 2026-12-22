@@ -95,6 +95,13 @@ if (PHP_SAPI === 'cli-server') {
         $scenario = (string) ($_SERVER['HTTP_X_STAFF_SMOKE_SCENARIO'] ?? '');
         $suffix = preg_match('/\A[1-6]\z/', $scenario) === 1 ? $scenario : 'admin-session';
         config([
+            // SQLite DEFERRED может получить SQLITE_BUSY при повышении read→write
+            // в двух PHP-воркерах (наблюдалось на pivot save). На изолированном
+            // браузерном стенде берём writer-lock в начале короткой транзакции.
+            // Laravel 12.42 применяет этот режим при PHP >= 8.4; production и
+            // отдельный тест реальной гонки MySQL не меняются.
+            'database.connections.sqlite.transaction_mode' => 'IMMEDIATE',
+            'database.connections.sqlite.busy_timeout' => 5000,
             'database.redis.client' => 'predis',
             'cache.stores.staff-smoke-limiter' => [
                 'driver' => 'redis',
@@ -134,9 +141,19 @@ if (PHP_SAPI === 'cli-server') {
 
     $kernel = $app->make(HttpKernel::class);
     $response = $kernel->handle($request);
+    if ($request->is('up') && $response->getStatusCode() === 200) {
+        $connection = DB::connection();
+        $busy = (int) (array_values((array) $connection->selectOne('PRAGMA busy_timeout'))[0] ?? 0);
+        if (PHP_VERSION_ID < 80400 || $connection->getConfig('transaction_mode') !== 'IMMEDIATE' || $busy !== 5000) {
+            throw new RuntimeException('Браузерный SQLite-стенд требует PHP 8.4+, BEGIN IMMEDIATE и busy_timeout=5000.');
+        }
+        $response->headers->set('X-Staff-Smoke-SQLite-Mode', 'IMMEDIATE');
+        $response->headers->set('X-Staff-Smoke-SQLite-Busy-Timeout', (string) $busy);
+    }
     // Один безопасный диагноз стенда: не печатаем сообщение, SQL,
     // cookies, трассу, заголовки запроса или содержимое ответа.
-    if ($response->getStatusCode() === 500 && $request->isMethod('GET') && $request->is('office/staff-notifications/unread')) {
+    if ($response->getStatusCode() === 500) {
+        $unread = $request->isMethod('GET') && $request->is('office/staff-notifications/unread');
         $error = $response->exception ?? null;
         $projectRoot = realpath(__DIR__.'/../..').DIRECTORY_SEPARATOR;
         $relativeLocation = static function (string $file, int $line) use ($projectRoot): string {
@@ -165,8 +182,8 @@ if (PHP_SAPI === 'cli-server') {
             ];
         }
         $entry = json_encode(['status' => 500, 'exception' => $trace], JSON_INVALID_UTF8_SUBSTITUTE);
-        error_log('STAFF_SMOKE_UNREAD_500 '.$entry);
-        $artifact = '/tmp/staff-notifications-browser/unread-500.ndjson';
+        error_log(($unread ? 'STAFF_SMOKE_UNREAD_500 ' : 'STAFF_SMOKE_HTTP_500 ').$entry);
+        $artifact = '/tmp/staff-notifications-browser/'.($unread ? 'unread' : 'http').'-500.ndjson';
         if (is_dir(dirname($artifact)) && (! is_file($artifact) || filesize($artifact) < 32768)) {
             file_put_contents($artifact, $entry.PHP_EOL, FILE_APPEND | LOCK_EX);
         }

@@ -64,6 +64,10 @@ class GuestOrderEmailAccessTest extends TestCase
 
     public function test_the_sent_text_contains_the_link_but_mail_history_does_not(): void
     {
+        config([
+            'staff_notifications.mail_enabled' => false,
+            'staff_notifications.mail_activation_id' => null,
+        ]);
         Mail::fake();
         $event = MailEvent::factory()->create(['code' => 'order.created', 'is_active' => true]);
         MailEventTemplate::factory()->create(['mail_event_id' => $event->id, 'subject' => 'Ваш заказ {{order_number}}',

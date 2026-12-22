@@ -18,7 +18,9 @@ permissions:
 jobs:
   audit-mysql:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Полный профиль включает новый N04 SMTP/worker и прежние HTTP-замеры N02.
+    # Бюджет задания, не тайм-ауты проверяемых запросов.
+    timeout-minutes: 20
     services:
       mysql:
         image: mysql:8.4
@@ -56,6 +58,7 @@ jobs:
       SESSION_DRIVER: array
       QUEUE_CONNECTION: sync
       MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
@@ -95,6 +98,7 @@ jobs:
       - name: Служебные уведомления на MySQL
         run: |
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php
+          vendor/bin/phpunit tests/Feature/Services/StaffMailDeliveryTest.php
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationInboxTest.php
           vendor/bin/phpunit tests/Feature/Services/NewOrderStaffNotificationTest.php
           vendor/bin/phpunit tests/Feature/Shipping/PilotCheckoutLifecycleTest.php
@@ -104,9 +108,22 @@ jobs:
           fi
           php artisan migrate:fresh --force
           set -o pipefail
+          export STAFF_MAIL_SMOKE=1
+          export STAFF_MAIL_SMOKE_CAPTURE="$(mktemp "$RUNNER_TEMP/n04-mail-capture.XXXXXX")"
+          ready="$STAFF_MAIL_SMOKE_CAPTURE.ready"
+          python3 tests/Manual/staff-mail-smtp-sink.py "$STAFF_MAIL_SMOKE_CAPTURE" "$ready" &
+          smtp_pid=$!
+          trap 'kill "$smtp_pid" 2>/dev/null || true; rm -f "$STAFF_MAIL_SMOKE_CAPTURE" "$ready"' EXIT
+          for attempt in {1..100}; do
+            [[ -s "$ready" ]] && break
+            kill -0 "$smtp_pid"
+            sleep 0.1
+          done
+          test -s "$ready"
           race_log=$(mktemp)
           php tests/Manual/StaffNotificationsMysqlRace.php | tee "$race_log"
           grep -Fxq N01_MYSQL_RACE_PASS "$race_log"
+          grep -Fxq N04_SMTP_MYSQL_RACE_PASS "$race_log"
 
       - name: Профиль истории и счётчика уведомлений на MySQL
         run: |
@@ -533,6 +550,7 @@ jobs:
       SESSION_DRIVER: array
       QUEUE_CONNECTION: sync
       MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
     steps:
       - uses: actions/checkout@v4
         with:
