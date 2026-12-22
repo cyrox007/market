@@ -322,7 +322,7 @@ class ProductVariantGroupAdminActionsTest extends TestCase
             $this->assertNotNull($modal);
             $this->assertSame('Предложение больше недоступно', (string) $modal->getModalHeading());
             $this->assertNull($modal->getModalSubmitAction());
-            $components = array_values($page->instance()->getMountedActionSchema()->getComponents());
+            $components = array_values($page->instance()->getSchema('mountedActionSchema0')->getComponents());
             $this->assertCount(1, $components);
             $this->assertInstanceOf(\Filament\Forms\Components\Placeholder::class, $components[0]);
             $this->assertStringContainsString($draft, (string) $components[0]->getContent());
