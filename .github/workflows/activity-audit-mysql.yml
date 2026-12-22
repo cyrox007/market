@@ -75,6 +75,8 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationInboxTest.php
+          vendor/bin/phpunit tests/Feature/Services/NewOrderStaffNotificationTest.php
+          vendor/bin/phpunit tests/Feature/Shipping/PilotCheckoutLifecycleTest.php
           if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then
             echo "Expected isolated MySQL CI services" >&2
             exit 1
@@ -475,3 +477,100 @@ jobs:
           path: /tmp/staff-inbox-http-profile/*.json
           if-no-files-found: ignore
           retention-days: 7
+
+  n03-checkout-profile:
+    # Тяжёлый сравнительный профиль конкретного среза; функциональные тесты выше
+    # остаются обязательными и для следующих веток, и после интеграции.
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/n03-new-order-staff-notifications'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/checkout@v4
+        with:
+          ref: c40b9d3178849be98ccc504d4c443f1d49ad3fa8
+          path: .n03-baseline
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - name: Один сценарий checkout на двух точных SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/n03-checkout
+          git rev-parse HEAD > /tmp/n03-checkout/after.sha
+          git -C .n03-baseline rev-parse HEAD > /tmp/n03-checkout/before.sha
+          for file in tests/Feature/Shipping/PilotCheckoutLifecycleTest.php tests/Manual/N03CheckoutProfileTest.php; do
+            cp "services/backend/$file" ".n03-baseline/services/backend/$file"
+          done
+          for variant in before after; do
+            dir=services/backend
+            if [[ "$variant" = before ]]; then dir=".n03-baseline/$dir"; fi
+            (
+              cd "$dir"
+              composer install --no-interaction --prefer-dist --no-progress
+              cp .env.example .env
+              php artisan key:generate
+              export N03_PROFILE_VARIANT="$variant"
+              export N03_PROFILE_OUTPUT="/tmp/n03-checkout/$variant.ndjson"
+              vendor/bin/phpunit tests/Manual/N03CheckoutProfileTest.php --filter test_profile_checkout
+              test -s "$N03_PROFILE_OUTPUT"
+            )
+          done
+          python3 - <<'PY'
+          import json, pathlib, statistics
+          root = pathlib.Path('/tmp/n03-checkout')
+          result = {}
+          for variant in ['before', 'after']:
+              rows = [json.loads(x) for x in (root / f'{variant}.ndjson').read_text().splitlines()]
+              assert len(rows) == 12
+              result[variant] = {'sha': (root / f'{variant}.sha').read_text().strip(), 'sizes': {}}
+              for size in [0,1,4,10]:
+                  group = [x for x in rows if x['recipients'] == size]
+                  assert len(group) == 3
+                  keys = ['checkout_ms','checkout_sql','transaction_ms','processing_ms','processing_sql','recipient_sql']
+                  result[variant]['sizes'][size] = {
+                      key: None if group[0][key] is None else {
+                          'median': statistics.median(x[key] for x in group),
+                          'min': min(x[key] for x in group), 'max': max(x[key] for x in group),
+                      } for key in keys
+                  }
+          (root / 'summary.json').write_text(json.dumps(result, indent=2))
+          print(json.dumps(result, indent=2))
+          PY
+      - name: Upload N03 checkout evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: n03-checkout-profile
+          path: /tmp/n03-checkout/
+          if-no-files-found: ignore

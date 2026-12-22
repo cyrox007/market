@@ -96,12 +96,27 @@ final class StaffNotifications
                         ->getDatabaseMessage();
                     $data['category'] = $definition['category'];
                     $seen = [];
+                    $subscriptions = app(StaffNotificationSubscriptions::class);
+                    $preferences = $subscriptions->preferencesFor($event->type);
                     foreach ($type->recipients($event->payload) as $recipient) {
                         $userId = $recipient->getKey();
                         if (isset($seen[$userId]) || ! $this->allows($type, $recipient, $event->payload)) {
                             continue;
                         }
                         $seen[$userId] = true;
+                        $settings = $preferences[$userId] ?? [];
+                        $inbox = $subscriptions->channelEnabled($settings, StaffNotificationSubscriptions::INBOX, $definition['inbox'] ?? true);
+                        $channels = [];
+                        foreach ($definition['channels'] as $name => $default) {
+                            if ($this->registry->channel($name) && $subscriptions->channelEnabled($settings, $name, $default)) {
+                                $channels[] = $name;
+                            }
+                        }
+                        if (! $inbox && $channels === []) {
+                            continue;
+                        }
+                        $recipientData = $data;
+                        $recipientData['staff_inbox_visible'] = $inbox;
                         $notificationId = (string) Str::uuid();
                         DatabaseNotification::query()->upsert([
                             'id' => $notificationId,
@@ -109,14 +124,11 @@ final class StaffNotifications
                             'staff_event_id' => $event->id,
                             'notifiable_type' => $recipient->getMorphClass(),
                             'notifiable_id' => $userId,
-                            'data' => json_encode($data, JSON_THROW_ON_ERROR),
+                            'data' => json_encode($recipientData, JSON_THROW_ON_ERROR),
                         ], ['staff_event_id', 'notifiable_type', 'notifiable_id'], ['staff_event_id']);
 
                         $notificationId = $recipient->notifications()->where('staff_event_id', $event->id)->value('id');
-                        foreach ($definition['channels'] as $name => $default) {
-                            if (! $this->registry->channel($name) || ! $this->enabled($recipient, $event->type, $name, $default)) {
-                                continue;
-                            }
+                        foreach ($channels as $name) {
                             StaffNotificationDelivery::query()->upsert([
                                 'notification_id' => $notificationId,
                                 'channel' => $name,
@@ -302,6 +314,7 @@ final class StaffNotifications
         $defaults = $type->definition()['channels'];
         if (! array_key_exists($row->channel, $defaults)
             || ! $this->allows($type, $recipient, $event->payload)
+            || ! app(StaffNotificationSubscriptions::class)->enabled($recipient, $event->type)
             || ! $this->enabled($recipient, $event->type, $row->channel, $defaults[$row->channel])) {
             return null;
         }
@@ -318,7 +331,8 @@ final class StaffNotifications
         $access = new StaffNotificationAccess($this->registry);
         $user = $access->freshRecipient($user);
         $notification = $user?->notifications()
-            ->whereNotNull('staff_event_id')->whereNotNull('created_at')->where('data->format', 'filament')->find($id);
+            ->whereNotNull('staff_event_id')->whereNotNull('created_at')->where('data->format', 'filament')
+            ->where(fn ($query) => $query->whereNull('data->staff_inbox_visible')->orWhere('data->staff_inbox_visible', true))->find($id);
         $event = $notification ? StaffNotificationEvent::query()->find($notification->staff_event_id) : null;
 
         return $event && $notification->type === $event->type && $access->allowsEvent($event, $user)

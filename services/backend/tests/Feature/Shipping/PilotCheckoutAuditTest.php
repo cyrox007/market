@@ -60,6 +60,7 @@ class PilotCheckoutAuditTest extends TestCase
         if (! $covered) {
             $response->assertUnprocessable();
             $this->assertSame(0, Order::count());
+            $this->assertDatabaseCount('staff_notification_events', 0);
             $this->assertEquals(5, $warehouse->productStocks()->first()->quantity);
             return;
         }

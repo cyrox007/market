@@ -18,6 +18,7 @@ class DirectCheckoutTest extends TestCase
             ->assertJsonPath('subtotal', 2000);
         $this->assertDatabaseCount('one_click_leads', 0);
         $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('staff_notification_events', 0);
     }
 
     public function test_one_click_exposes_selected_sku_colors_without_changing_submit_items(): void

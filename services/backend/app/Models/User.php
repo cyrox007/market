@@ -10,6 +10,7 @@ use App\Models\Order\Order;
 use App\Support\UserName;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -135,6 +136,12 @@ class User extends Authenticatable implements FilamentUser
     public function isStaff(): bool
     {
         return $this->hasAnyRole(self::STAFF_ROLES);
+    }
+
+    /** Кандидаты, соответствующие штатному допуску admin_sv; сам canAccessPanel проверяется отдельно. */
+    public function scopeStaffCandidates(Builder $query): Builder
+    {
+        return $query->whereHas('roles', static fn ($roles) => $roles->whereIn('roles.name', self::STAFF_ROLES));
     }
 
     /**
