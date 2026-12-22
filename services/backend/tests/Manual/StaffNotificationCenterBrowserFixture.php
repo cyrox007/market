@@ -7,6 +7,7 @@ use App\Services\StaffNotifications\LinksStaffNotificationTarget;
 use App\Services\StaffNotifications\StaffNotificationTarget;
 use App\Services\StaffNotifications\StaffNotifications;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Support\Facades\DB;
@@ -85,6 +86,19 @@ if (PHP_SAPI === 'cli-server') {
 
     define('LARAVEL_START', microtime(true));
     $historyQueries = 0;
+    $app->afterBootstrapping(LoadConfiguration::class, static function (): void {
+        // AppServiceProvider уже в boot() создаёт RateLimiter; настраиваем его до загрузки провайдеров.
+        // Сессии и их блокировки по-прежнему используют SQLite.
+        config([
+            'database.redis.client' => 'predis',
+            'cache.stores.staff-smoke-limiter' => [
+                'driver' => 'redis',
+                'connection' => 'cache',
+                'prefix' => 'market-staff-browser-limiter:',
+            ],
+            'cache.limiter' => 'staff-smoke-limiter',
+        ]);
+    });
     $app->booted(static function () use ($register, &$historyQueries): void {
         $register();
         DB::listen(static function (QueryExecuted $query) use (&$historyQueries): void {
@@ -130,6 +144,8 @@ if (PHP_SAPI === 'cli-server') {
                 'class' => $cause::class,
                 'code' => $safeCode((string) $cause->getCode()),
                 'sqlstate' => $cause instanceof PDOException ? $safeCode((string) ($cause->errorInfo[0] ?? '')) : null,
+                'driver_code' => $cause instanceof PDOException && is_int($cause->errorInfo[1] ?? null)
+                    ? $cause->errorInfo[1] : null,
                 'at' => $relativeLocation($cause->getFile(), $cause->getLine()),
                 'frames' => $frames,
             ];
