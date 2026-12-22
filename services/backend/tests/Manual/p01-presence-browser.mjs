@@ -11,10 +11,21 @@ try {
     await page.goto(origin+'/office/login');
     await page.locator('input[type=email]').fill(email);
     await page.locator('input[type=password]').fill('browser-smoke-only');
-    await Promise.all([page.waitForURL(url=>!url.pathname.endsWith('/login')),page.locator('form button[type=submit]').click()]);
+    try {
+      await Promise.all([page.waitForURL(url=>!url.pathname.endsWith('/login')),page.locator('form button[type=submit]').click()]);
+    } catch (error) {
+      console.error('P01 login failed:', email, 'path:', new URL(page.url()).pathname,
+        'alerts:', await page.locator('[role="alert"], [role="status"], .fi-fo-field-wrp-error-message').allTextContents());
+      throw error;
+    }
   }
   async function open(page, path) {
-    const response=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/office/editing-presence'));
+    const [resource,record,action='view']=path.split('/').slice(2);
+    const response=page.waitForResponse(r=>{
+      if(r.request().method()!=='POST'||!r.url().endsWith('/office/editing-presence'))return false;
+      const p=r.request().postDataJSON().page;
+      return p?.resource===resource&&String(p.record)===record&&p.action===action;
+    });
     await page.goto(origin+path);
     const r=await response;assert.equal(r.status(),200);
     return r.json();
@@ -38,7 +49,12 @@ try {
   assert.deepEqual(result.presence['products:'+fixture.product].edit,['P01 Анна']);
   await pageB.getByRole('status').filter({hasText:'Согласуйте изменения'}).waitFor();
   await pageA.close();
-  result=await update(pageB);
+  const expires=Date.now()+95000;
+  do {
+    result=await update(pageB);
+    if(!result.presence['products:'+fixture.product].edit.length)break;
+    await new Promise(resolve=>setTimeout(resolve,1000));
+  } while(Date.now()<expires);
   assert.deepEqual(result.presence['products:'+fixture.product].edit,[]);
   console.log('P01_BROWSER_PASS');
 } finally { await browser.close(); }

@@ -130,6 +130,10 @@ jobs:
             exit 1
           fi
 
+          # P01 has two fresh operator logins; isolate the fixture's rate-limit
+          # budget from the preceding five N02 browser scenarios in this CI only.
+          php artisan cache:clear
+          redis-cli -n 1 --scan --pattern '*market-staff-browser-limiter:*' | xargs -r redis-cli -n 1 del
           if ! node tests/Manual/p01-presence-browser.mjs; then
             tail -80 /tmp/market-admin-browser-server.log
             exit 1
