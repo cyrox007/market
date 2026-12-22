@@ -24,6 +24,16 @@ final class StaffNotificationAccess
         return $this->canAccessPanel($user) && $type->allows($user, $payload);
     }
 
+    /** Тип доступен в настройках только при явно определённой проверке
+     * на уровне типа; сообщения и права на конкретные записи остаются отдельными.
+     */
+    public function allowsPreferences(EventType $event, User $user): bool
+    {
+        return $this->canAccessPanel($user)
+            && $event instanceof ConfiguresStaffNotificationPreferences
+            && $event->allowsPreferences($user);
+    }
+
     public function allowsEvent(StaffNotificationEvent $event, User $user): bool
     {
         $type = $this->registeredType($event->type);

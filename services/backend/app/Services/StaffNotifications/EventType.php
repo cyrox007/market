@@ -8,7 +8,7 @@ interface EventType
 {
     public function code(): string;
 
-    /** @return array{title: string, description: string, category: string, channels: array<string, bool>, inbox?: bool, action?: string} */
+    /** @return array{title: string, description: string, category: string, channels: array<string, bool>, inbox?: bool, subscribed?: bool, action?: string} */
     public function definition(): array;
 
     /** Проверяет схему и возвращает только разрешённые поля. */

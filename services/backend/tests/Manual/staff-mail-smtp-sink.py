@@ -98,7 +98,21 @@ class SMTP(socketserver.StreamRequestHandler):
                 with lock, open(output, 'a', encoding='utf-8') as capture:
                     capture.write(json.dumps(row, ensure_ascii=False) + '\n')
                 # Окно для двух воркеров MySQL; реальный 250 после DATA.
-                time.sleep(0.3)
+                barrier = os.environ.get('STAFF_SUBSCRIPTION_SMTP_BARRIER')
+                if barrier and os.path.exists(barrier + '.armed'):
+                    # N05-R01: only loopback CI. Hold final ACK after DATA to
+                    # exercise the already-started SMTP boundary, not a DB lock.
+                    with open(barrier + '.ready', 'w', encoding='utf-8'):
+                        pass
+                    deadline = time.monotonic() + 4
+                    while not os.path.exists(barrier + '.release'):
+                        if time.monotonic() >= deadline:
+                            return
+                        time.sleep(0.01)
+                    if os.path.exists(barrier + '.drop'):
+                        return
+                else:
+                    time.sleep(0.3)
                 self.reply(b'250 accepted')
                 sender_ok = recipient_ok = False
             elif command == b'rset':

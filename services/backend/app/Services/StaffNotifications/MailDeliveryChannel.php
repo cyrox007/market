@@ -6,7 +6,7 @@ use App\Models\StaffNotificationEvent;
 use App\Models\User;
 use App\Services\Mail\MailEventService;
 
-final class MailDeliveryChannel implements ContextualDeliveryChannel
+final class MailDeliveryChannel implements ContextualDeliveryChannel, DescribesStaffNotificationChannel
 {
     public function __construct(
         private MailEventService $mail,
@@ -16,6 +16,16 @@ final class MailDeliveryChannel implements ContextualDeliveryChannel
     public function name(): string
     {
         return 'mail';
+    }
+
+    public function preferenceLabel(): string
+    {
+        return 'Электронная почта';
+    }
+
+    public function systemAvailable(): bool
+    {
+        return StaffMailActivation::current() !== null;
     }
 
     public function accepts(User $recipient): bool

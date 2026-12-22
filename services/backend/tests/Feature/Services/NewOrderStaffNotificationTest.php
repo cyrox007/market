@@ -6,6 +6,9 @@ use App\Filament\Resources\Orders\OrderResource;
 use App\Livewire\StaffNotificationCenter;
 use App\Models\Order\Order;
 use App\Models\StaffNotificationEvent;
+use App\Models\StaffNotificationPreference;
+use App\Services\StaffNotifications\StaffNotificationClock;
+use Carbon\CarbonImmutable;
 use App\Models\User;
 use App\Services\StaffNotifications\NewOrderEvent;
 use App\Services\StaffNotifications\StaffNotificationInbox;
@@ -44,6 +47,21 @@ final class NewOrderStaffNotificationTest extends TestCase
 
     private function register(Order $order): StaffNotificationEvent
     {
+        // Две операции могут попадать в один миллисекундный tick SQLite.
+        // Старый сценарий ожидает именно новое событие после подписки.
+        $cutoff = StaffNotificationPreference::query()->max('enabled_since');
+        if ($cutoff !== null) {
+            $limit = hrtime(true) + 2_000_000_000;
+            $expression = StaffNotificationClock::databaseTimestamp()->getValue(DB::connection()->getQueryGrammar());
+            do {
+                $stamp = DB::query()->selectRaw($expression.' as stamp')->first()->stamp;
+                if (CarbonImmutable::parse($stamp, 'UTC')->greaterThan(CarbonImmutable::parse($cutoff, 'UTC'))) {
+                    break;
+                }
+            } while (hrtime(true) < $limit);
+            $this->assertTrue(CarbonImmutable::parse($stamp, 'UTC')->greaterThan(CarbonImmutable::parse($cutoff, 'UTC')));
+        }
+
         return app(StaffNotifications::class)->register(NewOrderEvent::CODE, (string) $order->id, ['order_id' => $order->id, 'private' => 'omit']);
     }
 

@@ -5,7 +5,6 @@ namespace App\Services\StaffNotifications;
 use App\Jobs\DeliverStaffNotification;
 use App\Models\StaffNotificationDelivery;
 use App\Models\StaffNotificationEvent;
-use App\Models\StaffNotificationPreference;
 use App\Models\User;
 use Filament\Notifications\Notification as FilamentNotification;
 use Illuminate\Notifications\DatabaseNotification;
@@ -39,6 +38,8 @@ final class StaffNotifications
             // Снимок эпохи при регистрации исходного факта. Повторный register
             // обновляет только event_key и не может включить почту задним числом.
             'mail_activation_id' => StaffMailActivation::current(),
+            // Часы БД в момент записи исходного события, без снимков подписчиков.
+            'registered_at' => StaffNotificationClock::databaseTimestamp(),
             'available_at' => now(),
         ], ['event_key'], ['event_key']);
 
@@ -126,24 +127,33 @@ final class StaffNotifications
                         ->body(e($message['body']))
                         ->getDatabaseMessage();
                     $data['category'] = $definition['category'];
-                    $seen = [];
-                    $subscriptions = app(StaffNotificationSubscriptions::class);
-                    $preferences = $subscriptions->preferencesFor($event->type);
+                    $recipients = [];
                     foreach ($type->recipients($event->payload) as $recipient) {
                         $userId = $recipient->getKey();
-                        if (isset($seen[$userId]) || ! $this->allows($type, $recipient, $event->payload)) {
+                        if (! isset($recipients[$userId]) && $this->allows($type, $recipient, $event->payload)) {
+                            $recipients[$userId] = $recipient;
+                        }
+                    }
+
+                    // Отбор не начинает рассылку. Согласуем начало формирования
+                    // с записью подписки, затем читаем актуальные строки (не RR-снимок).
+                    $subscriptions = app(StaffNotificationSubscriptions::class);
+                    $preferences = $subscriptions->lockDeliveryPreferencesFor($event->type, array_keys($recipients));
+                    $registeredAt = StaffNotificationClock::eventRegisteredAt($event);
+                    $subscribed = $definition['subscribed'] ?? true;
+                    foreach ($recipients as $userId => $recipient) {
+                        if (! array_key_exists($userId, $preferences)) {
                             continue;
                         }
-                        $seen[$userId] = true;
-                        $settings = $preferences[$userId] ?? [];
-                        $inbox = $subscriptions->channelEnabled($settings, StaffNotificationSubscriptions::INBOX, $definition['inbox'] ?? true);
+                        $settings = $preferences[$userId];
+                        $inbox = $subscriptions->channelAllowedForEvent($settings, StaffNotificationSubscriptions::INBOX, $definition['inbox'] ?? true, $registeredAt, $subscribed);
                         $channels = [];
                         foreach ($definition['channels'] as $name => $default) {
                             if ($name === 'mail' && ! StaffMailActivation::allows($event)) {
                                 continue;
                             }
                             $channel = $this->registry->channel($name);
-                            if ($channel && $subscriptions->channelEnabled($settings, $name, $default)
+                            if ($channel && $subscriptions->channelAllowedForEvent($settings, $name, $default, $registeredAt, $subscribed)
                                 && (! $channel instanceof ContextualDeliveryChannel || $channel->accepts($recipient))) {
                                 $channels[] = $name;
                             }
@@ -373,7 +383,8 @@ final class StaffNotifications
             return $this->skipDelivery($row, 'event_type_missing');
         }
 
-        $defaults = $type->definition()['channels'];
+        $definition = $type->definition();
+        $defaults = $definition['channels'];
         if ($row->channel === 'mail' && ! StaffMailActivation::allows($event)) {
             return $this->skipDelivery($row, 'mail_activation_mismatch');
         }
@@ -383,8 +394,13 @@ final class StaffNotifications
         if (! $this->allows($type, $recipient, $event->payload)) {
             return $this->skipDelivery($row, 'access_revoked');
         }
-        if (! app(StaffNotificationSubscriptions::class)->enabled($recipient, $event->type)
-            || ! $this->enabled($recipient, $event->type, $row->channel, $defaults[$row->channel])) {
+        $subscriptions = app(StaffNotificationSubscriptions::class);
+        // Lease сам по себе не разрешает отправку. Тот же guard, что при
+        // формировании, сохраняется до фиксации attempt_started_at.
+        $preferences = $subscriptions->lockDeliveryPreferencesFor($event->type, [$recipient->getKey()]);
+        if (! array_key_exists($recipient->getKey(), $preferences)
+            || ! $subscriptions->channelAllowedForEvent($preferences[$recipient->getKey()], $row->channel, $defaults[$row->channel],
+            StaffNotificationClock::eventRegisteredAt($event), $definition['subscribed'] ?? true)) {
             return $this->skipDelivery($row, 'subscription_disabled');
         }
 
@@ -495,12 +511,6 @@ final class StaffNotifications
     private function allows(EventType $type, User $user, array $payload): bool
     {
         return (new StaffNotificationAccess($this->registry))->allows($type, $user, $payload);
-    }
-
-    private function enabled(User $user, string $type, string $channel, bool $default): bool
-    {
-        return StaffNotificationPreference::query()->where('user_id', $user->getKey())
-            ->where('event_type', $type)->where('channel', $channel)->first()?->enabled ?? $default;
     }
 
     private function due(StaffNotificationDelivery|StaffNotificationEvent $row): bool

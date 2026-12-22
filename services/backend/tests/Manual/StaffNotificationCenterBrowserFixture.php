@@ -93,7 +93,7 @@ if (PHP_SAPI === 'cli-server') {
         // предыдущего теста. В пределах одного сценария лимиты остаются штатными,
         // включая повторный вход и несколько вкладок.
         $scenario = (string) ($_SERVER['HTTP_X_STAFF_SMOKE_SCENARIO'] ?? '');
-        $suffix = preg_match('/\A[1-6]\z/', $scenario) === 1 ? $scenario : 'admin-session';
+        $suffix = preg_match('/\A[1-9]\z/', $scenario) === 1 ? $scenario : 'admin-session';
         config([
             // SQLite DEFERRED может получить SQLITE_BUSY при повышении read→write
             // в двух PHP-воркерах (наблюдалось на pivot save). На изолированном
@@ -131,6 +131,30 @@ if (PHP_SAPI === 'cli-server') {
         });
     });
     $request = Request::capture();
+    // Отдельная строго тестовая инъекция HTTP 429: на штатном Livewire update
+    // нет лимита именно N05. Проверяем обработку ответа, а не утверждаем
+    // существование production throttle для персональных настроек.
+    if (getenv('STAFF_PREFERENCES_SMOKE') === '1' && $request->isMethod('POST')
+        && $request->is('livewire/update') && $request->header('X-Staff-Smoke-Preference-Status') === '429'
+        && in_array($request->header('X-Staff-Smoke-Scenario'), ['7', '8', '9'], true)) {
+        $body = json_decode($request->getContent(), true);
+        $preferenceCall = false;
+        foreach (($body['components'] ?? []) as $component) {
+            foreach (($component['calls'] ?? []) as $call) {
+                if (in_array($call['method'] ?? '', ['setEvent', 'setChannel'], true)) {
+                    $preferenceCall = true;
+                }
+            }
+        }
+        if ($preferenceCall) {
+            http_response_code(429);
+            header('Content-Type: application/json');
+            header('Retry-After: 1');
+            header('Cache-Control: no-store');
+            echo json_encode(['message' => 'Изолированный тест HTTP 429'], JSON_THROW_ON_ERROR);
+            return true;
+        }
+    }
     $coordination = getenv('STAFF_SMOKE_OVERLAP_DIR');
     $expectedDirectory = dirname((string) getenv('DB_DATABASE')).'/market-staff-overlap';
     if ($coordination !== $expectedDirectory || ! is_dir($coordination)) {

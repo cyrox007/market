@@ -16,6 +16,8 @@ use App\Services\StaffNotifications\RetryableDeliveryFailure;
 use App\Services\StaffNotifications\StaffNotificationInbox;
 use App\Services\StaffNotifications\StaffNotifications;
 use App\Services\StaffNotifications\StaffNotificationSubscriptions;
+use App\Services\StaffNotifications\StaffNotificationClock;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
@@ -105,6 +107,221 @@ final class StaffMailDeliveryTest extends TestCase
         $notification = $recipient->notifications()->where('staff_event_id', $event->id)->sole();
 
         return StaffNotificationDelivery::query()->where('notification_id', $notification->id)->where('channel', 'mail')->sole();
+    }
+
+
+    private function preference(User $user, string $channel): StaffNotificationPreference
+    {
+        return StaffNotificationPreference::query()->where('user_id', $user->id)
+            ->where('event_type', NewOrderEvent::CODE)->where('channel', $channel)->sole();
+    }
+
+    private function awaitDatabaseClockAfter(string $cutoff): void
+    {
+        $limit = hrtime(true) + 2_000_000_000;
+        $grammar = DB::connection()->getQueryGrammar();
+        $expression = StaffNotificationClock::databaseTimestamp()->getValue($grammar);
+        do {
+            $stamp = DB::query()->selectRaw($expression.' as stamp')->first()->stamp;
+            if (CarbonImmutable::parse($stamp, 'UTC')->greaterThan(CarbonImmutable::parse($cutoff, 'UTC'))) {
+                return;
+            }
+        } while (hrtime(true) < $limit);
+
+        $this->fail('Часы изолированной БД не перешли границу подписки.');
+    }
+
+    public function test_delayed_global_optout_is_not_replayed_when_resubscribing_before_worker(): void
+    {
+        $recipient = $this->recipient();
+        $service = app(StaffNotifications::class);
+        $settings = app(StaffNotificationSubscriptions::class);
+        $settings->setEnabled($recipient, NewOrderEvent::CODE, false);
+        $missedOrder = Order::factory()->create();
+        $missedEvent = $this->registerOrder($missedOrder);
+        $this->assertNull($missedEvent->processed_at);
+        $settings->setEnabled($recipient, NewOrderEvent::CODE, true);
+
+        // На исходной реализации N04 здесь формировалось уведомление:
+        // воркер видел только текущее enabled=true вместо момента регистрации.
+        $service->processEvent($missedEvent->id);
+        $this->assertSame(0, $recipient->notifications()->count());
+        $this->assertDatabaseCount('staff_notification_deliveries', 0);
+        $this->assertNotNull($missedEvent->fresh()->processed_at);
+
+        $cutoff = $this->preference($recipient, '*')->enabled_since;
+        $this->assertNotNull($cutoff);
+        $registered = $missedEvent->getRawOriginal('registered_at');
+        $this->assertNotNull($registered);
+        $this->assertTrue(CarbonImmutable::parse($registered, 'UTC')->lessThanOrEqualTo(CarbonImmutable::parse($cutoff, 'UTC')));
+        // Повторная регистрация сохраняет исходный watermark.
+        $again = $this->registerOrder($missedOrder);
+        $this->assertSame($missedEvent->id, $again->id);
+        $this->assertSame($registered, $again->getRawOriginal('registered_at'));
+
+        // Проверяем повторный true после реального продвижения часов БД:
+        // он не должен поднимать границу и терять уже допустимые события.
+        $this->awaitDatabaseClockAfter($cutoff);
+        $freshOrder = Order::factory()->create();
+        $freshEvent = $this->registerOrder($freshOrder);
+        $this->assertTrue(CarbonImmutable::parse($freshEvent->registered_at, 'UTC')->greaterThan(CarbonImmutable::parse($cutoff, 'UTC')));
+        $settings->setEnabled($recipient, NewOrderEvent::CODE, true);
+        $this->assertSame($cutoff, $this->preference($recipient, '*')->enabled_since);
+        $this->assertSame(1, StaffNotificationPreference::query()->where('user_id', $recipient->id)->count());
+        $service->processEvent($missedEvent->id);
+        $service->processEvent($freshEvent->id);
+        $this->assertSame(1, $recipient->notifications()->count());
+        $delivery = $this->deliveryFor($recipient, $freshOrder);
+        $this->mock(MailEventService::class)->shouldReceive('sendStaffNotification')->once()
+            ->withArgs(fn (string $code, string $address, array $variables, string $url, string $key) =>
+                $key === $delivery->notification_id.':mail');
+        $this->recoverAndWork();
+        $this->assertNotNull($delivery->fresh()->sent_at);
+    }
+
+    public function test_delayed_channel_events_use_individual_cutoffs_and_other_channel_stays_enabled(): void
+    {
+        $recipient = $this->recipient();
+        $service = app(StaffNotifications::class);
+        $settings = app(StaffNotificationSubscriptions::class);
+
+        $settings->setChannelEnabled($recipient, NewOrderEvent::CODE, 'mail', false);
+        $mailOffOrder = Order::factory()->create();
+        $mailOff = $this->registerOrder($mailOffOrder);
+        $settings->setChannelEnabled($recipient, NewOrderEvent::CODE, 'mail', true);
+        $service->processEvent($mailOff->id);
+        $this->assertDatabaseCount('staff_notification_deliveries', 0);
+        $this->assertSame(1, app(StaffNotificationInbox::class)->unreadCountFor($recipient));
+        $mailCutoff = $this->preference($recipient, 'mail')->enabled_since;
+        $this->awaitDatabaseClockAfter($mailCutoff);
+
+        $settings->setChannelEnabled($recipient, NewOrderEvent::CODE, StaffNotificationSubscriptions::INBOX, false);
+        $inboxOffOrder = Order::factory()->create();
+        $inboxOff = $this->registerOrder($inboxOffOrder);
+        $settings->setChannelEnabled($recipient, NewOrderEvent::CODE, StaffNotificationSubscriptions::INBOX, true);
+        $service->processEvent($inboxOff->id);
+        $this->assertSame(1, app(StaffNotificationInbox::class)->unreadCountFor($recipient));
+        $hidden = $recipient->notifications()->where('staff_event_id', $inboxOff->id)->sole();
+        $this->assertFalse($hidden->data['staff_inbox_visible']);
+        $hiddenDelivery = $this->deliveryFor($recipient, $inboxOffOrder);
+        $inboxCutoff = $this->preference($recipient, StaffNotificationSubscriptions::INBOX)->enabled_since;
+        $this->awaitDatabaseClockAfter($inboxCutoff);
+        $settings->setChannelEnabled($recipient, NewOrderEvent::CODE, 'mail', true);
+        $this->assertSame($mailCutoff, $this->preference($recipient, 'mail')->enabled_since);
+
+        $fresh = $this->enqueueOrder();
+        $freshDelivery = $this->deliveryFor($recipient, $fresh);
+        $keys = [$hiddenDelivery->notification_id.':mail', $freshDelivery->notification_id.':mail'];
+        $sent = [];
+        $this->mock(MailEventService::class)->shouldReceive('sendStaffNotification')->twice()
+            ->andReturnUsing(function (string $code, string $address, array $variables, string $url, string $key) use (&$sent): void {
+                $sent[] = $key;
+            });
+        $this->recoverAndWork();
+        $this->assertEqualsCanonicalizing($keys, $sent);
+        $this->assertSame(2, app(StaffNotificationInbox::class)->unreadCountFor($recipient));
+        $this->assertSame($inboxCutoff, $this->preference($recipient, StaffNotificationSubscriptions::INBOX)->enabled_since);
+        $this->assertDatabaseCount('staff_notification_deliveries', 2);
+    }
+
+    public function test_equal_cutoff_and_legacy_registration_are_never_treated_as_new_events(): void
+    {
+        $recipient = $this->recipient();
+        $settings = app(StaffNotificationSubscriptions::class);
+        $service = app(StaffNotifications::class);
+        $settings->setEnabled($recipient, NewOrderEvent::CODE, false);
+        $settings->setEnabled($recipient, NewOrderEvent::CODE, true);
+        $cutoff = $this->preference($recipient, '*')->enabled_since;
+        $this->assertNotNull($cutoff);
+        $this->awaitDatabaseClockAfter($cutoff);
+
+        // Принудительно воспроизводим одинаковый tick и запись из старой
+        // схемы с null вместо registered_at, не полагаясь на скорость SQLite.
+        $equal = $this->registerOrder(Order::factory()->create());
+        DB::table('staff_notification_events')->where('id', $equal->id)->update(['registered_at' => $cutoff]);
+        $legacy = $this->registerOrder(Order::factory()->create());
+        $created = CarbonImmutable::parse($cutoff, 'UTC')->subSecond()->format('Y-m-d H:i:s');
+        DB::table('staff_notification_events')->where('id', $legacy->id)->update(['registered_at' => null, 'created_at' => $created]);
+        $service->processEvent($equal->id);
+        $service->processEvent($legacy->id);
+        $this->assertNotNull($equal->fresh()->processed_at);
+        $this->assertNotNull($legacy->fresh()->processed_at);
+        $this->assertSame(0, $recipient->notifications()->count());
+        $this->assertDatabaseCount('staff_notification_deliveries', 0);
+    }
+
+    public function test_unstarted_delivery_is_not_replayed_after_global_or_channel_resubscribe(): void
+    {
+        $recipient = $this->recipient();
+        $service = app(StaffNotifications::class);
+        $settings = app(StaffNotificationSubscriptions::class);
+        $beforeGlobal = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $settings->setEnabled($recipient, NewOrderEvent::CODE, false);
+        $settings->setEnabled($recipient, NewOrderEvent::CODE, true);
+        $globalCutoff = $this->preference($recipient, '*')->enabled_since;
+        $this->awaitDatabaseClockAfter($globalCutoff);
+
+        $beforeChannel = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $token = $service->claimDelivery($beforeChannel->id);
+        $this->assertNotNull($token);
+        $settings->setChannelEnabled($recipient, NewOrderEvent::CODE, 'mail', false);
+        $settings->setChannelEnabled($recipient, NewOrderEvent::CODE, 'mail', true);
+        $this->assertNull($service->beginDelivery($beforeChannel->id, $token));
+        $channelCutoff = $this->preference($recipient, 'mail')->enabled_since;
+        $this->awaitDatabaseClockAfter($channelCutoff);
+
+        $fresh = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $this->mock(MailEventService::class)->shouldReceive('sendStaffNotification')->once()
+            ->withArgs(fn (string $code, string $address, array $variables, string $url, string $key) =>
+                $key === $fresh->notification_id.':mail');
+        $this->recoverAndWork();
+        foreach ([$beforeGlobal, $beforeChannel] as $previous) {
+            $this->assertNotNull($previous->fresh()->skipped_at);
+            $this->assertSame(0, (int) $previous->fresh()->attempts);
+            $this->assertNull($previous->fresh()->sent_at);
+        }
+        $this->assertNotNull($fresh->fresh()->sent_at);
+        // Старые персональные уведомления остаются в истории центра.
+        $this->assertSame(3, app(StaffNotificationInbox::class)->unreadCountFor($recipient));
+        $this->assertDatabaseCount('staff_notification_deliveries', 3);
+    }
+
+    public function test_subscription_switch_does_not_change_sent_started_or_uncertain_delivery(): void
+    {
+        $recipient = $this->recipient();
+        $service = app(StaffNotifications::class);
+        $settings = app(StaffNotificationSubscriptions::class);
+        $sent = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $started = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $uncertain = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $sentToken = $service->claimDelivery($sent->id);
+        $startedToken = $service->claimDelivery($started->id);
+        $uncertainToken = $service->claimDelivery($uncertain->id);
+        $this->assertNotNull($sentToken);
+        $this->assertNotNull($startedToken);
+        $this->assertNotNull($uncertainToken);
+        $this->assertNotNull($service->beginDelivery($sent->id, $sentToken));
+        $this->assertNotNull($service->beginDelivery($started->id, $startedToken));
+        $this->assertNotNull($service->beginDelivery($uncertain->id, $uncertainToken));
+        $this->assertTrue($service->finishDelivery($sent->id, $sentToken, null));
+        $this->assertTrue($service->finishDelivery($uncertain->id, $uncertainToken, new MailDeliveryException('Результат SMTP неизвестен')));
+        $sentBefore = $sent->fresh()->toArray();
+        $uncertainBefore = $uncertain->fresh()->toArray();
+        $settings->setEnabled($recipient, NewOrderEvent::CODE, false);
+        $settings->setChannelEnabled($recipient, NewOrderEvent::CODE, 'mail', false);
+        $settings->setEnabled($recipient, NewOrderEvent::CODE, true);
+        $settings->setChannelEnabled($recipient, NewOrderEvent::CODE, 'mail', true);
+        $this->mock(MailEventService::class)->shouldReceive('sendStaffNotification')->never();
+        $this->recoverAndWork();
+        $this->assertSame($startedToken, $started->fresh()->lease_token);
+        $this->assertNotNull($started->fresh()->attempt_started_at);
+        $this->assertNull($started->fresh()->skipped_at);
+        $this->assertTrue($service->finishDelivery($started->id, $startedToken, null));
+        $this->assertNotNull($started->fresh()->sent_at);
+        $this->assertSame($sentBefore, $sent->fresh()->toArray());
+        $this->assertSame($uncertainBefore, $uncertain->fresh()->toArray());
+        $this->assertFalse($service->reopenDelivery($uncertain->id));
+        $this->assertSame(3, app(StaffNotificationInbox::class)->unreadCountFor($recipient));
     }
 
     public function test_delayed_events_registered_before_activation_never_generate_mail_and_preferences_survive(): void
