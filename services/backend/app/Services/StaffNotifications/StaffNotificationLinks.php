@@ -53,11 +53,25 @@ final class StaffNotificationLinks
             return null;
         }
 
-        // Для фонового обработчика доступ проверяет тип события и политика получателя,
-        // а не Filament::auth(), которого у фонового процесса нет.
-        $model = $resource::getModel();
-        $query = $session ? $resource::getEloquentQuery() : $model::query();
+        // Внешний канал не имеет права автоматически обходить область выборки ресурса.
+        // Тип события обязан явно предоставить запрос для конкретного получателя.
+        if (! $session && $target->recipientQuery === null) {
+            return null;
+        }
+        $query = $target->recipientQuery !== null
+            ? ($target->recipientQuery)($recipient)
+            : $resource::getEloquentQuery();
+        if (! $query instanceof \Illuminate\Database\Eloquent\Builder
+            || $query->getModel()::class !== $resource::getModel()) {
+            return null;
+        }
         $record = $query->whereKey($target->recordKey)->first();
+        // В HTTP дополнительно сохраняем штатную выборку страницы Filament
+        // даже при ошибке нового поставщика цели.
+        if ($record && $session && $target->recipientQuery !== null
+            && ! $resource::getEloquentQuery()->whereKey($record->getKey())->exists()) {
+            return null;
+        }
         if (! $record) {
             return null;
         }

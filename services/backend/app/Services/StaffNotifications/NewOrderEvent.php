@@ -5,6 +5,7 @@ namespace App\Services\StaffNotifications;
 use App\Filament\Resources\Orders\OrderResource;
 use App\Models\Order\Order;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
@@ -52,8 +53,7 @@ final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksSta
         try {
             // Отсекаем покупателей по существующему условию доступа к панели.
             // Конкретные полномочия проверяет политика, а не название роли.
-            yield from User::query()->whereHas('roles', fn ($query) =>
-                $query->whereIn('name', User::STAFF_ROLES)->where('guard_name', 'web'))
+            yield from User::query()->staffCandidates()
                 ->with(['permissions', 'roles.permissions'])->lazyById(200);
         } finally {
             $this->recipientOrder = null;
@@ -74,7 +74,7 @@ final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksSta
     {
         $ids = $events->map(fn ($event) => $event->payload['order_id'] ?? null)
             ->filter(fn ($id) => is_int($id) && $id > 0)->unique()->values();
-        $orders = Order::query()->whereKey($ids->all())->get()->keyBy('id');
+        $orders = self::orderScope()->whereKey($ids->all())->get()->keyBy('id');
 
         return $events->filter(function ($event) use ($orders, $user): bool {
             $order = $orders->get($event->payload['order_id'] ?? null);
@@ -98,7 +98,8 @@ final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksSta
         $id = $payload['order_id'] ?? null;
 
         return is_int($id) && $id > 0
-            ? new StaffNotificationTarget(OrderResource::class, $id, 'view', ['staff_notification' => 1])
+            ? new StaffNotificationTarget(OrderResource::class, $id, 'view', ['staff_notification' => 1],
+                recipientQuery: static fn (User $recipient): Builder => self::orderScope())
             : null;
     }
 
@@ -106,7 +107,15 @@ final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksSta
     {
         $id = $payload['order_id'] ?? null;
 
-        return is_int($id) && $id > 0 ? Order::query()->find($id) : null;
+        return is_int($id) && $id > 0 ? self::orderScope()->find($id) : null;
+    }
+
+    /** OrderResource не имеет сессионного или регионального ограничения строк.
+     * Один запрос ресурса используется для отбора, истории и фоновой ссылки.
+     */
+    private static function orderScope(): Builder
+    {
+        return OrderResource::getEloquentQuery();
     }
 
     private function allowsOrder(User $user, Order $order): bool
