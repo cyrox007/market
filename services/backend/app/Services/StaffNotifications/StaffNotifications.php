@@ -52,10 +52,32 @@ final class StaffNotifications
             $this->processEvent($id);
         }
 
-        $deliveries = StaffNotificationDelivery::query()->whereNull('sent_at')->whereNull('skipped_at')
+        $deliveries = $this->dueDeliveries()->orderBy('id')->limit($limit)->pluck('id');
+
+        return ['events' => $events->count(), 'deliveries' => $this->queueDeliveries($deliveries)];
+    }
+
+    /** После обработки конкретного события ставим его внешние каналы в ту же очередь.
+     * Потерянные задания по-прежнему восстанавливает recover().
+     */
+    public function queueEventDeliveries(int $eventId): int
+    {
+        $deliveries = $this->dueDeliveries()
+            ->whereIn('notification_id', DatabaseNotification::query()->where('staff_event_id', $eventId)->select('id'))
+            ->orderBy('id')->limit(500)->pluck('id');
+
+        return $this->queueDeliveries($deliveries);
+    }
+
+    private function dueDeliveries(): \Illuminate\Database\Eloquent\Builder
+    {
+        return StaffNotificationDelivery::query()->whereNull('sent_at')->whereNull('skipped_at')
             ->whereNull('failed_at')->where('available_at', '<=', now())
-            ->where(fn ($query) => $query->whereNull('lease_until')->orWhere('lease_until', '<=', now()))
-            ->orderBy('id')->limit($limit)->pluck('id');
+            ->where(fn ($query) => $query->whereNull('lease_until')->orWhere('lease_until', '<=', now()));
+    }
+
+    private function queueDeliveries(iterable $deliveries): int
+    {
         $queued = 0;
         $connection = config('queue.default');
         $driver = config('queue.connections.'.$connection.'.driver');
@@ -74,7 +96,7 @@ final class StaffNotifications
             }
         }
 
-        return ['events' => $events->count(), 'deliveries' => $queued];
+        return $queued;
     }
 
     public function processEvent(int $id): void
@@ -108,7 +130,9 @@ final class StaffNotifications
                         $inbox = $subscriptions->channelEnabled($settings, StaffNotificationSubscriptions::INBOX, $definition['inbox'] ?? true);
                         $channels = [];
                         foreach ($definition['channels'] as $name => $default) {
-                            if ($this->registry->channel($name) && $subscriptions->channelEnabled($settings, $name, $default)) {
+                            $channel = $this->registry->channel($name);
+                            if ($channel && $subscriptions->channelEnabled($settings, $name, $default)
+                                && (! $channel instanceof ContextualDeliveryChannel || $channel->accepts($recipient))) {
                                 $channels[] = $name;
                             }
                         }
@@ -302,27 +326,55 @@ final class StaffNotifications
         $recipient = $notification?->notifiable;
         $channel = $this->registry->channel($row->channel);
         if (! $event || ! $recipient instanceof User || ! $channel) {
-            return null;
+            return $this->skipDelivery($row, 'source_or_recipient_missing');
         }
 
         try {
             $type = $this->registry->event($event->type);
         } catch (InvalidArgumentException) {
-            return null;
+            return $this->skipDelivery($row, 'event_type_missing');
         }
 
         $defaults = $type->definition()['channels'];
-        if (! array_key_exists($row->channel, $defaults)
-            || ! $this->allows($type, $recipient, $event->payload)
-            || ! app(StaffNotificationSubscriptions::class)->enabled($recipient, $event->type)
+        if (! array_key_exists($row->channel, $defaults)) {
+            return $this->skipDelivery($row, 'channel_unregistered');
+        }
+        if (! $this->allows($type, $recipient, $event->payload)) {
+            return $this->skipDelivery($row, 'access_revoked');
+        }
+        if (! app(StaffNotificationSubscriptions::class)->enabled($recipient, $event->type)
             || ! $this->enabled($recipient, $event->type, $row->channel, $defaults[$row->channel])) {
-            return null;
+            return $this->skipDelivery($row, 'subscription_disabled');
+        }
+
+        // Для контекстного транспорта формируем безопасную цель и данные только
+        // после проверки доступа, не записывая адрес или письмо в журнал доставки.
+        if ($channel instanceof ContextualDeliveryChannel) {
+            if (! $channel->accepts($recipient)) {
+                return $this->skipDelivery($row, 'recipient_unavailable');
+            }
+            $message = $channel->prepare($event, $recipient, $type);
+            if ($message === null) {
+                return $this->skipDelivery($row, 'delivery_context_unavailable');
+            }
+        } else {
+            $message = $type->message($event->payload);
         }
 
         return [
             'channel' => $channel, 'recipient' => $recipient,
-            'message' => $type->message($event->payload), 'key' => $row->notification_id.':'.$row->channel,
+            'message' => $message, 'key' => $row->notification_id.':'.$row->channel,
         ];
+    }
+
+    private function skipDelivery(StaffNotificationDelivery $row, string $reason): null
+    {
+        logger()->info('Служебная доставка пропущена', [
+            'id' => $row->id, 'notification_id' => $row->notification_id,
+            'channel' => $row->channel, 'reason' => $reason,
+        ]);
+
+        return null;
     }
 
     /** Возвращает запись только владельцу с действующим доступом. */

@@ -101,6 +101,7 @@ jobs:
           CACHE_STORE: database
           QUEUE_CONNECTION: sync
           MAIL_MAILER: array
+          STAFF_NOTIFICATIONS_MAILER: array
           ACTIVITY_AUDIT_ENABLED: 'true'
           OPERATOR_DIAGNOSTICS_ENABLED: 'true'
         run: |
@@ -141,6 +142,20 @@ jobs:
             tail -80 /tmp/market-admin-browser-server.log
             exit 1
           fi
+          reset_browser_budget
+          export STAFF_MAIL_SMOKE=1
+          export STAFF_MAIL_SMOKE_CAPTURE="$(mktemp "$RUNNER_TEMP/n04-mail-capture.XXXXXX")"
+          ready="$STAFF_MAIL_SMOKE_CAPTURE.ready"
+          python3 tests/Manual/staff-mail-smtp-sink.py "$STAFF_MAIL_SMOKE_CAPTURE" "$ready" &
+          smtp_pid=$!
+          trap 'kill "$smtp_pid" 2>/dev/null || true; rm -f "$STAFF_MAIL_SMOKE_CAPTURE" "$ready"; kill -- "-$server_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..100}; do
+            [[ -s "$ready" ]] && break
+            kill -0 "$smtp_pid"
+            sleep 0.1
+          done
+          test -s "$ready"
+          node tests/Manual/staff-mail-browser.mjs
 
       - name: Upload staff center browser evidence
         if: always()

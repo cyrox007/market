@@ -29,6 +29,7 @@
         <env name="DB_DATABASE" value=":memory:"/>
         <env name="MEDIA_DISK" value="media_testing"/>
         <env name="MAIL_MAILER" value="array"/>
+        <env name="STAFF_NOTIFICATIONS_MAILER" value="array" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>

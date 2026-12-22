@@ -16,10 +16,11 @@ require __DIR__.'/../../vendor/autoload.php';
 require __DIR__.'/../Feature/Services/StaffNotificationsTest.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+require __DIR__.'/StaffMailSmokeFixture.php';
 
 // Laravel CLI по умолчанию отрисовывает исключение, но не гарантирует exit(1) у standalone-скрипта.
 set_exception_handler(static function (Throwable $failure): never {
-    fwrite(STDERR, $failure::class.': '.$failure->getMessage().PHP_EOL);
+    fwrite(STDERR, $failure::class.' at '.basename($failure->getFile()).':'.$failure->getLine().PHP_EOL);
     exit(1);
 });
 
@@ -71,6 +72,9 @@ if (isset($argv[1])) {
         });
     } elseif ($phase === 'new-order') {
         app(StaffNotifications::class)->processEvent((int) $subject);
+    } elseif ($phase === 'deliver-mail') {
+        configureStaffMailSmoke();
+        app(StaffNotifications::class)->processDelivery((int) $subject);
     } elseif ($phase === 'deliver') {
         $service->processDelivery((int) $subject);
     } else {
@@ -244,6 +248,32 @@ try {
         && $otherUser->notifications()->where('staff_event_id', $newOrder->id)->count() === 1,
         'N03: два MySQL-воркера создают по одному уведомлению сотрудникам с правами заказа');
     $newOrder->delete();
+
+    // N04: два настоящих MySQL-воркера, один mail lease, реальный SMTP loopback.
+    // N01 можно запускать отдельно, а обязательный CI N04 проверяет отдельный маркер.
+    if (getenv('STAFF_MAIL_SMOKE') === '1') {
+        configureStaffMailSmoke();
+        [$mailOrder, $mailStaff, $mailDelivery, $mailEvent] = createStaffMailSmokeOrder();
+        try {
+            $parallel('deliver-mail', (string) $mailDelivery->id);
+            app(StaffNotifications::class)->processDelivery($mailDelivery->id);
+            $mailDelivery->refresh();
+            $capture = file((string) getenv('STAFF_MAIL_SMOKE_CAPTURE'), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+            $check(is_array($capture) && count($capture) === 1, 'N04 T18: один SMTP DATA для двух конкурирующих воркеров и повторной обработки');
+            $received = json_decode($capture[0], true, 512, JSON_THROW_ON_ERROR);
+            $check($mailDelivery->sent_at !== null && $mailDelivery->attempts === 1 && ! $mailDelivery->uncertain_at
+                && ! $mailDelivery->failed_at && $received['accepted'] === true && $received['recipient_ok'] === true
+                && $received['subject_order'] === (string) $mailOrder->number
+                && $received['target'] === 'http://127.0.0.1:19845/office/orders/'.$mailOrder->id.'?staff_notification=1'
+                && $received['message_id_present'] === true && $received['no_buyer_data'] === true,
+                'N04: подтверждённая доставка одной постоянной записи и безопасная ссылка');
+            echo "N04_SMTP_MYSQL_RACE_PASS\n";
+        } finally {
+            $mailEvent->delete();
+            $mailOrder->delete();
+            $mailStaff->delete();
+        }
+    }
 
 } finally {
     unlink($path);

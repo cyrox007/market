@@ -10,7 +10,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 
-final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksStaffNotificationTarget
+final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksStaffNotificationTarget, MailStaffNotificationEvent
 {
     public const CODE = 'order.created';
 
@@ -27,7 +27,7 @@ final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksSta
             'title' => 'Новый заказ',
             'description' => 'Служебное уведомление о новом покупательском заказе.',
             'category' => 'Заказы',
-            'channels' => [],
+            'channels' => ['mail' => true],
             'inbox' => true,
             'action' => 'Открыть заказ',
         ];
@@ -90,6 +90,22 @@ final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksSta
         return [
             'title' => $order ? 'Новый заказ №'.$order->number : 'Новый заказ',
             'body' => 'Поступил новый покупательский заказ.',
+        ];
+    }
+
+    public function mailMessage(array $payload): ?array
+    {
+        $order = $this->order($payload);
+        if (! $order || ! $order->created_at) {
+            return null;
+        }
+
+        return [
+            'template' => 'order.created.manager',
+            'variables' => [
+                'order_number' => (string) $order->number,
+                'order_date' => $order->created_at->copy()->timezone(config('app.admin_timezone', 'Europe/Moscow'))->format('d.m.Y H:i T'),
+            ],
         ];
     }
 

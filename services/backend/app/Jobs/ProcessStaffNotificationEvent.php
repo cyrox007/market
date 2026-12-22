@@ -17,5 +17,6 @@ final class ProcessStaffNotificationEvent implements ShouldQueue
     public function handle(StaffNotifications $notifications): void
     {
         $notifications->processEvent($this->eventId);
+        $notifications->queueEventDeliveries($this->eventId);
     }
 }

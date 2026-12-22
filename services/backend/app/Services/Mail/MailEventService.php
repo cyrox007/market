@@ -7,6 +7,8 @@ use App\Models\Mail\MailEventLog;
 use App\Models\Mail\MailEventTemplate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use App\Services\StaffNotifications\RetryableDeliveryFailure;
+use Symfony\Component\Mailer\Transport\Smtp\SmtpTransport;
 
 class MailEventService
 {
@@ -215,6 +217,70 @@ class MailEventService
         }
 
         return true;
+    }
+
+
+    /**
+     * Служебное письмо уже находится внутри доставки N01. Не создавать
+     * вторую очередь или MailEventLog (тот хранит адрес, тело и SMTP-ошибки).
+     */
+    public function sendStaffNotification(
+        string $eventCode,
+        #[\SensitiveParameter] string $recipientEmail,
+        array $variables,
+        string $url,
+        string $deliveryKey,
+    ): void {
+        try {
+            $event = MailEvent::findByCode($eventCode);
+            $template = $event?->category === 'transactional' ? $event->getActiveTemplate() : null;
+            if (! $template) {
+                throw new RetryableDeliveryFailure('Служебный шаблон недоступен.');
+            }
+            $rendered = $template->replaceVariables($variables, html: true);
+            // Ссылку добавляет сервер, а не редактируемый шаблон. Видимый URL
+            // сохраняет возможность открыть заказ и в текстовом клиенте.
+            $body = $rendered['body'].'<p>Открыть заказ: '.e($url).'</p>';
+            // Отдельный экземпляр штатного MailManager: не менять сохранённый
+            // транспорт покупательских писем, не допускать failover/log.
+            $manager = clone app('mail.manager');
+            $manager->forgetMailers();
+            $mailer = $manager->mailer((string) config('staff_notifications.mailer', 'smtp'));
+            $transport = $mailer->getSymfonyTransport();
+            if (! $transport instanceof SmtpTransport) {
+                throw new RetryableDeliveryFailure('Служебный канал требует прямой SMTP.');
+            }
+            $staffTransport = new StaffSmtpTransport($transport, $recipientEmail);
+            $mailer->setSymfonyTransport($staffTransport);
+        } catch (\Throwable) {
+            // До вызова транспорта письмо не могло быть принято.
+            throw new RetryableDeliveryFailure('Не удалось подготовить служебное письмо.');
+        }
+
+        try {
+            $sent = $mailer->send(['html' => 'mail.staff-template-html', 'text' => 'mail.template-text'],
+                ['customBody' => $body, 'staffActionUrl' => $url], function ($message) use ($recipientEmail, $rendered, $deliveryKey): void {
+                    $message->to($recipientEmail)->subject($rendered['subject']);
+                    $message->getSymfonyMessage()->getHeaders()->addIdHeader(
+                        'Message-ID', 'staff-'.hash('sha256', $deliveryKey).'@staff-notifications.invalid'
+                    );
+                });
+            if ($sent === null) {
+                throw new RetryableDeliveryFailure('Отправка служебного письма отменена.');
+            }
+        } catch (\Throwable) {
+            // Например, Laravel listener после SMTP/250 может завершиться
+            // ошибкой. Транспорт уже принял письмо: не повторять его.
+            if ($staffTransport->accepted()) {
+                return;
+            }
+            if ($staffTransport->confirmedNotSent()) {
+                throw new RetryableDeliveryFailure('SMTP подтвердил непринятие служебного письма.');
+            }
+            // Без original exception: текст/trace SMTP может содержать адрес,
+            // тело и секреты. После начала передачи исход может быть неизвестен.
+            throw new MailDeliveryException('Результат SMTP-передачи неизвестен.');
+        }
     }
 
     private function sendRendered(

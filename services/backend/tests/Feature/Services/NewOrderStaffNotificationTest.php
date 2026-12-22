@@ -60,7 +60,8 @@ final class NewOrderStaffNotificationTest extends TestCase
         $service->processEvent($event->id);
         $this->assertNotNull($event->fresh()->processed_at);
         $this->assertDatabaseCount('notifications', 3);
-        $this->assertDatabaseCount('staff_notification_deliveries', 0);
+        $this->assertDatabaseCount('staff_notification_deliveries', 3);
+        $this->assertSame(3, \App\Models\StaffNotificationDelivery::query()->where('channel', 'mail')->count());
         foreach ([$first, $second, $super] as $recipient) {
             $row = $recipient->notifications()->sole();
             $this->assertStringContainsString($order->number, $row->data['title']);
@@ -75,6 +76,77 @@ final class NewOrderStaffNotificationTest extends TestCase
         $service->processEvent($next->id);
         $this->assertSame(1, $unsubscribed->notifications()->count());
         $this->assertSame(2, $first->notifications()->count());
+    }
+
+    public function test_mail_and_inbox_preferences_are_independent_and_global_opt_out_preserves_history(): void
+    {
+        $rights = ['view orders', 'update orders'];
+        $both = $this->staff('editor', $rights);
+        $inboxOnly = $this->staff('manager', $rights);
+        $mailOnly = $this->staff('viewer', $rights);
+        $neither = $this->staff('manager', $rights);
+        $disabled = $this->staff('admin', $rights);
+        $subscriptions = app(StaffNotificationSubscriptions::class);
+        $subscriptions->setChannelEnabled($inboxOnly, NewOrderEvent::CODE, 'mail', false);
+        $subscriptions->setChannelEnabled($mailOnly, NewOrderEvent::CODE, StaffNotificationSubscriptions::INBOX, false);
+        $subscriptions->setChannelEnabled($neither, NewOrderEvent::CODE, 'mail', false);
+        $subscriptions->setChannelEnabled($neither, NewOrderEvent::CODE, StaffNotificationSubscriptions::INBOX, false);
+        $subscriptions->setEnabled($disabled, NewOrderEvent::CODE, false);
+        $service = app(StaffNotifications::class);
+        $event = $this->register(Order::factory()->create());
+        $service->processEvent($event->id);
+
+        $this->assertDatabaseCount('notifications', 3);
+        $this->assertDatabaseCount('staff_notification_deliveries', 2);
+        $inbox = app(StaffNotificationInbox::class);
+        foreach ([$both, $inboxOnly, $mailOnly] as $recipient) {
+            $notification = $recipient->notifications()->sole();
+            $this->assertSame($recipient->is($both) || $recipient->is($inboxOnly), $notification->data['staff_inbox_visible']);
+            $this->assertSame($recipient->is($inboxOnly) ? 0 : 1,
+                \App\Models\StaffNotificationDelivery::query()->where('notification_id', $notification->id)->where('channel', 'mail')->count());
+        }
+        $this->assertSame(1, $inbox->unreadCountFor($both));
+        $this->assertSame(1, $inbox->unreadCountFor($inboxOnly));
+        $this->assertSame(0, $inbox->unreadCountFor($mailOnly));
+        $this->assertSame(0, $neither->notifications()->count());
+        $this->assertSame(0, $disabled->notifications()->count());
+
+        $subscriptions->setEnabled($inboxOnly, NewOrderEvent::CODE, false);
+        $subscriptions->setEnabled($mailOnly, NewOrderEvent::CODE, false);
+        $skippedEvent = $this->register(Order::factory()->create());
+        $service->processEvent($skippedEvent->id);
+        $this->assertSame(1, $inboxOnly->notifications()->count());
+        $this->assertSame(1, $mailOnly->notifications()->count());
+        $this->assertSame(2, $both->notifications()->count());
+
+        $subscriptions->setEnabled($inboxOnly, NewOrderEvent::CODE, true);
+        $subscriptions->setEnabled($mailOnly, NewOrderEvent::CODE, true);
+        $subscriptions->setEnabled($disabled, NewOrderEvent::CODE, true);
+        $service->processEvent($event->id);
+        $service->processEvent($skippedEvent->id);
+        $this->assertSame(0, $disabled->notifications()->count());
+        $this->assertSame(1, $inboxOnly->notifications()->count());
+        $this->assertSame(1, $mailOnly->notifications()->count());
+        $next = $this->register(Order::factory()->create());
+        $service->processEvent($next->id);
+        $this->assertSame(2, $inboxOnly->notifications()->count());
+        $this->assertSame(2, $mailOnly->notifications()->count());
+        $this->assertSame(3, $both->notifications()->count());
+        $this->assertSame(1, $disabled->notifications()->count());
+        $this->assertSame(2, $inbox->unreadCountFor($inboxOnly));
+        $this->assertSame(0, $inbox->unreadCountFor($mailOnly));
+        $this->assertSame(6, \App\Models\StaffNotificationDelivery::count());
+    }
+
+    public function test_invalid_staff_email_does_not_remove_inbox_notification(): void
+    {
+        $user = $this->staff('editor', ['view orders', 'update orders']);
+        $user->update(['email' => 'not-a-deliverable-address']);
+        $event = $this->register(Order::factory()->create());
+        app(StaffNotifications::class)->processEvent($event->id);
+        $this->assertSame(1, $user->notifications()->count());
+        $this->assertSame(1, app(StaffNotificationInbox::class)->unreadCountFor($user));
+        $this->assertDatabaseCount('staff_notification_deliveries', 0);
     }
 
     public function test_candidate_query_matches_panel_contract_for_roles_and_individual_grants(): void
@@ -159,6 +231,7 @@ final class NewOrderStaffNotificationTest extends TestCase
         $this->register($order);
         DB::rollBack();
         $this->assertDatabaseCount('staff_notification_events', 0);
+        $this->assertDatabaseCount('staff_notification_deliveries', 0);
         $order = Order::factory()->create();
         $event = $this->register($order);
         // Параметры события остаются неизменными, но связанная запись уже удалена.
