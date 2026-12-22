@@ -10,6 +10,14 @@ const browserB = await chromium.launch({ executablePath: process.env.CHROME_BIN 
 const a = await browserA.newContext(), b = await browserB.newContext();
 try {
   const pageA = await a.newPage(), pageB = await b.newPage();
+  for(const [label,page] of [['A',pageA],['B',pageB]]) {
+    page.on('pageerror',error=>console.error('P01 pageerror',label,error.message));
+    page.on('request',req=>{
+      if(!req.url().includes('/office/editing-presence')||req.method()!=='POST')return;
+      try {const payload=req.postDataJSON();console.log('P01 heartbeat request',label,JSON.stringify(payload.page));}catch{}
+    });
+    page.on('response',res=>{if(res.url().includes('/office/editing-presence'))console.log('P01 heartbeat response',label,res.status());});
+  }
   async function login(page, email) {
     await page.goto(origin+'/office/login');
     await page.locator('input[type=email]').fill(email);
@@ -33,11 +41,13 @@ try {
       await page.goto(origin+path);
       assert.equal(new URL(page.url()).pathname,path,'Unexpected resource redirect');
       assert.equal(await page.evaluate(()=>document.visibilityState),'visible','Each independent operator must have an active tab');
+      await page.waitForFunction(()=>Boolean(window.Livewire)&&Boolean(window.__editingPresence));
+      await page.locator('h1').first().click();
       const r=await response;assert.equal(r.status(),200);
       return r.json();
     } catch (error) {
       response.catch(()=>{});
-      console.error('P01 heartbeat failed:', path, 'actual:', page.url(), 'visibility:', await page.evaluate(()=>document.visibilityState));
+      console.error('P01 heartbeat failed:', path, 'actual:', page.url(), 'runtime:', await page.evaluate(()=>({visibility:document.visibilityState,presence:window.__editingPresence,livewire:typeof window.Livewire,all:typeof window.Livewire?.all,script:[...document.scripts].some(s=>s.textContent.includes('window.__editingPresence'))})));
       throw error;
     }
   }

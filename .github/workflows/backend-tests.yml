@@ -125,16 +125,18 @@ jobs:
             exit 1
           fi
 
-          if ! node tests/Manual/staff-notification-center-browser.mjs; then
+          # Separate login rate-limit budgets on the isolated CI stand.
+          reset_browser_budget() {
+            php artisan cache:clear
+            docker exec "${{ job.services.redis.id }}" sh -c 'for db in 0 1; do redis-cli -n "$db" --scan --pattern "*market-staff-browser-limiter:*" | while IFS= read -r key; do redis-cli -n "$db" del "$key" >/dev/null; done; done'
+          }
+          reset_browser_budget
+          if ! node tests/Manual/p01-presence-browser.mjs; then
             tail -80 /tmp/market-admin-browser-server.log
             exit 1
           fi
-
-          # P01 has two fresh operator logins; isolate the fixture's rate-limit
-          # budget from the preceding five N02 browser scenarios in this CI only.
-          php artisan cache:clear
-          docker exec "${{ job.services.redis.id }}" sh -c 'for db in 0 1; do redis-cli -n "$db" --scan --pattern "*market-staff-browser-limiter:*" | while IFS= read -r key; do redis-cli -n "$db" del "$key" >/dev/null; done; done'
-          if ! node tests/Manual/p01-presence-browser.mjs; then
+          reset_browser_budget
+          if ! node tests/Manual/staff-notification-center-browser.mjs; then
             tail -80 /tmp/market-admin-browser-server.log
             exit 1
           fi
