@@ -80,20 +80,24 @@ class ProductVariantsRelationManager extends RelationManager
      */
     protected function resolveTableAction(array $action, array $parentActions): Action
     {
-        $resolved = parent::resolveTableAction($action, $parentActions);
         $name = $action['name'] ?? '';
         $key = $action['context']['recordKey'] ?? null;
-        if ($parentActions !== [] || ! in_array($name, ['edit', 'editKitComposition'], true)
-            || $resolved->getRecord(false) !== null) {
-            return $resolved;
+        if ($parentActions !== [] || ! in_array($name, ['edit', 'editKitComposition'], true) || ! $key) {
+            return parent::resolveTableAction($action, $parentActions);
         }
-        if (! $key || (string) ($this->openedAggregateRecordIds[$name] ?? '') !== (string) $key) {
+        // Проверяем саму связь таблицы: Action::getRecord(false) также может вернуть запись
+        // контейнера схемы (родительскую), хотя выбранного предложения в таблице уже нет.
+        if ($this->getTableRecord((string) $key) !== null) {
+            return parent::resolveTableAction($action, $parentActions);
+        }
+        if ((string) ($this->openedAggregateRecordIds[$name] ?? '') !== (string) $key) {
             return Action::make($name)->livewire($this)->disabled();
         }
         \Illuminate\Support\Facades\Gate::authorize('update', $this->getOwnerRecord());
 
         return Action::make($name)
             ->livewire($this)
+            ->modal(true)
             ->modalHeading('Предложение больше недоступно')
             ->modalDescription('Предложение удалено, отвязано или больше не доступно. Черновик сохранён для копирования. Скопируйте нужные данные и закройте окно.')
             ->modalSubmitAction(false)

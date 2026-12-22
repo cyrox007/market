@@ -132,7 +132,14 @@ final class ActivityAudit
                 $safe[$key] = array_values(array_slice(array_unique(array_filter($value, fn ($v) => is_int($v) && $v > 0)), 0, 100));
             }
             if ($key === 'fields' && is_array($value)) {
-                $safe[$key] = array_values(array_slice(array_intersect($value, ['name','is_active','is_enabled','is_coming_soon','status','payment_method','delivery_type','total','price','sale_price','amount_paid','allow_preorder','email','phone','password','address_id','contact_email','contact_phone','contact_name','comment','configuration','roles']), 0, 30));
+                $allowedFields = ['name','is_active','is_enabled','is_coming_soon','status','payment_method','delivery_type','total','price','sale_price','amount_paid','allow_preorder','email','phone','password','address_id','contact_email','contact_phone','contact_name','comment','configuration','roles'];
+                // Только канонические имена разделов агрегата, без значений и персональных данных.
+                if ($event === 'product.aggregate_updated' && $subject === 'product') {
+                    $allowedFields = ['offer_attributes', 'variant_attributes', 'variation_axes', 'categories',
+                        'color_rows', 'warehouse_stocks', 'images_gallery', 'bundle_groups', 'bundle_components',
+                        'bundle_price', 'bundle_mode', 'variants', 'variant_labels'];
+                }
+                $safe[$key] = array_values(array_slice(array_intersect($value, $allowedFields), 0, 30));
             }
             if ($key === 'changes' && is_array($value)) {
                 $names = $value['name'] ?? null;
