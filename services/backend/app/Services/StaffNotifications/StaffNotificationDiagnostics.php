@@ -86,7 +86,7 @@ final class StaffNotificationDiagnostics
         $stamp = now()->toDateTimeString();
         $base = $this->deliveryBaseQuery($filters, $includeQuarantine, $stamp);
         $joined = $this->deliveryQuery($filters, $includeQuarantine, $stamp);
-        $total = $this->deliveryTotal($base, $joined, $filters);
+        $total = $this->deliveryTotal($base, $joined, $filters, $includeQuarantine);
 
         // Как и штатный paginate, не читаем строки пустой выборки.
         // Для страницы за границей total результат также пуст.
@@ -220,7 +220,7 @@ final class StaffNotificationDiagnostics
             ->cloneWithoutBindings(['select', 'order'])->selectRaw('COUNT(*)');
     }
 
-    private function deliveryTotal(Builder $base, Builder $joined, array $filters): int
+    private function deliveryTotal(Builder $base, Builder $joined, array $filters, bool $includeQuarantine): int
     {
         $table = 'staff_notification_deliveries';
         $connection = $base->getQuery()->getConnection();
@@ -246,11 +246,8 @@ final class StaffNotificationDiagnostics
         // эквивалентное дополнение. Доля событий — только эвристика стоимости,
         // корректность результата от распределения доставок не зависит.
         $type = $filters['type'];
-        $positive = $this->countProjection($joined);
-        $other = $this->countProjection((clone $base)
-            ->join('notifications', 'notifications.id', '=', "$table.notification_id")
-            ->join('staff_notification_events as e', 'e.id', '=', 'notifications.staff_event_id')
-            ->where('e.type', '<>', $type));
+        $positive = $this->eventTypeCount($type, '=', $includeQuarantine);
+        $other = $this->eventTypeCount($type, '<>', $includeQuarantine);
         $distribution = StaffNotificationEvent::query()->selectRaw(
             'COUNT(*) as total, COALESCE(SUM(CASE WHEN type = ? THEN 1 ELSE 0 END), 0) as matched', [$type],
         )->toBase();
@@ -261,6 +258,22 @@ final class StaffNotificationDiagnostics
         ])->first();
 
         return (int) $count->aggregate;
+    }
+
+    private function eventTypeCount(string $type, string $operator, bool $includeQuarantine): \Illuminate\Database\Query\Builder
+    {
+        // Только для одиночного фильтра type в MySQL: сначала отбираем
+        // события, затем их уведомления и доставки. Иначе оптимизатор
+        // читал все связи до проверки редкого противоположного типа.
+        $query = StaffNotificationEvent::query()
+            ->join('notifications', 'notifications.staff_event_id', '=', 'staff_notification_events.id')
+            ->join('staff_notification_deliveries', 'staff_notification_deliveries.notification_id', '=', 'notifications.id')
+            ->where('staff_notification_events.type', $operator, $type);
+        if (! $includeQuarantine) {
+            $query->whereNull('staff_notification_deliveries.uncertain_at');
+        }
+
+        return $query->toBase()->selectRaw('STRAIGHT_JOIN COUNT(*)');
     }
 
     private function commonFilters(Builder $query, array $filters, string $table, string $type, string $case, array $bindings): void
