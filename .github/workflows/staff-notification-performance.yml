@@ -1,0 +1,251 @@
+name: Staff notifications N06-R02 comparative performance
+
+on:
+  pull_request:
+    paths:
+      - 'services/backend/**'
+      - '.github/workflows/staff-notification-performance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.head_ref == 'feature/n06-staff-notification-reliability' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    # Новый сравнительный лабораторный job: бюджет измерений, не таймаут
+    # прикладного запроса. Каждый набор сравнивается на одном runner.
+    timeout-minutes: ${{ matrix.budget }}
+    # Полная fake/SQL матрица S/M/L/XL, реальные очереди M/XL
+    # (оба broker на среднем и на максимальном объёме, все 6 размеров пакета).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: recovery
+            size: S
+            mode: fake
+            budget: 25
+          - kind: diagnostics
+            size: S
+            mode: sql
+            budget: 35
+          - kind: recovery
+            size: M
+            mode: fake
+            budget: 25
+          - kind: recovery
+            size: M
+            mode: database
+            budget: 25
+          - kind: recovery
+            size: M
+            mode: redis
+            budget: 25
+          - kind: diagnostics
+            size: M
+            mode: sql
+            budget: 35
+          - kind: recovery
+            size: L
+            mode: fake
+            budget: 25
+          - kind: diagnostics
+            size: L
+            mode: sql
+            budget: 35
+          - kind: recovery
+            size: XL
+            mode: fake
+            budget: 25
+          - kind: recovery
+            size: XL
+            mode: database
+            budget: 25
+          - kind: recovery
+            size: XL
+            mode: redis
+            budget: 25
+          - kind: diagnostics
+            size: XL
+            mode: sql
+            budget: 35
+          - kind: checkout
+            size: S
+            mode: http
+            budget: 20
+          - kind: checkout
+            size: XL
+            mode: http
+            budget: 20
+          - kind: inbox
+            size: L
+            mode: sql
+            budget: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: database
+      CACHE_PREFIX: 'n06-r02:'
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: database
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+      STAFF_NOTIFICATIONS_MAIL_ENABLED: 'false'
+      PROFILE_KIND: ${{ matrix.kind }}
+      PROFILE_SIZE: ${{ matrix.size }}
+      PROFILE_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo, redis
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Подготовка сравниваемых SHA и стенда
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then
+            exit 1
+          fi
+          base=8ec87bf9a01a4891b0bedc1b7f6d6190731a42b0
+          r01=97cdd1ad1289717dfb5bce82d80e961d555d54f1
+          git fetch --no-tags --depth=1 origin "$base" "$r01"
+          mkdir -p /tmp/n06-r02/{N06,N06-R01,N06-R02}
+          for variant in N06 N06-R01 N06-R02; do
+            case "$variant" in
+              N06) ref="$base" ;;
+              N06-R01) ref="$r01" ;;
+              N06-R02) ref=HEAD ;;
+            esac
+            git rev-parse "$ref" > "/tmp/n06-r02/$variant/sha"
+            for path in app/Services/StaffNotifications/StaffNotifications.php app/Console/Commands/RecoverStaffNotifications.php app/Services/StaffNotifications/StaffNotificationRecoveryStatus.php app/Services/StaffNotifications/StaffNotificationDiagnostics.php; do
+              git show "$ref:services/backend/$path" > "/tmp/n06-r02/$variant/$(basename "$path")"
+            done
+          done
+          phase=diagnose
+          if ! git diff --quiet "$r01" HEAD -- services/backend/app services/backend/database/migrations; then
+            phase=verify
+          fi
+          echo "N06_R02_PHASE=$phase" >> "$GITHUB_ENV"
+          php artisan migrate:fresh --force
+      - name: Сравнение recovery
+        if: matrix.kind == 'recovery'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export N06_RECOVERY_BENCH=1
+          export N06_BENCH_VARIANTS='{"N06":"/tmp/n06-r02/N06","N06-R01":"/tmp/n06-r02/N06-R01"}'
+          if [[ "$N06_R02_PHASE" == verify ]]; then
+            export N06_BENCH_VARIANTS='{"N06":"/tmp/n06-r02/N06","N06-R01":"/tmp/n06-r02/N06-R01","N06-R02":""}'
+          fi
+          php tests/Manual/StaffNotificationRecoveryBenchmark.php "$PROFILE_SIZE" "$PROFILE_MODE" | tee /tmp/n06-r02/recovery.ndjson
+          grep -Fxq N06_R02_RECOVERY_BENCH_PASS /tmp/n06-r02/recovery.ndjson
+      - name: Сравнение диагностики
+        if: matrix.kind == 'diagnostics'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export N06_R02_SIZE="$PROFILE_SIZE"
+          if [[ "$N06_R02_PHASE" == verify ]]; then
+            sed 's/^final class StaffNotificationDiagnostics$/final class StaffNotificationDiagnosticsBaseline/' /tmp/n06-r02/N06/StaffNotificationDiagnostics.php > /tmp/n06-r02/baseline-diagnostics.php
+            sed 's/^final class StaffNotificationDiagnostics$/final class StaffNotificationDiagnosticsR01/' /tmp/n06-r02/N06-R01/StaffNotificationDiagnostics.php > /tmp/n06-r02/r01-diagnostics.php
+            php tests/Manual/StaffNotificationDiagnosticsR02Profile.php verify /tmp/n06-r02/baseline-diagnostics.php /tmp/n06-r02/r01-diagnostics.php | tee /tmp/n06-r02/diagnostics.ndjson
+          else
+            php tests/Manual/StaffNotificationDiagnosticsR02Profile.php diagnose | tee /tmp/n06-r02/diagnostics.ndjson
+          fi
+          grep -Fxq N06_R02_DIAGNOSTICS_PROFILE_PASS /tmp/n06-r02/diagnostics.ndjson
+      - name: Контроль checkout с существующей историей
+        if: matrix.kind == 'checkout'
+        shell: bash
+        run: |
+          set -euo pipefail
+          php tests/Manual/StaffNotificationDiagnosticsR02Profile.php seed-only "$PROFILE_SIZE" | tee /tmp/n06-r02/checkout-seed.ndjson
+          paths=(app/Services/StaffNotifications/StaffNotifications.php app/Console/Commands/RecoverStaffNotifications.php app/Services/StaffNotifications/StaffNotificationRecoveryStatus.php)
+          trap 'git restore --source=HEAD -- "${paths[@]}"' EXIT
+          variants=(N06 N06-R01)
+          if [[ "$N06_R02_PHASE" == verify ]]; then variants+=(N06-R02); fi
+          export N05_PROFILE=1 N06_R02_CHECKOUT=1 N06_R02_HISTORY="$PROFILE_SIZE"
+          export N03_PROFILE_OUTPUT=/tmp/n06-r02/checkout.ndjson
+          for trial in {-1..9}; do
+            export N06_R02_TRIAL="$trial"
+            for ((i=0;i<${#variants[@]};i++)); do
+              variant="${variants[$(((trial+1+i)%${#variants[@]}))]}"
+              export N03_PROFILE_VARIANT="$variant"
+              for path in "${paths[@]}"; do cp "/tmp/n06-r02/$variant/$(basename "$path")" "$path"; done
+              vendor/bin/phpunit tests/Manual/N03CheckoutProfileTest.php --filter test_profile_checkout
+            done
+          done
+          python3 - <<'PY'
+          import json, math, statistics
+          from collections import defaultdict
+          groups = defaultdict(list)
+          with open('/tmp/n06-r02/checkout.ndjson') as f:
+              for line in f:
+                  row = json.loads(line)
+                  if int(row['trial']) >= 0:
+                      groups[(row['history'],row['variant'],row['recipients'])].append(row)
+          report=[]
+          for key, rows in groups.items():
+              assert len(rows)==10
+              item=dict(zip(['history','variant','recipients'],key))
+              for metric in ['checkout_ms','checkout_sql','checkout_sql_ms','transaction_ms','processing_ms','processing_sql','processing_sql_ms','recipient_sql','checkout_preference_sql','checkout_shared_user_locks']:
+                  vals=sorted(r[metric] for r in rows if r[metric] is not None)
+                  if vals:
+                      item[metric]={'p50':statistics.median(vals),'p95':vals[math.ceil(.95*len(vals))-1],'min':min(vals),'max':max(vals)}
+              report.append(item)
+          with open('/tmp/n06-r02/checkout-summary.json','w') as f:
+              json.dump(report,f,indent=2)
+          print(json.dumps(report))
+          PY
+      - name: Контроль центра и счётчика
+        if: matrix.kind == 'inbox'
+        shell: bash
+        run: |
+          set -euo pipefail
+          N06_R02_INBOX=1 php tests/Manual/StaffNotificationInboxMysqlProfile.php > /tmp/n06-r02/inbox.json
+      - name: Артефакты профиля
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: n06-r02-${{ matrix.kind }}-${{ matrix.size }}-${{ matrix.mode }}
+          path: |
+            /tmp/n06-r02/*.ndjson
+            /tmp/n06-r02/*.json
+            /tmp/n06-r02/*/sha
+          if-no-files-found: warn

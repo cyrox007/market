@@ -16,6 +16,21 @@ use Tests\Feature\Shipping\PilotCheckoutLifecycleTest;
 /** Сравнительный профиль штатного checkout, только в изолированном MySQL CI. */
 final class N03CheckoutProfileTest extends PilotCheckoutLifecycleTest
 {
+    /** Используем один заранее подготовленный изолированный набор history для A/B. */
+    protected function refreshTestDatabase(): void
+    {
+        if (getenv('N06_R02_CHECKOUT') !== '1') {
+            parent::refreshTestDatabase();
+            return;
+        }
+        $db = DB::connection();
+        if (! app()->environment('testing') || $db->getDriverName() !== 'mysql'
+            || $db->getDatabaseName() !== 'activity_audit_ci' || $db->getConfig('host') !== '127.0.0.1') {
+            throw new \RuntimeException('N06-R02: требуется изолированный профиль MySQL.');
+        }
+        $this->beginDatabaseTransaction();
+    }
+
     public static function recipientCounts(): array
     {
         return [[0], [1], [4], [10]];
@@ -58,7 +73,7 @@ final class N03CheckoutProfileTest extends PilotCheckoutLifecycleTest
             }
         });
 
-        for ($sample = 0; $sample < 3; $sample++) {
+        for ($sample = 0; $sample < (getenv('N06_R02_CHECKOUT') === '1' ? 1 : 3); $sample++) {
             DB::enableQueryLog();
             DB::flushQueryLog();
             $transactionMs = 0.0;
@@ -70,6 +85,8 @@ final class N03CheckoutProfileTest extends PilotCheckoutLifecycleTest
             $checkoutTransactionMs = $transactionMs;
             $checkoutLog = DB::getQueryLog();
             $checkoutQueries = count($checkoutLog);
+            $checkoutSqlMs = array_sum(array_column($checkoutLog, 'time'));
+            $checkoutMemory = memory_get_peak_usage();
             $checkoutPreferenceQueries = count(array_filter($checkoutLog, static fn ($query) =>
                 str_contains(strtolower($query['query']), 'staff_notification_preferences')));
             $checkoutSharedUserLocks = count(array_filter($checkoutLog, static fn ($query) =>
@@ -81,6 +98,7 @@ final class N03CheckoutProfileTest extends PilotCheckoutLifecycleTest
             $event = StaffNotificationEvent::query()->where('event_key', 'order.created:'.$result->json('order.id'))->first();
             $processingMs = null;
             $processingQueries = null;
+            $processingSqlMs = null;
             $recipientQueries = null;
             $processTransactionMs = null;
             $preferenceQueries = null;
@@ -99,6 +117,7 @@ final class N03CheckoutProfileTest extends PilotCheckoutLifecycleTest
                 $queries = DB::getQueryLog();
                 DB::disableQueryLog();
                 $processingQueries = count($queries);
+                $processingSqlMs = array_sum(array_column($queries, 'time'));
                 $recipientQueries = count(array_filter($queries, static function ($query): bool {
                     $sql = strtolower($query['query']);
 
@@ -120,6 +139,9 @@ final class N03CheckoutProfileTest extends PilotCheckoutLifecycleTest
             file_put_contents($path, json_encode([
                 'variant' => getenv('N03_PROFILE_VARIANT'), 'recipients' => $count, 'sample' => $sample,
                 'checkout_ms' => $checkoutMs, 'checkout_sql' => $checkoutQueries,
+                'checkout_sql_ms' => $checkoutSqlMs, 'checkout_peak_php_bytes' => $checkoutMemory,
+                'history' => getenv('N06_R02_HISTORY') ?: null, 'trial' => getenv('N06_R02_TRIAL') ?: null,
+                'processing_sql_ms' => $processingSqlMs,
                 'transaction_ms' => $checkoutTransactionMs, 'processing_ms' => $processingMs,
                 'processing_transaction_ms' => $processTransactionMs,
                 'checkout_preference_sql' => $checkoutPreferenceQueries, 'checkout_shared_user_locks' => $checkoutSharedUserLocks,
