@@ -42,10 +42,20 @@ $inbox = $app->make(StaffNotificationInbox::class);
 $r02 = getenv('N06_R02_INBOX') === '1';
 $variants = [];
 if ($r02) {
-    $baseline = getenv('N06_R02_INBOX_BASELINE');
-    if (! is_string($baseline) || ! is_file($baseline)) throw new RuntimeException('N06-R02: нужен baseline исходник inbox.');
-    require $baseline;
-    $variants = ['N06-R01' => new \App\Services\StaffNotifications\StaffNotificationInboxBaseline(app(\App\Services\StaffNotifications\StaffNotificationAccess::class)), 'N06-R02' => $inbox];
+    if (getenv('N06_R02_INBOX_IDENTICAL') === '1') {
+        $raw = getenv('N06_R02_INBOX_BASELINE_RAW');
+        $actual = (new ReflectionClass($inbox))->getFileName();
+        if (! is_string($raw) || ! is_file($raw) || ! is_string($actual)
+            || hash_file('sha256', $raw) !== hash_file('sha256', $actual)) {
+            throw new RuntimeException('N06-R02: исходники общей реализации inbox не совпадают.');
+        }
+        $variants = ['N06-R01/R02-shared-source' => $inbox];
+    } else {
+        $baseline = getenv('N06_R02_INBOX_BASELINE');
+        if (! is_string($baseline) || ! is_file($baseline)) throw new RuntimeException('N06-R02: нужен baseline исходник inbox.');
+        require $baseline;
+        $variants = ['N06-R01' => new \App\Services\StaffNotifications\StaffNotificationInboxBaseline(app(\App\Services\StaffNotifications\StaffNotificationAccess::class)), 'N06-R02' => $inbox];
+    }
 }
 $results = [];
 $plans = [];
@@ -152,6 +162,14 @@ foreach ($r02 ? [100, 10000, 100000] : [0, 100, 1000, 10000] as $size) {
             $order=$repeat%2===0?$variants:array_reverse($variants,true);
             foreach($order as $variant=>$service){
                 [$metric]=$sample($service);$samples[$variant][]=$metric;
+                // Сохраняем завершённые измерения даже при исчерпании
+                // общего лабораторного бюджета. Не входит в замер времени.
+                $partial = json_encode(['size'=>$size, 'kind'=>$kind, 'variant'=>$variant,
+                    'repeat'=>$repeat, 'metric'=>$metric], JSON_THROW_ON_ERROR);
+                if (is_dir('/tmp/n06-r02')) {
+                    file_put_contents('/tmp/n06-r02/inbox-samples.ndjson', $partial.PHP_EOL, FILE_APPEND);
+                }
+                fwrite(STDERR, 'N06_R02_INBOX_SAMPLE '.$partial.PHP_EOL);
             }
         }
         $metrics=[];

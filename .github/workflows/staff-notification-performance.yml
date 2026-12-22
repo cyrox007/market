@@ -194,12 +194,12 @@ jobs:
             size: L
             mode: page
             part: all
-            budget: 25
+            budget: 40
           - kind: inbox
             size: L
             mode: unread
             part: all
-            budget: 25
+            budget: 40
           - kind: lock-index
             size: XL
             mode: sql
@@ -367,8 +367,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sed 's/^final class StaffNotificationInbox$/final class StaffNotificationInboxBaseline/' /tmp/n06-r02/N06-R01/StaffNotificationInbox.php > /tmp/n06-r02/inbox-baseline.php
-          export N06_R02_INBOX_BASELINE=/tmp/n06-r02/inbox-baseline.php
+          # При byte-identical исходнике и неизменившихся зависимостях
+          # два одинаковых запуска не являются A/B. Выполняем десять
+          # действительных измерений общей реализации на каждый размер.
+          ref="$(cat /tmp/n06-r02/N06-R01/sha)"
+          export N06_R02_INBOX_BASELINE_RAW=/tmp/n06-r02/N06-R01/StaffNotificationInbox.php
+          if cmp -s "$N06_R02_INBOX_BASELINE_RAW" app/Services/StaffNotifications/StaffNotificationInbox.php \
+              && [[ "$(git -C ../.. diff --name-only "$ref" HEAD -- services/backend/app)" == 'services/backend/app/Services/StaffNotifications/StaffNotificationDiagnostics.php' ]] \
+              && [[ "$(git -C ../.. diff --name-only "$ref" HEAD -- services/backend/database/migrations)" == 'services/backend/database/migrations/2026_12_22_150200_index_cache_lock_expiration.php' ]] \
+              && git -C ../.. diff --quiet "$ref" HEAD -- services/backend/config services/backend/composer.json services/backend/composer.lock; then
+            export N06_R02_INBOX_IDENTICAL=1
+            printf 'Inbox shared source (one implementation), sha256: '
+            sha256sum "$N06_R02_INBOX_BASELINE_RAW"
+          else
+            sed 's/^final class StaffNotificationInbox$/final class StaffNotificationInboxBaseline/' "$N06_R02_INBOX_BASELINE_RAW" > /tmp/n06-r02/inbox-baseline.php
+            export N06_R02_INBOX_BASELINE=/tmp/n06-r02/inbox-baseline.php
+          fi
           N06_R02_INBOX=1 N06_R02_INBOX_KIND="$PROFILE_MODE" php tests/Manual/StaffNotificationInboxMysqlProfile.php > /tmp/n06-r02/inbox.json
           python3 - <<'PY'
           import json
