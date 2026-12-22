@@ -564,6 +564,20 @@ class OrderController extends Controller
             }
 
             $orderIdForSession = (int) $order->id;
+            $staffEvent = app(\App\Services\StaffNotifications\StaffNotifications::class)->register(
+                \App\Services\StaffNotifications\NewOrderEvent::CODE, (string) $orderIdForSession, ['order_id' => $orderIdForSession]
+            );
+            $staffEventId = $staffEvent->id;
+            DB::afterCommit(function () use ($staffEventId): void {
+                try {
+                    \App\Jobs\ProcessStaffNotificationEvent::dispatch($staffEventId);
+                } catch (\Throwable $failure) {
+                    // Заказ уже зафиксирован; незавершённое событие подберёт штатное восстановление N01.
+                    logger()->warning('Не удалось поставить служебное событие в очередь', [
+                        'id' => $staffEventId, 'failure_type' => $failure::class,
+                    ]);
+                }
+            });
             DB::afterCommit(function () use ($orderIdForSession, $initialStatus) {
                 // Событие создания заказа (уменьшение остатков и т.д.) — только после коммита.
                 $freshOrder = Order::with(['items.product'])->find($orderIdForSession);

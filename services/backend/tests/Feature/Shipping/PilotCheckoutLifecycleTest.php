@@ -52,6 +52,26 @@ class PilotCheckoutLifecycleTest extends TestCase
         $this->assertEquals(5, $w->productStocks()->first()->quantity);
     }
 
+    public function test_checkout_registers_one_staff_event_and_replay_does_not_queue_another(): void
+    {
+        [, , $body] = $this->scenario();
+        $key = 'staff-event-checkout-0001';
+        $first = $this->withHeader('Idempotency-Key', $key)->postJson('/api/v1/orders', $body)->assertCreated();
+        $id = $first->json('order.id');
+        $event = \App\Models\StaffNotificationEvent::query()->sole();
+        $this->assertSame('order.created:'.$id, $event->event_key);
+        $this->assertSame(['order_id' => $id], $event->payload);
+        $this->assertNull($event->processed_at);
+        Queue::assertPushed(\App\Jobs\ProcessStaffNotificationEvent::class, 1);
+        $this->postJson('/api/v1/orders', $body)->assertCreated()->assertHeader('Idempotency-Replayed', 'true');
+        $this->assertDatabaseCount('staff_notification_events', 1);
+        Queue::assertPushed(\App\Jobs\ProcessStaffNotificationEvent::class, 1);
+        app(\App\Services\StaffNotifications\StaffNotifications::class)->processEvent($event->id);
+        $this->assertNotNull($event->fresh()->processed_at);
+        $this->assertDatabaseCount('notifications', 0);
+        $this->assertDatabaseCount('orders', 1);
+    }
+
     public function test_private_price_is_locked_in_order_and_expiry_requires_new_price_confirmation(): void
     {
         [$sku, $w, $body] = $this->scenario();

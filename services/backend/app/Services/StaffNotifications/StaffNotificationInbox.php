@@ -6,7 +6,6 @@ use App\Models\StaffNotificationEvent;
 use App\Models\User;
 use DateTimeImmutable;
 use Filament\Facades\Filament;
-use Filament\Resources\Resource;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Notifications\DatabaseNotification;
@@ -108,6 +107,11 @@ final class StaffNotificationInbox
         return $this->access->hasTarget($type);
     }
 
+    public function targetLabel(string $type): ?string
+    {
+        return $this->access->targetLabel($type);
+    }
+
     public function targetUrlFor(User $user, string $notificationId): ?string
     {
         if (! Str::isUuid($notificationId)) {
@@ -126,29 +130,7 @@ final class StaffNotificationInbox
             return null;
         }
 
-        $target = $this->access->linkedTarget($event, $recipient);
-        if (! $target || ! is_subclass_of($target->resource, Resource::class)
-            || ! in_array($target->resource, $panel->getResources(), true)
-            || ! in_array($target->page, ['view', 'edit'], true)) {
-            return null;
-        }
-
-        $resource = $target->resource;
-        if (! $resource::hasPage($target->page)) {
-            return null;
-        }
-
-        // Запрос ресурса сохраняет его собственные ограничения; авторизация
-        // проверки view/edit останется в силе и на самой странице Filament.
-        $record = $resource::getEloquentQuery()->whereKey($target->recordKey)->first();
-        if (! $record || ! (match ($target->page) {
-            'view' => $resource::canView($record),
-            'edit' => $resource::canEdit($record),
-        })) {
-            return null;
-        }
-
-        return $resource::getUrl($target->page, ['record' => $record], isAbsolute: false, panel: 'admin_sv');
+        return (new StaffNotificationLinks($this->access))->relativeFor($event, $recipient);
     }
 
     private function candidates(User $recipient, bool $unreadOnly): MorphMany
@@ -156,7 +138,8 @@ final class StaffNotificationInbox
         $query = $recipient->notifications()
             ->whereNotNull('staff_event_id')
             ->whereNotNull('created_at')
-            ->where('data->format', 'filament');
+            ->where('data->format', 'filament')
+            ->where(fn ($query) => $query->whereNull('data->staff_inbox_visible')->orWhere('data->staff_inbox_visible', true));
         if ($unreadOnly) {
             $query->whereNull('read_at');
         }

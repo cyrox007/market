@@ -75,6 +75,8 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationInboxTest.php
+          vendor/bin/phpunit tests/Feature/Services/NewOrderStaffNotificationTest.php
+          vendor/bin/phpunit tests/Feature/Shipping/PilotCheckoutLifecycleTest.php
           if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then
             echo "Expected isolated MySQL CI services" >&2
             exit 1

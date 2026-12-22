@@ -118,7 +118,7 @@ final class StaffNotificationCenter extends Component
             $notifications = $page['notifications'];
             $this->next = $page['next'];
             foreach ($notifications->pluck('type')->unique() as $type) {
-                $targetTypes[$type] = $this->inbox()->hasTarget($type);
+                $targetTypes[$type] = $this->inbox()->targetLabel($type);
             }
         }
 

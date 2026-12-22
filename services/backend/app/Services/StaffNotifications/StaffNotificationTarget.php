@@ -11,5 +11,6 @@ final readonly class StaffNotificationTarget
         public string $resource,
         public int|string $recordKey,
         public string $page = 'view',
+        public array $parameters = [],
     ) {}
 }
