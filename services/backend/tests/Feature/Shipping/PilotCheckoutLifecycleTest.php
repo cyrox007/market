@@ -13,7 +13,7 @@ use Tests\TestCase;
 
 class PilotCheckoutLifecycleTest extends TestCase
 {
-    private function scenario(): array
+    protected function scenario(): array
     {
         Queue::fake();
         Http::fake(function ($request) {
@@ -70,6 +70,9 @@ class PilotCheckoutLifecycleTest extends TestCase
         $this->assertNotNull($event->fresh()->processed_at);
         $this->assertDatabaseCount('notifications', 0);
         $this->assertDatabaseCount('orders', 1);
+        $this->withHeader('X-Order-Token', $first->json('guest_order_token'))
+            ->postJson('/api/v1/order-access/'.$id.'/cancel')->assertOk();
+        $this->assertDatabaseCount('staff_notification_events', 1);
     }
 
     public function test_private_price_is_locked_in_order_and_expiry_requires_new_price_confirmation(): void

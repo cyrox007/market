@@ -899,6 +899,18 @@ try {
       newest.getByTestId('staff-notification-target').click(),
     ]);
     await page.screenshot({ path: artifacts + '/n03-order-target.png' });
+    const targetUrl = page.url();
+    await page.context().clearCookies();
+    await page.goto(targetUrl);
+    await page.waitForURL(url => url.pathname.endsWith('/login'));
+    await page.locator('input[type=email]').fill('admin-session-smoke@example.test');
+    await page.locator('input[type=password]').fill('browser-smoke-only');
+    await Promise.all([
+      page.waitForURL(url => url.pathname === '/office/orders/' + second.id && url.searchParams.get('staff_notification') === '1'),
+      page.locator('form button[type=submit]').click(),
+    ]);
+    await page.screenshot({ path: artifacts + '/n03-order-login-return.png' });
+
   });
   if (failures.length) throw new AggregateError(failures, 'Не прошли проверки Chromium: ' + failures.map(item => item.message).join('; '));
 } finally {
