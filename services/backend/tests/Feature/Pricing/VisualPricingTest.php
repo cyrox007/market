@@ -226,4 +226,28 @@ class VisualPricingTest extends TestCase
         $this->expectException(\Illuminate\Validation\ValidationException::class);
         $this->rule(['amount' => 101]);
     }
+
+    public function test_price_does_not_fall_back_to_base_when_preload_crosses_a_second(): void
+    {
+        $this->freezeTime();
+        $sku = Product::factory()->create(['price' => 1000]);
+        $region = ShippingLocation::factory()->create();
+        $this->rule(['location_ids' => [$region->id], 'amount' => 50]);
+        $crossed = false;
+        $clock = now()->copy();
+        \Illuminate\Support\Facades\DB::listen(function ($query) use (&$crossed, $clock): void {
+            if (! $crossed && str_contains($query->sql, 'pricing_base') && str_contains($query->sql, 'AS pricing_rule_id')) {
+                $crossed = true;
+                // Реальный SQL уже выполнен, но результат ещё не прочитан из кеша запроса.
+                $this->travelTo($clock->copy()->addSecond());
+            }
+        });
+
+        $engine = app(PricingEngine::class);
+        $price = $engine->price($sku, $region);
+        $this->assertTrue($crossed, 'SQL расчёта цены обязан пересечь границу секунды');
+        $this->assertEquals(500, $price);
+        $this->assertEquals(500, $engine->price($sku, $region));
+        $this->assertEquals(1000, $engine->price($sku, null));
+    }
 }
