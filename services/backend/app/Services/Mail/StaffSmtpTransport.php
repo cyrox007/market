@@ -18,6 +18,8 @@ use Symfony\Component\Mime\RawMessage;
 /** Классификация только внутри прямого SMTP-вызова (не в callbacks Laravel). */
 final class StaffSmtpTransport implements TransportInterface
 {
+    public const MAX_OPERATION_TIMEOUT = 10.0;
+
     private bool $accepted = false;
 
     private bool $confirmedNotSent = true;
@@ -61,7 +63,7 @@ final class StaffSmtpTransport implements TransportInterface
             if (! $stream instanceof SocketStream) {
                 throw new PermanentDeliveryFailure('Требуется сетевой SMTP.');
             }
-            $stream->setTimeout(max(0.1, min($stream->getTimeout(), 10.0)));
+            $stream->setTimeout(max(0.1, min($stream->getTimeout(), self::MAX_OPERATION_TIMEOUT)));
         } catch (\Throwable) {
             throw new PermanentDeliveryFailure('Некорректная конфигурация SMTP.');
         }

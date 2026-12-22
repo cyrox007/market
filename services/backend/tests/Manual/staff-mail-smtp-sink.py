@@ -1,5 +1,6 @@
 import email
 import email.policy
+import hashlib
 import json
 import os
 import re
@@ -50,6 +51,7 @@ def summarize(data):
         'button': 'Открыть заказ' in html,
         'shop_present': 'светофор мебели' in payload,
         'date_present': bool(re.search(r'\b\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2}\b', html + '\n' + plain)),
+        'message_id_fingerprint': hashlib.sha256(str(message['Message-ID']).encode('utf-8')).hexdigest(),
         'message_id_present': bool(re.fullmatch(r'<staff-[a-f0-9]{64}@staff-notifications\.invalid>', str(message['Message-ID']))),
         'no_buyer_data': not any(value in payload for value in ('n04buyersecret', 'n04-private-buyer@example.test', '79991234567', 'n04commentsecret')),
     }
@@ -95,8 +97,26 @@ class SMTP(socketserver.StreamRequestHandler):
                 except Exception:
                     self.reply(b'554 invalid test message')
                     return
+                mode_file = os.environ.get('STAFF_N06_SMTP_MODE')
+                mode = 'accept'
+                if mode_file and os.path.isfile(mode_file):
+                    with open(mode_file, encoding='utf-8') as selected:
+                        mode = selected.read().strip()
+                if mode == 'reject451':
+                    row['accepted'] = False
+                    row['smtp_status'] = 451
+                elif mode == 'drop':
+                    row['smtp_status'] = None
+                else:
+                    row['smtp_status'] = 250
                 with lock, open(output, 'a', encoding='utf-8') as capture:
                     capture.write(json.dumps(row, ensure_ascii=False) + '\n')
+                if mode == 'reject451':
+                    self.reply(b'451 temporary test rejection')
+                    sender_ok = recipient_ok = False
+                    continue
+                if mode == 'drop':
+                    return
                 # Окно для двух воркеров MySQL; реальный 250 после DATA.
                 barrier = os.environ.get('STAFF_SUBSCRIPTION_SMTP_BARRIER')
                 if barrier and os.path.exists(barrier + '.armed'):

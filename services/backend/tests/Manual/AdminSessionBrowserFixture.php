@@ -43,13 +43,13 @@ if ($operation === 'cookie-name') {
     exit(0);
 }
 
-if (! in_array($operation, ['lock', 'lock-cookie'], true)) {
+if (! in_array($operation, ['lock', 'lock-cookie', 'probe-lock-cookie'], true)) {
     throw new InvalidArgumentException('Неизвестный шаг теста.');
 }
 
 $user = User::query()->where('email', $email)->sole();
 $sessions = DB::table('sessions')->where('user_id', $user->id);
-if ($operation === 'lock-cookie') {
+if (in_array($operation, ['lock-cookie', 'probe-lock-cookie'], true)) {
     try {
         $encrypted = rawurldecode(trim((string) fgets(STDIN)));
         $encrypter = app('encrypter');
@@ -71,12 +71,26 @@ if ($operation === 'lock-cookie') {
 } else {
     $session = $sessions->sole();
 }
-$lock = Cache::lock('session:'.$session->id, 15);
+$lockKey = 'session:'.$session->id;
+$proof = static fn (string $owner): string => hash_hmac('sha256', $lockKey.':'.$owner, (string) config('app.key'));
+if ($operation === 'probe-lock-cookie') {
+    // Только изолированный SQLite/DB cache стенд. Проверяем фактический
+    // key и владельца, не выводя ни cookie, ни session ID, ни owner.
+    $expected = trim((string) fgets(STDIN));
+    $connection = config('cache.stores.database.lock_connection') ?: config('cache.stores.database.connection');
+    $row = DB::connection($connection)->table(config('cache.stores.database.lock_table') ?: 'cache_locks')
+        ->where('key', Cache::getStore()->getPrefix().$lockKey)->first(['owner', 'expiration']);
+    $remaining = $row ? max(0, (int) $row->expiration - time()) : 0;
+    echo json_encode(['matching_holder' => $row && hash_equals($expected, $proof($row->owner)),
+        'remaining_seconds' => $remaining], JSON_THROW_ON_ERROR);
+    exit(0);
+}
+$lock = Cache::lock($lockKey, 15);
 if (! $lock->get()) {
     throw new RuntimeException('Не удалось занять блокировку тестовой сессии.');
 }
 try {
-    echo "READY\n";
+    echo "READY ".$proof($lock->owner())."\n";
     fflush(STDOUT);
     if (trim((string) fgets(STDIN)) !== 'release') {
         throw new RuntimeException('Не получен сигнал снятия тестовой блокировки.');

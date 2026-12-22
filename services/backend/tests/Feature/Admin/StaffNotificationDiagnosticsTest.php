@@ -1,0 +1,253 @@
+<?php
+
+namespace Tests\Feature\Admin;
+
+use App\Filament\Pages\StaffNotificationDiagnostics;
+use App\Filament\Resources\Orders\OrderResource;
+use App\Filament\Resources\ActivityAudit\ActivityAuditPresentation;
+use App\Filament\Resources\ActivityAudit\ActivityAuditResource;
+use App\Models\ActivityAuditEvent;
+use App\Models\StaffNotificationDelivery;
+use App\Models\StaffNotificationEvent;
+use App\Models\User;
+use App\Services\StaffNotifications\StaffNotificationOperationsAccess;
+use Database\Seeders\RolesAndPermissionsSeeder;
+use Filament\Facades\Filament;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Livewire\Livewire;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+final class StaffNotificationDiagnosticsTest extends TestCase
+{
+    private const PAGE = '/office/staff-notification-diagnostics';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withoutVite(); // PHP feature tests run before actual browser asset build.
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+    }
+
+    private function staff(array $permissions = [], string $role = 'viewer'): User
+    {
+        $user = User::factory()->create()->assignRole(Role::findOrCreate($role, 'web'));
+        foreach ($permissions as $permission) {
+            $user->givePermissionTo(Permission::findByName($permission, 'web'));
+        }
+
+        return $user;
+    }
+
+    private function delivery(User $recipient, bool $uncertain = false): StaffNotificationDelivery
+    {
+        $event = StaffNotificationEvent::create([
+            'event_key' => 'order.created:diag-'.Str::uuid(), 'type' => 'order.created',
+            'payload' => ['order_id' => 999999, 'contact_email' => 'private-n06-canary@example.test', 'token' => 'private-n06-secret'],
+            'available_at' => now(), 'processed_at' => now(),
+        ]);
+        $notification = (string) Str::uuid();
+        DB::table('notifications')->insert([
+            'id' => $notification, 'type' => 'order.created',
+            'notifiable_type' => $recipient->getMorphClass(), 'notifiable_id' => $recipient->id,
+            'staff_event_id' => $event->id,
+            'data' => json_encode(['title' => 'private-n06-title', 'body' => 'private-n06-body'], JSON_THROW_ON_ERROR),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        return StaffNotificationDelivery::create([
+            'notification_id' => $notification, 'channel' => 'mail', 'attempts' => 1,
+            'available_at' => now(),
+            'sent_at' => $uncertain ? null : now(),
+            'failed_at' => $uncertain ? now() : null,
+            'uncertain_at' => $uncertain ? now() : null,
+        ]);
+    }
+
+    public function test_explicit_diagnostic_permission_not_order_or_recovery_grant_controls_route(): void
+    {
+        $this->get(self::PAGE)->assertRedirect('/office/login');
+        $buyer = User::factory()->create();
+        $buyer->givePermissionTo(Permission::findByName(StaffNotificationOperationsAccess::DIAGNOSE, 'web'));
+        $this->actingAs($buyer, 'web')->get(self::PAGE)->assertForbidden();
+
+        $manager = $this->staff([], 'manager');
+        foreach (['viewAny orders', 'view orders', 'update orders'] as $name) {
+            $manager->givePermissionTo(Permission::findOrCreate($name, 'web'));
+        }
+        $this->actingAs($manager, 'web')->get(self::PAGE)->assertForbidden();
+        $recoveryOnly = $this->staff([StaffNotificationOperationsAccess::RECOVER, StaffNotificationOperationsAccess::QUARANTINE]);
+        $this->actingAs($recoveryOnly, 'web')->get(self::PAGE)->assertForbidden();
+
+        $operator = $this->staff([StaffNotificationOperationsAccess::DIAGNOSE]);
+        $this->assertFalse($operator->can('view orders'));
+        $this->assertFalse(app(StaffNotificationOperationsAccess::class)->canRecover($operator));
+        $this->assertFalse(app(StaffNotificationOperationsAccess::class)->canViewQuarantine($operator));
+        $this->actingAs($operator, 'web')->get(self::PAGE)->assertOk()
+            ->assertSee('Эксплуатация служебных уведомлений')->assertSee('Данные отражают сохранённые события');
+        $this->actingAs($operator, 'web')->get(OrderResource::getUrl('index', panel: 'admin_sv'))->assertForbidden();
+    }
+
+    public function test_diagnostics_safe_rows_filters_details_and_quarantine_permission(): void
+    {
+        $operator = $this->staff([StaffNotificationOperationsAccess::DIAGNOSE]);
+        $recipient = User::factory()->create();
+        $sent = $this->delivery($recipient);
+        $uncertain = $this->delivery($recipient, true);
+        $eventId = (int) DB::table('notifications')->where('id', $sent->notification_id)->value('staff_event_id');
+        $this->actingAs($operator, 'web');
+        $page = Livewire::test(StaffNotificationDiagnostics::class)
+            ->assertSee('staff-diagnostics-deliveries-row-'.$sent->id)
+            ->assertDontSee('staff-diagnostics-deliveries-row-'.$uncertain->id)
+            ->assertDontSee('private-n06-canary')
+            ->assertDontSee('private-n06-secret')
+            ->assertDontSee('private-n06-title')
+            ->assertDontSee('private-n06-body');
+        $page->set('draft.event_id', (string) $eventId)->call('applyFilters')->assertSuccessful()
+            ->assertSee('staff-diagnostics-events-row-'.$eventId)
+            ->assertSee('staff-diagnostics-deliveries-row-'.$sent->id)
+            ->call('showDelivery', $sent->id)->assertSuccessful()
+            ->assertSee('staff-diagnostics-detail')->assertSee('ID уведомления')
+            ->assertDontSee('private-n06');
+        $page->call('closeDetail')->assertSuccessful()->assertDontSee('staff-diagnostics-detail');
+        Livewire::test(StaffNotificationDiagnostics::class)->call('showDelivery', $uncertain->id)->assertStatus(404);
+        Livewire::test(StaffNotificationDiagnostics::class)->call('showDelivery', ['id' => $sent->id])->assertStatus(422);
+
+        $operator->givePermissionTo(StaffNotificationOperationsAccess::QUARANTINE);
+        $this->actingAs($operator->fresh(), 'web');
+        $withQuarantine = Livewire::test(StaffNotificationDiagnostics::class)
+            ->assertSee('staff-diagnostics-deliveries-row-'.$uncertain->id)
+            ->call('showDelivery', $uncertain->id)->assertSuccessful()
+            ->assertSee('staff-diagnostics-detail')->assertDontSee('private-n06');
+        $operator->revokePermissionTo(StaffNotificationOperationsAccess::QUARANTINE);
+        $this->actingAs($operator->fresh(), 'web');
+        $withQuarantine->call('$refresh')->assertSuccessful()
+            ->assertDontSee('staff-diagnostics-detail')
+            ->assertDontSee('staff-diagnostics-deliveries-row-'.$uncertain->id);
+        $operator->revokePermissionTo(StaffNotificationOperationsAccess::DIAGNOSE);
+        $this->actingAs($operator->fresh(), 'web');
+        $withQuarantine->call('$refresh')->assertStatus(403);
+        $this->assertSame(1, (int) $sent->fresh()->attempts);
+        $this->assertNotNull($uncertain->fresh()->uncertain_at);
+    }
+
+    public function test_default_roles_are_not_granted_diagnostics_and_delegated_grants_survive_reseed(): void
+    {
+        $this->seed(RolesAndPermissionsSeeder::class);
+        foreach (['admin', 'manager', 'editor', 'viewer'] as $name) {
+            $role = Role::findByName($name, 'web');
+            foreach (StaffNotificationOperationsAccess::PERMISSIONS as $permission) {
+                $this->assertFalse($role->hasPermissionTo($permission));
+            }
+            $role->givePermissionTo(StaffNotificationOperationsAccess::DIAGNOSE);
+        }
+        $this->seed(RolesAndPermissionsSeeder::class);
+        foreach (['admin', 'manager', 'editor', 'viewer'] as $name) {
+            $role = Role::findByName($name, 'web');
+            $this->assertTrue($role->hasPermissionTo(StaffNotificationOperationsAccess::DIAGNOSE));
+            $this->assertFalse($role->hasPermissionTo(StaffNotificationOperationsAccess::RECOVER));
+            $this->assertFalse($role->hasPermissionTo(StaffNotificationOperationsAccess::QUARANTINE));
+        }
+    }
+
+    public function test_operations_are_presented_in_existing_audit_without_object_links(): void
+    {
+        $actor = $this->staff([], 'super_admin');
+        $record = ActivityAuditEvent::create([
+            'event_id' => (string) Str::uuid(), 'category' => 'admin',
+            'event_type' => 'staff_notifications.reopen_delivery', 'actor_type' => 'admin',
+            'source' => 'admin', 'actor_id' => $actor->id, 'subject_type' => 'staff_notification_delivery',
+            'subject_id' => 135, 'result' => 'success', 'created_at' => now(),
+            'details' => ['confirmed_not_sent' => true, 'worker_stopped' => true, 'previous_reason_code' => 'transport_uncertain'],
+        ]);
+        $this->actingAs($actor, 'web')->get(ActivityAuditResource::getUrl('index', panel: 'admin_sv'))
+            ->assertOk()->assertSee('Вернули служебную доставку в обработку')->assertSee('Служебная доставка #135');
+        $this->assertSame([
+            'Подтверждено отсутствие принятия' => 'Да',
+            'Воркер остановлен' => 'Да',
+            'Предыдущая причина' => 'transport_uncertain',
+        ], ActivityAuditPresentation::details($record));
+    }
+
+
+    public function test_summary_and_all_filters_use_only_safe_persisted_diagnostic_facts(): void
+    {
+        $recipient = User::factory()->create();
+        $rows = [];
+        foreach (['pending', 'deferred', 'active_lease', 'expired_lease', 'failed', 'skipped', 'sent', 'uncertain'] as $state) {
+            $delivery = $this->delivery($recipient);
+            $delivery->update([
+                'sent_at' => $state === 'sent' ? now() : null,
+                'skipped_at' => $state === 'skipped' ? now() : null,
+                'failed_at' => in_array($state, ['failed', 'uncertain'], true) ? now() : null,
+                'uncertain_at' => $state === 'uncertain' ? now() : null,
+                'lease_until' => $state === 'active_lease' ? now()->addMinute() : ($state === 'expired_lease' ? now()->subMinute() : null),
+                'available_at' => $state === 'deferred' ? now()->addMinute() : now(),
+                'attempts' => $state === 'failed' ? 5 : 1,
+                'reason_code' => $state === 'failed' ? 'transport_retryable' : null,
+                'reason_at' => $state === 'failed' ? now() : null,
+            ]);
+            $rows[$state] = $delivery;
+        }
+        $events = StaffNotificationEvent::query()->orderBy('id')->get();
+        $events[0]->update(['processed_at' => null]);
+        $events[1]->update(['processed_at' => null, 'available_at' => now()->addMinute()]);
+        $events[2]->update(['processed_at' => null, 'failed_at' => now(), 'attempts' => 5, 'reason_code' => 'event_processing_failed', 'reason_at' => now()]);
+        $service = app(\App\Services\StaffNotifications\StaffNotificationDiagnostics::class);
+        $summary = $service->summary();
+        foreach (['pending', 'deferred', 'active_lease', 'expired_lease', 'failed', 'skipped', 'sent', 'uncertain', 'exhausted', 'sent_24h'] as $key) {
+            self::assertSame(1, $summary['deliveries_'.$key], $key);
+        }
+        self::assertSame(1, $summary['events_pending']);
+        self::assertSame(1, $summary['events_deferred']);
+        self::assertSame(1, $summary['events_failed']);
+        self::assertSame(5, $summary['events_processed']);
+        self::assertNotNull($summary['oldest_pending_seconds']);
+        $failed = $rows['failed'];
+        $eventId = (int) DB::table('notifications')->where('id', $failed->notification_id)->value('staff_event_id');
+        $filters = ['from' => now()->toDateString(), 'to' => now()->toDateString(), 'type' => 'order.created',
+            'channel' => 'mail', 'status' => 'exhausted', 'reason' => 'transport_retryable',
+            'event_id' => $eventId, 'delivery_id' => $failed->id];
+        $found = $service->deliveries($filters)->items();
+        self::assertCount(1, $found);
+        self::assertSame($failed->id, $found[0]['id']);
+        self::assertSame('transport_retryable', $found[0]['reason']);
+        self::assertSame(0, $service->deliveries(array_replace($filters, ['channel' => 'fixture']))->total());
+        self::assertSame(1, $service->events(['channel' => 'mail', 'delivery_id' => $failed->id, 'event_id' => $eventId])->total());
+        self::assertSame(0, $service->events(['delivery_id' => $rows['uncertain']->id])->total());
+        self::assertSame(1, $service->events(['delivery_id' => $rows['uncertain']->id], 25, 1, true)->total());
+        $detail = $service->deliveryDetail($failed->id);
+        self::assertSame($failed->notification_id, $detail['notification_id']);
+        self::assertArrayNotHasKey('lease_token', $detail);
+        self::assertArrayNotHasKey('notifiable_id', $detail);
+        self::assertStringNotContainsString('private-n06', json_encode($service->eventDetail($eventId)));
+        $config = $service->configuration();
+        self::assertSame('UNKNOWN', $config['worker_state']);
+        self::assertSame('UNKNOWN', $config['scheduler_state']);
+        self::assertSame(60, $config['delivery_timeout']);
+        self::assertSame(90, $config['lease_seconds']);
+        self::assertSame(5, $config['attempt_limit']);
+    }
+
+    public function test_ordinary_order_list_never_queries_diagnostics_storage(): void
+    {
+        $staff = $this->staff([StaffNotificationOperationsAccess::DIAGNOSE]);
+        $staff->givePermissionTo(Permission::findOrCreate('viewAny orders', 'web'));
+        $staff->givePermissionTo(Permission::findOrCreate('view orders', 'web'));
+        $this->actingAs($staff, 'web');
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        try {
+            $this->get(OrderResource::getUrl('index', panel: 'admin_sv'))->assertOk()
+                ->assertDontSee('staff-diagnostics-count');
+            $reads = array_filter(DB::getQueryLog(), static fn (array $query): bool =>
+                str_contains(strtolower($query['query']), 'staff_notification_deliveries')
+                || str_contains(strtolower($query['query']), 'staff_notification_events'));
+            $this->assertSame([], array_values($reads), 'Обычная страница не загружает эксплуатационную диагностику.');
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+    }
+}

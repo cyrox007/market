@@ -19,7 +19,7 @@ if (config('local_sber.enabled')) {
 }
 
 if (config('staff_notifications.recovery_enabled')) {
-    Schedule::command('staff-notifications:recover')->everyMinute()->withoutOverlapping(10)->runInBackground();
+    Schedule::command('staff-notifications:recover', ['--scheduled'])->everyMinute()->withoutOverlapping(10)->runInBackground();
 }
 
 Schedule::command('audit:prune-activity')->hourly()->withoutOverlapping(10);

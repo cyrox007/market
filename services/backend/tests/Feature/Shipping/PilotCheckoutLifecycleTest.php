@@ -129,6 +129,36 @@ class PilotCheckoutLifecycleTest extends TestCase
             fn ($job) => $job->class === \App\Listeners\Mail\SendOrderCreatedMail::class);
     }
 
+
+    public function test_checkout_keeps_order_and_safe_staff_event_reason_when_queue_push_fails(): void
+    {
+        [, , $body] = $this->scenario();
+        // Реальный database queue push только служебного задания в
+        // отсутствующую таблицу изолированной тестовой БД; buyer jobs fake.
+        config(['queue.default' => 'database', 'queue.connections.database.table' => 'n06_unavailable_jobs']);
+        Queue::fake()->except([\App\Jobs\ProcessStaffNotificationEvent::class]);
+        $recipient = \App\Models\User::factory()->create()
+            ->assignRole(\Spatie\Permission\Models\Role::findOrCreate('editor', 'web'));
+        foreach (['view orders', 'update orders'] as $permission) {
+            $recipient->givePermissionTo(\Spatie\Permission\Models\Permission::findOrCreate($permission, 'web'));
+        }
+        $first = $this->withHeader('Idempotency-Key', 'n06-queue-unavailable-checkout')->postJson('/api/v1/orders', $body)->assertCreated();
+        $event = \App\Models\StaffNotificationEvent::query()->sole();
+        $this->assertSame('order.created:'.$first->json('order.id'), $event->event_key);
+        $this->assertSame('queue_dispatch_failed', $event->reason_code);
+        $this->assertNotNull($event->reason_at);
+        $this->assertNull($event->processed_at);
+        $this->assertSame(0, (int) $event->attempts);
+        $this->assertDatabaseCount('orders', 1);
+        Queue::assertPushed(\Illuminate\Events\CallQueuedListener::class,
+            fn ($job) => $job->class === \App\Listeners\Mail\SendOrderCreatedMail::class);
+        $this->postJson('/api/v1/orders', $body)->assertCreated()->assertHeader('Idempotency-Replayed', 'true');
+        $this->assertSame($event->id, \App\Models\StaffNotificationEvent::query()->sole()->id);
+        app(\App\Services\StaffNotifications\StaffNotifications::class)->processEvent($event->id);
+        $this->assertNotNull($event->fresh()->processed_at);
+        $this->assertSame(1, $recipient->notifications()->count());
+    }
+
     public function test_checkout_outer_rollback_does_not_dispatch_staff_event_or_mail(): void
     {
         [, , $body] = $this->scenario();

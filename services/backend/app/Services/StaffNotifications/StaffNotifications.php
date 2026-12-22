@@ -15,9 +15,9 @@ use Throwable;
 
 final class StaffNotifications
 {
-    private const MAX_ATTEMPTS = 5;
+    public const MAX_ATTEMPTS = 5;
 
-    private const LEASE_SECONDS = 90;
+    public const LEASE_SECONDS = 90;
 
     public function __construct(private Registry $registry) {}
 
@@ -46,6 +46,19 @@ final class StaffNotifications
         return StaffNotificationEvent::query()->where('event_key', $key)->lockForUpdate()->firstOrFail();
     }
 
+    /** Только после неудачной постановки уже зафиксированного исходного факта. */
+    public function recordEventQueueFailure(int $id): void
+    {
+        try {
+            StaffNotificationEvent::query()->whereKey($id)->whereNull('processed_at')->whereNull('failed_at')
+                ->update(StaffNotificationReason::QueueDispatchFailed->attributes());
+        } catch (Throwable $failure) {
+            logger()->warning('Не удалось записать причину постановки служебного события', [
+                'id' => $id, 'failure_type' => $failure::class,
+            ]);
+        }
+    }
+
     /** @return array{events: int, deliveries: int} */
     public function recover(int $limit = 100): array
     {
@@ -56,7 +69,7 @@ final class StaffNotifications
             $this->processEvent($id);
         }
 
-        $deliveries = $this->dueDeliveries()->orderBy('id')->limit($limit)->get(['id', 'channel']);
+        $deliveries = $this->dueDeliveries()->orderBy('id')->limit($limit)->get(['id', 'channel', 'attempt_started_at']);
 
         return ['events' => $events->count(), 'deliveries' => $this->queueDeliveries($deliveries)];
     }
@@ -68,7 +81,7 @@ final class StaffNotifications
     {
         $deliveries = $this->dueDeliveries()
             ->whereIn('notification_id', DatabaseNotification::query()->where('staff_event_id', $eventId)->select('id'))
-            ->orderBy('id')->limit(500)->get(['id', 'channel']);
+            ->orderBy('id')->limit(500)->get(['id', 'channel', 'attempt_started_at']);
 
         return $this->queueDeliveries($deliveries);
     }
@@ -83,26 +96,38 @@ final class StaffNotifications
     private function queueDeliveries(iterable $deliveries): int
     {
         $queued = 0;
+        $brokerUnavailable = false;
         $connection = config('queue.default');
         $driver = config('queue.connections.'.$connection.'.driver');
         foreach ($deliveries as $delivery) {
             $id = (int) $delivery->id;
+            // Уже начатый истёкший lease не зависит от доступности брокера.
+            // Карантин наступает в recovery, даже если worker не запущен.
+            if ($delivery->attempt_started_at && $this->quarantineExpiredStarted($id)) {
+                continue;
+            }
             // Даже при выключенном/недоступном worker не оставляем
             // не начатые письма чужой эпохи для автоматического повтора.
             if ($delivery->channel === 'mail' && $this->suppressInactiveQueuedMail($id)) {
                 continue;
             }
-            if (! is_string($driver) || in_array($driver, ['sync', 'null', 'deferred', 'background', 'failover'], true)) {
+            if ($brokerUnavailable || ! is_string($driver) || in_array($driver, ['sync', 'null', 'deferred', 'background', 'failover'], true)) {
                 continue;
             }
             try {
                 DeliverStaffNotification::dispatch($id)->afterCommit();
                 $queued++;
             } catch (Throwable $failure) {
+                StaffNotificationDelivery::query()->whereKey($id)->whereNull('sent_at')
+                    ->whereNull('skipped_at')->whereNull('failed_at')->whereNull('attempt_started_at')
+                    ->where(fn ($query) => $query->whereNull('lease_until')->orWhere('lease_until', '<=', now()))
+                    ->update(StaffNotificationReason::QueueDispatchFailed->attributes());
                 logger()->warning('Не удалось поставить служебную доставку в очередь', [
                     'id' => $id, 'failure_type' => $failure::class,
                 ]);
-                break;
+                // Не повторяем недоступный broker в этом цикле, но завершаем
+                // проверку уже начатых/устаревших записей выбранного пакета.
+                $brokerUnavailable = true;
             }
         }
 
@@ -225,7 +250,7 @@ final class StaffNotifications
 
             if ($row->attempt_started_at) {
                 // Истёк lease уже начатой попытки: исход мог быть принят транспортом.
-                $this->markUncertain($row);
+                $this->markUncertain($row, StaffNotificationReason::LeaseExpiredAfterStart);
 
                 return null;
             }
@@ -258,7 +283,8 @@ final class StaffNotifications
                 // Вызов канала ещё не начинался: нет неопределённой внешней
                 // отправки. Локальный сбой повторяется не больше MAX_ATTEMPTS.
                 if ($failure instanceof PermanentDeliveryFailure) {
-                    $row->update(['failed_at' => now(), 'attempts' => $row->attempts + 1]);
+                    $row->update(['failed_at' => now(), 'attempts' => $row->attempts + 1]
+                        + StaffNotificationReason::PreparePermanent->attributes());
                     logger()->warning('Неустранимая без вмешательства ошибка подготовки служебной доставки', [
                         'id' => $row->id, 'failure_type' => $failure::class,
                     ]);
@@ -270,8 +296,6 @@ final class StaffNotifications
                 return null;
             }
             if (! $attempt) {
-                $row->update(['skipped_at' => now()] + $this->clearLease());
-
                 return null;
             }
 
@@ -310,14 +334,14 @@ final class StaffNotifications
             if ($failure instanceof PermanentDeliveryFailure) {
                 // Достоверно локальный/конфигурационный отказ: повторять только
                 // после исправления причины и явного reopen, без uncertain.
-                $row->update(['failed_at' => now()] + $this->clearLease());
+                $row->update(['failed_at' => now()] + $this->clearLease() + StaffNotificationReason::TransportPermanent->attributes());
             } elseif ($failure instanceof RetryableDeliveryFailure) {
                 $row->update([
                     'available_at' => now()->addMinutes(2 ** $row->attempts),
                     'failed_at' => $row->attempts >= self::MAX_ATTEMPTS ? now() : null,
-                ] + $this->clearLease());
+                ] + $this->clearLease() + StaffNotificationReason::TransportRetryable->attributes());
             } else {
-                $this->markUncertain($row);
+                $this->markUncertain($row, StaffNotificationReason::TransportUncertain);
             }
 
             logger()->warning('Сбой канала служебного уведомления', [
@@ -335,13 +359,28 @@ final class StaffNotifications
         return DB::transaction(function () use ($id, $confirmedNotSent): bool {
             $row = StaffNotificationDelivery::query()->lockForUpdate()->find($id);
             if (! $row || ! $row->failed_at || $row->sent_at || $row->skipped_at ||
-                ($row->uncertain_at && ! $confirmedNotSent) || ! $this->mailDeliveryAllowed($row)) {
+                ($row->uncertain_at && ! $confirmedNotSent) || $row->attempt_started_at || $row->lease_token) {
+                return false;
+            }
+
+            // Не открываем снова запрещённую доставку: тот же admission и
+            // актуальный guard, что перед begin, но без подготовки/транспорта.
+            try {
+                $admission = $this->deliveryAdmission($row);
+                if (isset($admission['reason'])) {
+                    logger()->info('Допуск ручного повтора отклонён', ['id' => $id, 'reason' => $admission['reason']->value]);
+                    return false;
+                }
+            } catch (Throwable $failure) {
+                logger()->warning('Не удалось проверить допуск ручного повтора', [
+                    'id' => $id, 'failure_type' => $failure::class,
+                ]);
                 return false;
             }
 
             $row->update([
                 'available_at' => now(), 'attempts' => 0, 'failed_at' => null, 'uncertain_at' => null,
-            ] + $this->clearLease());
+            ] + $this->clearLease() + StaffNotificationReason::OperatorReopened->attributes());
 
             logger()->notice('Служебная доставка вручную возвращена в очередь', [
                 'id' => $id, 'confirmed_not_sent' => $confirmedNotSent,
@@ -357,9 +396,25 @@ final class StaffNotifications
             now()->lt($row->lease_until) && ! $row->sent_at && ! $row->skipped_at && ! $row->failed_at;
     }
 
-    private function markUncertain(StaffNotificationDelivery $row): void
+    private function markUncertain(StaffNotificationDelivery $row, StaffNotificationReason $reason): void
     {
-        $row->update(['failed_at' => now(), 'uncertain_at' => now()] + $this->clearLease());
+        $row->update(['failed_at' => now(), 'uncertain_at' => now()] + $this->clearLease() + $reason->attributes());
+    }
+
+    private function quarantineExpiredStarted(int $id): bool
+    {
+        return DB::transaction(function () use ($id): bool {
+            $row = StaffNotificationDelivery::query()->lockForUpdate()->find($id);
+            if (! $row || $row->sent_at || $row->skipped_at || $row->failed_at) {
+                return true;
+            }
+            if (! $row->attempt_started_at || ($row->lease_until && now()->lt($row->lease_until))) {
+                return false;
+            }
+
+            $this->markUncertain($row, StaffNotificationReason::LeaseExpiredAfterStart);
+            return true;
+        }, 3);
     }
 
     private function clearLease(): array
@@ -367,32 +422,35 @@ final class StaffNotifications
         return ['lease_token' => null, 'lease_until' => null, 'attempt_started_at' => null];
     }
 
-    private function resolveDelivery(StaffNotificationDelivery $row): ?array
+    private function deliveryAdmission(StaffNotificationDelivery $row): array
     {
         $notification = DatabaseNotification::query()->find($row->notification_id);
         $event = $notification ? StaffNotificationEvent::query()->find($notification->staff_event_id) : null;
         $recipient = $notification?->notifiable;
         $channel = $this->registry->channel($row->channel);
-        if (! $event || ! $recipient instanceof User || ! $channel) {
-            return $this->skipDelivery($row, 'source_or_recipient_missing');
+        if (! $event || ! $event->processed_at || $notification->type !== $event->type || ! $recipient instanceof User) {
+            return ['reason' => StaffNotificationReason::SourceOrRecipientMissing];
+        }
+        if (! $channel) {
+            return ['reason' => StaffNotificationReason::ChannelUnregistered];
         }
 
         try {
             $type = $this->registry->event($event->type);
         } catch (InvalidArgumentException) {
-            return $this->skipDelivery($row, 'event_type_missing');
+            return ['reason' => StaffNotificationReason::EventTypeMissing];
         }
 
         $definition = $type->definition();
         $defaults = $definition['channels'];
         if ($row->channel === 'mail' && ! StaffMailActivation::allows($event)) {
-            return $this->skipDelivery($row, 'mail_activation_mismatch');
+            return ['reason' => StaffNotificationReason::MailActivationMismatch];
         }
         if (! array_key_exists($row->channel, $defaults)) {
-            return $this->skipDelivery($row, 'channel_unregistered');
+            return ['reason' => StaffNotificationReason::ChannelUnregistered];
         }
         if (! $this->allows($type, $recipient, $event->payload)) {
-            return $this->skipDelivery($row, 'access_revoked');
+            return ['reason' => StaffNotificationReason::AccessRevoked];
         }
         $subscriptions = app(StaffNotificationSubscriptions::class);
         // Lease сам по себе не разрешает отправку. Тот же guard, что при
@@ -401,18 +459,28 @@ final class StaffNotifications
         if (! array_key_exists($recipient->getKey(), $preferences)
             || ! $subscriptions->channelAllowedForEvent($preferences[$recipient->getKey()], $row->channel, $defaults[$row->channel],
             StaffNotificationClock::eventRegisteredAt($event), $definition['subscribed'] ?? true)) {
-            return $this->skipDelivery($row, 'subscription_disabled');
+            return ['reason' => StaffNotificationReason::SubscriptionDisabled];
         }
 
-        // Для контекстного транспорта формируем безопасную цель и данные только
-        // после проверки доступа, не записывая адрес или письмо в журнал доставки.
+        if ($channel instanceof ContextualDeliveryChannel && ! $channel->accepts($recipient)) {
+            return ['reason' => StaffNotificationReason::RecipientUnavailable];
+        }
+
+        return compact('event', 'recipient', 'channel', 'type');
+    }
+
+    private function resolveDelivery(StaffNotificationDelivery $row): ?array
+    {
+        $admission = $this->deliveryAdmission($row);
+        if (isset($admission['reason'])) {
+            return $this->skipDelivery($row, $admission['reason']);
+        }
+        ['event' => $event, 'recipient' => $recipient, 'channel' => $channel, 'type' => $type] = $admission;
+        // Локальная подготовка, без SMTP; при ручном reopen не выполняется.
         if ($channel instanceof ContextualDeliveryChannel) {
-            if (! $channel->accepts($recipient)) {
-                return $this->skipDelivery($row, 'recipient_unavailable');
-            }
             $message = $channel->prepare($event, $recipient, $type);
             if ($message === null) {
-                return $this->skipDelivery($row, 'delivery_context_unavailable');
+                return $this->skipDelivery($row, StaffNotificationReason::DeliveryContextUnavailable);
             }
         } else {
             $message = $type->message($event->payload);
@@ -467,15 +535,15 @@ final class StaffNotifications
 
     private function suppressMail(StaffNotificationDelivery $row): void
     {
-        $row->update(['skipped_at' => now()] + $this->clearLease());
-        $this->skipDelivery($row, 'mail_activation_mismatch');
+        $this->skipDelivery($row, StaffNotificationReason::MailActivationMismatch);
     }
 
-    private function skipDelivery(StaffNotificationDelivery $row, string $reason): null
+    private function skipDelivery(StaffNotificationDelivery $row, StaffNotificationReason $reason): null
     {
+        $row->update(['skipped_at' => now()] + $this->clearLease() + $reason->attributes());
         logger()->info('Служебная доставка пропущена', [
             'id' => $row->id, 'notification_id' => $row->notification_id,
-            'channel' => $row->channel, 'reason' => $reason,
+            'channel' => $row->channel, 'reason' => $reason->value,
         ]);
 
         return null;
@@ -525,7 +593,8 @@ final class StaffNotifications
             'attempts' => $attempt,
             'available_at' => now()->addMinutes(2 ** $attempt),
             'failed_at' => $attempt >= self::MAX_ATTEMPTS ? now() : null,
-        ]);
+        ] + ($row instanceof StaffNotificationEvent ? StaffNotificationReason::EventProcessingFailed
+            : StaffNotificationReason::PrepareRetryable)->attributes());
 
         // Не записываем текст исключения, адреса и полезную нагрузку.
         logger()->warning('Сбой обработки служебного уведомления', [

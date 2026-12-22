@@ -58,6 +58,7 @@ assert.equal(assertState('second', expected(true, true, true)), 0);
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 let lockHolder;
+let lockProof;
 let lockExit;
 const contexts = [];
 const pages = [];
@@ -339,7 +340,8 @@ async function lockSession(context) {
     let data = '';
     lockHolder.stdout.setEncoding('utf8').on('data', chunk => {
         data += chunk;
-        if (data.includes('READY')) ready.resolve();
+        const matched = data.match(/READY ([a-f0-9]{64})\n/);
+        if (matched) { lockProof = matched[1]; ready.resolve(); }
     });
     lockHolder.once('exit', code => ready.reject(new Error('N05 lock holder ended: ' + code)));
     lockHolder.once('error', ready.reject);
@@ -448,8 +450,27 @@ try {
     await expectSettings(page, values);
     await quiet(page);
     await lockSession(first);
+    let actualLock = null;
     try {
-        await failedMutation(page, 'mail', 503, writes, 'first', values);
+        await failedMutation(page, 'mail', 503, writes, 'first', values, async route => {
+            if (!isMutation(route.request())) { await route.continue(); return; }
+            // Проверяем именно cookie изменяющего POST, а не только снимок
+            // browser context до preflight. Диагностика не меняет блокировку.
+            const name = JSON.parse(execFileSync('php', [sessionFixture, 'cookie-name'], { encoding: 'utf8' }));
+            const headers = await route.request().allHeaders();
+            const item = (headers.cookie ?? '').split(';').map(value => value.trim()).find(value => value.startsWith(name + '='));
+            if (item && lockProof) {
+                try {
+                    actualLock = JSON.parse(execFileSync('php', [sessionFixture, 'probe-lock-cookie'], {
+                        encoding: 'utf8', input: item.slice(name.length + 1) + '\n' + lockProof + '\n',
+                    }));
+                } catch { actualLock = { matching_holder: false, remaining_seconds: 0 }; }
+            } else { actualLock = { matching_holder: false, remaining_seconds: 0 }; }
+            console.log('N05_LOCK_PROOF', JSON.stringify(actualLock));
+            await route.continue();
+        });
+        assert.equal(actualLock?.matching_holder, true, '503 должен относиться к той же тестовой блокировке');
+        assert(actualLock.remaining_seconds > 0, 'Блокировка должна быть действующей при отправке');
     } finally { await unlockSession(); }
     console.log('PASS N05: реальная блокировка сессии HTTP 503 без повтора');
 
