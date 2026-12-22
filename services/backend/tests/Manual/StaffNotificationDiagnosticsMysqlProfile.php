@@ -75,10 +75,26 @@ foreach ([100, 10000, 100000] as $size) {
             DB::table('notifications')->insert(array_values($notes));
             DB::table('staff_notification_deliveries')->insert($deliveries);
         }
+        // Тот же прежний запрос d6da0eaa с CASE в WHERE, на тех же
+        // строках и размере страницы. Сравнение SQL (без внешних запросов).
+        $previousFiltered = static function () {
+            $table = 'staff_notification_deliveries';
+            $stamp = now()->toDateTimeString();
+            $case = "CASE WHEN {$table}.uncertain_at IS NOT NULL THEN 'uncertain' WHEN {$table}.sent_at IS NOT NULL THEN 'sent' WHEN {$table}.skipped_at IS NOT NULL THEN 'skipped' WHEN {$table}.failed_at IS NOT NULL THEN 'failed' WHEN {$table}.lease_until > ? THEN 'active_lease' WHEN {$table}.lease_until IS NOT NULL THEN 'expired_lease' WHEN {$table}.available_at > ? THEN 'deferred' ELSE 'pending' END";
+            return \App\Models\StaffNotificationDelivery::query()
+                ->join('notifications', 'notifications.id', '=', "$table.notification_id")
+                ->join('staff_notification_events as e', 'e.id', '=', 'notifications.staff_event_id')
+                ->select(array_map(fn ($column) => "$table.$column", ['id', 'notification_id', 'channel', 'attempts', 'reason_code', 'reason_at', 'created_at', 'available_at', 'sent_at', 'skipped_at', 'failed_at', 'lease_until', 'attempt_started_at', 'uncertain_at']))
+                ->addSelect('e.id as event_id', 'e.type')->selectRaw("$case as status", [$stamp, $stamp])
+                ->where('e.type', 'n06.profile')->whereRaw("($case) = ?", [$stamp, $stamp, 'failed'])
+                ->orderByDesc("$table.id")->paginate(25, page: 1);
+        };
+        $baselinePage = null;
         foreach ([
             'summary'=>fn()=> $diagnostics->summary(true),
             'events'=>fn()=> $diagnostics->events(['type'=>'n06.profile'],25,1,true),
             'deliveries'=>fn()=> $diagnostics->deliveries(['type'=>'n06.profile'],25,1,true),
+            'filtered_case_baseline'=>$previousFiltered,
             'filtered'=>fn()=> $diagnostics->deliveries(['type'=>'n06.profile','status'=>'failed'],25,1,true),
         ] as $name=>$operation) {
             [$result,$metric,$queries] = profileN06($operation);
@@ -87,17 +103,36 @@ foreach ([100, 10000, 100000] as $size) {
                     throw new RuntimeException('Неверная выборка профиля.');
                 }
             }
+            if ($name === 'filtered_case_baseline') {
+                $baselinePage = [$result->total(), $result->getCollection()->pluck('id')->map(fn ($id) => (int) $id)->all()];
+            }
+            if ($name === 'filtered') {
+                $currentPage = [$result->total(), $result->getCollection()->pluck('id')->map(fn ($id) => (int) $id)->all()];
+                if ($currentPage !== $baselinePage) {
+                    throw new RuntimeException('Семантика фильтра состояния изменилась.');
+                }
+            }
             if ($metric['sql'] > 6) {
                 throw new RuntimeException('Избыточное число SQL в диагностике.');
             }
             $plans = [];
+            $actual = [];
             foreach ($queries as $query) {
                 if (preg_match('/^\s*select\b/i', $query['query'])) {
                     $explain = DB::select('EXPLAIN '.$query['query'], $query['bindings']);
                     $plans[] = array_map(fn ($row)=>array_intersect_key((array)$row,array_flip(['table','type','possible_keys','key','rows','Extra'])), $explain);
+                    if (in_array($name, ['deliveries', 'filtered_case_baseline', 'filtered'], true)) {
+                        // Фактические iterator rows/loops отдельным EXPLAIN ANALYZE
+                        // после замера, без вывода текста SQL и значений.
+                        $explainActual = DB::select('EXPLAIN ANALYZE '.$query['query'], $query['bindings']);
+                        $tree = implode("\n", array_map(fn ($row) => implode("\n", (array) $row), $explainActual));
+                        preg_match_all('/actual time=([0-9.]+)\.\.([0-9.]+) rows=([0-9.]+) loops=([0-9]+)/', $tree, $matches, PREG_SET_ORDER);
+                        $actual[] = array_map(fn ($match) => ['time_start_ms'=>(float)$match[1], 'time_end_ms'=>(float)$match[2],
+                            'rows_per_loop'=>(float)$match[3], 'loops'=>(int)$match[4]], $matches);
+                    }
                 }
             }
-            echo json_encode(['size'=>$size,'operation'=>$name,'metrics'=>$metric,'explain'=>$plans], JSON_THROW_ON_ERROR).PHP_EOL;
+            echo json_encode(['size'=>$size,'operation'=>$name,'metrics'=>$metric,'explain'=>$plans,'actual_iterator_rows'=>$actual], JSON_THROW_ON_ERROR).PHP_EOL;
         }
 
         // Настоящий проход recovery по БД, но Queue fake не выполняет

@@ -154,13 +154,12 @@ final class StaffNotificationDiagnosticsTest extends TestCase
     public function test_operations_are_presented_in_existing_audit_without_object_links(): void
     {
         $actor = $this->staff([], 'super_admin');
-        $record = ActivityAuditEvent::create([
-            'event_id' => (string) Str::uuid(), 'category' => 'admin',
-            'event_type' => 'staff_notifications.reopen_delivery', 'actor_type' => 'admin',
-            'source' => 'admin', 'actor_id' => $actor->id, 'subject_type' => 'staff_notification_delivery',
-            'subject_id' => 135, 'result' => 'success', 'created_at' => now(),
-            'details' => ['confirmed_not_sent' => true, 'worker_stopped' => true, 'previous_reason_code' => 'transport_uncertain'],
-        ]);
+        config(['activity_audit.enabled' => true]);
+        $audit = app(\App\Services\Audit\ActivityAudit::class);
+        $audit->record('admin', 'staff_notifications.reopen_delivery', 'staff_notification_delivery', 135,
+            details: ['confirmed_not_sent' => true, 'worker_stopped' => true, 'previous_reason_code' => 'transport_uncertain'],
+            context: $audit->context($actor));
+        $record = ActivityAuditEvent::query()->where('event_type', 'staff_notifications.reopen_delivery')->where('subject_id', 135)->sole();
         $this->actingAs($actor, 'web')->get(ActivityAuditResource::getUrl('index', panel: 'admin_sv'))
             ->assertOk()->assertSee('Вернули служебную доставку в обработку')->assertSee('Служебная доставка #135');
         $this->assertSame([

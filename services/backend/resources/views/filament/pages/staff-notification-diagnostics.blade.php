@@ -109,7 +109,7 @@
                                 <x-filament::badge color="gray">{{ $statuses[$row['status'] ?? ''] ?? 'Неизвестно' }}</x-filament::badge>
                             </div>
                             <dl class="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
-                                @foreach (['event_id' => 'ID события', 'channel' => 'Канал', 'attempts' => 'Попыток', 'reason' => 'Причина', 'available_at' => 'Следующая попытка', 'created_at' => 'Создано'] as $field => $label)
+                                @foreach (['event_id' => 'ID события', 'channel' => 'Канал', 'attempts' => 'Попыток', 'reason' => 'Код причины', 'reason_label' => 'Причина', 'available_at' => 'Следующая попытка', 'created_at' => 'Создано'] as $field => $label)
                                     @if (isset($row[$field]))
                                         <div class="min-w-0 break-words"><dt class="text-gray-600 dark:text-gray-400">{{ $label }}</dt><dd>{{ $row[$field] }}</dd></div>
                                     @endif
@@ -139,8 +139,8 @@
                     <dl class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         @foreach ([
                             'id' => 'ID', 'event_id' => 'ID события', 'notification_id' => 'ID уведомления',
-                            'recipient_id' => 'ID получателя', 'type' => 'Тип события', 'channel' => 'Канал',
-                            'attempts' => 'Попыток', 'reason' => 'Причина', 'reason_at' => 'Время причины',
+                            'type' => 'Тип события', 'channel' => 'Канал',
+                            'attempts' => 'Попыток', 'reason' => 'Код причины', 'reason_label' => 'Причина', 'reason_at' => 'Время причины',
                             'created_at' => 'Создано', 'registered_at' => 'Зарегистрировано', 'processed_at' => 'Обработано',
                             'available_at' => 'Следующая попытка', 'lease_until' => 'Lease до', 'attempt_started_at' => 'Начало попытки',
                             'sent_at' => 'Принято транспортом', 'skipped_at' => 'Пропущено', 'failed_at' => 'Ошибка',

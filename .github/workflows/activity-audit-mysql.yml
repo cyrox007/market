@@ -97,10 +97,9 @@ jobs:
         run: vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
       - name: Служебные уведомления на MySQL
         run: |
-          vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php
+          vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php --exclude-group n06
           vendor/bin/phpunit tests/Feature/Services/StaffMailDeliveryTest.php
           vendor/bin/phpunit tests/Feature/Admin/StaffNotificationPreferencesTest.php
-          vendor/bin/phpunit tests/Feature/Admin/StaffNotificationDiagnosticsTest.php
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationInboxTest.php
           vendor/bin/phpunit tests/Feature/Services/NewOrderStaffNotificationTest.php
           vendor/bin/phpunit tests/Feature/Shipping/PilotCheckoutLifecycleTest.php
@@ -736,6 +735,10 @@ jobs:
           php artisan migrate:fresh --force
           php tests/Manual/StaffNotificationDiagnosticsMysqlProfile.php | tee /tmp/n06-diagnostic-profile.ndjson
           grep -Fxq N06_DIAGNOSTICS_PROFILE_PASS /tmp/n06-diagnostic-profile.ndjson
+      - name: Проверки N06 CLI и админки на MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php --group n06
+          vendor/bin/phpunit tests/Feature/Admin/StaffNotificationDiagnosticsTest.php
       - name: Upload N06 isolation evidence
         if: always()
         uses: actions/upload-artifact@v4

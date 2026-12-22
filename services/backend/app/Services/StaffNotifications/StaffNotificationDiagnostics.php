@@ -103,7 +103,7 @@ final class StaffNotificationDiagnostics
     {
         $table = 'staff_notification_events';
         [$case, $bindings] = $this->eventState(now()->toDateTimeString(), $table.'.');
-        $query = StaffNotificationEvent::query()->select(array_map(fn ($column) => "$table.$column", ['id', 'type', 'attempts', 'reason_code', 'reason_at', 'created_at', 'available_at', 'processed_at', 'failed_at']))
+        $query = StaffNotificationEvent::query()->select(array_map(fn ($column) => "$table.$column", ['id', 'type', 'attempts', 'reason_code', 'reason_at', 'created_at', 'registered_at', 'available_at', 'processed_at', 'failed_at']))
             ->selectRaw("$case as status", $bindings);
         $filters = $this->validateFilters($filters, 'events');
         $this->commonFilters($query, $filters, $table, "$table.type", $case, $bindings);
@@ -169,7 +169,14 @@ final class StaffNotificationDiagnostics
         }
         if (isset($filters['status'])) {
             $status = $filters['status'];
-            $query->whereRaw("($case) = ?", [...$bindings, $status === 'exhausted' ? 'failed' : $status]);
+            if ($table === 'staff_notification_deliveries' && in_array($status, ['failed', 'exhausted'], true)) {
+                // Та же precedence, что в deliveryState(), но без CASE в
+                // предикате: существующий индекс sent/skipped/failed пригоден.
+                $query->whereNull("$table.uncertain_at")->whereNull("$table.sent_at")
+                    ->whereNull("$table.skipped_at")->whereNotNull("$table.failed_at");
+            } else {
+                $query->whereRaw("($case) = ?", [...$bindings, $status === 'exhausted' ? 'failed' : $status]);
+            }
             if ($status === 'exhausted') {
                 if ($table === 'staff_notification_events') {
                     $query->whereRaw('1 = 0');
@@ -235,12 +242,18 @@ final class StaffNotificationDiagnostics
 
     private function safeEvent(StaffNotificationEvent $row): array
     {
-        return $this->safeFields($row, ['id', 'type', 'status', 'attempts', 'reason_at', 'created_at', 'available_at', 'processed_at', 'failed_at']) + ['reason' => $this->reason($row->reason_code)];
+        return $this->safeFields($row, ['id', 'type', 'status', 'attempts', 'reason_at', 'created_at', 'registered_at', 'available_at', 'processed_at', 'failed_at']) + $this->safeReason($row->reason_code);
     }
 
     private function safeDelivery(StaffNotificationDelivery $row): array
     {
-        return $this->safeFields($row, ['id', 'event_id', 'type', 'channel', 'status', 'attempts', 'reason_at', 'created_at', 'available_at', 'sent_at', 'skipped_at', 'failed_at', 'lease_until', 'attempt_started_at', 'uncertain_at']) + ['reason' => $this->reason($row->reason_code)];
+        return $this->safeFields($row, ['id', 'event_id', 'type', 'channel', 'status', 'attempts', 'reason_at', 'created_at', 'available_at', 'sent_at', 'skipped_at', 'failed_at', 'lease_until', 'attempt_started_at', 'uncertain_at']) + $this->safeReason($row->reason_code);
+    }
+
+    private function safeReason(?string $code): array
+    {
+        $reason = $code === null ? null : StaffNotificationReason::tryFrom($code);
+        return ['reason' => $reason?->value, 'reason_label' => $reason?->label()];
     }
 
     private function safeFields(\Illuminate\Database\Eloquent\Model $row, array $keys): array

@@ -20,6 +20,7 @@ use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use RuntimeException;
+use PHPUnit\Framework\Attributes\Group;
 use Spatie\Permission\Models\Role;
 
 final class StaffNotificationsTest extends TestCase
@@ -316,6 +317,7 @@ final class StaffNotificationsTest extends TestCase
         self::assertSame(2, $manager->notifications()->count());
     }
 
+    #[Group('n06')]
     public function test_manual_recovery_requires_an_authorized_staff_actor_and_enabled_audit(): void
     {
         $event = $this->service->register('test.created', 'n06-audit', ['id' => 113, 'secret' => 'N06_PRIVATE_CANARY']);
@@ -348,6 +350,7 @@ final class StaffNotificationsTest extends TestCase
             ->whereIn('event_type', ['staff_notifications.recover_started', 'staff_notifications.recover_completed'])->count());
     }
 
+    #[Group('n06')]
     public function test_manual_uncertain_reopen_checks_permission_attestation_and_current_subscription(): void
     {
         $manager = $this->manager();
@@ -401,12 +404,15 @@ final class StaffNotificationsTest extends TestCase
             ->where('subject_id', $current->id)->sole();
         self::assertSame('success', $entry->result);
         self::assertSame($this->operator->id, $entry->actor_id);
-        self::assertSame(['confirmed_not_sent' => true, 'worker_stopped' => true, 'previous_reason_code' => 'transport_uncertain'], json_decode($entry->details, true));
+        $details = json_decode($entry->details, true);
+        ksort($details); // JSON object key order is not a storage contract.
+        self::assertSame(['confirmed_not_sent' => true, 'previous_reason_code' => 'transport_uncertain', 'worker_stopped' => true], $details);
         $this->recoverAndWork();
         self::assertNotNull($current->fresh()->sent_at);
         self::assertSame($before, $delivery->fresh()->getRawOriginal());
     }
 
+    #[Group('n06')]
     public function test_expired_started_attempt_is_quarantined_without_an_async_worker_and_migration_is_reversible(): void
     {
         $this->manager();
@@ -436,6 +442,7 @@ final class StaffNotificationsTest extends TestCase
     }
 
 
+    #[Group('n06')]
     public function test_broker_push_failure_does_not_prevent_quarantine_of_later_selected_started_row(): void
     {
         $this->manager();
@@ -448,8 +455,13 @@ final class StaffNotificationsTest extends TestCase
         $token = $this->service->claimDelivery($started->id);
         self::assertNotNull($this->service->beginDelivery($started->id, $token));
         $this->travel(91)->seconds();
-        config(['queue.connections.database.table' => 'n06_unavailable_jobs']);
-        Queue::purge('database');
+        // Отдельное имя подключения исключает уже созданный queue instance.
+        config(['queue.default' => 'n06-unavailable-db',
+            'queue.connections.n06-unavailable-db' => [
+                'driver' => 'database', 'connection' => null, 'table' => 'n06_unavailable_jobs',
+                'queue' => 'default', 'retry_after' => 90, 'after_commit' => false,
+            ],
+        ]);
         self::assertSame(['events' => 0, 'deliveries' => 0], $this->service->recover());
         self::assertSame('queue_dispatch_failed', $pending->fresh()->reason_code);
         self::assertSame(0, (int) $pending->fresh()->attempts);
@@ -458,6 +470,7 @@ final class StaffNotificationsTest extends TestCase
         self::assertSame([], StaffFixtureChannel::$keys);
     }
 
+    #[Group('n06')]
     public function test_reopen_rolls_back_when_required_audit_write_fails(): void
     {
         $this->manager();
