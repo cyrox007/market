@@ -188,6 +188,22 @@ class ProductVariantGroupAdminActionsTest extends TestCase
         $this->assertSame(1234.0, (float) $offer->fresh()->price);
     }
 
+
+    public function test_offer_modal_rejects_stale_background_pivot_without_losing_draft(): void
+    {
+        [$parent, $offer] = $this->mergedGroup();
+        $variant = Attribute::ensureVariantAttribute();
+        $field = 'variation_custom_'.$variant->id;
+        $page = Livewire::test(ProductVariantsRelationManager::class, ['ownerRecord' => $parent, 'pageClass' => EditProduct::class])
+            ->mountTableAction('edit', $offer);
+        $draft = 'Черновик редактора';
+        $page->set('mountedActions.0.data.name', $draft)->set('mountedActions.0.data.'.$field, $draft);
+        app(\App\Actions\Product\SyncVariantVariationAttributesAction::class)->execute($offer, [$field => 'Фоновая правка'], $parent);
+        $page->callMountedAction()->assertHasActionErrors(['name'])->assertActionDataSet(['name' => $draft, $field => $draft]);
+        $this->assertSame($offer->name, $offer->fresh()->name);
+        $this->assertDatabaseHas('product_product_attributes', ['product_id' => $offer->id, 'attribute_id' => $variant->id, 'custom_value' => 'Фоновая правка']);
+    }
+
     protected function mergedGroup(): array
     {
         $a = Product::factory()->create(['name' => 'Стол белый']);
