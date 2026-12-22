@@ -121,4 +121,23 @@ class EditingPresenceTest extends TestCase
   $this->assertSame('Анна',$order->fresh()->contact_name);
  }
 
+ public function test_direct_order_view_without_index_permission_remains_authorized():void {
+  $order=\App\Models\Order\Order::factory()->create();
+  $role=Role::findOrCreate('viewer','web');
+  $user=User::factory()->create();$user->assignRole($role);
+  $user->givePermissionTo(Permission::findOrCreate('view orders','web'));
+  $this->actingAs($user,'web');
+  $slug=\App\Filament\Resources\Orders\OrderResource::getSlug();
+  $window=(string)Str::uuid();
+  $payload=['actor_id'=>(string)$user->id,'window_id'=>$window,'targets'=>[], 'page'=>['kind'=>'resource','resource'=>$slug,'action'=>'view','record'=>(string)$order->id]];
+  $this->postJson('/office/editing-presence',$payload)->assertOk();
+  $this->assertDatabaseHas('admin_panel_presence',['user_id'=>$user->id,'record_key'=>(string)$order->id,'page_action'=>'view']);
+  $payload['page']=['kind'=>'resource','resource'=>$slug,'action'=>'index'];
+  $this->actingAs($user->fresh(),'web')->postJson('/office/editing-presence',$payload)->assertForbidden();
+  $this->actingAs($user->fresh(),'web');
+  \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin_sv'));
+  $this->assertFalse(\App\Filament\Resources\Orders\OrderResource::canViewAny());
+  $this->assertStringContainsString('orders',view('filament.editing-presence')->render());
+ }
+
 }

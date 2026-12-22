@@ -2,7 +2,10 @@
 @php
 $presenceResources=[];
 foreach(\Filament\Facades\Filament::getPanel('admin_sv')->getResources() as $resource){
- if(!array_key_exists('index',$resource::getPages()) || !$resource::canViewAny()) continue;
+ // Product/order records may be reachable directly without viewAny. This is static
+ // route metadata only; the server still authorizes each object in the heartbeat.
+ $recordResource=in_array($resource,[\App\Filament\Resources\Products\ProductResource::class,\App\Filament\Resources\Orders\OrderResource::class],true);
+ if(!array_key_exists('index',$resource::getPages()) || (!$recordResource && !$resource::canViewAny())) continue;
  $presenceResources[]=['slug'=>$resource::getSlug(),'url'=>$resource::getUrl('index'),'product'=>str_ends_with($resource,'\\Products\\ProductResource'),'actions'=>array_keys($resource::getPages())];
 }
 // Filament pages (sync, integration tools etc.) are whitelisted on the server too.
