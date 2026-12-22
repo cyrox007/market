@@ -75,9 +75,10 @@ final class ActivityAuditPresentation
         if (isset($event->details['behavior_enabled'])) {
             return 'События каталога: '.($event->details['behavior_enabled'] ? 'включены' : 'выключены');
         }
-        if ($event->event_type === 'staff_notifications.recover_completed'
-            && is_int($event->details['events'] ?? null) && is_int($event->details['deliveries'] ?? null)) {
-            return 'Событий: '.$event->details['events'].', доставок: '.$event->details['deliveries'];
+        if ($event->event_type === 'staff_notifications.recover_completed') {
+            return self::recoveryResult($event->details['status'] ?? null)
+                .(is_int($event->details['dispatch_initiated'] ?? null)
+                    ? ' · Инициировано постановок: '.$event->details['dispatch_initiated'] : '');
         }
 
         return null;
@@ -88,7 +89,24 @@ final class ActivityAuditPresentation
         $details = $event->details ?? [];
         $lines = [];
         if (in_array($event->event_type, ['staff_notifications.recover_started', 'staff_notifications.recover_completed'], true)) {
-            foreach (['limit' => 'Лимит', 'events' => 'Событий обработано', 'deliveries' => 'Доставок поставлено в очередь'] as $key => $label) {
+            if ($event->event_type === 'staff_notifications.recover_completed') {
+                $lines['Итог цикла'] = self::recoveryResult($details['status'] ?? null);
+                $reason = match ($details['reason_code'] ?? null) {
+                    'queue_dispatch_failed' => 'Ошибка постановки в очередь',
+                    'queue_driver_unavailable' => 'Асинхронный драйвер недоступен',
+                    default => null,
+                };
+                if ($reason !== null) {
+                    $lines['Причина'] = $reason;
+                }
+            }
+            $labels = isset($details['events_selected']) ? [
+                'limit' => 'Лимит', 'events_selected' => 'Выбрано событий', 'deliveries_selected' => 'Выбрано доставок',
+                'dispatch_initiated' => 'Инициировано постановок', 'dispatch_errors' => 'Ошибок постановки',
+                'skipped' => 'Пропущено', 'quarantined' => 'Карантин', 'deferred' => 'Отложено без постановки',
+            ] : ['limit' => 'Лимит', 'events' => 'Выбрано событий (старый журнал)',
+                'deliveries' => 'Вызовы постановки без исключения (старый журнал)'];
+            foreach ($labels as $key => $label) {
                 if (isset($details[$key]) && is_int($details[$key])) {
                     $lines[$label] = (string) $details[$key];
                 }
@@ -131,6 +149,16 @@ final class ActivityAuditPresentation
         }
 
         return $lines;
+    }
+
+    private static function recoveryResult(mixed $status): string
+    {
+        return match ($status) {
+            'completed' => 'Цикл завершён штатно',
+            'partial' => 'Частично выполнено',
+            'error' => 'Ошибка цикла',
+            default => 'Достоверный итог неизвестен',
+        };
     }
 
     private static function value(mixed $value): string

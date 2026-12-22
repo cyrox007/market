@@ -778,8 +778,24 @@ jobs:
             sleep 0.1
           done
           test -s "$ready"
+          # Исходный дефект воспроизводится тем же тестом на принятых файлах,
+          # только в изолированном CI checkout. Затем возвращаем текущие файлы.
+          if [[ "${GITHUB_HEAD_REF:-}" == feature/n06-staff-notification-reliability || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+            baseline=8ec87bf9a01a4891b0bedc1b7f6d6190731a42b0
+            git fetch --no-tags --depth=1 origin "$baseline"
+            (
+              paths=(app/Services/StaffNotifications/StaffNotifications.php app/Console/Commands/RecoverStaffNotifications.php app/Services/StaffNotifications/StaffNotificationRecoveryStatus.php)
+              trap 'git restore --source=HEAD -- "${paths[@]}"' EXIT
+              for path in "${paths[@]}"; do git show "$baseline:services/backend/$path" > "$path"; done
+              php tests/Manual/StaffNotificationRecoveryMysql.php --baseline | tee /tmp/n06-r01-baseline.log
+              grep -Fxq N06_R01_BASELINE_FALSE_SUCCESS /tmp/n06-r01-baseline.log
+            )
+            php artisan migrate:fresh --force
+          fi
           php tests/Manual/StaffNotificationRecoveryMysql.php | tee /tmp/n06-recovery.log
           grep -Fxq N06_MYSQL_RECOVERY_PASS /tmp/n06-recovery.log
+          grep -Fxq N06_R01_MYSQL_REDIS_PASS /tmp/n06-recovery.log
+          grep -Fxq N06_R01_REDIS_CACHE_PASS /tmp/n06-recovery.log
       - name: N06 профиль 100/10000/100000 записей диагностики
         if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feature/n06-staff-notification-reliability'
         run: |
@@ -791,6 +807,7 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php --group n06
           vendor/bin/phpunit tests/Feature/Admin/StaffNotificationDiagnosticsTest.php
+          vendor/bin/phpunit tests/Feature/Services/StaffRecoveryStatusTest.php
       - name: Upload N06 isolation evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -798,6 +815,7 @@ jobs:
           name: staff-notification-reliability
           path: |
             /tmp/n06-recovery.log
+            /tmp/n06-r01-baseline.log
             /tmp/n06-backlog.log
             /tmp/n06-diagnostic-profile.ndjson
           if-no-files-found: ignore

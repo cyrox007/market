@@ -62,6 +62,11 @@ if ($operation === 'seed') {
         ]);
         $result[$uncertain ? 'uncertain' : 'sent'] = ['event' => $event->id, 'delivery' => $delivery->id];
     }
+    app(\App\Services\StaffNotifications\StaffNotificationRecoveryStatus::class)->record('partial', [
+        'events' => 2, 'deliveries' => 3, 'events_selected' => 2, 'deliveries_selected' => 8,
+        'dispatch_initiated' => 4, 'dispatch_errors' => 1, 'skipped' => 1, 'quarantined' => 1,
+        'deferred' => 2, 'reason_code' => 'queue_dispatch_failed',
+    ]);
     echo json_encode($result, JSON_THROW_ON_ERROR);
     exit(0);
 }

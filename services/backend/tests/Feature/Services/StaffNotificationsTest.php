@@ -284,7 +284,10 @@ final class StaffNotificationsTest extends TestCase
         $this->service->register('test.created', '25', ['id' => 25]);
         config(['queue.default' => 'sync']);
         $result = $this->service->recover();
-        self::assertSame(['events' => 1, 'deliveries' => 0], $result);
+        self::assertSame(['events' => 1, 'deliveries' => 0], array_intersect_key($result, array_flip(['events', 'deliveries'])));
+        self::assertSame('partial', $result['status']);
+        self::assertSame('queue_driver_unavailable', $result['reason_code']);
+        self::assertSame(1, $result['deferred']);
         $delivery = StaffNotificationDelivery::sole();
         self::assertSame([], StaffFixtureChannel::$keys);
         self::assertNotNull($this->service->claimDelivery($delivery->id));
@@ -336,7 +339,14 @@ final class StaffNotificationsTest extends TestCase
             ->orderBy('id')->get();
         self::assertCount(2, $audit);
         self::assertSame(['staff_notifications.recover_started', 'staff_notifications.recover_completed'], $audit->pluck('event_type')->all());
-        self::assertSame(['limit' => 500, 'events' => 1, 'deliveries' => 0], json_decode($audit[1]->details, true));
+        $details = json_decode($audit[1]->details, true);
+        $expected = ['limit' => 500, 'events' => 1, 'deliveries' => 0,
+            'events_selected' => 1, 'deliveries_selected' => 0, 'dispatch_initiated' => 0,
+            'dispatch_errors' => 0, 'skipped' => 0, 'quarantined' => 0, 'deferred' => 0,
+            'status' => 'completed'];
+        ksort($expected);
+        ksort($details);
+        self::assertSame($expected, $details);
         self::assertStringNotContainsString('N06_PRIVATE_CANARY', json_encode($audit));
         $status = app(\App\Services\StaffNotifications\StaffNotificationRecoveryStatus::class)->latest();
         self::assertSame('completed', $status['result']);
@@ -423,7 +433,10 @@ final class StaffNotificationsTest extends TestCase
         self::assertNotNull($this->service->beginDelivery($delivery->id, $lease));
         config(['queue.default' => 'sync']);
         $this->travel(91)->seconds();
-        self::assertSame(['events' => 0, 'deliveries' => 0], $this->service->recover());
+        $result = $this->service->recover();
+        self::assertSame('completed', $result['status']);
+        self::assertSame(1, $result['quarantined']);
+        self::assertSame(0, $result['dispatch_initiated']);
         $fresh = $delivery->fresh();
         self::assertNotNull($fresh->uncertain_at);
         self::assertSame('lease_expired_after_start', $fresh->reason_code);
@@ -462,7 +475,15 @@ final class StaffNotificationsTest extends TestCase
                 'queue' => 'default', 'retry_after' => 90, 'after_commit' => false,
             ],
         ]);
-        self::assertSame(['events' => 0, 'deliveries' => 0], $this->service->recover());
+        $result = $this->service->recover();
+        self::assertSame('partial', $result['status']);
+        self::assertSame('queue_dispatch_failed', $result['reason_code']);
+        self::assertSame(0, $result['deliveries']);
+        self::assertSame(2, $result['deliveries_selected']);
+        self::assertSame(0, $result['deferred']);
+        self::assertSame(1, $result['dispatch_initiated']);
+        self::assertSame(1, $result['dispatch_errors']);
+        self::assertSame(1, $result['quarantined']);
         self::assertSame('queue_dispatch_failed', $pending->fresh()->reason_code);
         self::assertSame(0, (int) $pending->fresh()->attempts);
         self::assertSame('lease_expired_after_start', $started->fresh()->reason_code);

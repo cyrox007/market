@@ -86,6 +86,10 @@ function n06Wait(string $path, Process $worker, float $seconds = 10): void
 if (($argv[1] ?? '') === 'worker') {
     [, , $mode, $path, $connection] = $argv;
     config(['queue.default' => $connection]);
+    if (($argv[5] ?? '') === 'redis') {
+        config(['cache.default' => 'redis']);
+        app()->instance('cache.store', app('cache')->store('redis'));
+    }
     if ($mode === 'recover') {
         if ($path !== '') {
             touch($path.'.ready');
@@ -157,8 +161,8 @@ $barrier = static function () use (&$paths): string {
     $paths[] = $path;
     return $path;
 };
-$spawn = static function (string $mode = 'drain', string $path = '', string $connection = 'database') use (&$workers): Process {
-    $worker = new Process([PHP_BINARY, __FILE__, 'worker', $mode, $path, $connection]);
+$spawn = static function (string $mode = 'drain', string $path = '', string $connection = 'database', string $cacheStore = 'database') use (&$workers): Process {
+    $worker = new Process([PHP_BINARY, __FILE__, 'worker', $mode, $path, $connection, $cacheStore]);
     $worker->setTimeout(120)->start();
     $workers[] = $worker;
     return $worker;
@@ -230,18 +234,7 @@ $releaseSmtp = static function () use ($smtp): void {
     touch($smtp.'.release');
     if (is_file($smtp.'.armed')) unlink($smtp.'.armed');
 };
-try {
-    $check($capture !== '' && is_file($capture) && $smtp !== '' && $modeFile !== '' && $backlogLog !== '', 'изолированный SMTP/queue профиль');
-    file_put_contents($capture, '');
-    $mode('accept');
-
-    $event = $register();
-    ProcessStaffNotificationEvent::dispatch($event->id)->onQueue('n06-recovery');
-    $check(! $event->fresh()->processed_at && $countJobs() === 1 && $staff->notifications()->count() === 0, 'T01: заказ сохранён при остановленных воркерах');
-    $run($spawn());
-    $sent = $delivery($event);
-    $check($sent->fresh()->sent_at !== null && $countJobs() === 0 && count($captured()) === 1, 'T03: штатный worker завершил обе стадии');
-
+$unavailable = static function (): void {
     // Реальный отказ подключения к broker: отдельный свободный loopback port,
     // Redis сервиса CI не останавливаем и не очищаем.
     $socket = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
@@ -253,33 +246,71 @@ try {
         'queue.connections.n06-unavailable' => ['driver' => 'redis', 'connection' => 'n06-unavailable', 'queue' => 'n06-recovery', 'retry_after' => 90, 'block_for' => null],
         'queue.default' => 'n06-unavailable',
     ]);
-    $event = $register();
-    $service->recover();
-    $outage = $delivery($event);
-    $check($event->fresh()->processed_at !== null && ! $outage->fresh()->sent_at && $outage->fresh()->attempts === 0
-        && $outage->fresh()->reason_code === 'queue_dispatch_failed', 'T02: настоящий отказ broker, запись и попытки сохранены');
-    config(['queue.default' => 'redis']);
-    $service->recover();
-    if (app('queue')->connection('redis')->size('n06-recovery') === 0) {
-        $ageLock($outage->id);
-        $service->recover();
-        echo "N06: истечение TTL уникального задания после отказа broker моделировано на тестовом lock\n";
+};
+try {
+    if (($argv[1] ?? '') === '--baseline') {
+        $unavailable();
+        config(['staff_notifications.recovery_enabled' => true]);
+        $event = $register();
+        $exit = $app->make(Kernel::class)->call('staff-notifications:recover', ['--scheduled' => true]);
+        $row = $delivery($event);
+        $snapshot = app(\App\Services\StaffNotifications\StaffNotificationRecoveryStatus::class)->latest();
+        $check($exit === 0 && ($snapshot['result'] ?? null) === 'completed' && $row->fresh()->reason_code === 'queue_dispatch_failed' && $row->fresh()->attempts === 0 && ! $row->fresh()->sent_at, 'baseline: real broker refusal returned CLI SUCCESS/completed');
+        echo "N06_R01_BASELINE_FALSE_SUCCESS\n";
+        return;
     }
+    $check($capture !== '' && is_file($capture) && $smtp !== '' && $modeFile !== '' && $backlogLog !== '', 'изолированный SMTP/queue профиль');
+    file_put_contents($capture, '');
+    $mode('accept');
+
+    $event = $register();
+    ProcessStaffNotificationEvent::dispatch($event->id)->onQueue('n06-recovery');
+    $check(! $event->fresh()->processed_at && $countJobs() === 1 && $staff->notifications()->count() === 0, 'T01: заказ сохранён при остановленных воркерах');
+    $run($spawn());
+    $sent = $delivery($event);
+    $check($sent->fresh()->sent_at !== null && $countJobs() === 0 && count($captured()) === 1, 'T03: штатный worker завершил обе стадии');
+
+    $unavailable();
+    $event = $register();
+    config(['staff_notifications.recovery_enabled' => true]);
+    $exit = $app->make(Kernel::class)->call('staff-notifications:recover', ['--scheduled' => true]);
+    $snapshot = app(\App\Services\StaffNotifications\StaffNotificationRecoveryStatus::class)->latest();
+    $check($exit === 1 && ($snapshot['result'] ?? null) === 'partial' && ($snapshot['dispatch_errors'] ?? null) === 1 && ($snapshot['dispatch_initiated'] ?? null) === 1, 'R01-T03/T05/T07/T09: real CLI partial, exit1 and snapshot');
+    $outage = $delivery($event);
+    $check($event->fresh()->processed_at !== null && ! $outage->fresh()->sent_at && $outage->fresh()->attempts === 0 && $outage->fresh()->reason_code === 'queue_dispatch_failed', 'T02: real broker refusal');
+    config(['queue.default' => 'redis']);
+    $lockKey = config('cache.prefix').UniqueLock::getKey(new DeliverStaffNotification($outage->id));
+    $lock = DB::table('cache_locks')->where('key', $lockKey)->first();
+    $check($lock !== null && $lock->expiration > time(), 'R02-T03: failed Redis push leaves actual live unique lock');
+    $suppressed = $service->recover();
+    $check($suppressed['status'] === 'completed' && $suppressed['dispatch_initiated'] === 1 && $suppressed['dispatch_errors'] === 0 && app('queue')->connection('redis')->size('n06-recovery') === 0 && ! $outage->fresh()->sent_at && $outage->fresh()->attempts === 0, 'R02-T01/T05/T07: initiated dispatch suppressed');
+    $deadline = microtime(true) + 95;
+    while ((int) $lock->expiration >= time()) {
+        if (microtime(true) > $deadline) throw new RuntimeException('N06 unique TTL did not expire.');
+        usleep(100000);
+    }
+    $resumedResult = $service->recover();
+    $check($resumedResult['status'] === 'completed' && $resumedResult['dispatch_initiated'] === 1 && $resumedResult['dispatch_errors'] === 0, 'R02-T04: recovery after natural unique TTL');
     $check(app('queue')->connection('redis')->size('n06-recovery') === 1, 'T03: восстановленный Redis принял задание');
     $run($spawn('drain', '', 'redis'));
     $check($outage->fresh()->sent_at !== null && count($captured()) === 2, 'T03: реальный Redis worker завершил доставку');
     config(['queue.default' => 'database']);
 
     $event = $register();
+    config(['queue.default' => 'redis']);
     $pathA = $barrier(); $pathB = $barrier();
-    $recoverA = $spawn('recover', $pathA); $recoverB = $spawn('recover', $pathB);
+    $recoverA = $spawn('recover', $pathA, 'redis'); $recoverB = $spawn('recover', $pathB, 'redis');
     n06Wait($pathA.'.ready', $recoverA); n06Wait($pathB.'.ready', $recoverB);
     touch($pathA.'.release'); touch($pathB.'.release');
     $run($recoverA); $run($recoverB);
     $concurrent = $delivery($event);
-    $check($staff->notifications()->where('staff_event_id', $event->id)->count() === 1 && $countJobs() === 1, 'T05: два независимых recover, одно уведомление/задание');
-    $run($spawn());
-    $service->recover(); $run($spawn());
+    $check($staff->notifications()->where('staff_event_id', $event->id)->count() === 1 && app('queue')->connection('redis')->size('n06-recovery') === 1, 'T05: два независимых recover, одно уведомление/задание');
+    $duplicate = $service->recover();
+    $check($duplicate['dispatch_initiated'] === 1 && $duplicate['dispatch_errors'] === 0 && app('queue')->connection('redis')->size('n06-recovery') === 1 && ! $concurrent->fresh()->sent_at, 'R02-T01/T05 repeated initiation no added Redis job');
+    $run($spawn('drain', '', 'redis'));
+    $empty = $service->recover();
+    $check($empty['status'] === 'completed' && $empty['deliveries_selected'] === 0 && $empty['dispatch_initiated'] === 0, 'R01-T02 empty completed');
+    config(['queue.default' => 'database']);
     $check($concurrent->fresh()->sent_at !== null && count($captured()) === 3 && $countJobs() === 0, 'T04: повтор recovery без дубля');
 
     $preSend = $pending();
@@ -408,6 +439,89 @@ try {
         && count($mailRows) === 17 && $mailRows[15]['message_id_fingerprint'] === $mailRows[16]['message_id_fingerprint'],
         'T12: восстановленный SMTP автоматически завершает ожидающую доставку, тот же Message-ID');
 
+    $batch = [];
+    for ($i = 0; $i < 4; $i++) {
+        $event = $register(); $service->processEvent($event->id); $batch[] = $delivery($event);
+    }
+    $epochId = config('staff_notifications.mail_activation_id');
+    config(['staff_notifications.mail_activation_id' => '223e4567-e89b-42d3-a456-426614174000']);
+    $oldEvent = $register(); $service->processEvent($oldEvent->id); $oldEpoch = $delivery($oldEvent);
+    config(['staff_notifications.mail_activation_id' => $epochId]);
+    $startedEvent = $register(); $service->processEvent($startedEvent->id); $expiredStarted = $delivery($startedEvent);
+    $lease = $service->claimDelivery($expiredStarted->id);
+    $check($lease !== null && $service->beginDelivery($expiredStarted->id, $lease) !== null, 'R01-T12 begun attempt fixture');
+    $expiredStarted->refresh()->update(['lease_until' => now()->subSecond()]);
+    $redisPushes = 0; $interrupt = true;
+    \Illuminate\Support\Facades\Event::listen(\Illuminate\Queue\Events\JobQueued::class, static function ($event) use (&$redisPushes, &$interrupt): void {
+        if ($interrupt && $event->connectionName === 'redis' && $event->job instanceof DeliverStaffNotification) {
+            if (++$redisPushes === 2) config(['queue.default' => 'n06-unavailable']);
+        }
+    });
+    config(['queue.default' => 'redis']);
+    try { $partial = $service->recover(); } finally { $interrupt = false; }
+    $check($redisPushes === 2 && app('queue')->connection('redis')->size('n06-recovery') === 2 && $partial['status'] === 'partial' && $partial['events_selected'] === 0 && $partial['deliveries_selected'] === 6 && $partial['dispatch_initiated'] === 3 && $partial['deliveries'] === 2 && $partial['dispatch_errors'] === 1 && $partial['deferred'] === 1 && $partial['skipped'] === 1 && $partial['quarantined'] === 1 && $partial['reason_code'] === 'queue_dispatch_failed', 'R01-T04/T05/R02-T05: 2 actual Redis jobs, 1 failed initiation, 1 deferred, safe work continues');
+    $check($batch[2]->fresh()->attempts === 0 && $batch[2]->fresh()->reason_code === 'queue_dispatch_failed' && $batch[3]->fresh()->attempts === 0 && ! $batch[3]->fresh()->sent_at && $oldEpoch->fresh()->skipped_at !== null && $expiredStarted->fresh()->uncertain_at !== null && $expiredStarted->fresh()->attempts === 1 && count($captured()) === 17, 'R01-T12/R02-T07: deferred unchanged, skip/quarantine despite outage, no transport acceptance');
+    $lockKey = config('cache.prefix').UniqueLock::getKey(new DeliverStaffNotification($batch[2]->id));
+    $lock = DB::table('cache_locks')->where('key', $lockKey)->first();
+    $check($lock !== null && $lock->expiration > time(), 'R02-T03 failed third push holds unique lock');
+    config(['queue.default' => 'redis']);
+    $early = $service->recover();
+    $check($early['status'] === 'completed' && $early['dispatch_errors'] === 0 && app('queue')->connection('redis')->size('n06-recovery') === 3, 'R01-T13 restored broker queues only still-unlocked candidate before TTL');
+    $run($spawn('drain', '', 'redis'));
+    $check(count($captured()) === 20 && ! $batch[2]->fresh()->sent_at, 'R02-T06 only three distinct deliveries before TTL');
+    $deadline = microtime(true) + 95;
+    while ((int) $lock->expiration >= time()) {
+        if (microtime(true) > $deadline) throw new RuntimeException('N06 unique TTL did not expire.');
+        usleep(100000);
+    }
+    $late = $service->recover();
+    $check($late['status'] === 'completed' && app('queue')->connection('redis')->size('n06-recovery') === 1, 'R01-T13/R02-T04 remaining candidate enters Redis after natural TTL');
+    $run($spawn('drain', '', 'redis'));
+    $check(count($captured()) === 21 && count(array_filter($batch, fn ($row) => $row->fresh()->sent_at !== null)) === 4, 'R02-T06 no duplicate transport after partial recovery');
+    config(['queue.default' => 'database']);
+
+    // Дополнительно к штатному CACHE_STORE=database проверяем поддерживаемый
+    // Redis-backed cache lock. Только изолированная конфигурация тестового процесса.
+    $originalCache = app('cache.store');
+    config(['cache.default' => 'redis']);
+    $redisCache = app('cache')->store('redis');
+    app()->instance('cache.store', $redisCache);
+    try {
+        $redisEvent = DB::transaction(fn () => $service->register('n06.fixture', 'redis-cache-lock', ['id' => 7000])); $events[] = $redisEvent;
+        $service->processEvent($redisEvent->id);
+        $redisDelivery = StaffNotificationDelivery::query()->where('notification_id', $staff->notifications()->where('staff_event_id', $redisEvent->id)->sole()->id)->sole();
+        $unavailable();
+        $failedRedisCache = $service->recover();
+        $redisLockKey = $redisCache->getStore()->getPrefix().UniqueLock::getKey(new DeliverStaffNotification($redisDelivery->id));
+        $lockConnection = app('redis')->connection(config('cache.stores.redis.lock_connection') ?? config('cache.stores.redis.connection'));
+        $ttl = fn (): int => (int) $lockConnection->ttl($redisLockKey);
+        $check($failedRedisCache['status'] === 'partial' && $failedRedisCache['dispatch_errors'] === 1 && $ttl() > 0, 'R02: actual Redis-backed cache lock survives failed Redis broker push');
+        config(['queue.default' => 'redis']);
+        $pathA = $barrier(); $pathB = $barrier();
+        $a = $spawn('recover', $pathA, 'redis', 'redis'); $b = $spawn('recover', $pathB, 'redis', 'redis');
+        n06Wait($pathA.'.ready', $a); n06Wait($pathB.'.ready', $b);
+        touch($pathA.'.release'); touch($pathB.'.release'); $run($a); $run($b);
+        $check(app('queue')->connection('redis')->size('n06-recovery') === 0 && $ttl() > 0 && ! $redisDelivery->fresh()->sent_at, 'R02: independent Redis-cache recovery suppressed before TTL');
+        $deadline = microtime(true) + 95;
+        while ($ttl() >= 0) {
+            if (microtime(true) > $deadline) throw new RuntimeException('N06 Redis cache lock TTL did not expire.');
+            usleep(100000);
+        }
+        $pathA = $barrier(); $pathB = $barrier();
+        $a = $spawn('recover', $pathA, 'redis', 'redis'); $b = $spawn('recover', $pathB, 'redis', 'redis');
+        n06Wait($pathA.'.ready', $a); n06Wait($pathB.'.ready', $b);
+        touch($pathA.'.release'); touch($pathB.'.release'); $run($a); $run($b);
+        $repeat = $service->recover();
+        $check($repeat['status'] === 'completed' && $repeat['dispatch_initiated'] === 1 && app('queue')->connection('redis')->size('n06-recovery') === 1 && $ttl() > 0, 'R02: natural Redis TTL then concurrent and repeated recovery produce one real job');
+        $beforeHashes = is_file($backlogLog) ? count(file($backlogLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES)) : 0;
+        $run($spawn('drain', '', 'redis', 'redis'));
+        $check($redisDelivery->fresh()->sent_at !== null && $redisDelivery->fresh()->attempts === 1 && count(file($backlogLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES)) === $beforeHashes + 1, 'R02: Redis-backed cache, one actual delivery');
+        echo "N06_R01_REDIS_CACHE_PASS\n";
+    } finally {
+        config(['cache.default' => 'database', 'queue.default' => 'database']);
+        app()->instance('cache.store', $originalCache);
+    }
+
     // Массив больше максимального пакета (500): 501 обычное событие,
     // poison, отложенное и терминальное. Никаких внешних отправок.
     file_put_contents($backlogLog, '');
@@ -422,7 +536,7 @@ try {
         $ids[] = $item->id;
     }
     $first = $service->recover(500);
-    $check($first['events'] === 500 && $poison->fresh()->attempts === 1 && $poison->fresh()->reason_code === 'event_processing_failed', 'T25/T26: пакет ограничен, poison не блокирует остальные');
+    $check($first['status'] === 'completed' && $first['events_selected'] === 500 && $first['events'] === 500 && $poison->fresh()->attempts === 1 && $poison->fresh()->reason_code === 'event_processing_failed', 'T25/T26: пакет ограничен, poison не блокирует остальные');
     $run($spawn());
     $service->recover(500); $run($spawn());
     $service->recover(500); $run($spawn());
@@ -430,6 +544,7 @@ try {
     $check(StaffNotificationEvent::query()->whereIn('id', $ids)->whereNotNull('processed_at')->count() === 501
         && count($hashes) === 501 && count(array_unique($hashes)) === 501 && ! $future->fresh()->processed_at && ! $terminal->fresh()->processed_at,
         'T25/T26: весь backlog обработан один раз, future/terminal не захватываются');
+    echo "N06_R01_MYSQL_REDIS_PASS\n";
     echo "N06_MYSQL_RECOVERY_PASS\n";
 } finally {
     foreach ($workers as $worker) $worker->stop();

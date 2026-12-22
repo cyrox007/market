@@ -43,15 +43,29 @@
             @foreach (($configuration['warnings'] ?? []) as $warning)
                 <p class="mt-2 text-sm text-warning-600 dark:text-warning-400">{{ $warning }}</p>
             @endforeach
-            @if (isset($summary['last_recovery']))
-                <p class="mt-4 text-sm" data-testid="staff-diagnostics-last-recovery">
-                    Последнее восстановление: {{ $summary['last_recovery']['finished_at'] ?? 'Неизвестно' }} ·
-                    {{ match ($summary['last_recovery']['result'] ?? null) { 'completed' => 'цикл завершён', 'error' => 'ошибка цикла', default => 'Неизвестно' } }} ·
-                    событий: {{ $summary['last_recovery']['events'] ?? '—' }} · доставок: {{ $summary['last_recovery']['deliveries'] ?? '—' }}
+            <div class="mt-4 space-y-3 rounded-lg border border-gray-200 p-3 dark:border-white/10" data-testid="staff-diagnostics-last-recovery">
+                @php($recovery = $summary['last_recovery'] ?? [])
+                @php($result = $recovery['result'] ?? 'unknown')
+                <h3 class="font-semibold">Последний сохранённый результат восстановления</h3>
+                <p class="text-sm" data-testid="staff-diagnostics-recovery-result">
+                    {{ match ($result) { 'completed' => 'Штатно завершён', 'partial' => 'Частично выполнено', 'error' => 'Ошибка цикла', default => 'Нет достоверных данных' } }}
+                    @if (isset($recovery['finished_at'])) · {{ $recovery['finished_at'] }} @endif
                 </p>
-            @else
-                <p class="mt-4 text-sm">Сведения о последнем восстановлении отсутствуют.</p>
-            @endif
+                <dl class="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                    @foreach (['events_selected' => 'Выбрано событий', 'deliveries_selected' => 'Выбрано доставок', 'dispatch_initiated' => 'Инициировано постановок', 'dispatch_errors' => 'Ошибки постановки', 'skipped' => 'Пропущено', 'quarantined' => 'Карантин', 'deferred' => 'Отложено без постановки'] as $key => $label)
+                        <div><dt class="text-gray-600 dark:text-gray-400">{{ $label }}</dt><dd class="font-semibold" data-testid="staff-diagnostics-recovery-{{ $key }}">{{ $recovery[$key] ?? 'Неизвестно' }}</dd></div>
+                    @endforeach
+                </dl>
+                @if (isset($recovery['deliveries']) && !isset($recovery['dispatch_initiated']))
+                    <p class="text-sm">Старый формат: инициировано постановок без зафиксированного исключения — {{ $recovery['deliveries'] }}.</p>
+                @endif
+                @if (($recovery['reason_code'] ?? null) === 'queue_dispatch_failed')
+                    <p class="text-sm text-warning-600 dark:text-warning-400">Не удалось обратиться к очереди. Необработанные доставки сохранены.</p>
+                @elseif (($recovery['reason_code'] ?? null) === 'queue_driver_unavailable')
+                    <p class="text-sm text-warning-600 dark:text-warning-400">Асинхронный драйвер очереди недоступен. Необработанные доставки сохранены.</p>
+                @endif
+                <p class="text-sm text-gray-600 dark:text-gray-400">Инициированные постановки не гарантируют создание новых заданий: Laravel Queue может подавить дубликаты. Результат цикла не подтверждает доставку уведомлений.</p>
+            </div>
             @if (! $includeQuarantine)
                 <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
                     Для просмотра отдельных операций с неопределённым результатом требуется дополнительное разрешение.

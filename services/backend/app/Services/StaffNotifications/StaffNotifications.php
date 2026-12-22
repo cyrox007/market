@@ -59,7 +59,13 @@ final class StaffNotifications
         }
     }
 
-    /** @return array{events: int, deliveries: int} */
+    /**
+     * Число выбранных строк и вызовов постановки; уникальность Laravel может подавить вызов.
+     *
+     * @return array{events: int, events_selected: int, deliveries: int, deliveries_selected: int,
+     *     dispatch_initiated: int, dispatch_errors: int, skipped: int, quarantined: int, deferred: int,
+     *     status: 'completed'|'partial', reason_code: ?string}
+     */
     public function recover(int $limit = 100): array
     {
         $limit = max(1, min($limit, 500));
@@ -71,7 +77,8 @@ final class StaffNotifications
 
         $deliveries = $this->dueDeliveries()->orderBy('id')->limit($limit)->get(['id', 'channel', 'attempt_started_at']);
 
-        return ['events' => $events->count(), 'deliveries' => $this->queueDeliveries($deliveries)];
+        return ['events' => $events->count(), 'events_selected' => $events->count()]
+            + $this->queueDeliveries($deliveries);
     }
 
     /** После обработки конкретного события ставим его внешние каналы в ту же очередь.
@@ -83,7 +90,7 @@ final class StaffNotifications
             ->whereIn('notification_id', DatabaseNotification::query()->where('staff_event_id', $eventId)->select('id'))
             ->orderBy('id')->limit(500)->get(['id', 'channel', 'attempt_started_at']);
 
-        return $this->queueDeliveries($deliveries);
+        return $this->queueDeliveries($deliveries)['deliveries'];
     }
 
     private function dueDeliveries(): \Illuminate\Database\Eloquent\Builder
@@ -93,30 +100,42 @@ final class StaffNotifications
             ->where(fn ($query) => $query->whereNull('lease_until')->orWhere('lease_until', '<=', now()));
     }
 
-    private function queueDeliveries(iterable $deliveries): int
+    private function queueDeliveries(iterable $deliveries): array
     {
-        $queued = 0;
-        $brokerUnavailable = false;
+        $result = [
+            // Legacy deliveries: вызовы dispatch без исключения, включая подавленные unique lock.
+            'deliveries' => 0, 'deliveries_selected' => 0, 'dispatch_initiated' => 0,
+            'dispatch_errors' => 0, 'skipped' => 0, 'quarantined' => 0, 'deferred' => 0,
+            'status' => 'completed', 'reason_code' => null,
+        ];
         $connection = config('queue.default');
         $driver = config('queue.connections.'.$connection.'.driver');
         foreach ($deliveries as $delivery) {
+            $result['deliveries_selected']++;
             $id = (int) $delivery->id;
             // Уже начатый истёкший lease не зависит от доступности брокера.
             // Карантин наступает в recovery, даже если worker не запущен.
-            if ($delivery->attempt_started_at && $this->quarantineExpiredStarted($id)) {
+            if ($delivery->attempt_started_at && ($outcome = $this->quarantineExpiredStarted($id)) !== null) {
+                $result[$outcome]++;
                 continue;
             }
             // Даже при выключенном/недоступном worker не оставляем
             // не начатые письма чужой эпохи для автоматического повтора.
             if ($delivery->channel === 'mail' && $this->suppressInactiveQueuedMail($id)) {
+                $result['skipped']++;
                 continue;
             }
-            if ($brokerUnavailable || ! is_string($driver) || in_array($driver, ['sync', 'null', 'deferred', 'background', 'failover'], true)) {
+            if ($result['status'] === 'partial' || ! is_string($driver) || in_array($driver, ['sync', 'null', 'deferred', 'background', 'failover'], true)) {
+                $result['status'] = 'partial';
+                $result['reason_code'] ??= 'queue_driver_unavailable';
+                $result['deferred']++;
                 continue;
             }
+            $result['dispatch_initiated']++;
             try {
+                // PendingDispatch запускается при уничтожении объекта; не удерживаем его.
                 DeliverStaffNotification::dispatch($id)->afterCommit();
-                $queued++;
+                $result['deliveries']++;
             } catch (Throwable $failure) {
                 StaffNotificationDelivery::query()->whereKey($id)->whereNull('sent_at')
                     ->whereNull('skipped_at')->whereNull('failed_at')->whereNull('attempt_started_at')
@@ -127,11 +146,13 @@ final class StaffNotifications
                 ]);
                 // Не повторяем недоступный broker в этом цикле, но завершаем
                 // проверку уже начатых/устаревших записей выбранного пакета.
-                $brokerUnavailable = true;
+                $result['dispatch_errors']++;
+                $result['status'] = 'partial';
+                $result['reason_code'] = StaffNotificationReason::QueueDispatchFailed->value;
             }
         }
 
-        return $queued;
+        return $result;
     }
 
     public function processEvent(int $id): void
@@ -401,19 +422,19 @@ final class StaffNotifications
         $row->update(['failed_at' => now(), 'uncertain_at' => now()] + $this->clearLease() + $reason->attributes());
     }
 
-    private function quarantineExpiredStarted(int $id): bool
+    private function quarantineExpiredStarted(int $id): ?string
     {
-        return DB::transaction(function () use ($id): bool {
+        return DB::transaction(function () use ($id): ?string {
             $row = StaffNotificationDelivery::query()->lockForUpdate()->find($id);
             if (! $row || $row->sent_at || $row->skipped_at || $row->failed_at) {
-                return true;
+                return 'skipped';
             }
             if (! $row->attempt_started_at || ($row->lease_until && now()->lt($row->lease_until))) {
-                return false;
+                return null;
             }
 
             $this->markUncertain($row, StaffNotificationReason::LeaseExpiredAfterStart);
-            return true;
+            return 'quarantined';
         }, 3);
     }
 

@@ -58,19 +58,30 @@ final class RecoverStaffNotifications extends Command
 
         try {
             $result = $notifications->recover($limit);
-            $status->record('completed', $result);
+            $status->record($result['status'], $result);
             if ($actor) {
                 $audit->record('admin', 'staff_notifications.recover_completed',
+                    result: $result['status'] === 'completed' ? 'success' : 'error',
                     details: ['limit' => $limit] + $result, context: $audit->context($actor));
             }
-            $this->info(sprintf('Выбрано событий: %d; инициировано постановок доставок: %d. Это не число принятых транспортом.', $result['events'], $result['deliveries']));
+            $this->info(sprintf('Выбрано событий: %d; доставок: %d; инициировано постановок: %d; ошибок постановки: %d; пропущено: %d; карантин: %d; отложено: %d.',
+                $result['events_selected'], $result['deliveries_selected'], $result['dispatch_initiated'],
+                $result['dispatch_errors'], $result['skipped'], $result['quarantined'], $result['deferred']));
+            $this->line('Инициированная постановка не подтверждает создание задания или принятие транспортом.');
+            if ($result['status'] === 'partial') {
+                $this->warn('Частично выполнено. '.($result['reason_code'] === 'queue_driver_unavailable'
+                    ? 'Асинхронный драйвер очереди не настроен.' : 'Ошибка постановки в очередь.').' Необработанные доставки сохранены.');
+
+                return self::FAILURE;
+            }
+            $this->info('Цикл завершён штатно.');
 
             return self::SUCCESS;
         } catch (Throwable $failure) {
             $status->record('error');
             if ($actor) {
                 $audit->bestEffort('admin', 'staff_notifications.recover_completed', result: 'error',
-                    details: ['limit' => $limit], context: $audit->context($actor));
+                    details: ['limit' => $limit, 'status' => 'error'], context: $audit->context($actor));
             }
             logger()->warning('Сбой команды служебного восстановления', ['failure_type' => $failure::class]);
             $this->error('Восстановление не завершено штатно. Часть операций могла быть обработана; проверьте состояние записей.');

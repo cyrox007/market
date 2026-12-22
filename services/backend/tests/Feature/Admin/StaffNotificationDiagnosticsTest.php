@@ -229,6 +229,39 @@ final class StaffNotificationDiagnosticsTest extends TestCase
         self::assertSame(5, $config['attempt_limit']);
     }
 
+    public function test_recovery_snapshot_displays_partial_error_completed_and_legacy_unknown_without_false_counts(): void
+    {
+        config(['cache.default' => 'array']);
+        $operator = $this->staff([StaffNotificationOperationsAccess::DIAGNOSE]);
+        $this->actingAs($operator, 'web');
+        $service = app(\App\Services\StaffNotifications\StaffNotificationRecoveryStatus::class);
+        $counts = ['events' => 2, 'deliveries' => 3, 'events_selected' => 2, 'deliveries_selected' => 8,
+            'dispatch_initiated' => 4, 'dispatch_errors' => 1, 'skipped' => 1, 'quarantined' => 1,
+            'deferred' => 2, 'reason_code' => 'queue_dispatch_failed'];
+        $service->record('partial', $counts);
+        $page = Livewire::test(StaffNotificationDiagnostics::class)
+            ->assertSee('Частично выполнено')->assertSee('Необработанные доставки сохранены')
+            ->assertSee('Инициированные постановки не гарантируют создание новых заданий');
+        $html = $page->html();
+        foreach (['dispatch_initiated' => '4', 'dispatch_errors' => '1', 'deliveries_selected' => '8'] as $key => $value) {
+            $this->assertMatchesRegularExpression('/data-testid="staff-diagnostics-recovery-'.$key.'">\s*'.$value.'\s*</', $html);
+        }
+        $this->assertStringNotContainsString('Фактически поставлено', $html);
+        $service->record('completed', array_replace($counts, ['dispatch_errors' => 0, 'reason_code' => null]));
+        Livewire::test(StaffNotificationDiagnostics::class)->assertSee('Штатно завершён');
+        $service->record('error');
+        Livewire::test(StaffNotificationDiagnostics::class)->assertSee('Ошибка цикла')
+            ->assertSeeHtml('data-testid="staff-diagnostics-recovery-dispatch_initiated">Неизвестно');
+        \Illuminate\Support\Facades\Cache::put('staff-notifications:last-recovery', [
+            'finished_at' => '2026-12-22T01:00:00Z', 'result' => 'completed', 'events' => 3, 'deliveries' => 4,
+        ], now()->addDay());
+        Livewire::test(StaffNotificationDiagnostics::class)->assertSee('Нет достоверных данных')
+            ->assertSeeHtml('data-testid="staff-diagnostics-recovery-dispatch_initiated">Неизвестно')
+            ->assertSee('Старый формат: инициировано постановок без зафиксированного исключения');
+        \Illuminate\Support\Facades\Cache::forget('staff-notifications:last-recovery');
+        Livewire::test(StaffNotificationDiagnostics::class)->assertSee('Нет достоверных данных');
+    }
+
     public function test_ordinary_order_list_never_queries_diagnostics_storage(): void
     {
         $staff = $this->staff([StaffNotificationOperationsAccess::DIAGNOSE]);

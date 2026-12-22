@@ -70,6 +70,13 @@ try {
     if (!await nav.isVisible()) await page.getByText('Аудит и безопасность', { exact: true }).first().click();
     await nav.click();
     await page.getByTestId('staff-diagnostics').waitFor();
+    assert.match(await page.getByTestId('staff-diagnostics-recovery-result').innerText(), /Частично выполнено/);
+    assert.equal((await page.getByTestId('staff-diagnostics-recovery-dispatch_initiated').innerText()).trim(), '4');
+    assert.equal((await page.getByTestId('staff-diagnostics-recovery-dispatch_errors').innerText()).trim(), '1');
+    assert.match(await page.getByTestId('staff-diagnostics-last-recovery').innerText(), /Необработанные доставки сохранены/);
+    assert.match(await page.getByTestId('staff-diagnostics-last-recovery').innerText(), /не гарантируют создание новых заданий/);
+    await page.getByTestId('staff-diagnostics-last-recovery').screenshot({ path: artifacts + '/n06-r01-partial-recovery.png' });
+    console.log('N06_R01_PARTIAL_UI_PASS');
     await row(page, ids.sent.delivery).waitFor();
     assert.equal(await row(page, ids.uncertain.delivery).count(), 0);
     await assertNoSecrets(page);
