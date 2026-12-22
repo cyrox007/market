@@ -19,35 +19,64 @@ try {
     page.on('response',res=>{if(res.url().includes('/office/editing-presence'))console.log('P01 heartbeat response',label,res.status());});
   }
   async function login(page, email) {
-    await page.goto(origin+'/office/login');
+    const loginPage=await page.goto(origin+'/office/login');assert.equal(loginPage?.status(),200);
     await page.locator('input[type=email]').fill(email);
     await page.locator('input[type=password]').fill('browser-smoke-only');
     try {
       await Promise.all([page.waitForURL(url=>!url.pathname.endsWith('/login')),page.locator('form button[type=submit]').click()]);
+      console.log('P01 login succeeded',email,new URL(page.url()).pathname,JSON.stringify(await runtime(page)));
     } catch (error) {
       console.error('P01 login failed:', email, 'path:', new URL(page.url()).pathname,
         'alerts:', await page.locator('[role="alert"], [role="status"], .fi-fo-field-wrp-error-message').allTextContents());
       throw error;
     }
   }
+  async function runtime(page) {
+    return page.evaluate(()=>{
+      let modalProbe;
+      try {
+        const components=window.Livewire?.all?.();
+        modalProbe={iterable:typeof components?.[Symbol.iterator]==='function', count:components?.length??null};
+        if(modalProbe.iterable)for(const c of components){
+          // Inspect the same adapter access as the production heartbeat, without modifying state.
+          const component=c.$wire?c:c.__instance;
+          const wire=component?.$wire||c;
+          String(component?.name||'');
+          // $get errors are already handled by the product script.
+          if(typeof wire?.$get==='function')try{wire.$get('mountedActions');}catch{}
+        }
+      } catch(error) { modalProbe={error:error.name,message:String(error.message).slice(0,200)}; }
+      return {
+      modalProbe,title:document.title, heading:document.querySelector('h1')?.textContent?.trim().slice(0,200),
+      visibility:document.visibilityState,presence:window.__editingPresence,
+      livewire:typeof window.Livewire,all:typeof window.Livewire?.all,
+      script:[...document.scripts].some(s=>s.textContent.includes('window.__editingPresence')),
+      };
+    });
+  }
   async function open(page, path) {
     const [resource,record,action='view']=path.split('/').slice(2);
+    // Attach the rejection handler immediately, even while navigation/readiness
+    // are still pending. Otherwise Node can abort before diagnostic handling.
     const response=page.waitForResponse(r=>{
       if(r.request().method()!=='POST'||!r.url().endsWith('/office/editing-presence'))return false;
       const p=r.request().postDataJSON().page;
       return p?.resource===resource&&String(p.record)===record&&p.action===action;
-    });
+    }).then(value=>({value}),error=>({error}));
     try {
-      await page.goto(origin+path);
+      const nav=await page.goto(origin+path);
+      console.log('P01 page navigation:',path,'status:',nav?.status(),'runtime:',JSON.stringify(await runtime(page)));
+      assert.equal(nav?.status(),200,'Expected real resource page, not an error document');
       assert.equal(new URL(page.url()).pathname,path,'Unexpected resource redirect');
       assert.equal(await page.evaluate(()=>document.visibilityState),'visible','Each independent operator must have an active tab');
-      await page.waitForFunction(()=>Boolean(window.Livewire)&&Boolean(window.__editingPresence));
-      await page.locator('h1').first().click();
-      const r=await response;assert.equal(r.status(),200);
-      return r.json();
+      await page.waitForFunction(()=>Boolean(window.Livewire)&&Boolean(window.__editingPresence),undefined,{timeout:8000});
+      console.log('P01 hook ready',path,JSON.stringify(await runtime(page)));
+      await page.locator('h1').first().click({timeout:8000});
+      const result=await response;if(result.error)throw result.error;
+      const res=result.value;assert.equal(res.status(),200);
+      return res.json();
     } catch (error) {
-      response.catch(()=>{});
-      console.error('P01 heartbeat failed:', path, 'actual:', page.url(), 'runtime:', await page.evaluate(()=>({visibility:document.visibilityState,presence:window.__editingPresence,livewire:typeof window.Livewire,all:typeof window.Livewire?.all,script:[...document.scripts].some(s=>s.textContent.includes('window.__editingPresence'))})));
+      console.error('P01 heartbeat failed:', path, 'actual:', page.url(), 'runtime:', JSON.stringify(await runtime(page)));
       throw error;
     }
   }
