@@ -8,7 +8,7 @@ return [
 
     // Fail closed: новый UUID задаётся при каждом явном включении.
     'mail_enabled' => env('STAFF_NOTIFICATIONS_MAIL_ENABLED', false),
-    'mail_activation_id' => env('STAFF_NOTIFICATIONS_MAIL_ACTIVATION_ID'),
+    'mail_activation_id' => env('STAFF_NOTIFICATIONS_MAIL_ACTIVATION_ID') ?: null,
 
     'events' => [
         \App\Services\StaffNotifications\NewOrderEvent::CODE => \App\Services\StaffNotifications\NewOrderEvent::class,

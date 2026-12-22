@@ -95,6 +95,13 @@ if (PHP_SAPI === 'cli-server') {
         $scenario = (string) ($_SERVER['HTTP_X_STAFF_SMOKE_SCENARIO'] ?? '');
         $suffix = preg_match('/\A[1-6]\z/', $scenario) === 1 ? $scenario : 'admin-session';
         config([
+            // SQLite DEFERRED может получить SQLITE_BUSY при повышении read→write
+            // в двух PHP-воркерах (наблюдалось на pivot save). На изолированном
+            // браузерном стенде берём writer-lock в начале короткой транзакции.
+            // Laravel 12.42 применяет этот режим при PHP >= 8.4; production и
+            // отдельный тест реальной гонки MySQL не меняются.
+            'database.connections.sqlite.transaction_mode' => 'IMMEDIATE',
+            'database.connections.sqlite.busy_timeout' => 5000,
             'database.redis.client' => 'predis',
             'cache.stores.staff-smoke-limiter' => [
                 'driver' => 'redis',
@@ -134,6 +141,15 @@ if (PHP_SAPI === 'cli-server') {
 
     $kernel = $app->make(HttpKernel::class);
     $response = $kernel->handle($request);
+    if ($request->is('up') && $response->getStatusCode() === 200) {
+        $connection = DB::connection();
+        $busy = (int) (array_values((array) $connection->selectOne('PRAGMA busy_timeout'))[0] ?? 0);
+        if (PHP_VERSION_ID < 80400 || $connection->getConfig('transaction_mode') !== 'IMMEDIATE' || $busy !== 5000) {
+            throw new RuntimeException('Браузерный SQLite-стенд требует PHP 8.4+, BEGIN IMMEDIATE и busy_timeout=5000.');
+        }
+        $response->headers->set('X-Staff-Smoke-SQLite-Mode', 'IMMEDIATE');
+        $response->headers->set('X-Staff-Smoke-SQLite-Busy-Timeout', (string) $busy);
+    }
     // Один безопасный диагноз стенда: не печатаем сообщение, SQL,
     // cookies, трассу, заголовки запроса или содержимое ответа.
     if ($response->getStatusCode() === 500) {

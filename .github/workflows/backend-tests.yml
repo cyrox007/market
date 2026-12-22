@@ -121,7 +121,9 @@ jobs:
           setsid env PHP_CLI_SERVER_WORKERS=2 php -S 127.0.0.1:19845 -t public tests/Manual/StaffNotificationCenterBrowserFixture.php >/tmp/market-admin-browser-server.log 2>&1 &
           server_pid=$!
           trap 'kill -- "-$server_pid" 2>/dev/null || true' EXIT
-          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:19845/up >/dev/null
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 -D /tmp/staff-smoke-health-headers http://127.0.0.1:19845/up >/dev/null
+          grep -iE '^X-Staff-Smoke-SQLite-Mode: IMMEDIATE' /tmp/staff-smoke-health-headers
+          grep -iE '^X-Staff-Smoke-SQLite-Busy-Timeout: 5000' /tmp/staff-smoke-health-headers
           if ! node tests/Manual/admin-session-browser.mjs; then
             tail -80 /tmp/market-admin-browser-server.log
             exit 1
