@@ -796,6 +796,7 @@ jobs:
           grep -Fxq N06_MYSQL_RECOVERY_PASS /tmp/n06-recovery.log
           grep -Fxq N06_R01_MYSQL_REDIS_PASS /tmp/n06-recovery.log
           grep -Fxq N06_R01_REDIS_CACHE_PASS /tmp/n06-recovery.log
+          grep -Fxq N06_R02_CONCURRENT_DB_PASS /tmp/n06-recovery.log
       - name: N06 профиль 100/10000/100000 записей диагностики
         if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feature/n06-staff-notification-reliability'
         run: |

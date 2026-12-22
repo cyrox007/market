@@ -87,6 +87,7 @@ function benchStage(string $sql): string
 {
     $q=strtolower($sql);
     return match(true) {
+        str_contains($q,'cache_locks') && str_starts_with(ltrim($q),'delete') && str_contains($q,'expiration')=>'unique_expiry_prune',
         str_contains($q,'cache_locks')=>'uniqueness_db',
         preg_match('/\bjobs\b/',$q)===1=>'queue_database',
         preg_match('/\bcache\b/',$q)===1=>'snapshot_cache',
@@ -97,6 +98,11 @@ function benchStage(string $sql): string
 }
 
 if ($child) {
+    // Физический индекс одинаков для A/B; старые версии не могут выбрать
+    // invisible index, новый кандидат использует его для штатного prune.
+    if (isset($variants['N06-R02']) && DB::selectOne("SHOW INDEX FROM cache_locks WHERE Key_name = 'cache_locks_expiration_idx'")) {
+        DB::statement("SET SESSION optimizer_switch='use_invisible_indexes=".($variant==='N06-R02'?'on':'off')."'");
+    }
     $pending=(int)$pending;
     $legacy=$entry==='legacy_service100'; $limit=$entry==='cli'?500:100;
     $expected=min($pending,$limit);
@@ -194,13 +200,15 @@ $size=$argv[1]??'';$mode=$argv[2]??'';
 if(!in_array($mode,['fake','database','redis'],true)||count($variants)<2)throw new RuntimeException('Unknown mode/versions.');
 $prefix='n06-r02-history-'.Str::uuid().':';
 $rows=[];
+$compareIndex=isset($variants['N06-R02']) && DB::selectOne("SHOW INDEX FROM cache_locks WHERE Key_name = 'cache_locks_expiration_idx'")!==null;
+if($compareIndex) DB::statement('ALTER TABLE cache_locks ALTER INDEX cache_locks_expiration_idx INVISIBLE');
 try{
     if(DB::table('staff_notification_deliveries')->exists()||DB::table('staff_notification_events')->exists())throw new RuntimeException('Profile database must be freshly migrated.');
     benchInsert($prefix,$events,$perEvent,false);
     echo json_encode(['kind'=>'metadata','history_events'=>$events,'history_deliveries'=>$events*$perEvent,
         'history_plus_candidates'=>true,'php'=>PHP_VERSION,'mysql'=>DB::scalar('SELECT VERSION()'),'versions'=>array_keys($variants),
         'size'=>$size,'mode'=>$mode,'cold_definition'=>'fresh PHP process, no explicit warm-up, not physically cold DB',
-        'cache_store'=>'database','queue_fake_definition'=>'actual unique lock with simulated dispatch; no actual broker',
+        'cache_store'=>'database','index_plan_comparison'=>$compareIndex?'same physical index, invisible for N06/R01 optimizer, visible for R02 optimizer':'original schema','queue_fake_definition'=>'actual unique lock with simulated dispatch; no actual broker',
         'instrumentation'=>'DB query log timings; status Handler_read_* operation counts are not exact rows; global isolated MySQL row lock wait',
     ],JSON_THROW_ON_ERROR).PHP_EOL;
     $measure=static function(string $variant,int $pending,string $temperature,int $sample,string $entry)use($size,$mode):array {
@@ -210,7 +218,11 @@ try{
         $process->mustRun();
         return json_decode(trim($process->getOutput()),true,flags:JSON_THROW_ON_ERROR);
     };
-    foreach([0,1,10,100,500,550] as $pending) {
+    $pendingSet = match (getenv('N06_BENCH_PENDING') ?: 'all') {
+        'small' => [0,1,10,100], 'large' => [500,550], 'all' => [0,1,10,100,500,550],
+        default => throw new RuntimeException('Неизвестная группа кандидатов.'),
+    };
+    foreach($pendingSet as $pending) {
         foreach(['cold','warm'] as $temperature) {
             $entries=['cli'];
             // Отдельный замер сервиса как в N06 без CLI и snapshot;
@@ -259,5 +271,8 @@ try{
     }
     echo "N06_R02_RECOVERY_BENCH_PASS\n";
 }finally{
-    DB::table('staff_notification_events')->where('event_key','like',$prefix.'%')->delete();
+    // Фиксированная история находится в одноразовом MySQL container CI.
+    // Каждый trial очищает свои строки; каскадное удаление 500k после
+    // всех замеров лишь расходовало бюджет job (container уничтожается).
+    if($compareIndex) DB::statement('ALTER TABLE cache_locks ALTER INDEX cache_locks_expiration_idx VISIBLE');
 }

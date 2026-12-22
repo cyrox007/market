@@ -90,6 +90,40 @@ if (($argv[1] ?? '') === 'worker') {
         config(['cache.default' => 'redis']);
         app()->instance('cache.store', app('cache')->store('redis'));
     }
+    if ($mode === 'database-unavailable') {
+        // Отказ реального TCP-подключения только в дочернем тестовом процессе.
+        $socket = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+        if (! $socket) throw new RuntimeException('N06-R02: loopback port.');
+        $port = (int) substr(strrchr(stream_socket_get_name($socket, false), ':'), 1);
+        fclose($socket);
+        config(['database.connections.mysql.port' => $port,
+            'database.connections.mysql.options' => array_replace((array) config('database.connections.mysql.options'), [PDO::ATTR_TIMEOUT => 1]),
+            'staff_notifications.recovery_enabled' => true]);
+        DB::purge('mysql');
+        $exit = $app->make(Kernel::class)->call('staff-notifications:recover', ['--scheduled' => true]);
+        if ($exit !== 1) throw new RuntimeException('N06-R02: отказ MySQL не дал exit1.');
+        echo "N06_R02_DB_REFUSAL_EXIT1\n";
+        exit(0);
+    }
+    if ($mode === 'recover-after-select') {
+        $paused = false;
+        DB::listen(static function (QueryExecuted $query) use ($path, &$paused): void {
+            $sql = strtolower($query->sql);
+            if (! $paused && str_starts_with(ltrim($sql), 'select') && str_contains($sql, 'staff_notification_deliveries')
+                && str_contains($sql, 'lease_until') && str_contains($sql, 'limit')) {
+                $paused = true;
+                touch($path.'.ready');
+                $deadline = microtime(true) + 10;
+                while (! is_file($path.'.release')) {
+                    if (microtime(true) >= $deadline) throw new RuntimeException('N06-R02 select barrier.');
+                    usleep(10000); clearstatcache();
+                }
+            }
+        });
+        app(StaffNotifications::class)->recover();
+        if (! $paused) throw new RuntimeException('N06-R02: выборка не зафиксирована.');
+        exit(0);
+    }
     if ($mode === 'recover') {
         if ($path !== '') {
             touch($path.'.ready');
@@ -544,6 +578,32 @@ try {
     $check(StaffNotificationEvent::query()->whereIn('id', $ids)->whereNotNull('processed_at')->count() === 501
         && count($hashes) === 501 && count(array_unique($hashes)) === 501 && ! $future->fresh()->processed_at && ! $terminal->fresh()->processed_at,
         'T25/T26: весь backlog обработан один раз, future/terminal не захватываются');
+    // R07: реальная недоступность БД и конкурентное изменение после выборки.
+    $dbEvent = DB::transaction(fn () => $service->register('n06.fixture', 'database-outage', ['id' => 7001])); $events[] = $dbEvent;
+    $unavailableDbWorker = $spawn('database-unavailable');
+    $run($unavailableDbWorker);
+    $check(str_contains($unavailableDbWorker->getOutput(), 'N06_R02_DB_REFUSAL_EXIT1')
+        && ! $dbEvent->fresh()->processed_at && $dbEvent->fresh()->attempts === 0, 'R07: фактический отказ MySQL returns exit1, исходное событие сохранено');
+    $service->recover(); $run($spawn());
+    $dbDelivery = StaffNotificationDelivery::query()->where('notification_id', $staff->notifications()->where('staff_event_id', $dbEvent->id)->sole()->id)->sole();
+    $check($dbDelivery->fresh()->sent_at !== null && $dbDelivery->fresh()->attempts === 1, 'R07: после восстановления MySQL доставка завершена один раз');
+
+    $raceEvent = DB::transaction(fn () => $service->register('n06.fixture', 'recovery-stale-selection', ['id' => 7002])); $events[] = $raceEvent;
+    $service->processEvent($raceEvent->id);
+    $raceDelivery = StaffNotificationDelivery::query()->where('notification_id', $staff->notifications()->where('staff_event_id', $raceEvent->id)->sole()->id)->sole();
+    DeliverStaffNotification::dispatch($raceDelivery->id)->onQueue('n06-recovery');
+    $beforeRace = count(file($backlogLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
+    $path = $barrier(); $staleRecovery = $spawn('recover-after-select', $path);
+    n06Wait($path.'.ready', $staleRecovery);
+    try {
+        $run($spawn());
+        $check($raceDelivery->fresh()->sent_at !== null, 'R07: другой worker завершил доставку после SELECT recovery');
+    } finally { touch($path.'.release'); }
+    $run($staleRecovery);
+    $run($spawn());
+    $check($raceDelivery->fresh()->attempts === 1 && count(file($backlogLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES)) === $beforeRace+1
+        && $countJobs() === 0, 'R07: устаревшая выборка не повторяет внешнюю операцию');
+    echo "N06_R02_CONCURRENT_DB_PASS\n";
     echo "N06_R01_MYSQL_REDIS_PASS\n";
     echo "N06_MYSQL_RECOVERY_PASS\n";
 } finally {

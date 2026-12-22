@@ -40,6 +40,13 @@ final class StaffInboxProfileType implements BatchAuthorizesStaffNotifications
 config(['staff_notifications.events' => ['staff.inbox-profile' => StaffInboxProfileType::class]]);
 $inbox = $app->make(StaffNotificationInbox::class);
 $r02 = getenv('N06_R02_INBOX') === '1';
+$variants = [];
+if ($r02) {
+    $baseline = getenv('N06_R02_INBOX_BASELINE');
+    if (! is_string($baseline) || ! is_file($baseline)) throw new RuntimeException('N06-R02: нужен baseline исходник inbox.');
+    require $baseline;
+    $variants = ['N06-R01' => new \App\Services\StaffNotifications\StaffNotificationInboxBaseline(app(\App\Services\StaffNotifications\StaffNotificationAccess::class)), 'N06-R02' => $inbox];
+}
 $results = [];
 $plans = [];
 $notificationIndexes = array_unique(array_column(DB::select('SHOW INDEX FROM notifications'), 'Key_name'));
@@ -108,14 +115,65 @@ foreach ($r02 ? [100, 10000, 100000] : [0, 100, 1000, 10000] as $size) {
     }
 
     if ($r02) {
-        // Первый наблюдаемый проход до прогрева; not physical InnoDB cold.
-        foreach (['page' => fn () => $inbox->pageFor($actor, 20), 'unread' => fn () => $inbox->unreadCountFor($actor)] as $kind => $call) {
-            [$result, $time, $log, $extra] = profiled($call);
-            $cold[$kind] = ['ms' => round($time,3), 'queries' => count($log)] + $extra;
+        $kind = getenv('N06_R02_INBOX_KIND');
+        if (! in_array($kind, ['page','unread'], true)) throw new RuntimeException('N06-R02: неизвестный профиль inbox.');
+        $reference = null; $samples = []; $first = [];
+        $sample = static function ($service) use ($actor,$kind,$expectedUnread,$visible,&$reference): array {
+            [$result,$time,$log,$extra] = profiled(fn()=> $kind==='page' ? $service->pageFor($actor,20) : $service->unreadCountFor($actor));
+            $value = $kind==='page'
+                ? ['ids'=>$result['notifications']->pluck('id')->all(),'next'=>$result['next']]
+                : $result;
+            if (($kind==='page' && count($value['ids'])!==min(20,$visible)) || ($kind==='unread' && $value!==$expectedUnread)) {
+                throw new RuntimeException('N06-R02: неправильное число разрешённых записей.');
+            }
+            if ($reference===null) $reference=$value;
+            elseif ($reference!==$value) throw new RuntimeException('N06-R02: изменена выдача или курсор.');
+            return [['ms'=>round($time,3),'queries'=>count($log),'result_json_bytes'=>strlen(json_encode($result,JSON_THROW_ON_ERROR))]+$extra,$log];
+        };
+        // Отдельный первый проход, затем чередование версий на тех же строках.
+        foreach ($variants as $variant=>$service) {
+            [$metric,$log]=$sample($service);
+            $first[$variant]=$metric;
+            $queries=array_values(array_filter($log,static function($q):bool{
+                $sql=strtolower($q['query']);
+                return str_contains($sql,'notifications') && str_contains($sql,'staff_event_id')
+                    && str_contains($sql,'order by') && !str_starts_with(ltrim($sql),'select *');
+            }));
+            if($queries!==[]){
+                $picked=[$queries[0],$queries[array_key_last($queries)]];
+                foreach($picked as $q){
+                    $plans[$size][$kind][$variant][]=['query'=>$q['query'],
+                        'explain'=>DB::select('EXPLAIN '.$q['query'],$q['bindings']),
+                        'analyze'=>DB::select('EXPLAIN ANALYZE '.$q['query'],$q['bindings'])];
+                }
+            }
         }
+        for($repeat=0;$repeat<10;$repeat++){
+            $order=$repeat%2===0?$variants:array_reverse($variants,true);
+            foreach($order as $variant=>$service){
+                [$metric]=$sample($service);$samples[$variant][]=$metric;
+            }
+        }
+        $metrics=[];
+        foreach($samples as $variant=>$values){
+            $times=array_column($values,'ms');sort($times,SORT_NUMERIC);$n=count($times);
+            $metrics[$variant]=['median_ms'=>($times[intdiv($n-1,2)]+$times[intdiv($n,2)])/2,
+                'p95_ms'=>$times[(int)ceil(.95*$n)-1], 'min_ms'=>min($times),'max_ms'=>max($times),'samples'=>$values];
+        }
+        $results[$size]=['visible'=>$visible,'unread'=>$expectedUnread,'metrics'=>[$kind=>$metrics],'first_pass'=>$first];
+        if(is_dir('/tmp/n06-r02')){
+            file_put_contents('/tmp/n06-r02/inbox-partial.json',json_encode(['sizes'=>$results,'plans'=>$plans],JSON_THROW_ON_ERROR));
+        }
+        fwrite(STDERR,"N06_R02_INBOX_SIZE_DONE $size $kind\n");
+        DB::table('notifications')->where('notifiable_type',$actor->getMorphClass())->where('notifiable_id',$actor->id)->delete();
+        DB::table('staff_notification_events')->where('event_key','like',$prefix.'%')->delete();
+        $actor->delete();
+        continue;
     }
+
+    $operations = ['page' => fn () => $inbox->pageFor($actor, 20), 'unread' => fn () => $inbox->unreadCountFor($actor)];
     for ($repeat = 0; $repeat < ($r02 ? 10 : 5); $repeat++) {
-        foreach (['page' => fn () => $inbox->pageFor($actor, 20), 'unread' => fn () => $inbox->unreadCountFor($actor)] as $kind => $call) {
+        foreach ($operations as $kind => $call) {
             [$result, $time, $log, $extra] = profiled($call);
             if (($kind === 'unread' && $result !== $expectedUnread)
                 || ($kind === 'page' && $result['notifications']->count() !== min(20, $visible))) {
@@ -149,7 +207,7 @@ foreach ($r02 ? [100, 10000, 100000] : [0, 100, 1000, 10000] as $size) {
         $samples = ['median_ms' => $timings[(int)floor((count($timings)-1)/2)], 'samples' => $samples] + ($r02 ? ['p95_ms' => $timings[(int)ceil(count($timings)*0.95)-1], 'min_ms' => min($timings), 'max_ms' => max($timings)] : []);
     }
     unset($samples);
-    $results[$size] = ['visible' => $visible, 'unread' => $expectedUnread, 'metrics' => $cases] + ($r02 ? ['first_pass' => $cold] : []);
+    $results[$size] = ['visible' => $visible, 'unread' => $expectedUnread, 'metrics' => $cases];
     if ($size === 10000 && ! $r02) {
         $owned = DB::table('notifications')->where('notifiable_type', $actor->getMorphClass())->where('notifiable_id', $actor->id);
         $first = (clone $owned)->orderBy('created_at')->orderBy('id')->limit(10)->pluck('id');
@@ -182,6 +240,9 @@ foreach ($r02 ? [100, 10000, 100000] : [0, 100, 1000, 10000] as $size) {
         sort($times);
         $results[$size]['unread_sparse'] = ['total_unread' => 20, 'visible_unread' => 10,
             'median_ms' => $times[2], 'samples' => $sparse];
+    }
+    if ($r02 && is_dir('/tmp/n06-r02')) {
+        file_put_contents('/tmp/n06-r02/inbox-partial.json', json_encode(['sizes'=>$results,'plans'=>$plans], JSON_THROW_ON_ERROR));
     }
     DB::table('notifications')->where('notifiable_type', $actor->getMorphClass())->where('notifiable_id', $actor->id)->delete();
     DB::table('staff_notification_events')->where('event_key', 'like', $prefix.'%')->delete();

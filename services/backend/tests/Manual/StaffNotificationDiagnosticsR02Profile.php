@@ -95,14 +95,22 @@ function plans(array $queries): array
     }
     return $out;
 }
+function canonical(mixed $value): mixed
+{
+    if (!is_array($value)) return $value;
+    if (!array_is_list($value)) ksort($value);
+    foreach ($value as &$item) $item=canonical($item);
+    unset($item);
+    return $value;
+}
 function normalized(mixed $value): mixed
 {
     if ($value instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator) {
-        return ['total'=>$value->total(), 'page'=>$value->currentPage(), 'items'=>$value->items()];
+        return canonical(['total'=>$value->total(), 'page'=>$value->currentPage(), 'items'=>$value->items()]);
     }
     $out = $value;
     unset($out['last_recovery']);
-    return $out;
+    return canonical($out);
 }
 function metrics(array $samples): array
 {
@@ -205,14 +213,14 @@ function compareScenario(array $ops, string $dataset, string $scenario, int $sam
         [$result,$metric,$queries]=measure($ops[$key]);
         $actual=normalized($result);
         if ($reference===null) $reference=$actual;
-        elseif ($reference!=$actual) throw new RuntimeException("Семантика различается: $dataset $scenario $key");
+        elseif ($reference!==$actual) throw new RuntimeException("Семантика различается: $dataset $scenario $key");
         emit(['kind'=>'first_after_seed','dataset'=>$dataset,'scenario'=>$scenario,'variant'=>$key,'metrics'=>$metric,'plans'=>plans($queries)]);
     }
     for ($i=0;$i<$samples;$i++) {
         $order=$i%2===0?$keys:array_reverse($keys);
         foreach ($order as $key) {
             [$result,$metric]=measure($ops[$key]);
-            if (normalized($result)!=$reference || $metric['sql']>6) {
+            if (normalized($result)!==$reference || $metric['sql']>6) {
                 throw new RuntimeException("Семантика или SQL-бюджет: $dataset $scenario $key");
             }
             $all[$key][]=$metric;
@@ -240,6 +248,9 @@ foreach ($datasets as $dataset=>[$events,$per]) {
         $legacy='00000000-0000-4000-9000-000000000001';
         DB::table('notifications')->insert(['id'=>$legacy,'type'=>'n06.profile','notifiable_type'=>User::class,'notifiable_id'=>999,'data'=>'{}','created_at'=>now(),'updated_at'=>now()]);
         DB::table('staff_notification_deliveries')->insert(['notification_id'=>$legacy,'channel'=>'profile','available_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+        $targetEvent = (int) DB::table('staff_notification_events')->where('event_key','r02-profile:1')->value('id');
+        $targetDelivery=(int) DB::table('staff_notification_deliveries as d')
+            ->join('notifications as n','n.id','=','d.notification_id')->where('n.staff_event_id',$targetEvent)->min('d.id');
         $scenarios=[
             'unfiltered'=>[[],1,true],
             'quarantine_hidden'=>[[],1,false],
@@ -249,6 +260,9 @@ foreach ($datasets as $dataset=>[$events,$per]) {
             'channel'=>[['channel'=>'profile'],1,true],
             'period'=>[['from'=>now()->subDays(3)->toDateString(),'to'=>now()->toDateString()],1,true],
             'combined'=>[['type'=>'n06.other','status'=>'failed','channel'=>'profile'],1,false],
+            'combined_nonempty'=>[['type'=>'n06.profile','status'=>'sent','channel'=>'profile'],1,false],
+            'event_id'=>[['event_id'=>$targetEvent],1,true],
+            'delivery_id'=>[['delivery_id'=>$targetDelivery],1,true],
             'later'=>[[],min(4,max(1,intdiv($events*$per,25))),true],
             'deep'=>[[],min(10000,max(1,intdiv($events*$per,50))),true],
             'empty'=>[['type'=>'n06.missing'],1,true],

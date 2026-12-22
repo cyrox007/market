@@ -77,6 +77,8 @@ final class N03CheckoutProfileTest extends PilotCheckoutLifecycleTest
             DB::enableQueryLog();
             DB::flushQueryLog();
             $transactionMs = 0.0;
+            $memoryBefore = memory_get_usage();
+            if (function_exists('memory_reset_peak_usage')) memory_reset_peak_usage();
             $enabled = true;
             $start = hrtime(true);
             $result = $this->postJson('/api/v1/orders', $body)->assertCreated();
@@ -86,7 +88,7 @@ final class N03CheckoutProfileTest extends PilotCheckoutLifecycleTest
             $checkoutLog = DB::getQueryLog();
             $checkoutQueries = count($checkoutLog);
             $checkoutSqlMs = array_sum(array_column($checkoutLog, 'time'));
-            $checkoutMemory = memory_get_peak_usage();
+            $checkoutMemory = max(0, memory_get_peak_usage() - $memoryBefore);
             $checkoutPreferenceQueries = count(array_filter($checkoutLog, static fn ($query) =>
                 str_contains(strtolower($query['query']), 'staff_notification_preferences')));
             $checkoutSharedUserLocks = count(array_filter($checkoutLog, static fn ($query) =>
@@ -139,8 +141,9 @@ final class N03CheckoutProfileTest extends PilotCheckoutLifecycleTest
             file_put_contents($path, json_encode([
                 'variant' => getenv('N03_PROFILE_VARIANT'), 'recipients' => $count, 'sample' => $sample,
                 'checkout_ms' => $checkoutMs, 'checkout_sql' => $checkoutQueries,
-                'checkout_sql_ms' => $checkoutSqlMs, 'checkout_peak_php_bytes' => $checkoutMemory,
-                'history' => getenv('N06_R02_HISTORY') ?: null, 'trial' => getenv('N06_R02_TRIAL') ?: null,
+                'checkout_sql_ms' => $checkoutSqlMs, 'checkout_peak_delta_php_bytes' => $checkoutMemory,
+                'history' => getenv('N06_R02_HISTORY') ?: null,
+                'trial' => getenv('N06_R02_TRIAL') !== false ? getenv('N06_R02_TRIAL') : null,
                 'processing_sql_ms' => $processingSqlMs,
                 'transaction_ms' => $checkoutTransactionMs, 'processing_ms' => $processingMs,
                 'processing_transaction_ms' => $processTransactionMs,

@@ -160,14 +160,7 @@ final class StaffNotificationInbox
             ->toBase();
 
         do {
-            $page = clone $query;
-            if ($before !== null) {
-                $page->where(static fn ($next) => $next
-                    ->where('created_at', '<', $before['created_at'])
-                    ->orWhere(static fn ($sameTime) => $sameTime
-                        ->where('created_at', $before['created_at'])->where('id', '<', $before['id'])));
-            }
-            $batch = $page->limit(self::BATCH_SIZE)->get();
+            $batch = $this->candidateBatch($query, $before);
             if ($batch->isEmpty()) {
                 return;
             }
@@ -190,6 +183,32 @@ final class StaffNotificationInbox
             }
             yield $visible;
         } while ($batch->count() === self::BATCH_SIZE);
+    }
+
+    /** Один SQL, не больше BATCH_SIZE кандидатов, строгий keyset по времени/ID. */
+    private function candidateBatch(\Illuminate\Database\Query\Builder $query, ?array $before): \Illuminate\Support\Collection
+    {
+        if ($before === null) {
+            return (clone $query)->limit(self::BATCH_SIZE)->get();
+        }
+        if ($query->getConnection()->getDriverName() !== 'mysql') {
+            return (clone $query)->where(static fn ($next) => $next
+                ->where('created_at', '<', $before['created_at'])
+                ->orWhere(static fn ($sameTime) => $sameTime
+                    ->where('created_at', $before['created_at'])->where('id', '<', $before['id'])))
+                ->limit(self::BATCH_SIZE)->get();
+        }
+
+        // MySQL выбирал ref только по получателю и применял OR курсора как
+        // остаточный фильтр, повторно читая более новую историю для каждого
+        // пакета. Два непересекающихся диапазона, каждый ограничен тем же
+        // размером, объединяем одним SQL; общий порядок и граница неизменны.
+        $same = (clone $query)->where('created_at', $before['created_at'])
+            ->where('id', '<', $before['id'])->limit(self::BATCH_SIZE);
+        $older = (clone $query)->where('created_at', '<', $before['created_at'])->limit(self::BATCH_SIZE);
+
+        return $query->getConnection()->query()->fromSub($same->unionAll($older), 'cursor_candidates')
+            ->select(['id', 'created_at', 'staff_event_id', 'type'])->orderByDesc('created_at')->orderByDesc('id')->limit(self::BATCH_SIZE)->get();
     }
 
     private function cursor(stdClass $row): array

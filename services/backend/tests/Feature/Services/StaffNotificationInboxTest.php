@@ -90,8 +90,11 @@ final class StaffNotificationInboxTest extends TestCase
         $extra = $this->insertNotification($manager, 3, now(), 'other-format');
         $this->assertNotNull($extra->staff_event_id);
 
-        for ($i = 0; $i < 102; $i++) {
-            $this->insertNotification($manager, 999, now(), 'filament');
+        // Более целого пакета скрытых записей с одинаковым временем:
+        // следующая выборка должна объединить оставшийся диапазон ID и старые даты.
+        $hiddenStamp = now();
+        for ($i = 0; $i < 202; $i++) {
+            $this->insertNotification($manager, 999, $hiddenStamp, 'filament');
         }
 
         $this->assertSame([$read->id], $this->inbox->recentFor($manager, 1)->modelKeys());

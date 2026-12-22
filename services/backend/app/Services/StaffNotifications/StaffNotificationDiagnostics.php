@@ -26,43 +26,43 @@ final class StaffNotificationDiagnostics
         [$deliveryCase, $deliveryBindings] = $this->deliveryState($now);
 
         $events = StaffNotificationEvent::query()->selectRaw("$eventCase as diagnostic_state, created_at", $eventBindings)->toBase();
-        $e = $this->counts(StaffNotificationEvent::query()->getQuery()->getConnection()->query()->fromSub($events, 'classified'), self::EVENT_STATES);
+        $e = $this->groupedCounts(StaffNotificationEvent::query()->getQuery()->getConnection()->query()->fromSub($events, 'classified'));
         $deliveries = StaffNotificationDelivery::query()->selectRaw("$deliveryCase as diagnostic_state, created_at, sent_at, attempts", $deliveryBindings)->toBase();
-        $d = $this->counts(StaffNotificationDelivery::query()->getQuery()->getConnection()->query()->fromSub($deliveries, 'classified'), self::DELIVERY_STATES, true);
+        $d = $this->groupedCounts(StaffNotificationDelivery::query()->getQuery()->getConnection()->query()->fromSub($deliveries, 'classified'), true);
+        $count = static fn ($groups, string $state): int => (int) ($groups->get($state)->n ?? 0);
 
         return [
-            'events_pending' => (int) $e->pending,
-            'events_deferred' => (int) $e->deferred,
-            'events_processed' => (int) $e->processed,
-            'events_failed' => (int) $e->failed,
-            'oldest_pending_seconds' => $this->age($e->oldest_pending),
-            'deliveries_pending' => (int) $d->pending,
-            'deliveries_deferred' => (int) $d->deferred,
-            'deliveries_active_lease' => (int) $d->active_lease,
-            'deliveries_expired_lease' => (int) $d->expired_lease,
-            'deliveries_failed' => (int) $d->failed,
-            'deliveries_exhausted' => (int) $d->exhausted,
-            'deliveries_uncertain' => (int) $d->uncertain,
-            'deliveries_skipped' => (int) $d->skipped,
-            'deliveries_sent' => (int) $d->sent,
-            'deliveries_sent_24h' => (int) $d->sent_24h,
-            'oldest_delivery_pending_seconds' => $this->age($d->oldest_pending),
+            'events_pending' => $count($e, 'pending'),
+            'events_deferred' => $count($e, 'deferred'),
+            'events_processed' => $count($e, 'processed'),
+            'events_failed' => $count($e, 'failed'),
+            'oldest_pending_seconds' => $this->age($e->get('pending')->oldest ?? null),
+            'deliveries_pending' => $count($d, 'pending'),
+            'deliveries_deferred' => $count($d, 'deferred'),
+            'deliveries_active_lease' => $count($d, 'active_lease'),
+            'deliveries_expired_lease' => $count($d, 'expired_lease'),
+            'deliveries_failed' => $count($d, 'failed'),
+            'deliveries_exhausted' => (int) ($d->get('failed')->exhausted ?? 0),
+            'deliveries_uncertain' => $count($d, 'uncertain'),
+            'deliveries_skipped' => $count($d, 'skipped'),
+            'deliveries_sent' => $count($d, 'sent'),
+            'deliveries_sent_24h' => (int) ($d->get('sent')->sent_24h ?? 0),
+            'oldest_delivery_pending_seconds' => $this->age($d->get('pending')->oldest ?? null),
             'last_recovery' => app(StaffNotificationRecoveryStatus::class)->latest(),
         ];
     }
 
-    private function counts(\Illuminate\Database\Query\Builder $query, array $states, bool $deliveries = false): object
+    private function groupedCounts(\Illuminate\Database\Query\Builder $query, bool $deliveries = false): \Illuminate\Support\Collection
     {
-        foreach ($states as $state) {
-            $query->selectRaw("COUNT(CASE WHEN diagnostic_state = ? THEN 1 END) as $state", [$state]);
-        }
-        $query->selectRaw("MIN(CASE WHEN diagnostic_state = 'pending' THEN created_at END) as oldest_pending");
+        // Один GROUP BY по максимум восьми состояниям вместо повторного CASE
+        // для каждой условной агрегации; отсутствующие группы дают нули.
+        $query->selectRaw('diagnostic_state, COUNT(*) as n, MIN(created_at) as oldest');
         if ($deliveries) {
-            $query->selectRaw("COUNT(CASE WHEN diagnostic_state = 'failed' AND attempts >= ? THEN 1 END) as exhausted", [StaffNotifications::MAX_ATTEMPTS])
-                ->selectRaw("COUNT(CASE WHEN diagnostic_state = 'sent' AND sent_at >= ? THEN 1 END) as sent_24h", [now()->subDay()]);
+            $query->selectRaw('COUNT(CASE WHEN attempts >= ? THEN 1 END) as exhausted', [StaffNotifications::MAX_ATTEMPTS])
+                ->selectRaw('COUNT(CASE WHEN sent_at >= ? THEN 1 END) as sent_24h', [now()->subDay()]);
         }
 
-        return $query->first();
+        return $query->groupBy('diagnostic_state')->get()->keyBy('diagnostic_state');
     }
 
     private function age(?string $date): ?int
@@ -79,9 +79,47 @@ final class StaffNotificationDiagnostics
 
     public function deliveries(array $filters = [], int $perPage = 25, int $page = 1, bool $includeQuarantine = false): LengthAwarePaginator
     {
-        return $this->deliveryQuery($filters, $includeQuarantine)->orderByDesc('staff_notification_deliveries.id')
-            ->paginate($this->pageSize($perPage), page: $this->page($page))
-            ->through(fn ($row) => $this->safeDelivery($row));
+        $table = 'staff_notification_deliveries';
+        $filters = $this->validateFilters($filters, 'deliveries');
+        $perPage = $this->pageSize($perPage);
+        $page = $this->page($page);
+        $stamp = now()->toDateTimeString();
+        $base = $this->deliveryBaseQuery($filters, $includeQuarantine, $stamp);
+        $joined = $this->deliveryQuery($filters, $includeQuarantine, $stamp);
+        $total = $this->deliveryTotal($base, $joined, $filters);
+
+        // Как и штатный paginate, не читаем строки пустой выборки.
+        // Для страницы за границей total результат также пуст.
+        $rows = $joined->getModel()->newCollection();
+        if ($total > ($page - 1) * $perPage) {
+            if (! isset($filters['type']) && ! isset($filters['event_id'])) {
+                // Сначала ограничиваем идентификаторы по фильтрам доставки.
+                // NULL staff_event_id исключается до OFFSET, а данные события
+                // и уведомления присоединяются только к выбранной странице.
+                $legacy = $base->getQuery()->getConnection()->table('notifications')
+                    ->whereNull('staff_event_id')->select('id');
+                $ids = (clone $base)->toBase()->select("$table.id")
+                    ->whereNotIn("$table.notification_id", $legacy)
+                    ->orderByDesc("$table.id")->forPage($page, $perPage);
+                $rows = $this->deliveryQuery([], true, $stamp)
+                    ->joinSub($ids, 'selected_deliveries', fn ($join) => $join->on('selected_deliveries.id', '=', "$table.id"))
+                    ->orderByDesc("$table.id")->get();
+            } else {
+                // Для широкого типа MySQL иначе сортировал весь результат
+                // соединения до LIMIT 25. Узкие/смешанные фильтры оставляем
+                // штатному оптимизатору; SQLite сохраняет обычный SQL.
+                $wideType = isset($filters['type']) && count($filters) === 1;
+                $pageQuery = $wideType && $base->getQuery()->getConnection()->getDriverName() === 'mysql'
+                    ? $this->deliveryQuery($filters, $includeQuarantine, $stamp, true)
+                    : $joined;
+                $rows = $pageQuery->orderByDesc("$table.id")->forPage($page, $perPage)->get();
+            }
+        }
+
+        return new \Illuminate\Pagination\LengthAwarePaginator(
+            $rows->map(fn ($row) => $this->safeDelivery($row)), $total, $perPage, $page,
+            ['path' => \Illuminate\Pagination\Paginator::resolveCurrentPath(), 'pageName' => 'page'],
+        );
     }
 
     public function eventDetail(int $id, bool $includeQuarantine = false): ?array
@@ -130,27 +168,99 @@ final class StaffNotificationDiagnostics
         return $query;
     }
 
-    private function deliveryQuery(array $filters, bool $includeQuarantine): Builder
+    /** Фильтры только по доставке; используются одинаково в COUNT и отборе ID. */
+    private function deliveryBaseQuery(array $filters, bool $includeQuarantine, string $stamp): Builder
     {
         $table = 'staff_notification_deliveries';
-        [$case, $bindings] = $this->deliveryState(now()->toDateTimeString(), $table.'.');
-        $query = StaffNotificationDelivery::query()
-            ->join('notifications', 'notifications.id', '=', "$table.notification_id")
-            ->join('staff_notification_events as e', 'e.id', '=', 'notifications.staff_event_id')
-            ->select(array_map(fn ($column) => "$table.$column", ['id', 'notification_id', 'channel', 'attempts', 'reason_code', 'reason_at', 'created_at', 'available_at', 'sent_at', 'skipped_at', 'failed_at', 'lease_until', 'attempt_started_at', 'uncertain_at']))
-            ->addSelect('e.id as event_id', 'e.type')->selectRaw("$case as status", $bindings);
+        [$case, $bindings] = $this->deliveryState($stamp, $table.'.');
+        $query = StaffNotificationDelivery::query();
         if (! $includeQuarantine) {
             $query->whereNull("$table.uncertain_at");
         }
-        $filters = $this->validateFilters($filters, 'deliveries');
-        $this->commonFilters($query, $filters, $table, 'e.type', $case, $bindings);
-        foreach (['event_id' => 'e.id', 'delivery_id' => "$table.id", 'channel' => "$table.channel"] as $filter => $column) {
+        $this->commonFilters($query, array_diff_key($filters, ['type' => true]), $table, 'e.type', $case, $bindings);
+        foreach (['delivery_id' => "$table.id", 'channel' => "$table.channel"] as $filter => $column) {
             if (isset($filters[$filter])) {
                 $query->where($column, $filters[$filter]);
             }
         }
 
         return $query;
+    }
+
+    private function deliveryQuery(array $filters, bool $includeQuarantine, ?string $stamp = null, bool $straight = false): Builder
+    {
+        $table = 'staff_notification_deliveries';
+        $stamp ??= now()->toDateTimeString();
+        $filters = $this->validateFilters($filters, 'deliveries');
+        [$case, $bindings] = $this->deliveryState($stamp, $table.'.');
+        $query = $this->deliveryBaseQuery($filters, $includeQuarantine, $stamp)
+            ->join('notifications', 'notifications.id', '=', "$table.notification_id")
+            ->join('staff_notification_events as e', 'e.id', '=', 'notifications.staff_event_id');
+        $columns = array_map(fn ($column) => "$table.$column", ['notification_id', 'channel', 'attempts', 'reason_code', 'reason_at', 'created_at', 'available_at', 'sent_at', 'skipped_at', 'failed_at', 'lease_until', 'attempt_started_at', 'uncertain_at']);
+        if ($straight) {
+            // Фиксированный MySQL optimizer hint; имена/условия не берутся от пользователя.
+            $query->selectRaw("STRAIGHT_JOIN $table.id");
+        } else {
+            $query->select("$table.id");
+        }
+        $query->addSelect($columns)->addSelect('e.id as event_id', 'e.type')->selectRaw("$case as status", $bindings);
+        if (isset($filters['type'])) {
+            $query->where('e.type', $filters['type']);
+        }
+        if (isset($filters['event_id'])) {
+            $query->where('e.id', $filters['event_id']);
+        }
+
+        return $query;
+    }
+
+    private function countProjection(Builder $query): \Illuminate\Database\Query\Builder
+    {
+        return (clone $query)->toBase()->cloneWithout(['columns', 'orders', 'limit', 'offset'])
+            ->cloneWithoutBindings(['select', 'order'])->selectRaw('COUNT(*)');
+    }
+
+    private function deliveryTotal(Builder $base, Builder $joined, array $filters): int
+    {
+        $table = 'staff_notification_deliveries';
+        $connection = $base->getQuery()->getConnection();
+        $wideType = isset($filters['type']) && count($filters) === 1 && $connection->getDriverName() === 'mysql';
+        if (isset($filters['event_id']) || (isset($filters['type']) && ! $wideType)) {
+            return $joined->toBase()->getCountForPagination();
+        }
+
+        // FK delivery.notification_id и nullable FK notification.staff_event_id:
+        // число строк inner join равно всем подходящим доставкам минус только
+        // те, у которых уведомление не связано с событием. Два индексируемых
+        // подзапроса в одном SQL, без обхода 100k валидных связей.
+        $all = $this->countProjection($base);
+        $legacy = $this->countProjection((clone $base)
+            ->join('notifications', 'notifications.id', '=', "$table.notification_id")
+            ->whereNull('notifications.staff_event_id'));
+        if (! $wideType) {
+            $counts = $connection->query()->selectSub($all, 'all_count')->selectSub($legacy, 'legacy_count')->first();
+            return (int) $counts->all_count - (int) $counts->legacy_count;
+        }
+
+        // При широком фильтре типа выбираем положительный count либо
+        // эквивалентное дополнение. Доля событий — только эвристика стоимости,
+        // корректность результата от распределения доставок не зависит.
+        $type = $filters['type'];
+        $positive = $this->countProjection($joined);
+        $other = $this->countProjection((clone $base)
+            ->join('notifications', 'notifications.id', '=', "$table.notification_id")
+            ->join('staff_notification_events as e', 'e.id', '=', 'notifications.staff_event_id')
+            ->where('e.type', '<>', $type));
+        $distribution = StaffNotificationEvent::query()->selectRaw(
+            'COUNT(*) as total, COALESCE(SUM(CASE WHEN type = ? THEN 1 ELSE 0 END), 0) as matched', [$type],
+        )->toBase();
+        $expression = "CASE WHEN matched <= total - matched THEN ({$positive->toSql()}) "
+            ."ELSE ({$all->toSql()}) - ({$legacy->toSql()}) - ({$other->toSql()}) END as aggregate";
+        $count = $connection->query()->fromSub($distribution, 'distribution')->selectRaw($expression, [
+            ...$positive->getBindings(), ...$all->getBindings(), ...$legacy->getBindings(), ...$other->getBindings(),
+        ])->first();
+
+        return (int) $count->aggregate;
     }
 
     private function commonFilters(Builder $query, array $filters, string $table, string $type, string $case, array $bindings): void

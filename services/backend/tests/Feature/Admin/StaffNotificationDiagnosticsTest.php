@@ -262,6 +262,72 @@ final class StaffNotificationDiagnosticsTest extends TestCase
         Livewire::test(StaffNotificationDiagnostics::class)->assertSee('Нет достоверных данных');
     }
 
+    public function test_optimized_delivery_pagination_preserves_count_scope_event_type_and_legacy_exclusion(): void
+    {
+        $recipient = User::factory()->create();
+        $rows = [];
+        for ($n = 0; $n < 7; $n++) {
+            $delivery = $this->delivery($recipient, $n === 5);
+            $eventId = (int) DB::table('notifications')->where('id', $delivery->notification_id)->value('staff_event_id');
+            DB::table('staff_notification_events')->where('id', $eventId)
+                ->update(['type' => $n < 5 ? 'n06.major' : 'n06.minor']);
+            // Истинный тип — у связанного события, не у копии уведомления.
+            DB::table('notifications')->where('id', $delivery->notification_id)->update(['type' => 'n06.mismatch']);
+            $rows[] = $delivery;
+        }
+        $second = StaffNotificationDelivery::create([
+            'notification_id' => $rows[0]->notification_id, 'channel' => 'fixture', 'attempts' => 1,
+            'available_at' => now(), 'sent_at' => now(),
+        ]);
+        $legacy = (string) Str::uuid();
+        DB::table('notifications')->insert([
+            'id' => $legacy, 'type' => 'n06.major', 'notifiable_type' => $recipient->getMorphClass(),
+            'notifiable_id' => $recipient->id, 'staff_event_id' => null, 'data' => '{}',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $legacyDelivery = StaffNotificationDelivery::create([
+            'notification_id' => $legacy, 'channel' => 'mail', 'attempts' => 0,
+            'available_at' => now(), 'sent_at' => now(),
+        ]);
+        $service = app(\App\Services\StaffNotifications\StaffNotificationDiagnostics::class);
+
+        $read = static function (array $filters, int $page, bool $quarantine) use ($service): array {
+            DB::enableQueryLog();
+            DB::flushQueryLog();
+            try {
+                $result = $service->deliveries($filters, 2, $page, $quarantine);
+                $sql = count(DB::getQueryLog());
+                return [$result->total(), array_column($result->items(), 'id'), $sql];
+            } finally {
+                DB::disableQueryLog();
+                DB::flushQueryLog();
+            }
+        };
+        // Новый ID legacy больше всех, но не попадает ни в total, ни в OFFSET.
+        self::assertSame([8, [$second->id, $rows[6]->id], 2], $read([], 1, true));
+        self::assertSame([8, [$rows[5]->id, $rows[4]->id], 2], $read([], 2, true));
+        self::assertSame([8, [$rows[1]->id, $rows[0]->id], 2], $read([], 4, true));
+        self::assertSame([8, [], 1], $read([], 5, true));
+        self::assertSame([7, [$rows[4]->id, $rows[3]->id], 2], $read([], 2, false));
+        // На MySQL проверяются обе ветви широкого type count: дополнение
+        // и положительный count, в том числе без разрешения на карантин.
+        self::assertSame([6, [$second->id, $rows[4]->id], 2], $read(['type' => 'n06.major'], 1, true));
+        self::assertSame([2, [$rows[6]->id, $rows[5]->id], 2], $read(['type' => 'n06.minor'], 1, true));
+        self::assertSame([1, [$rows[6]->id], 2], $read(['type' => 'n06.minor'], 1, false));
+        self::assertSame([0, [], 1], $read(['type' => 'n06.mismatch'], 1, true));
+        self::assertSame([0, [], 1], $read(['delivery_id' => $legacyDelivery->id], 1, true));
+        self::assertSame([1, [$second->id], 2], $read(['channel' => 'fixture', 'status' => 'sent'], 1, true));
+        self::assertSame([1, [$second->id], 2], $read(['type' => 'n06.major', 'channel' => 'fixture'], 1, false));
+        $eventId = (int) DB::table('notifications')->where('id', $rows[0]->notification_id)->value('staff_event_id');
+        self::assertSame([2, [$second->id, $rows[0]->id], 2], $read(['event_id' => $eventId], 1, true));
+        self::assertNull($service->deliveryDetail($legacyDelivery->id, true));
+        // Поддерживаемая схема исключает dangling non-null FK каскадным удалением.
+        DB::table('staff_notification_events')->where('id', $eventId)->delete();
+        $this->assertDatabaseMissing('notifications', ['id' => $rows[0]->notification_id]);
+        $this->assertDatabaseMissing('staff_notification_deliveries', ['id' => $second->id]);
+        self::assertSame([6, [$rows[6]->id, $rows[5]->id], 2], $read([], 1, true));
+    }
+
     public function test_ordinary_order_list_never_queries_diagnostics_storage(): void
     {
         $staff = $this->staff([StaffNotificationOperationsAccess::DIAGNOSE]);
