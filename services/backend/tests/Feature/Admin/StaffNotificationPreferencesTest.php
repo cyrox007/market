@@ -31,6 +31,9 @@ final class StaffNotificationPreferencesTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // Серверные HTTP/Livewire проверки не собирают frontend; реальные
+        // ассеты и поведение браузера проверяет отдельный Chromium этап.
+        $this->withoutVite();
         Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
         config(['staff_notifications.mail_enabled' => false, 'staff_notifications.mail_activation_id' => null]);
     }
@@ -83,6 +86,12 @@ final class StaffNotificationPreferencesTest extends TestCase
         $this->assertSwitch($html, 'staff-preferences-event-order.created', true);
         $this->assertSwitch($html, 'staff-preferences-channel-order.created-database', true);
         $this->assertSwitch($html, 'staff-preferences-channel-order.created-mail', true);
+        // Фактический DOM: Blade должен скомпилировать параметры компонента,
+        // а не передать literal @js в обработчик Livewire.
+        $this->assertSame("setEvent('order.created', false)",
+            $this->element($html, 'staff-preferences-event-order.created')->getAttribute('wire:click'));
+        $this->assertSame("setChannel('order.created', 'mail', false)",
+            $this->element($html, 'staff-preferences-channel-order.created-mail')->getAttribute('wire:click'));
         $page->assertSee('не активирован системой');
         $this->assertDatabaseCount('staff_notification_preferences', 0);
     }

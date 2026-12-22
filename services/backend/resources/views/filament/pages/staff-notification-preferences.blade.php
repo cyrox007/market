@@ -70,7 +70,7 @@
                                         role="switch" aria-label="Подписка на событие: {{ $event['title'] }}"
                                         aria-checked="{{ $event['enabled'] ? 'true' : 'false' }}"
                                         data-testid="staff-preferences-event-{{ $code }}"
-                                        wire:click="setEvent(@js($code), @js(! $event['enabled']))"
+                                        :wire:click="'setEvent('.\Illuminate\Support\Js::from($code)->toHtml().', '.($event['enabled'] ? 'false' : 'true').')'"
                                     >
                                         {{ $event['enabled'] ? 'Включено' : 'Выключено' }}
                                     </x-filament::button>
@@ -88,7 +88,7 @@
                                                     role="switch" aria-label="{{ $metadata['label'] }}: {{ $event['title'] }}"
                                                     aria-checked="{{ $metadata['enabled'] ? 'true' : 'false' }}"
                                                     data-testid="staff-preferences-channel-{{ $code }}-{{ $channel }}"
-                                                    wire:click="setChannel(@js($code), @js($channel), @js(! $metadata['enabled']))"
+                                                    :wire:click="'setChannel('.\Illuminate\Support\Js::from($code)->toHtml().', '.\Illuminate\Support\Js::from($channel)->toHtml().', '.($metadata['enabled'] ? 'false' : 'true').')'"
                                                 >
                                                     {{ $metadata['enabled'] ? 'Включено' : 'Выключено' }}
                                                 </x-filament::button>

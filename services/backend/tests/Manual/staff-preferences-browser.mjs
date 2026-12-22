@@ -60,6 +60,8 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN }
 let lockHolder;
 let lockExit;
 const contexts = [];
+const pages = [];
+const traces = new WeakMap();
 async function newContext(scenario, width = 1440) {
     const ctx = await browser.newContext({
         viewport: { width, height: 900 },
@@ -73,11 +75,130 @@ function watch(page) {
     page.on('request', request => { if (isMutation(request)) writes.push(request); });
     return writes;
 }
+function boundedPush(list, entry, maximum = 36) {
+    list.push(entry);
+    if (list.length > maximum) list.shift();
+}
+function safeRequest(request) {
+    const path = new URL(request.url()).pathname;
+    if (path !== '/office/session-status' && !path.includes('/livewire/')) return null;
+    const methods = [];
+    if (request.method() === 'POST') {
+        try {
+            for (const component of request.postDataJSON()?.components ?? []) {
+                for (const call of component.calls ?? []) {
+                    if (/^[A-Za-z_][A-Za-z0-9_]{0,60}$/.test(call.method ?? '')) methods.push(call.method);
+                }
+            }
+        } catch { /* no raw payload */ }
+    }
+    return { path, method: request.method(), calls: methods.slice(0, 12) };
+}
+function safeErrorClass(message) {
+    if (/Alpine Expression Error/i.test(message)) return 'alpine-expression';
+    if (/SyntaxError|Unexpected token/i.test(message)) return 'syntax';
+    if (/ReferenceError|is not defined/i.test(message)) return 'reference';
+    if (/TypeError|is not a function/i.test(message)) return 'type';
+    if (/preflight failed/i.test(message)) return 'session-preflight';
+    if (/Livewire/i.test(message)) return 'livewire';
+    const http = message.match(/status of ([45]\d\d)/i);
+    return http ? 'http-' + http[1] : 'other';
+}
 async function newPage(ctx) {
     const page = await ctx.newPage();
     page.setDefaultTimeout(12000);
-    await page.addInitScript(() => { localStorage.setItem('theme', 'light'); });
+    const trace = { network: [], errors: [] };
+    pages.push(page);
+    traces.set(page, trace);
+    page.on('request', request => {
+        const description = safeRequest(request);
+        if (description) boundedPush(trace.network, { stage: 'request', ...description });
+    });
+    page.on('response', response => {
+        const description = safeRequest(response.request());
+        if (description) boundedPush(trace.network, { stage: 'response', ...description, status: response.status() });
+    });
+    page.on('requestfailed', request => {
+        const description = safeRequest(request);
+        const reason = request.failure()?.errorText;
+        if (description) boundedPush(trace.network, { stage: 'failed', ...description,
+            reason: /^net::ERR_[A-Z_]{1,60}$/.test(reason ?? '') ? reason : 'other' });
+    });
+    page.on('console', message => {
+        if (['error', 'warning'].includes(message.type())) {
+            boundedPush(trace.errors, { kind: 'console-' + message.type(), category: safeErrorClass(message.text()) }, 12);
+        }
+    });
+    page.on('pageerror', failure => {
+        boundedPush(trace.errors, { kind: 'pageerror', category: safeErrorClass(failure.message) }, 12);
+    });
+    await page.addInitScript(() => {
+        localStorage.setItem('theme', 'light');
+        window.__n05NativeEvents = [];
+        for (const type of ['keydown', 'keyup', 'click']) {
+            document.addEventListener(type, event => {
+                const node = event.target?.closest?.('[data-testid^="staff-preferences-"]');
+                const id = node?.getAttribute('data-testid');
+                if (!id || !/^staff-preferences-(event|channel)-[A-Za-z0-9_.-]+$/.test(id)) return;
+                const entry = {
+                    id, type, trusted: event.isTrusted, active: document.activeElement === node,
+                    key: event.key === ' ' || event.key === 'Spacebar' ? 'Space'
+                        : ['Enter', 'Tab'].includes(event.key) ? event.key : undefined,
+                    disabled: node.matches(':disabled'), focused: document.hasFocus(),
+                    visibility: document.visibilityState,
+                };
+                queueMicrotask(() => {
+                    entry.prevented = event.defaultPrevented;
+                    window.__n05NativeEvents.push(entry);
+                    if (window.__n05NativeEvents.length > 24) window.__n05NativeEvents.shift();
+                });
+            }, true);
+        }
+    });
     return page;
+}
+async function assertActionReady(page, key) {
+    await page.waitForFunction(id => {
+        const control = document.querySelector('[data-testid="' + id + '"]');
+        let owner = control;
+        while (owner && !owner.hasAttribute('wire:id')) owner = owner.parentElement;
+        if (!owner || !window.Livewire) return false;
+        try { return !!window.Livewire.find(owner.getAttribute('wire:id')); } catch { return false; }
+    }, selectors[key]);
+    const expression = await control(page, key).getAttribute('wire:click');
+    const method = key === 'event' ? 'setEvent' : 'setChannel';
+    assert(typeof expression === 'string' && expression.trimStart().startsWith(method + '(') && !expression.includes('@js'),
+        'Нативная кнопка должна иметь скомпилированный wire:click, без литеральной Blade-директивы');
+}
+async function reportPage(page) {
+    const trace = traces.get(page);
+    try {
+        const dom = await page.evaluate(ids => {
+            const controls = Object.entries(ids).map(([key, id]) => {
+                const node = document.querySelector('[data-testid="' + id + '"]');
+                if (!node) return { key, present: false };
+                let owner = node;
+                while (owner && !owner.hasAttribute('wire:id')) owner = owner.parentElement;
+                let registered = false;
+                try { registered = !!(owner && window.Livewire?.find(owner.getAttribute('wire:id'))); } catch {}
+                const expression = node.getAttribute('wire:click') ?? '';
+                return {
+                    key, present: true, tag: node.tagName, role: node.getAttribute('role'),
+                    checked: node.getAttribute('aria-checked'), disabled: node.matches(':disabled'),
+                    method: expression.match(/^\s*(setEvent|setChannel)\(/)?.[1] ?? null,
+                    literalBlade: expression.includes('@js'), knownEvent: expression.includes('order.created'),
+                    expressionPresent: !!expression, registered, focused: document.activeElement === node,
+                };
+            });
+            return { visibility: document.visibilityState, focus: document.hasFocus(),
+                livewire: !!window.Livewire, alpine: !!window.Alpine,
+                activeTag: document.activeElement?.tagName ?? null,
+                controls, events: window.__n05NativeEvents ?? [] };
+        }, selectors);
+        console.error('N05_BROWSER_DIAG', JSON.stringify({ path: new URL(page.url()).pathname, ...trace, dom }));
+    } catch (failure) {
+        console.error('N05_BROWSER_DIAG', JSON.stringify({ ...trace, diagnosticUnavailable: true }));
+    }
 }
 async function login(page, email) {
     await page.goto(origin + '/office/login');
@@ -116,6 +237,13 @@ async function expectSettings(page, values) {
     await expectSwitch(page, 'mail', values.mail, !values.event);
 }
 async function toggle(page, key, value, keyboard = false) {
+    await assertActionReady(page, key);
+    if (keyboard) {
+        // Настоящая клавиатурная активация в активном окне Chromium, а не
+        // синтетический dispatchEvent на скрытой фоновой вкладке.
+        await page.bringToFront();
+        await page.waitForFunction(() => document.visibilityState === 'visible' && document.hasFocus());
+    }
     const reply = observe(page.waitForResponse(response => isMutation(response.request())));
     if (keyboard) {
         await control(page, key).focus();
@@ -126,11 +254,20 @@ async function toggle(page, key, value, keyboard = false) {
     }
     assert.equal((await observed(reply)).status(), 200);
     await expectSwitch(page, key, value);
+    if (keyboard) {
+        const events = await page.evaluate(id => (window.__n05NativeEvents ?? []).filter(entry => entry.id === id).slice(-3), selectors[key]);
+        assert(events.some(entry => entry.type === 'keydown' && entry.key === 'Space' && entry.trusted && entry.active)
+            && events.some(entry => entry.type === 'keyup' && entry.key === 'Space' && entry.trusted)
+            && events.some(entry => entry.type === 'click' && entry.trusted),
+            'Ожидается нативный доверенный keydown/keyup/click для кнопки');
+        console.log('PASS N05: native keyboard', JSON.stringify(events));
+    }
 }
 async function quiet(page) {
     await page.waitForLoadState('networkidle');
 }
 async function holdMutation(page, key) {
+    await assertActionReady(page, key);
     const entered = deferred();
     const enteredResult = observe(entered.promise);
     const release = deferred();
@@ -163,6 +300,7 @@ async function holdMutation(page, key) {
     };
 }
 async function failedMutation(page, key, status, writes, actor, values, handler = null) {
+    await assertActionReady(page, key);
     const before = writes.length;
     const previous = state(actor);
     assert.equal(await error(page).isVisible(), false, 'Предыдущая ошибка должна быть очищена открытием страницы');
@@ -374,6 +512,9 @@ try {
     await page.reload();
     await expectSettings(page, expected(true, false, true));
     console.log('PASS N05: закрытие вкладки при подтверждённом, но не полученном ответе');
+} catch (failure) {
+    for (const page of pages.filter(page => !page.isClosed()).slice(-4)) await reportPage(page);
+    throw failure;
 } finally {
     try { await unlockSession(); } finally {
         for (const context of contexts) await context.close().catch(() => {});
