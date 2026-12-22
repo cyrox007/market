@@ -94,8 +94,19 @@ class OrderWorkspace
                     TextInput::make('contact_email')->label('Email')->email()->maxLength(255),
                     Textarea::make('comment')->label('Комментарий к заказу')->maxLength(1000)->columnSpanFull(),
                 ])
-                ->action(function (array $data, Order $record): void {
-                    app(OperatorOrder::class)->updateContacts($record->id, $data);
+                ->action(function (array $data, Order $record, \Filament\Schemas\Schema $schema): void {
+                    try {
+                        app(OperatorOrder::class)->updateContacts($record->id, $data);
+                    } catch (\Illuminate\Validation\ValidationException $exception) {
+                        // Ошибки сервиса должны быть привязаны к текущей форме действия,
+                        // иначе Filament не покажет причину отказа рядом с введёнными данными.
+                        $prefix = $schema->getStatePath();
+                        $errors = [];
+                        foreach ($exception->errors() as $field => $messages) {
+                            $errors[$prefix ? $prefix.'.'.$field : $field] = $messages;
+                        }
+                        throw \Illuminate\Validation\ValidationException::withMessages($errors);
+                    }
                     $record->refresh();
                     Notification::make()->title('Контакты сохранены')->success()->send();
                 }),

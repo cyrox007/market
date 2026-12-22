@@ -35,7 +35,7 @@ $manager = Role::findOrCreate('manager', 'web');
 $editor = Role::findOrCreate('editor', 'web');
 $manager->syncPermissions([]);
 $editor->syncPermissions([]);
-$a->assignRole($manager);
+$a->assignRole($manager, $editor);
 $b->assignRole($manager, $editor);
 foreach (['viewAny products', 'view products', 'update products', 'viewAny orders', 'view orders', 'update orders'] as $name) {
     $permission = Permission::findOrCreate($name, 'web');
@@ -44,8 +44,10 @@ foreach (['viewAny products', 'view products', 'update products', 'viewAny order
 }
 if ($a->can('viewAny product_collections') || $b->can('viewAny product_collections')) { throw new RuntimeException('P01 fixture must not grant access to unrelated product collections.'); }
 $product = Product::factory()->create(['name' => 'P01 товар']);
+$variable = Product::factory()->create(['name'=>'P01 вариативный','is_variable'=>true]);
+$offer = Product::factory()->create(['name'=>'P01 предложение','parent_product_id'=>$variable->id]);
 $order = Order::factory()->create(['contact_name'=>'P01 покупатель','contact_phone'=>'+79001234567','contact_email'=>'p01-customer@example.test','comment'=>'P01 исходный комментарий']);
 $notifications = app(StaffNotifications::class);
 $event = $notifications->register('order.created', (string) $order->id, ['order_id'=>$order->id]);
 $notifications->processEvent($event->id);
-echo json_encode(['product'=>$product->id,'order'=>$order->id,'number'=>$order->number,'actor'=>$a->id,'journal'=>ActivityAuditResource::getUrl('index', ['tableFilters'=>['order'=>['id'=>$order->id]]], panel:'admin_sv')], JSON_THROW_ON_ERROR);
+echo json_encode(['product'=>$product->id,'variable'=>$variable->id,'offer'=>$offer->id,'order'=>$order->id,'number'=>$order->number,'actor'=>$a->id,'journal'=>ActivityAuditResource::getUrl('index', ['tableFilters'=>['order'=>['id'=>$order->id]]], panel:'admin_sv')], JSON_THROW_ON_ERROR);

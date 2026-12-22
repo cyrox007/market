@@ -11,8 +11,9 @@ const state=()=>JSON.parse(execFileSync('php',['tests/Manual/P01PresenceFixture.
 const browserA = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 const browserB = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 const a = await browserA.newContext(), b = await browserB.newContext();
+let pageA,pageB;
 try {
-  const pageA = await a.newPage(), pageB = await b.newPage();
+  pageA=await a.newPage();pageB=await b.newPage();
   for(const [label,page] of [['A',pageA],['B',pageB]]) {
     page.on('pageerror',error=>console.error('P01 pageerror',label,error.message));
     page.on('request',req=>{
@@ -141,6 +142,9 @@ try {
   assert.equal(new URL(pageB.url()).searchParams.get('staff_notification'),'1');
   console.log('P01_ORDER_CONCURRENT_PASS');
   await open(pageA,product);
+  result=await open(pageB,product);
+  assert.deepEqual(result.presence['products:'+fixture.product].view,['P01 Анна']);
+  await pageB.getByRole('status').filter({hasText:'Просматривает: P01 Анна'}).waitFor();
   result=await open(pageB,product+'/edit');
   assert.deepEqual(result.presence['products:'+fixture.product].view,['P01 Анна']);
   await open(pageA,product+'/edit');
@@ -170,7 +174,16 @@ try {
   await title(pageB).fill('P01 товар Бориса');await title(pageB).press('Tab');await pageB.waitForLoadState('networkidle');
   await pageA.screenshot({path:artifacts+'/p01-product-edit-A.png'});
   await pageB.screenshot({path:artifacts+'/p01-product-edit-B.png'});
-  await save(pageA);assert.equal(state().name,'P01 товар Анны');
+  // T17: a heartbeat is in flight when the real form is saved.
+  let unblock,ready;const started=new Promise(resolve=>{ready=resolve});
+  const held=new Promise(resolve=>{unblock=resolve});
+  const holdHeartbeat=async route=>{if(postHeartbeat(route.request())){ready();await held;}await route.continue().catch(()=>{});};
+  await pageA.route('**/office/editing-presence',holdHeartbeat);
+  try{
+    await pageA.locator('h1').first().click();await Promise.race([started,new Promise((_,reject)=>setTimeout(()=>reject(new Error('T17 heartbeat did not start')),5000))]);
+    await save(pageA);assert.equal(state().name,'P01 товар Анны');
+  } finally {unblock();await pageA.unroute('**/office/editing-presence',holdHeartbeat);}
+
   await save(pageB);
   await pageB.getByText('Карточка изменилась после открытия',{exact:false}).waitFor();
   assert.equal(await title(pageB).inputValue(),'P01 товар Бориса');
@@ -183,6 +196,26 @@ try {
   assert(productState.product_events.every(e=>Number(e.actor_id)===Number(fixture.actor)),'No successful stale product update');
   await pageB.screenshot({path:artifacts+'/p01-product-stale-B.png'});
   console.log('P01_PRODUCT_CONCURRENT_PASS');
+  // T06: native Filament offer editor, only presence — saving composite forms is #257.
+  await open(pageA,'/office/products/'+fixture.variable+'/edit');
+  const offerRow=pageA.getByRole('row').filter({hasText:'P01 предложение'});
+  if(!await offerRow.isVisible()){
+    await pageA.getByText('Торговые предложения',{exact:true}).first().click();
+  }
+  await offerRow.waitFor();
+  const offerBeat=pageA.waitForResponse(r=>{
+    if(!postHeartbeat(r.request()))return false;
+    const p=r.request().postDataJSON().page;return p?.resource==='products'&&p.action==='edit'&&String(p.record)===String(fixture.offer);
+  }).then(value=>({value}),error=>({error}));
+  await offerRow.getByRole('button',{name:'Изменить',exact:true}).click();
+  await pageA.locator('.fi-modal-window:visible').filter({hasText:'Редактирование торгового предложения'}).waitFor();
+  const offerResult=await offerBeat;if(offerResult.error)throw offerResult.error;assert.equal(offerResult.value.status(),200);
+  const peerOffer=await open(pageB,'/office/products/'+fixture.offer);
+  assert.deepEqual(peerOffer.presence['products:'+fixture.offer].edit,['P01 Анна']);
+  await pageA.screenshot({path:artifacts+'/p01-offer-edit-A.png'});
+  await pageA.keyboard.press('Escape');
+  await pageA.locator('.fi-modal-window:visible').filter({hasText:'Редактирование торгового предложения'}).waitFor({state:'hidden'});
+  await open(pageB,product+'/edit');
   await open(pageA,product+'/edit');result=await update(pageB);
   assert.deepEqual(result.presence['products:'+fixture.product].edit,['P01 Анна']);
   const same=await b.newPage();await same.bringToFront();
@@ -232,4 +265,11 @@ try {
   await adminContext.close();
   console.log('P01_JOURNAL_UI_PASS');
   console.log('P01_BROWSER_PASS');
+} catch(error) {
+  for(const [label,page] of [['A',pageA],['B',pageB]])if(page&&!page.isClosed()){
+    console.error('P01 browser failure',label,new URL(page.url()).pathname,
+      'alerts:',(await page.locator('[role="alert"], [role="status"], .fi-fo-field-wrp-error-message').allTextContents()).map(x=>x.trim().slice(0,200)));
+    await page.screenshot({path:artifacts+'/p01-failure-'+label+'.png'}).catch(()=>{});
+  }
+  throw error;
 } finally { await Promise.all([browserA.close(), browserB.close()]); }
