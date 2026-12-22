@@ -74,7 +74,7 @@ class PricingEngine
         ]));
     }
 
-    public function rows(Builder $base, ?ShippingLocation $location, ?User $customer, ?PricingRule $candidate = null): Builder
+    public function rows(Builder $base, ?ShippingLocation $location, ?User $customer, ?PricingRule $candidate = null, bool $includePrivateOffers = true): Builder
     {
         $query = DB::table('products')->joinSub($base, 'pricing_base', 'pricing_base.sku_id', '=', 'products.id')->selectRaw('products.id AS sku_id')
             ->selectRaw('CASE WHEN products.original_price > pricing_base.effective_price THEN products.original_price ELSE pricing_base.effective_price END AS reference_price');
@@ -121,7 +121,7 @@ class PricingEngine
         }
 
         $priceSql = $priceCases ? 'CASE '.implode(' ', $priceCases).' ELSE pricing_base.effective_price END' : 'pricing_base.effective_price';
-        $grants = app(PrivateOfferAccess::class)->grants();
+        $grants = $includePrivateOffers ? app(PrivateOfferAccess::class)->grants() : collect();
         if ($grants->isNotEmpty()) {
             $private = DB::table('private_price_links')->whereIn('id', $grants->pluck('id'))
                 ->whereColumn('product_id', 'products.id')->select('price')->limit(1);
@@ -141,25 +141,36 @@ class PricingEngine
 
     public function preload(array $skuIds, ?ShippingLocation $location): void
     {
+        $this->loadPrices($skuIds, $location);
+    }
+
+    private function loadPrices(array $skuIds, ?ShippingLocation $location): array
+    {
         if (! $skuIds || $this->eligible($location, $this->customer())->isEmpty()) {
-            return;
+            return [];
         }
         $key = $this->priceKey($location);
         $known = request()->attributes->get($key, []);
         $missing = array_diff($skuIds, array_keys($known));
         if ($missing) {
-            foreach (app(CatalogPrice::class)->rows($location)->whereIn('products.id', $missing)->get() as $row) {
+            // Закрытая цена применяется только при возврате результата с актуальным допуском.
+            // В кеш кладём публичную цену, чтобы истёкший во время SQL допуск не пережил выдачу.
+            $base = app(CatalogPrice::class)->rows($location, false);
+            foreach ($this->rows($base, $location, $this->customer(), includePrivateOffers: false)->whereIn('products.id', $missing)->get() as $row) {
                 $known[$row->sku_id] = (float) $row->effective_price;
             }
             request()->attributes->set($key, $known);
         }
+
+        return $known;
     }
 
     public function price(Product $sku, ?ShippingLocation $location): float
     {
-        $this->preload([$sku->id], $location);
+        // Читаем результат именно этого расчёта, а не заново вычисленный ключ другой секунды.
+        $prices = $this->loadPrices([$sku->id], $location);
 
-        return app(PrivateOfferAccess::class)->price($sku->id, request()->attributes->get($this->priceKey($location), [])[$sku->id] ?? (float) $sku->price);
+        return app(PrivateOfferAccess::class)->price($sku->id, $prices[$sku->id] ?? (float) $sku->price);
     }
 
     public function oldPrice(Product $sku, ?ShippingLocation $location, float $price): ?float
