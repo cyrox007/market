@@ -412,6 +412,11 @@ class ActivityAuditTest extends TestCase
         $admin = User::factory()->create();
         $admin->assignRole(Role::findOrCreate('super_admin', 'web'));
         $this->actingAs($admin, 'web');
+        Livewire::test(\App\Filament\Resources\Orders\Pages\EditOrder::class, ['record'=>$order->id])
+            ->assertActionExists('activity_audit', function (\Filament\Actions\Action $action) use ($order): bool {
+                parse_str((string) parse_url($action->getUrl(), PHP_URL_QUERY), $params);
+                return ($params['filters']['order']['id'] ?? null) === (string) $order->id;
+            });
         Livewire::test(ListActivityAudit::class)->filterTable('order', ['id' => $order->id])->searchTable('P01 оператор А')->assertCanSeeTableRecords([$event])->assertSee('Изменили заказ')->assertSee('Имя для связи')->assertSee('Телефон для связи')->assertDontSee('changed@example.test');
     }
 

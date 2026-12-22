@@ -11,7 +11,7 @@ const state=()=>JSON.parse(execFileSync('php',['tests/Manual/P01PresenceFixture.
 const browserA = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 const browserB = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 const a = await browserA.newContext(), b = await browserB.newContext();
-let pageA,pageB;
+let pageA,pageB,pageAdmin;
 try {
   pageA=await a.newPage();pageB=await b.newPage();
   for(const [label,page] of [['A',pageA],['B',pageB]]) {
@@ -247,10 +247,19 @@ try {
   assert.deepEqual(result.presence['products:'+fixture.product].edit,[]);
 
   const adminContext=await browserA.newContext();
-  const admin=await adminContext.newPage();
+  const admin=await adminContext.newPage();pageAdmin=admin;
   await login(admin,'admin-session-smoke@example.test');
   assert.equal(new URL(fixture.journal).origin,origin);
-  await admin.goto(fixture.journal);
+  await admin.goto(origin+'/office/orders/'+fixture.order+'/edit');
+  const journalLink=admin.locator('main').getByRole('link',{name:'Журнал действий',exact:true});
+  await journalLink.waitFor();
+  const url=new URL(await journalLink.getAttribute('href'),origin);
+  assert.equal(url.searchParams.get('filters[order][id]'),String(fixture.order),'Native Filament URL alias filters');
+  await Promise.all([admin.waitForURL(u=>u.pathname===url.pathname&&u.searchParams.get('filters[order][id]')===String(fixture.order)),journalLink.click()]);
+  await admin.waitForFunction(id=>window.Livewire?.all?.().some(c=>{
+    try{const component=c.$wire?c:c.__instance;const value=(component?.$wire||c).$get('tableFilters');return String(value?.order?.id)===id;}catch{return false;}
+  }),String(fixture.order));
+  console.log('P01 actual order audit filter:',new URL(admin.url()).searchParams.get('filters[order][id]'));
   const orderRow=admin.getByRole('row').filter({hasText:'Изменили заказ'}).filter({hasText:'P01 Анна'});
   await orderRow.waitFor();assert.equal(await orderRow.count(),1);
   assert((await orderRow.textContent()).includes('Заказ #'+fixture.order));
@@ -259,7 +268,8 @@ try {
   const search=admin.locator('.fi-ta input[type=search]').first();
   await search.fill('P01 Борис');await orderRow.waitFor({state:'hidden'});
   await search.fill('P01 Анна');await orderRow.waitFor();await admin.screenshot({path:artifacts+'/p01-audit-order.png'});
-  await orderRow.click();
+  const orderDetails=orderRow.getByText('Подробности',{exact:true});
+  if(await orderDetails.count())await orderDetails.click();else await orderRow.click();
   const details=admin.locator('.fi-modal-window:visible').filter({hasText:'Код события'});
   await details.waitFor();assert((await details.textContent()).includes('order.updated'));
   assert((await details.textContent()).includes('Админка'));
@@ -268,14 +278,15 @@ try {
   const unfiltered=new URL(fixture.journal);unfiltered.search='';await admin.goto(unfiltered.href);
   await admin.locator('.fi-ta input[type=search]').first().fill('P01 Анна');
   const productRow=admin.getByRole('row').filter({hasText:'Изменили товар'}).filter({hasText:'P01 Анна'}).filter({hasText:'Название'});
-  await productRow.waitFor();await productRow.click();
+  await productRow.waitFor();const productDetails=productRow.getByText('Подробности',{exact:true});
+  if(await productDetails.count())await productDetails.click();else await productRow.click();
   await admin.getByText('P01 товар → P01 товар Анны',{exact:true}).waitFor();
   await admin.screenshot({path:artifacts+'/p01-audit-product-details.png'});
   await adminContext.close();
   console.log('P01_JOURNAL_UI_PASS');
   console.log('P01_BROWSER_PASS');
 } catch(error) {
-  for(const [label,page] of [['A',pageA],['B',pageB]])if(page&&!page.isClosed()){
+  for(const [label,page] of [['A',pageA],['B',pageB],['admin',pageAdmin]])if(page&&!page.isClosed()){
     console.error('P01 browser failure',label,new URL(page.url()).pathname,
       'alerts:',(await page.locator('[role="alert"], [role="status"], .fi-fo-field-wrp-error-message').allTextContents()).map(x=>x.trim().slice(0,200)),
       'inputs:',await page.locator('.fi-modal-window:visible input').evaluateAll(nodes=>nodes.map(el=>({id:el.id,type:el.type,name:el.name}))));

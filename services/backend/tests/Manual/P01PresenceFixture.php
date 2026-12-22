@@ -58,4 +58,4 @@ $order = Order::factory()->create(['contact_name'=>'P01 покупатель','c
 $notifications = app(StaffNotifications::class);
 $event = $notifications->register('order.created', (string) $order->id, ['order_id'=>$order->id]);
 $notifications->processEvent($event->id);
-echo json_encode(['product'=>$product->id,'variable'=>$variable->id,'offer'=>$offer->id,'order'=>$order->id,'number'=>$order->number,'actor'=>$a->id,'journal'=>ActivityAuditResource::getUrl('index', ['tableFilters'=>['order'=>['id'=>$order->id]]], panel:'admin_sv')], JSON_THROW_ON_ERROR);
+echo json_encode(['product'=>$product->id,'variable'=>$variable->id,'offer'=>$offer->id,'order'=>$order->id,'number'=>$order->number,'actor'=>$a->id,'journal'=>ActivityAuditResource::getUrl('index', ['filters'=>['order'=>['id'=>$order->id]]], panel:'admin_sv')], JSON_THROW_ON_ERROR);
