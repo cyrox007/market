@@ -29,6 +29,28 @@ if (($argv[1] ?? '') === 'expire-b') {
     }
     exit(0);
 }
+if (($argv[1] ?? '') === 'cleanup-notification') {
+    // Только собственное событие P01: следующий сценарий N02 проверяет пустой журнал.
+    $order = Order::findOrFail((int) $argv[2]);
+    $event = \App\Models\StaffNotificationEvent::where('event_key','order.created:'.$order->id)->sole();
+    if ($order->contact_name !== 'P01 покупатель Анны' || $event->payload !== ['order_id'=>$order->id]) {
+        throw new RuntimeException('Очистка разрешена только для синтетического заказа P01 после проверки.');
+    }
+    $admin = User::where('email','admin-session-smoke@example.test')->sole();
+    $adminCount = $admin->notifications()->where('staff_event_id',$event->id)->count();
+    if ($adminCount !== 1) {
+        throw new RuntimeException('Не подтверждена причина загрязнения следующего сценария N02.');
+    }
+    $eventId = $event->id;
+    $event->delete();
+    if (DB::table('notifications')->where('staff_event_id',$eventId)->exists()) {
+        throw new RuntimeException('Остались уведомления удалённого синтетического события.');
+    }
+    $remaining = $admin->notifications()->whereNotNull('staff_event_id')->count();
+    if ($remaining !== 0) { throw new RuntimeException('Общая фикстура N02 содержит постороннюю историю.'); }
+    echo json_encode(['p01_admin_notification_before'=>$adminCount,'p01_notification_after'=>0,'n02_initial_notifications'=>$remaining],JSON_THROW_ON_ERROR);
+    exit(0);
+}
 if (($argv[1] ?? '') === 'state') {
     $product = Product::findOrFail((int) $argv[2]);
     $order = Order::findOrFail((int) $argv[3]);

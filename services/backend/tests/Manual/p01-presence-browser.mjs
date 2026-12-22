@@ -294,3 +294,8 @@ try {
   }
   throw error;
 } finally { await Promise.all([browserA.close(), browserB.close()]); }
+
+// П01 проверяет настоящий N03 event; его synthetic история не является входом N02.
+const cleanup=JSON.parse(execFileSync('php',['tests/Manual/P01PresenceFixture.php','cleanup-notification',String(fixture.order)],{encoding:'utf8'}));
+assert.deepEqual(cleanup,{p01_admin_notification_before:1,p01_notification_after:0,n02_initial_notifications:0});
+console.log('P01_FIXTURE_ISOLATION_PASS',JSON.stringify(cleanup));
