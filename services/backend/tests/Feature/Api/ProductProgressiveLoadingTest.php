@@ -114,20 +114,22 @@ class ProductProgressiveLoadingTest extends TestCase
 
     public function test_regional_prices_and_warehouse_stock_match_in_core_and_deferred_recommendations(): void
     {
-        $region = ShippingLocation::factory()->create(['type' => 'region', 'code' => '4800000000000', 'is_active' => true]);
-        $other = ShippingLocation::factory()->create(['type' => 'region', 'code' => '5000000000000', 'is_active' => true]);
+        $region = ShippingLocation::factory()->create(['type' => 'region', 'code' => '48', 'is_active' => true]);
+        $other = ShippingLocation::factory()->create(['type' => 'region', 'code' => '50', 'is_active' => true]);
         $product = Product::factory()->create(['state' => 'active', 'price' => 1300, 'related_products_mode' => 'manual', 'backorder' => false]);
         $related = Product::factory()->create(['state' => 'active', 'price' => 1000, 'backorder' => false]);
         $product->attachRelatedProduct($related);
-        Http::fake(function () use ($region) {
-            $directoryRegion = ['kind' => 'region', 'externalId' => $region->code, 'name' => $region->name, 'kladrCode' => $region->code];
+        // В БД хранится короткий код субъекта (VARCHAR(10)), в справочнике — полный КЛАДР.
+        $directoryRegionCode = '4800000000000';
+        Http::fake(function () use ($region, $directoryRegionCode) {
+            $directoryRegion = ['kind' => 'region', 'externalId' => $directoryRegionCode, 'name' => $region->name, 'kladrCode' => $directoryRegionCode];
 
             return Http::response(['target' => $directoryRegion, 'path' => [$directoryRegion], 'label' => $region->name]);
         });
         $warehouse = Warehouse::create(['name' => 'Региональный склад', 'is_active' => true, 'source_type' => 'physical', 'stock_mode' => 'quantity']);
         $warehouse->deliveryProfiles()->create([
             'name' => 'Область', 'coverage_type' => 'locations', 'is_active' => true, 'base_price' => 500,
-            'directory_territories' => [['region_id' => $region->code]], 'service_tariffs' => [],
+            'directory_territories' => [['region_id' => $directoryRegionCode]], 'service_tariffs' => [],
         ]);
         $warehouse->productStocks()->create(['product_id' => $product->id, 'quantity' => 7]);
         $warehouse->productStocks()->create(['product_id' => $related->id, 'quantity' => 3]);
