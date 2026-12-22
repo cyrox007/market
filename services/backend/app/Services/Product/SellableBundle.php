@@ -15,14 +15,14 @@ use Illuminate\Validation\ValidationException;
  */
 class SellableBundle
 {
-    public function componentIsSellable(Product $sku, Product $owner): bool
+    public function componentIsSellable(Product $sku, Product $owner, ?bool $hasComponents = null): bool
     {
         if ($sku->is($owner) || (int) $sku->parent_product_id === (int) $owner->id) {
             return false;
         }
         // A kit or any kit offer must never be a physical component of another kit.
         if ($sku->is_sellable_bundle || $sku->parentProduct?->is_sellable_bundle
-            || $sku->sellableBundleComponents()->exists()) {
+            || ($hasComponents ?? $this->hasComponents($sku))) {
             return false;
         }
         if ($sku->isVariable() && ! $sku->isVariant()) {
@@ -36,7 +36,13 @@ class SellableBundle
     {
         return ! $group->isVariant() && ! $group->is($root)
             && $group->getRawOriginal('state') === Product::ACTIVE
-            && ! $group->is_sellable_bundle && ! $group->sellableBundleComponents()->exists();
+            && ! $group->is_sellable_bundle && ! $this->hasComponents($group);
+    }
+
+    private function hasComponents(Product $product): bool
+    {
+        $parts = $product->sellableBundleComponents();
+        return DB::transactionLevel() > 0 ? $parts->lockForUpdate()->first() !== null : $parts->exists();
     }
 
     private function groupForSku(Product $sku): int
@@ -52,22 +58,32 @@ class SellableBundle
     {
         DB::transaction(function () use ($offer, $rows): void {
             $root = Product::query()->lockForUpdate()->findOrFail($offer->parent_product_id);
-            if (! $root->isVariable() || (int) $offer->parent_product_id !== (int) $root->id) {
+            $current = Product::query()->lockForUpdate()->findOrFail($offer->id);
+            if (! $root->isVariable() || (int) $current->parent_product_id !== (int) $root->id) {
                 throw ValidationException::withMessages(['components' => 'Выберите предложение вариативного комплекта.']);
             }
+            $offer->setRawAttributes($current->getRawOriginal(), true)->setRelations([]);
             $groups = $root->sellableBundleGroups()->lockForUpdate()->get();
             if ($groups->isEmpty() || $groups->count() > 29 || count($rows) !== $groups->count()) {
                 throw ValidationException::withMessages(['components' => 'Сначала настройте группы составляющих в корневой карточке.']);
             }
             $allowed = $groups->pluck('id')->map(fn ($id) => (int) $id)->all();
+            // Состав читается пакетно под блокировками: не по запросу на каждую группу.
+            $skuIds = array_values(array_unique(array_filter(array_map(fn ($row) => (int) ($row['product_id'] ?? 0), $rows))));
+            $skus = Product::query()->whereIn('id', $skuIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $parents = Product::query()->whereIn('id', $skus->pluck('parent_product_id')->filter()->unique())->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $componentOwners = DB::table('sellable_bundle_components')->whereIn('product_id', $skuIds)->orderBy('product_id')->lockForUpdate()->pluck('product_id')->map(fn ($id) => (int) $id)->flip();
             $selected = [];
             foreach ($rows as $row) {
                 $groupId = (int) ($row['group_id'] ?? 0);
-                $sku = Product::with('parentProduct')->find($row['product_id'] ?? null);
+                $sku = $skus->get((int) ($row['product_id'] ?? 0));
+                if ($sku) {
+                    $sku->setRelation('parentProduct', $parents->get($sku->parent_product_id));
+                }
                 $qty = filter_var($row['quantity'] ?? null, FILTER_VALIDATE_INT);
                 if (! in_array($groupId, $allowed, true) || isset($selected[$groupId])
                     || ! $sku || $this->groupForSku($sku) !== $groupId
-                    || ! $this->componentIsSellable($sku, $root)
+                    || ! $this->componentIsSellable($sku, $root, $componentOwners->has((int) $sku->id))
                     || ! $qty || $qty < 1 || $qty > 1000) {
                     throw ValidationException::withMessages(['components' => 'Для каждой группы выберите подходящий активный SKU и количество.']);
                 }
@@ -97,17 +113,25 @@ class SellableBundle
      */
     public function syncBasePrice(Product $offer): void
     {
-        if (! $offer->isVariant() || ! $offer->parentProduct?->isVariable()) {
+        if (! $offer->parent_product_id) {
             return;
         }
-        $rows = $offer->sellableBundleComponents()->get();
-        if ($rows->isEmpty()) {
-            return;
-        }
-        $price = $offer->bundle_price !== null ? (float) $offer->bundle_price
-            : round((float) $rows->sum(fn (Product $sku) => (float) $sku->price * (int) $sku->pivot->quantity), 2);
-        $offer->updateQuietly(['price' => $price, 'stock' => 0, 'backorder' => false]);
-        Product::syncParentPriceFromVariants($offer->parentProduct);
+        DB::transaction(function () use ($offer): void {
+            $root = Product::query()->lockForUpdate()->find($offer->parent_product_id);
+            $current = Product::query()->lockForUpdate()->find($offer->id);
+            if (! $root || ! $current || ! $root->isVariable() || (int) $current->parent_product_id !== (int) $root->id) {
+                return;
+            }
+            $rows = $current->sellableBundleComponents()->lockForUpdate()->get();
+            if ($rows->isEmpty()) {
+                return;
+            }
+            $price = $current->bundle_price !== null ? (float) $current->bundle_price
+                : round((float) $rows->sum(fn (Product $sku) => (float) $sku->price * (int) $sku->pivot->quantity), 2);
+            $current->updateQuietly(['price' => $price, 'stock' => 0, 'backorder' => false]);
+            $offer->setRawAttributes($current->getRawOriginal(), true)->setRelations(['parentProduct' => $root]);
+            Product::syncParentPriceFromVariants($root);
+        });
     }
 
     public function syncOffersUsingComponent(int $componentSkuId): void

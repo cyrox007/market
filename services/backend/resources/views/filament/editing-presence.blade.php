@@ -59,7 +59,7 @@ foreach(\Filament\Facades\Filament::getPanel('admin_sv')->getPages() as $page){
    if(!Array.isArray(actions))continue;
    for(const action of actions){const page=currentPage();
     if(action.name==='edit_contacts'&&page.kind==='resource'&&page.resource==='orders'&&page.record){editing.push({resource:'orders',record:page.record});continue;}
-    if(action.name!=='edit'||!action.context?.recordKey)continue;
+    if((action.name!=='edit'&&!(action.name==='editKitComposition'&&name.includes('product-variants-relation-manager')))||!action.context?.recordKey)continue;
     const resource=name.includes('product-variants-relation-manager')?resources.find(r=>r.product):resources.find(r=>location.pathname.startsWith(new URL(r.url).pathname));
     if(resource)editing.push({resource:resource.slug,record:String(action.context.recordKey)});
    }

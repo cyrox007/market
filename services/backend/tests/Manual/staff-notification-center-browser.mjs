@@ -107,7 +107,13 @@ async function scenario(name, seed, run) {
     failures.push(new Error(name, { cause: error }));
     console.error('FAIL: ' + name, error);
   } finally {
-    for (const clean of cleanup.reverse()) clean();
+    for (const clean of cleanup.reverse()) {
+      try {
+        await clean();
+      } catch (error) {
+        failures.push(new Error(name + ': завершение вспомогательного процесса', { cause: error }));
+      }
+    }
     try {
       await context?.close();
     } catch (error) {
@@ -353,7 +359,7 @@ try {
       assert(browserSession?.value, 'У тестового браузера должна быть cookie текущей сессии.');
       const lock = spawn('php', [helper, 'lock-cookie']);
       const stopped = once(lock, 'exit');
-      onCleanup(() => { if (!lock.stdin.writableEnded && !lock.stdin.destroyed) lock.stdin.end('release\n'); });
+      onCleanup(async () => { if (!lock.stdin.writableEnded && !lock.stdin.destroyed) lock.stdin.end('release\n'); await stopped; });
       await new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('Стендовая блокировка не получена')), 5000);
         lock.stdout.on('data', chunk => {
@@ -868,26 +874,39 @@ try {
   });
   await scenario('N03: новый заказ, подписка, история и переход', null, async ({ page, trigger, tray, rows, waitBadge }) => {
     execFileSync('php', [fixture, 'reset-unread']);
-    const seedOrder = () => JSON.parse(execFileSync('php', [fixture, 'new-order'], { encoding: 'utf8' }));
-    const first = seedOrder();
-    await page.reload();
+    async function seedOrder(subscription=null) {
+      // Синтетическая CLI запись не должна конкурировать с heartbeat/poll SQLite.
+      // Проверка N03 всегда загружала страницу заново после seed; сохраняем этот контракт.
+      await page.waitForLoadState('networkidle');
+      await page.goto('about:blank');
+      await page.waitForLoadState('networkidle');
+      if(subscription)execFileSync('php',[fixture,subscription]);
+      const raw=execFileSync('php',[fixture,'new-order'],{encoding:'utf8'});
+      let order;
+      try{order=JSON.parse(raw);}catch(error){
+        console.error('N03 fixture output diagnostic', JSON.stringify({
+          json: false, laravelException: raw.includes('Illuminate'),
+          sqlState: raw.match(/SQLSTATE\[([A-Za-z0-9]{5})\]/)?.[1] ?? null,
+        }));
+        throw new Error('N03: команда подготовки заказа не вернула JSON');
+      }
+      await page.goto(origin+'/office/products/1/edit');
+      return order;
+    }
+    const first = await seedOrder();
     await waitBadge(1);
     await trigger.click();
     await tray.waitFor({ state: 'visible' });
     const row = rows.filter({ hasText: first.number });
     await row.waitFor();
     await page.screenshot({ path: artifacts + '/n03-order.png' });
-    execFileSync('php', [fixture, 'unsubscribe-orders']);
-    const ignored = seedOrder();
-    await page.reload();
+    const ignored = await seedOrder('unsubscribe-orders');
     await waitBadge(1);
     await trigger.click();
     await tray.waitFor({ state: 'visible' });
     await row.waitFor();
     assert.equal(await rows.filter({ hasText: ignored.number }).count(), 0);
-    execFileSync('php', [fixture, 'subscribe-orders']);
-    const second = seedOrder();
-    await page.reload();
+    const second = await seedOrder('subscribe-orders');
     await waitBadge(2);
     await trigger.click();
     await tray.waitFor({ state: 'visible' });
@@ -903,33 +922,49 @@ try {
     ]);
     await page.screenshot({ path: artifacts + '/n03-order-target.png' });
     const targetUrl = page.url();
-    await page.context().clearCookies();
-    await page.goto(targetUrl);
-    await page.waitForURL(url => url.pathname.endsWith('/login'));
-    await page.locator('input[type=email]').fill('admin-session-smoke@example.test');
-    await page.locator('input[type=password]').fill('browser-smoke-only');
-    const loginResponses = [];
-    const observeLogin = response => {
-      if (calls(response.request(), 'authenticate')) loginResponses.push(response.status());
-    };
-    page.on('response', observeLogin);
+    // Проверяем прямой вход без авторизации в действительно независимой сессии.
+    // Очистка cookies у активной страницы гоняется с её in-flight session responses.
+    await page.close();
+    const anonymous = await browser.newContext({
+      viewport: { width: 1440, height: 950 },
+      extraHTTPHeaders: { 'X-Staff-Smoke-Scenario': String(selectedScenario) },
+    });
     try {
-      await Promise.all([
-        page.waitForURL(url => url.pathname === '/office/orders/' + second.id && url.searchParams.get('staff_notification') === '1'),
-        page.locator('form button[type=submit]').click(),
-      ]);
-    } catch (error) {
-      console.error('N03 повторный вход:', JSON.stringify({
-        path: new URL(page.url()).pathname,
-        statuses: loginResponses,
-        alerts: (await page.getByRole('alert').allTextContents()).map(text => text.trim().slice(0, 200)),
-      }));
-      await page.screenshot({ path: artifacts + '/n03-login-failure.png' });
-      throw error;
+      assert.equal((await anonymous.cookies()).length, 0, 'Контекст прямого входа должен быть новым');
+      const session = await anonymous.request.get(origin + '/office/session-status', { headers: { Accept: 'application/json' } });
+      assert.equal(session.status(), 401, 'Прямой вход проверяется без авторизации');
+      const loginPage = await anonymous.newPage();
+      await loginPage.addInitScript(() => { if (!localStorage.getItem('theme')) localStorage.setItem('theme', 'light'); });
+      const navigation = await loginPage.goto(targetUrl);
+      console.log('N03 анонимный переход:', JSON.stringify({status:navigation?.status(),path:new URL(loginPage.url()).pathname}));
+      await loginPage.waitForURL(url => url.pathname.endsWith('/login'));
+      await loginPage.locator('input[type=email]').fill('admin-session-smoke@example.test');
+      await loginPage.locator('input[type=password]').fill('browser-smoke-only');
+      const loginResponses = [];
+      const observeLogin = response => {
+        if (calls(response.request(), 'authenticate')) loginResponses.push(response.status());
+      };
+      loginPage.on('response', observeLogin);
+      try {
+        await Promise.all([
+          loginPage.waitForURL(url => url.pathname === '/office/orders/' + second.id && url.searchParams.get('staff_notification') === '1'),
+          loginPage.locator('form button[type=submit]').click(),
+        ]);
+      } catch (error) {
+        console.error('N03 повторный вход:', JSON.stringify({
+          path: new URL(loginPage.url()).pathname,
+          statuses: loginResponses,
+          alerts: (await loginPage.getByRole('alert').allTextContents()).map(text => text.trim().slice(0, 200)),
+        }));
+        await loginPage.screenshot({ path: artifacts + '/n03-login-failure.png' });
+        throw error;
+      } finally {
+        loginPage.off('response', observeLogin);
+      }
+      await loginPage.screenshot({ path: artifacts + '/n03-order-login-return.png' });
     } finally {
-      page.off('response', observeLogin);
+      await anonymous.close();
     }
-    await page.screenshot({ path: artifacts + '/n03-order-login-return.png' });
 
   });
   if (failures.length) throw new AggregateError(failures, 'Не прошли проверки Chromium: ' + failures.map(item => item.message).join('; '));

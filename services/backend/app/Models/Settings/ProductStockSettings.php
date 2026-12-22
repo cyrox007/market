@@ -34,6 +34,12 @@ class ProductStockSettings extends Model
         return true;
     }
 
+    /** Действующий режим: общий остаток недоступен при складском учёте. */
+    public function usesWarehouseAccounting(): bool
+    {
+        return static::getInstance()->warehouse_accounting_enabled;
+    }
+
     public function getFallbackToFirstWarehouseAttribute(): bool
     {
         return false;

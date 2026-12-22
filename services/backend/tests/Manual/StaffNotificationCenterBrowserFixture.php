@@ -197,6 +197,23 @@ if (PHP_SAPI === 'cli-server') {
 }
 
 $app->make(Kernel::class)->bootstrap();
+// Только CLI изолированного стенда: сохраняем причину исключения без SQL,
+// аргументов, значений сессии и содержимого тестовых уведомлений.
+set_exception_handler(static function (Throwable $error): never {
+    $previous = $error instanceof \Illuminate\Database\QueryException ? $error->getPrevious() : $error;
+    $info = $previous instanceof PDOException ? ($previous->errorInfo ?? []) : [];
+    $code = preg_match('/^[A-Za-z0-9_-]{1,32}$/', (string) $error->getCode()) ? $error->getCode() : null;
+    fwrite(STDERR, json_encode([
+        'type' => $error::class,
+        'code' => $code,
+        'sqlstate' => $info[0] ?? null,
+        'driver_code' => $info[1] ?? null,
+        'database_locked' => str_contains(strtolower($error->getMessage()), 'database is locked'),
+        'file' => basename($error->getFile()),
+        'line' => $error->getLine(),
+    ], JSON_INVALID_UTF8_SUBSTITUTE).PHP_EOL);
+    exit(1);
+});
 $register();
 if (in_array($argv[1] ?? null, ['revoke-panel', 'restore-panel'], true)) {
     $operator = User::query()->where('email', 'admin-session-smoke@example.test')->sole();

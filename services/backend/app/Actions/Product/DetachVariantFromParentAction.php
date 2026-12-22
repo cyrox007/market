@@ -32,19 +32,25 @@ class DetachVariantFromParentAction
 
     public function execute(Product $variant): Product
     {
-        $reason = self::blockReason($variant);
-        if ($reason !== null) {
-            throw new InvalidArgumentException($reason);
-        }
-
-        /** @var Product $parent */
-        $parent = $variant->parentProduct;
-
-        DB::transaction(function () use ($variant, $parent): void {
+        $parent = DB::transaction(function () use ($variant): Product {
+            $parentId = $variant->parent_product_id;
+            if (! $parentId) {
+                throw new InvalidArgumentException('Товар не является торговым предложением.');
+            }
+            $parent = Product::query()->lockForUpdate()->find($parentId);
+            $fresh = Product::query()->lockForUpdate()->find($variant->id);
+            if (! $parent || ! $fresh || (int) $fresh->parent_product_id !== (int) $parentId) {
+                throw new InvalidArgumentException('Торговое предложение уже отвязано или изменено.');
+            }
+            $variant->setRawAttributes($fresh->getRawOriginal(), true)->setRelations(['parentProduct' => $parent]);
+            $reason = self::blockReason($variant);
+            if ($reason !== null) {
+                throw new InvalidArgumentException($reason);
+            }
             // Materialize inherited shared attributes before removing the parent link.
-            $ownIds = $variant->attributes()->pluck('product_attributes.id')->all();
+            $ownIds = $variant->attributes()->lockForUpdate()->pluck('product_attributes.id')->all();
             foreach ($parent->attributes()->whereNotIn('product_attributes.id', $ownIds)
-                ->where('is_use_in_variations', false)->get() as $attribute) {
+                ->where('is_use_in_variations', false)->lockForUpdate()->get() as $attribute) {
                 $variant->attributes()->attach($attribute->id, [
                     'attribute_value_id' => $attribute->pivot->attribute_value_id,
                     'custom_value' => $attribute->pivot->custom_value,
@@ -71,6 +77,7 @@ class DetachVariantFromParentAction
             } else {
                 Product::syncParentPriceFromVariants($parent);
             }
+            return $parent;
         });
 
         $parent->fresh()->flushCache();

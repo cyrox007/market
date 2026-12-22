@@ -12,6 +12,7 @@ use App\Filament\Forms\ProductAttributeFormLookup;
 use App\Filament\Forms\ProductColorRowsField;
 use App\Filament\Forms\WarehouseStocksFormComponents;
 use App\Filament\Resources\Products\ProductResource;
+use App\Filament\Support\GuardsProductAggregate;
 use App\Models\Product\AttributeValue;
 use App\Models\Product\Product;
 use App\Models\Settings\ProductStockSettings;
@@ -45,6 +46,8 @@ use Vanilo\Product\Models\ProductState;
 
 class ProductVariantsRelationManager extends RelationManager
 {
+    use GuardsProductAggregate;
+
     private const EXTERNAL_ID_TAKEN = 'Этот код 1С уже закреплён за другим товаром или торговым предложением.';
 
     protected static string $relationship = 'variants';
@@ -67,6 +70,66 @@ class ProductVariantsRelationManager extends RelationManager
             return false;
         }
         return parent::canViewForRecord($ownerRecord, $pageClass);
+    }
+
+
+    /**
+     * Filament восстанавливает действие через отфильтрованную связь. При отвязке/удалении
+     * у действия больше нет модели: не подменяем её запросом за пределами родителя.
+     * Оставляем уже открытый черновик доступным для копирования без кнопки записи.
+     */
+    protected function resolveTableAction(array $action, array $parentActions): Action
+    {
+        $name = $action['name'] ?? '';
+        $key = $action['context']['recordKey'] ?? null;
+        if ($parentActions !== [] || ! in_array($name, ['edit', 'editKitComposition'], true) || ! $key) {
+            return parent::resolveTableAction($action, $parentActions);
+        }
+        $root = $this->getOwnerRecord();
+        \Illuminate\Support\Facades\Gate::authorize('view', $root);
+        \Illuminate\Support\Facades\Gate::authorize('update', $root);
+        // Проверяем саму связь и текущие права на конкретное ТП, в том числе при
+        // повторной гидратации: одного дозволения редактировать родителя недостаточно.
+        $scoped = $this->getTableRecord((string) $key);
+        if ($scoped instanceof Product) {
+            \Illuminate\Support\Facades\Gate::authorize('view', $scoped);
+            \Illuminate\Support\Facades\Gate::authorize('update', $scoped);
+            return parent::resolveTableAction($action, $parentActions);
+        }
+        if ((string) ($this->openedAggregateRecordIds[$name] ?? '') !== (string) $key) {
+            return Action::make($name)->livewire($this)->disabled();
+        }
+        // Используем запись только для повторной авторизации, не для наполнения
+        // редактора. Если она всё ещё в родительской связи, но отфильтрована, либо
+        // существует за пределами глобальных scopes, отклоняем раскрытие черновика.
+        $current = Product::query()->find($key);
+        if ($current) {
+            \Illuminate\Support\Facades\Gate::authorize('view', $current);
+            \Illuminate\Support\Facades\Gate::authorize('update', $current);
+            abort_if((int) $current->parent_product_id === (int) $root->getKey(), 403);
+        } else {
+            abort_if(\Illuminate\Support\Facades\DB::table('products')->where('id', $key)->exists(), 403);
+        }
+
+        return Action::make($name)
+            ->livewire($this)
+            ->modal(true)
+            ->modalHeading('Предложение больше недоступно')
+            ->modalDescription('Предложение удалено, отвязано или больше не доступно. Черновик сохранён для копирования. Скопируйте нужные данные и закройте окно.')
+            ->modalSubmitAction(false)
+            ->modalCancelActionLabel('Закрыть')
+            ->beforeFormValidated(fn (Action $action) => $action->halt(shouldRollBackDatabaseTransaction: true))
+            ->before(fn (Action $action) => $action->halt(shouldRollBackDatabaseTransaction: true))
+            ->schema([
+                Placeholder::make('retainedDraft')->hiddenLabel()->content(function (): HtmlString {
+                    $draft = $this->mountedActions[0]['data'] ?? [];
+                    // Не выводим временные пути загруженных файлов и не запрашиваем удалённую запись.
+                    unset($draft['images'], $draft['gallery']);
+                    $json = json_encode($draft, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+                    return new HtmlString('<pre style="white-space:pre-wrap;overflow-wrap:anywhere;user-select:text">'.e($json).'</pre>');
+                }),
+            ])
+            ->action(fn (Action $action) => $action->halt(shouldRollBackDatabaseTransaction: true));
     }
 
     public function form(Schema $schema): Schema
@@ -120,7 +183,9 @@ class ProductVariantsRelationManager extends RelationManager
                         ->default($transferCode ? $parentProduct->stock : 0)
                         ->required()
                         ->visible(fn (): bool => ! $parentProduct->is_sellable_bundle
-                            && ! ProductStockSettings::getInstance()->warehouse_accounting_enabled)
+                            && ! app(ProductStockSettings::class)->usesWarehouseAccounting())
+                        ->dehydrated(fn (): bool => ! $parentProduct->is_sellable_bundle
+                            && ! app(ProductStockSettings::class)->usesWarehouseAccounting())
                         ->helperText('Используется, если складской учёт выключен в настройках остатков.'),
 
                     Toggle::make('backorder')
@@ -324,7 +389,7 @@ class ProductVariantsRelationManager extends RelationManager
 
                 WarehouseStocksFormComponents::warehouseStocksRepeater(saveRelationship: ! $transferCode)
                     ->default(fn () => $transferCode ? $parentProduct->warehouseStocks()->get(['warehouse_id', 'quantity'])->toArray() : [])
-                    ->visible(fn (): bool => $transferCode || ProductStockSettings::getInstance()->warehouse_accounting_enabled)
+                    ->visible(fn (): bool => $transferCode || app(ProductStockSettings::class)->usesWarehouseAccounting())
                     ->helperText('Остатки по складам. Склады подтягиваются из 1С при синхронизации (stockId).'),
             ])
             ->collapsible()
@@ -562,6 +627,10 @@ class ProductVariantsRelationManager extends RelationManager
             ->headerActions([
                 Action::make('attachExisting')
                     ->label('Привязать товар')
+                    ->authorize(fn (): bool => ProductResource::canEdit($this->getOwnerRecord()))
+                    ->databaseTransaction()
+                    ->beforeFormFilled(fn () => $this->rememberAggregate('attachExisting'))
+                    ->beforeFormValidated(fn () => $this->guardAggregate('attachExisting', 'items'))
                     ->icon('heroicon-o-link')
                     ->color('gray')
                     ->visible(fn(): bool => $this->getOwnerRecord()->isVariable())
@@ -626,6 +695,7 @@ class ProductVariantsRelationManager extends RelationManager
                             return;
                         }
 
+                        $this->auditAggregate('attachExisting');
                         $body = 'Привязано товаров: ' . count($labels) . '.';
                         if ($result['added_category_names'] !== []) {
                             $body .= ' К карточке добавлены категории: ' . implode(', ', $result['added_category_names']) . '.';
@@ -640,6 +710,13 @@ class ProductVariantsRelationManager extends RelationManager
                     }),
                 CreateAction::make()
                     ->label('Добавить торговое предложение')
+                    ->databaseTransaction()
+                    ->beforeFormFilled(fn () => $this->rememberAggregate('create'))
+                    ->beforeFormValidated(fn () => $this->guardAggregate('create', 'name'))
+                    ->after(function (): void {
+                        $this->auditAggregate('create');
+                        $this->rememberAggregate('create');
+                    })
                     ->modalHeading('Добавить торговое предложение')
                     ->icon('heroicon-o-plus')
                     ->mutateFormDataUsing(function (array $data): array {
@@ -688,6 +765,12 @@ class ProductVariantsRelationManager extends RelationManager
                     ->openUrlInNewTab(),
                 Action::make('editKitComposition')
                     ->label('Состав комплекта')
+                    ->authorize(fn (Product $record): bool => ProductResource::canEdit($this->getOwnerRecord()) && ProductResource::canEdit($record))
+                    ->databaseTransaction()
+                    ->beforeFormFilled(fn (Product $record) => $this->rememberAggregate('editKitComposition', $record))
+                    ->beforeFormValidated(fn (Product $record) => $this->guardAggregate('editKitComposition', 'bundle_price', $record))
+                    ->afterFormFilled(fn (Product $record) => app(\App\Services\Audit\ActivityAudit::class)->staffRecordOpened($record, true))
+                    ->after(fn (Product $record) => $this->auditAggregate('editKitComposition', $record))
                     ->icon('heroicon-o-cube')
                     ->color('info')
                     ->visible(fn (): bool => $this->getOwnerRecord()->sellableBundleGroups()->exists())
@@ -717,9 +800,9 @@ class ProductVariantsRelationManager extends RelationManager
                     })
                     ->fillForm(function (Product $record): array {
                         $values = ['bundle_price' => $record->bundle_price];
+                        $components = $record->sellableBundleComponents()->get();
                         foreach ($this->getOwnerRecord()->sellableBundleGroups as $group) {
-                            $component = $record->sellableBundleComponents()->get()
-                                ->first(fn (Product $sku): bool => (int) ($sku->parent_product_id ?: $sku->id) === (int) $group->id);
+                            $component = $components->first(fn (Product $sku): bool => (int) ($sku->parent_product_id ?: $sku->id) === (int) $group->id);
                             $values['sku_'.$group->id] = $component?->id;
                             $values['qty_'.$group->id] = (int) ($component?->pivot?->quantity ?? 1);
                         }
@@ -742,6 +825,10 @@ class ProductVariantsRelationManager extends RelationManager
                     }),
                 EditAction::make()
                     ->label('Изменить')
+                    ->databaseTransaction()
+                    ->beforeFormFilled(fn (Product $record) => $this->rememberAggregate('edit', $record))
+                    ->beforeFormValidated(fn (Product $record) => $this->guardAggregate('edit', 'name', $record))
+                    ->after(fn (Product $record) => $this->auditAggregate('edit', $record))
                     ->afterFormFilled(fn (Product $record) => app(\App\Services\Audit\ActivityAudit::class)->staffRecordOpened($record, true))
                     ->modalHeading('Редактирование торгового предложения')
                     ->modalDescription('Здесь задаются цена, фото и параметры конкретного предложения. Общие характеристики для всех предложений задавайте в родительской карточке товара.')
@@ -815,6 +902,10 @@ class ProductVariantsRelationManager extends RelationManager
                     }),
                 Action::make('detach')
                     ->label('Отвязать')
+                    ->authorize(fn (Product $record): bool => ProductResource::canEdit($this->getOwnerRecord()) && ProductResource::canEdit($record))
+                    ->databaseTransaction()
+                    ->mountUsing(fn (Product $record) => $this->rememberAggregate('detach', $record))
+                    ->before(fn (Product $record) => $this->guardAggregate('detach', 'record', $record))
                     ->icon('heroicon-o-link-slash')
                     ->color(fn(Product $record): string => DetachVariantFromParentAction::blockReason($record) !== null ? 'gray' : 'warning')
                     ->disabled(fn(Product $record): bool => DetachVariantFromParentAction::blockReason($record) !== null)
@@ -835,6 +926,9 @@ class ProductVariantsRelationManager extends RelationManager
                         }
 
                         $owner = $this->getOwnerRecord()->refresh();
+                        $audit = app(\App\Services\Audit\ActivityAudit::class);
+                        $audit->staffProductAggregateChanged($owner, ['variants']);
+                        $audit->staffProductAggregateChanged($record, ['variants']);
                         Notification::make()
                             ->title('Торговое предложение отвязано')
                             ->body($owner->variants()->exists()
@@ -847,6 +941,9 @@ class ProductVariantsRelationManager extends RelationManager
                         $this->redirect(ProductResource::getUrl('edit', ['record' => $owner]));
                     }),
                 DeleteAction::make()
+                    ->databaseTransaction()
+                    ->mountUsing(fn (Product $record) => $this->rememberAggregate('delete', $record))
+                    ->before(fn (Product $record) => $this->guardAggregate('delete', 'record', $record))
                     ->after(function (Product $record) {
                         $parentProduct = $record->parentProduct;
                         if ($parentProduct) {
@@ -863,6 +960,17 @@ class ProductVariantsRelationManager extends RelationManager
             ->bulkActions([
                 \Filament\Actions\BulkActionGroup::make([
                     \Filament\Actions\DeleteBulkAction::make()
+                        ->databaseTransaction()
+                        ->before(function ($records, \Filament\Actions\DeleteBulkAction $action): void {
+                            $root = Product::query()->lockForUpdate()->findOrFail($this->getOwnerRecord()->id);
+                            \Illuminate\Support\Facades\Gate::authorize('update', $root);
+                            $current = Product::query()->whereIn('id', $records->modelKeys())->where('parent_product_id', $root->id)
+                                ->orderBy('id')->lockForUpdate()->get(['id']);
+                            if ($current->count() !== $records->count()) {
+                                Notification::make()->title('Состав предложений изменился. Обновите список.')->warning()->send();
+                                $action->halt(shouldRollBackDatabaseTransaction: true);
+                            }
+                        })
                         ->after(function ($records) {
                             // Проверяем родительские товары после массового удаления и сбрасываем их кэш
                             $parentIds = $records->pluck('parent_product_id')->unique()->filter();
@@ -899,12 +1007,12 @@ class ProductVariantsRelationManager extends RelationManager
     }
     private static function kitSkuOptions(Product $group, Product $root, string $search = ''): array
     {
-        return Product::active()->with('parentProduct')
+        return Product::active()->with('parentProduct')->withExists('sellableBundleComponents')
             ->where(fn ($query) => $query->where('parent_product_id', $group->id)->orWhere('id', $group->id))
             ->when($search !== '', fn ($query) => $query->where(fn ($filter) =>
                 $filter->where('name', 'like', '%'.$search.'%')->orWhere('sku', 'like', '%'.$search.'%')))
             ->orderBy('name')->orderBy('id')->limit(50)->get()
-            ->filter(fn (Product $sku) => app(\App\Services\Product\SellableBundle::class)->componentIsSellable($sku, $root))
+            ->filter(fn (Product $sku) => app(\App\Services\Product\SellableBundle::class)->componentIsSellable($sku, $root, (bool) $sku->sellable_bundle_components_exists))
             ->mapWithKeys(fn (Product $sku): array => [$sku->id => $sku->name.' ('.$sku->sku.')'])->all();
     }
 }

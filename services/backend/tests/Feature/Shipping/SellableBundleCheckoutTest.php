@@ -412,13 +412,14 @@ class SellableBundleCheckoutTest extends TestCase
         ])->assertCreated();
         $order = Order::findOrFail($created->json('order.id'));
         $this->assertSame(true, $order->fulfillment_snapshot['contains_backorder']);
-        $this->assertSame(1, $warehouse->productStocks()->where('product_id', $mezz->id)->first()->reserved_quantity);
+        // MySQL возвращает DECIMAL строкой, SQLite числом; проверяем точное количество.
+        $this->assertSame(1.0, (float) $warehouse->productStocks()->where('product_id', $mezz->id)->first()->reserved_quantity);
         $this->assertSame(0.0, (float) $warehouse->productStocks()->where('product_id', $mezz->id)->first()->quantity);
         $this->assertSame(0, (int) $virtual->fresh()->stock);
         $this->assertSame([$wardrobe->id, $mezz->id], $order->items->pluck('product_id')->all());
         $this->withHeader('X-Order-Token', $created->json('guest_order_token'))
             ->postJson('/api/v1/order-access/'.$order->id.'/cancel')->assertOk();
-        $this->assertSame(0, (int) $warehouse->productStocks()->where('product_id', $mezz->id)->first()->reserved_quantity);
+        $this->assertSame(0.0, (float) $warehouse->productStocks()->where('product_id', $mezz->id)->first()->reserved_quantity);
 
         // Same stock and composition, without the flag: the kit must not be offered.
         $mezz->update(['backorder' => false]);
