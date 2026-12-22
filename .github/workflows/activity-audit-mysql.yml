@@ -111,6 +111,7 @@ jobs:
           set -o pipefail
           export STAFF_MAIL_SMOKE=1
           export STAFF_MAIL_SMOKE_CAPTURE="$(mktemp "$RUNNER_TEMP/n04-mail-capture.XXXXXX")"
+          export STAFF_SUBSCRIPTION_SMTP_BARRIER="$RUNNER_TEMP/n05r01-smtp"
           ready="$STAFF_MAIL_SMOKE_CAPTURE.ready"
           python3 tests/Manual/staff-mail-smtp-sink.py "$STAFF_MAIL_SMOKE_CAPTURE" "$ready" &
           smtp_pid=$!
@@ -126,6 +127,23 @@ jobs:
           grep -Fxq N01_MYSQL_RACE_PASS "$race_log"
           grep -Fxq N04_SMTP_MYSQL_RACE_PASS "$race_log"
           grep -Fxq N05_MYSQL_PREFERENCES_PASS "$race_log"
+          php artisan migrate:fresh --force
+          : > "$STAFF_MAIL_SMOKE_CAPTURE"
+          php tests/Manual/StaffSubscriptionBoundariesMysql.php | tee /tmp/n05-subscription-boundaries.log
+          grep -Fxq N05_R01_MYSQL_BOUNDARIES_PASS /tmp/n05-subscription-boundaries.log
+          php artisan migrate:fresh --force
+          php tests/Manual/StaffSubscriptionClockMysqlRace.php | tee /tmp/n05-subscription-clock.log
+          grep -Fxq N05_SUBSCRIPTION_CLOCK_MYSQL_PASS /tmp/n05-subscription-clock.log
+
+      - name: Upload N05 subscription race evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-subscription-boundaries
+          path: |
+            /tmp/n05-subscription-boundaries.log
+            /tmp/n05-subscription-clock.log
+          if-no-files-found: ignore
 
       - name: Профиль истории и счётчика уведомлений на MySQL
         run: |
@@ -524,7 +542,7 @@ jobs:
   n03-checkout-profile:
     # Тяжёлый сравнительный профиль конкретного среза; функциональные тесты выше
     # остаются обязательными и для следующих веток, и после интеграции.
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/n03-new-order-staff-notifications'
+    if: github.event_name == 'pull_request' && (github.head_ref == 'feature/n03-new-order-staff-notifications' || github.head_ref == 'feature/n05-staff-notification-preferences')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -559,7 +577,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
       - uses: actions/checkout@v4
         with:
-          ref: c40b9d3178849be98ccc504d4c443f1d49ad3fa8
+          ref: ${{ github.head_ref == 'feature/n05-staff-notification-preferences' && '1cd84aed19b5f9aefc782f691a60dbf554831a88' || 'c40b9d3178849be98ccc504d4c443f1d49ad3fa8' }}
           path: .n03-baseline
       - uses: shivammathur/setup-php@v2
         with:
@@ -573,6 +591,12 @@ jobs:
           mkdir -p /tmp/n03-checkout
           git rev-parse HEAD > /tmp/n03-checkout/after.sha
           git -C .n03-baseline rev-parse HEAD > /tmp/n03-checkout/before.sha
+          if [[ "${GITHUB_HEAD_REF:-}" == feature/n05-staff-notification-preferences ]]; then
+            export N05_PROFILE=1
+            for file in tests/Manual/StaffSubscriptionBoundariesMysql.php tests/Manual/StaffSubscriptionClockMysqlRace.php; do
+              cp "services/backend/$file" ".n03-baseline/services/backend/$file"
+            done
+          fi
           for file in tests/Feature/Shipping/PilotCheckoutLifecycleTest.php tests/Manual/N03CheckoutProfileTest.php; do
             cp "services/backend/$file" ".n03-baseline/services/backend/$file"
           done
@@ -584,6 +608,14 @@ jobs:
               composer install --no-interaction --prefer-dist --no-progress
               cp .env.example .env
               php artisan key:generate
+              if [[ "${N05_PROFILE:-}" == 1 && "$variant" == before ]]; then
+                php artisan migrate:fresh --force
+                STAFF_MAIL_SMOKE=1 php tests/Manual/StaffSubscriptionBoundariesMysql.php --baseline | tee /tmp/n03-checkout/n05-r01-baseline.log
+                grep -Fxq N05_R01_BASELINE_REPRODUCED /tmp/n03-checkout/n05-r01-baseline.log
+                php artisan migrate:fresh --force
+                php tests/Manual/StaffSubscriptionClockMysqlRace.php --baseline | tee /tmp/n03-checkout/n05-r02-baseline.log
+                grep -Fxq N05_R02_LEGACY_BASELINE_REPRODUCED /tmp/n03-checkout/n05-r02-baseline.log
+              fi
               export N03_PROFILE_VARIANT="$variant"
               export N03_PROFILE_OUTPUT="/tmp/n03-checkout/$variant.ndjson"
               vendor/bin/phpunit tests/Manual/N03CheckoutProfileTest.php --filter test_profile_checkout
@@ -601,7 +633,7 @@ jobs:
               for size in [0,1,4,10]:
                   group = [x for x in rows if x['recipients'] == size]
                   assert len(group) == 3
-                  keys = ['checkout_ms','checkout_sql','transaction_ms','processing_ms','processing_sql','recipient_sql']
+                  keys = ['checkout_ms','checkout_sql','transaction_ms','processing_ms','processing_sql','recipient_sql','processing_transaction_ms','checkout_preference_sql','checkout_shared_user_locks','preference_sql','shared_user_locks']
                   result[variant]['sizes'][size] = {
                       key: None if group[0][key] is None else {
                           'median': statistics.median(x[key] for x in group),

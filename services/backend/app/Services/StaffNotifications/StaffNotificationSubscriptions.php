@@ -36,7 +36,9 @@ final class StaffNotificationSubscriptions
             ->map(fn ($rows) => $rows->pluck('enabled', 'channel')->all())->all();
     }
 
-    /** @return array<int, array<string, array{enabled:bool,enabled_since:?string}>> */
+    /** Снимок для чтения, не разрешение на начало обработки.
+     * @return array<int, array<string, array{enabled:bool,enabled_since:?string}>>
+     */
     public function deliveryPreferencesFor(string $type): array
     {
         return StaffNotificationPreference::query()->where('event_type', $type)
@@ -44,12 +46,51 @@ final class StaffNotificationSubscriptions
             ->map(fn ($rows) => $this->deliveryStates($rows))->all();
     }
 
-    /** @return array<string, array{enabled:bool,enabled_since:?string}> */
+    /** Снимок для чтения; начало обработки использует общий guard.
+     * @return array<string, array{enabled:bool,enabled_since:?string}>
+     */
     public function deliveryPreferencesForRecipient(User $user, string $type): array
     {
         return $this->deliveryStates(StaffNotificationPreference::query()
             ->where('user_id', $user->getKey())->where('event_type', $type)
             ->get(['channel', 'enabled', 'enabled_since']));
+    }
+
+    /**
+     * Текущие настройки фактических получателей под общим с store() guard.
+     * Вызывать внутри транзакции формирования или начала доставки. Shared
+     * lock не сериализует чтения разных событий; порядок ID одинаковый.
+     *
+     * @return array<int, array<string, array{enabled:bool,enabled_since:?string}>>
+     */
+    public function lockDeliveryPreferencesFor(string $type, array $recipientIds): array
+    {
+        if (DB::transactionLevel() === 0) {
+            throw new LogicException('Проверка допуска доставки требует транзакции.');
+        }
+        if ($recipientIds === []) {
+            return [];
+        }
+
+        // Блокируем существующего владельца даже в отсутствие явной подписки;
+        // store() берёт exclusive lock этой строки. Не блокируем покупателей
+        // или весь справочник пользователей.
+        $ids = User::query()->whereKey($recipientIds)->orderBy('id')->sharedLock()->pluck('id')->all();
+        if ($ids === []) {
+            return [];
+        }
+
+        // InnoDB REPEATABLE READ: обычный SELECT мог бы вернуть прежний
+        // снимок после ожидания пользовательского lock. Нужен current read.
+        $rows = StaffNotificationPreference::query()->whereIn('user_id', $ids)->where('event_type', $type)
+            ->sharedLock()->get(['user_id', 'channel', 'enabled', 'enabled_since'])->groupBy('user_id');
+
+        $states = array_fill_keys($ids, []);
+        foreach ($rows as $userId => $settings) {
+            $states[$userId] = $this->deliveryStates($settings);
+        }
+
+        return $states;
     }
 
     private function deliveryStates(iterable $rows): array

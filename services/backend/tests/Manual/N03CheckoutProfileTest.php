@@ -67,19 +67,35 @@ final class N03CheckoutProfileTest extends PilotCheckoutLifecycleTest
             $result = $this->postJson('/api/v1/orders', $body)->assertCreated();
             $checkoutMs = (hrtime(true) - $start) / 1e6;
             $enabled = false;
-            $checkoutQueries = count(DB::getQueryLog());
+            $checkoutTransactionMs = $transactionMs;
+            $checkoutLog = DB::getQueryLog();
+            $checkoutQueries = count($checkoutLog);
+            $checkoutPreferenceQueries = count(array_filter($checkoutLog, static fn ($query) =>
+                str_contains(strtolower($query['query']), 'staff_notification_preferences')));
+            $checkoutSharedUserLocks = count(array_filter($checkoutLog, static fn ($query) =>
+                preg_match('/\busers\b/i', $query['query']) && preg_match('/lock in share mode|for share/i', $query['query'])));
+            $this->assertSame(0, $checkoutPreferenceQueries);
+            $this->assertSame(0, $checkoutSharedUserLocks);
             DB::disableQueryLog();
             $this->assertGreaterThan(0, $transactionMs);
             $event = StaffNotificationEvent::query()->where('event_key', 'order.created:'.$result->json('order.id'))->first();
             $processingMs = null;
             $processingQueries = null;
             $recipientQueries = null;
+            $processTransactionMs = null;
+            $preferenceQueries = null;
+            $sharedUserLocks = null;
             if ($event) {
                 DB::flushQueryLog();
                 DB::enableQueryLog();
+                $transactionMs = 0.0;
+                $enabled = true;
                 $start = hrtime(true);
                 app(StaffNotifications::class)->processEvent($event->id);
                 $processingMs = (hrtime(true) - $start) / 1e6;
+                $enabled = false;
+                $processTransactionMs = $transactionMs;
+                $this->assertGreaterThan(0, $processTransactionMs);
                 $queries = DB::getQueryLog();
                 DB::disableQueryLog();
                 $processingQueries = count($queries);
@@ -88,14 +104,26 @@ final class N03CheckoutProfileTest extends PilotCheckoutLifecycleTest
 
                     return str_starts_with($sql, 'select') && preg_match('/\b(users|roles|permissions|model_has_roles|role_has_permissions|model_has_permissions|staff_notification_preferences)\b/', $sql);
                 }));
+                $preferenceQueries = count(array_filter($queries, static fn ($query) =>
+                    str_contains(strtolower($query['query']), 'staff_notification_preferences')));
+                $sharedUserLocks = count(array_filter($queries, static fn ($query) =>
+                    preg_match('/\busers\b/i', $query['query']) && preg_match('/lock in share mode|for share/i', $query['query'])));
+                if (getenv('N05_PROFILE') === '1') {
+                    // Один пакетный guard/re-read, не запрос для каждого получателя.
+                    $this->assertLessThanOrEqual(1, $preferenceQueries);
+                    $this->assertLessThanOrEqual(1, $sharedUserLocks);
+                }
                 $this->assertNotNull($event->fresh()->processed_at);
                 $this->assertSame($count, DB::table('notifications')->where('staff_event_id', $event->id)->count());
             }
-            $this->assertSame(getenv('N03_PROFILE_VARIANT') === 'after', $event !== null);
+            $this->assertSame(getenv('N05_PROFILE') === '1' || getenv('N03_PROFILE_VARIANT') === 'after', $event !== null);
             file_put_contents($path, json_encode([
                 'variant' => getenv('N03_PROFILE_VARIANT'), 'recipients' => $count, 'sample' => $sample,
                 'checkout_ms' => $checkoutMs, 'checkout_sql' => $checkoutQueries,
-                'transaction_ms' => $transactionMs, 'processing_ms' => $processingMs,
+                'transaction_ms' => $checkoutTransactionMs, 'processing_ms' => $processingMs,
+                'processing_transaction_ms' => $processTransactionMs,
+                'checkout_preference_sql' => $checkoutPreferenceQueries, 'checkout_shared_user_locks' => $checkoutSharedUserLocks,
+                'preference_sql' => $preferenceQueries, 'shared_user_locks' => $sharedUserLocks,
                 'processing_sql' => $processingQueries, 'recipient_sql' => $recipientQueries,
             ], JSON_THROW_ON_ERROR).PHP_EOL, FILE_APPEND | LOCK_EX);
         }

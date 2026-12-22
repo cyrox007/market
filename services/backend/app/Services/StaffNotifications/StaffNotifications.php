@@ -127,18 +127,25 @@ final class StaffNotifications
                         ->body(e($message['body']))
                         ->getDatabaseMessage();
                     $data['category'] = $definition['category'];
-                    $seen = [];
-                    $subscriptions = app(StaffNotificationSubscriptions::class);
-                    $preferences = $subscriptions->deliveryPreferencesFor($event->type);
-                    $registeredAt = StaffNotificationClock::eventRegisteredAt($event);
-                    $subscribed = $definition['subscribed'] ?? true;
+                    $recipients = [];
                     foreach ($type->recipients($event->payload) as $recipient) {
                         $userId = $recipient->getKey();
-                        if (isset($seen[$userId]) || ! $this->allows($type, $recipient, $event->payload)) {
+                        if (! isset($recipients[$userId]) && $this->allows($type, $recipient, $event->payload)) {
+                            $recipients[$userId] = $recipient;
+                        }
+                    }
+
+                    // Отбор не начинает рассылку. Согласуем начало формирования
+                    // с записью подписки, затем читаем актуальные строки (не RR-снимок).
+                    $subscriptions = app(StaffNotificationSubscriptions::class);
+                    $preferences = $subscriptions->lockDeliveryPreferencesFor($event->type, array_keys($recipients));
+                    $registeredAt = StaffNotificationClock::eventRegisteredAt($event);
+                    $subscribed = $definition['subscribed'] ?? true;
+                    foreach ($recipients as $userId => $recipient) {
+                        if (! array_key_exists($userId, $preferences)) {
                             continue;
                         }
-                        $seen[$userId] = true;
-                        $settings = $preferences[$userId] ?? [];
+                        $settings = $preferences[$userId];
                         $inbox = $subscriptions->channelAllowedForEvent($settings, StaffNotificationSubscriptions::INBOX, $definition['inbox'] ?? true, $registeredAt, $subscribed);
                         $channels = [];
                         foreach ($definition['channels'] as $name => $default) {
@@ -388,8 +395,11 @@ final class StaffNotifications
             return $this->skipDelivery($row, 'access_revoked');
         }
         $subscriptions = app(StaffNotificationSubscriptions::class);
-        $settings = $subscriptions->deliveryPreferencesForRecipient($recipient, $event->type);
-        if (! $subscriptions->channelAllowedForEvent($settings, $row->channel, $defaults[$row->channel],
+        // Lease сам по себе не разрешает отправку. Тот же guard, что при
+        // формировании, сохраняется до фиксации attempt_started_at.
+        $preferences = $subscriptions->lockDeliveryPreferencesFor($event->type, [$recipient->getKey()]);
+        if (! array_key_exists($recipient->getKey(), $preferences)
+            || ! $subscriptions->channelAllowedForEvent($preferences[$recipient->getKey()], $row->channel, $defaults[$row->channel],
             StaffNotificationClock::eventRegisteredAt($event), $definition['subscribed'] ?? true)) {
             return $this->skipDelivery($row, 'subscription_disabled');
         }
