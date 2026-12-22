@@ -111,6 +111,9 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/Admin/CatalogCardAttentionTest.php
           vendor/bin/phpunit tests/Feature/Admin/AdminSessionRecoveryTest.php
+          vendor/bin/phpunit tests/Feature/Admin/EditingPresenceTest.php
+          vendor/bin/phpunit tests/Feature/Api/OneCOrderStatusUpdateTest.php --filter 'test_applies_once_and_records_history_without_echo_to_onec|test_transition_failure_rolls_back_receipt_and_order_status'
+          vendor/bin/phpunit tests/Feature/Api/SberbankReconciliationTest.php --filter 'test_confirmed_bank_kopecks_are_recorded_as_rubles_exactly_once|test_refund_completion_rolls_back_all_writes_on_payment_save_failure'
       - name: Bounded synthetic audit workload
         run: php artisan migrate --force && php tests/Manual/ActivityAuditMysqlSmoke.php
 

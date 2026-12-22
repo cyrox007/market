@@ -14,7 +14,9 @@ class ViewOrder extends ViewRecord
         parent::mount($record);
         if (OrderResource::canEdit($this->record) && ! request()->boolean('staff_notification')) {
             $this->redirect(OrderResource::getUrl('edit', ['record' => $this->record]));
+            return;
         }
+        app(\App\Services\Audit\ActivityAudit::class)->staffRecordOpened($this->getRecord());
     }
 
     protected function getHeaderActions(): array { return []; }

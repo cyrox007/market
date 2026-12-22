@@ -124,6 +124,7 @@ class OneCOrderStatusUpdateTest extends TestCase
 
     public function test_applies_once_and_records_history_without_echo_to_onec(): void
     {
+        config(['activity_audit.enabled' => true]);
         $order = $this->order();
         $eventId = (string) Str::uuid();
         Queue::fake();
@@ -147,6 +148,14 @@ class OneCOrderStatusUpdateTest extends TestCase
             'applied_status' => 'assembled',
         ]);
         Queue::assertNotPushed(SyncOrderTo1CJob::class);
+        $event = \App\Models\ActivityAuditEvent::where('event_type','order.updated')->where('subject_id',$order->id)->get()->filter(fn($row)=>isset($row->details['new_status']))->sole();
+        $this->assertSame('integration',$event->source);
+        $this->assertSame('integration',$event->actor_type);
+        $this->assertNull($event->actor_id);
+        $this->assertSame('assembling',$event->details['previous_status']);
+        $this->assertSame('assembled',$event->details['new_status']);
+        $this->assertSame('success',$event->result);
+        $this->assertNotNull($event->request_id);
     }
 
     public function test_rejects_stale_event_reuse_and_skipped_steps(): void
@@ -236,6 +245,7 @@ class OneCOrderStatusUpdateTest extends TestCase
 
     public function test_transition_failure_rolls_back_receipt_and_order_status(): void
     {
+        config(['activity_audit.enabled' => true]);
         $order = $this->order();
         $id = (string) Str::uuid();
         \Illuminate\Support\Facades\Event::listen(\App\Events\OrderStatusChanged::class, function ($event) use ($order): void {
@@ -247,6 +257,7 @@ class OneCOrderStatusUpdateTest extends TestCase
         $this->assertSame('assembling', $order->fresh()->status);
         $this->assertDatabaseMissing('onec_order_status_update_events', ['event_id' => $id]);
         $this->assertSame(0, $order->statusHistory()->where('status', 'assembled')->count());
+        $this->assertDatabaseMissing('activity_audit_events',['event_type'=>'order.updated','subject_id'=>$order->id]);
     }
 
     public function test_machine_routes_have_no_request_throttle(): void

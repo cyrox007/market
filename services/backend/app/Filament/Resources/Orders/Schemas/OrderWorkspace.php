@@ -84,17 +84,31 @@ class OrderWorkspace
         return Section::make('Покупатель')->key('customer')->afterHeader([
             Action::make('edit_contacts')->label('Изменить')->icon('heroicon-o-pencil-square')->color('gray')->size('sm')
                 ->visible(fn (Order $record) => OrderResource::canEdit($record))
+                ->authorize(fn (Order $record) => OrderResource::canEdit($record))
+                ->afterFormFilled(fn (Order $record) => app(\App\Services\Audit\ActivityAudit::class)->staffRecordOpened($record, true))
                 ->modalHeading('Данные покупателя')
-                ->fillForm(fn (Order $record) => $record->only(['contact_name', 'contact_phone', 'contact_email', 'comment']))
+                ->fillForm(fn (Order $record) => $record->only(['contact_name', 'contact_phone', 'contact_email', 'comment']) + ['contact_version' => app(OperatorOrder::class)->contactVersion($record)])
                 ->schema([
+                    \Filament\Forms\Components\Hidden::make('contact_version')->required(),
                     TextInput::make('contact_name')->label('Имя покупателя')->required()->maxLength(255),
                     TextInput::make('contact_phone')->label('Телефон')->required()
                         ->mutateStateForValidationUsing(fn (?string $state) => PhoneNumber::normalize($state))->rule(new PhoneNumberRule),
                     TextInput::make('contact_email')->label('Email')->email()->maxLength(255),
                     Textarea::make('comment')->label('Комментарий к заказу')->maxLength(1000)->columnSpanFull(),
                 ])
-                ->action(function (array $data, Order $record): void {
-                    app(OperatorOrder::class)->updateContacts($record->id, $data);
+                ->action(function (array $data, Order $record, \Filament\Schemas\Schema $schema): void {
+                    try {
+                        app(OperatorOrder::class)->updateContacts($record->id, $data);
+                    } catch (\Illuminate\Validation\ValidationException $exception) {
+                        // Ошибки сервиса должны быть привязаны к текущей форме действия,
+                        // иначе Filament не покажет причину отказа рядом с введёнными данными.
+                        $prefix = $schema->getStatePath();
+                        $errors = [];
+                        foreach ($exception->errors() as $field => $messages) {
+                            $errors[$prefix ? $prefix.'.'.$field : $field] = $messages;
+                        }
+                        throw \Illuminate\Validation\ValidationException::withMessages($errors);
+                    }
                     $record->refresh();
                     Notification::make()->title('Контакты сохранены')->success()->send();
                 }),

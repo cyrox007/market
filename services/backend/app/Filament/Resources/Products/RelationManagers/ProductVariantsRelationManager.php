@@ -742,6 +742,7 @@ class ProductVariantsRelationManager extends RelationManager
                     }),
                 EditAction::make()
                     ->label('Изменить')
+                    ->afterFormFilled(fn (Product $record) => app(\App\Services\Audit\ActivityAudit::class)->staffRecordOpened($record, true))
                     ->modalHeading('Редактирование торгового предложения')
                     ->modalDescription('Здесь задаются цена, фото и параметры конкретного предложения. Общие характеристики для всех предложений задавайте в родительской карточке товара.')
                     ->fillForm(function (Product $record): array {

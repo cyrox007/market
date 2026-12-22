@@ -106,6 +106,15 @@ if (PHP_SAPI === 'cli-server') {
     });
     $app->booted(static function () use ($register, &$historyQueries): void {
         $register();
+        if (($_SERVER['HTTP_X_P01_CHECKOUT_SMOKE'] ?? '') === '1' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) === '/api/v1/orders') {
+            \Illuminate\Support\Facades\Http::preventStrayRequests();
+            \Illuminate\Support\Facades\Http::fake(function ($request) {
+                if ($request->method() !== 'GET' || basename(parse_url($request->url(),PHP_URL_PATH)) !== 'p01-house') {
+                    throw new RuntimeException('Unexpected external request in isolated P01 checkout.');
+                }
+                return \Illuminate\Support\Facades\Http::response(['target'=>['kind'=>'building','source'=>'gar','externalId'=>'p01-house','name'=>'10','latitude'=>52.6,'longitude'=>39.6,'coordinatePrecision'=>'building'], 'path'=>[['kind'=>'region','externalId'=>'region48','name'=>'Липецкая область'],['kind'=>'locality','externalId'=>'city48','name'=>'Липецк']], 'label'=>'Липецк, тестовый дом 10']);
+            });
+        }
         DB::listen(static function (QueryExecuted $query) use (&$historyQueries): void {
             // Отдельно считаем загрузку полных записей по ID. Проекция счётчика не входит.
             $sql = strtolower($query->sql);

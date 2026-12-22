@@ -40,17 +40,51 @@ final class ActivityAudit
                 $tag = hash_hmac('sha256', $nonce, (string) config('app.key'));
             }
         } else {
-            if ($actor && $actor->hasAnyRole(['super_admin','admin','manager','editor','viewer'])) { $source = 'admin'; }
+            if ($actor && $actor->isStaff()) { $source = 'admin'; }
             $requestId = null;
             $tag = null;
         }
         return [
-            'actor_type' => $actor ? ($source === 'admin' && $actor->hasAnyRole(['super_admin','admin','manager','editor','viewer']) ? 'admin' : 'user') : (in_array($source, ['integration','bank','system'], true) ? $source : 'guest'),
+            'actor_type' => $actor ? ($source === 'admin' && $actor->isStaff() ? 'admin' : 'user') : (in_array($source, ['integration','bank','system'], true) ? $source : 'guest'),
             'source' => $source,
             'actor_id' => $actor?->id,
             'session_tag' => $tag,
             'request_id' => $requestId,
         ];
+    }
+
+
+    /**
+     * Открытие уже авторизованной страницы или формы Filament.
+     * Не вызывается из heartbeat, повторного render/hydrate и фоновых задач.
+     */
+    public function staffRecordOpened(\Illuminate\Database\Eloquent\Model $record, bool $edit = false): void
+    {
+        if (! $this->enabled()) { return; }
+        try {
+            $subject = match (true) {
+                $record instanceof \App\Models\Order\Order => 'order',
+                $record instanceof \App\Models\Product\Product => 'product',
+                default => null,
+            };
+            $actor = auth('web')->user();
+            $panel = \Filament\Facades\Filament::getPanel('admin_sv');
+            if ($subject === null || ! $record->exists || ! $actor instanceof User
+                || ! $actor->canAccessPanel($panel)
+                || ! \Illuminate\Support\Facades\Gate::forUser($actor)->allows($edit ? 'update' : 'view', $record)) {
+                return;
+            }
+
+            // Событие вызывается только из серверной точки входа редактора/карточки.
+            // Используем прежний безопасный контекст, включая псевдоним сессии.
+            $context = $this->context($actor);
+            $context['actor_type'] = 'admin';
+            $context['source'] = 'admin';
+            $this->bestEffort($subject === 'order' ? 'order' : 'admin',
+                $subject.($edit ? '.edit_opened' : '.view'), $subject, (int) $record->getKey(), context: $context);
+        } catch (\Throwable $e) {
+            Log::warning('activity_audit_staff_open_failed', ['exception_type' => $e::class]);
+        }
     }
 
     // No request bodies, arbitrary metadata, raw IPs, secrets or exception messages.

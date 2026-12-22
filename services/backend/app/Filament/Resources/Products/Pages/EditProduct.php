@@ -27,12 +27,43 @@ class EditProduct extends EditRecord
     protected array $productAttributesData = [];
     protected ?string $manufacturerName = null;
 
+    #[\Livewire\Attributes\Locked]
+    public string $openedProductVersion = '';
+
+    public function hasDatabaseTransactions(): bool
+    {
+        return true;
+    }
+
+    private function productVersion(Product $product): string
+    {
+        // The separate immutable 1C-code guard remains authoritative for that field.
+        $attributes = \Illuminate\Support\Arr::except($product->getRawOriginal(), ['external_id', 'updated_at']);
+        ksort($attributes);
+
+        return hash('sha256', serialize($attributes));
+    }
+
+    protected function beforeValidate(): void
+    {
+        $fresh = Product::lockForUpdate()->findOrFail($this->record->getKey());
+        if (! hash_equals($this->openedProductVersion, $this->productVersion($fresh))) {
+            Notification::make()->title('Карточка изменилась после открытия')
+                ->body('Ваши данные сохранены в форме. Откройте актуальную карточку в другой вкладке и сравните изменения.')
+                ->warning()->persistent()->send();
+            throw ValidationException::withMessages(['data.name' => 'Карточка изменилась. Сравните с актуальной версией перед сохранением.']);
+        }
+    }
+
     public function mount(int|string $record): void
     {
         parent::mount($record);
+        $this->openedProductVersion = $this->productVersion($this->getRecord());
         if ($this->getRecord()->isVariant() && $this->getRecord()->parentProduct !== null) {
             $this->redirect(ProductResource::getUrl('edit', ['record' => $this->getRecord()->parentProduct]));
+            return;
         }
+        app(\App\Services\Audit\ActivityAudit::class)->staffRecordOpened($this->getRecord(), true);
     }
 
     protected function getFormActions(): array
@@ -425,6 +456,7 @@ class EditProduct extends EditRecord
             }
 
             $product->flushCache();
+            $this->openedProductVersion = $this->productVersion($product->fresh());
 
         }
     }
