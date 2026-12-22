@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID, randomFillSync } from 'node:crypto';
 const source = readFileSync(new URL('../../services/backend/resources/views/filament/editing-presence.blade.php', import.meta.url),'utf8')
  .split('<script>')[1].split('</script>')[0]
- .replace('@js($presenceResources)',JSON.stringify([{slug:'products',url:'https://example.test/office/products',product:true}]))
+ .replace('@js($presenceResources)',JSON.stringify([{slug:'products',url:'https://example.test/office/products',product:true},{slug:'orders',url:'https://example.test/office/orders',actions:['index','view','edit']}]))
  .replace('@js($presencePages)',JSON.stringify([{slug:'dashboard',url:'https://example.test/office'}]))
  .replace("@js((string) auth('web')->id())",'"17"')
  .replace("@js(url('/office/editing-presence'))",'"https://example.test/office/editing-presence"');
@@ -74,4 +74,16 @@ test('canonical view URL without /view suffix names the actual record; list stay
  assert.equal(t.requests[0].editing.length,0);
  t.location.href='https://example.test/office/products';t.location.pathname='/office/products';
  await t.tick();assert.equal(t.requests[1].page.action,'index');assert.equal(t.requests[1].editing.length,0);
+});
+
+test('N03 target query selects ViewOrder, explicit edit remains edit',async()=>{
+ const t=setup(()=>[]);
+ t.location.href='https://example.test/office/orders/713?staff_notification=1';t.location.pathname='/office/orders/713';
+ await t.tick();
+ assert.deepEqual(JSON.parse(JSON.stringify(t.requests[0].page)),{kind:'resource',resource:'orders',action:'view',record:'713'});
+ assert.deepEqual(JSON.parse(JSON.stringify(t.requests[0].editing)),[]);
+ t.location.href='https://example.test/office/orders/713/edit';t.location.pathname='/office/orders/713/edit';
+ await t.tick();
+ assert.deepEqual(JSON.parse(JSON.stringify(t.requests[1].page)),{kind:'resource',resource:'orders',action:'edit',record:'713'});
+ assert.deepEqual(JSON.parse(JSON.stringify(t.requests[1].editing)),[{resource:'orders',record:'713'}]);
 });

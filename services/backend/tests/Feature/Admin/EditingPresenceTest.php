@@ -78,6 +78,7 @@ class EditingPresenceTest extends TestCase
   $this->actingAs($a,'web')->postJson('/office/editing-presence',$this->payload($products->first(),(string)Str::uuid()))->assertOk();
   $this->actingAs($b,'web');
   $measure=function($count)use($products,$slug,$b){
+   $this->actingAs($b->fresh(),'web');
    \Illuminate\Support\Facades\DB::enableQueryLog();
    \Illuminate\Support\Facades\DB::flushQueryLog();
    $this->postJson('/office/editing-presence',['actor_id'=>(string)$b->id,'window_id'=>(string)Str::uuid(),'targets'=>$products->take($count)->map(fn($p)=>['resource'=>$slug,'record'=>(string)$p->id])->values()->all()])->assertOk();
@@ -85,7 +86,9 @@ class EditingPresenceTest extends TestCase
    \Illuminate\Support\Facades\DB::disableQueryLog();
    return count($queries);
   };
+  $measure(1); // Warm the same model/permission paths before both measured requests.
   $one=$measure(1);$many=$measure(30);
+  fwrite(STDOUT, " P01 presence SQL: 1 object={$one}, 30 objects={$many} \n");
   $this->assertLessThanOrEqual($one+2,$many);
  }
 
