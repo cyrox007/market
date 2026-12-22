@@ -227,8 +227,16 @@ final class StaffNotifications
             try {
                 $attempt = $this->resolveDelivery($row);
             } catch (Throwable $failure) {
-                // Вызов канала ещё не начинался: повтор безопасен.
-                $this->recordFailure($row, $failure);
+                // Вызов канала ещё не начинался: нет неопределённой внешней
+                // отправки. Локальный сбой повторяется не больше MAX_ATTEMPTS.
+                if ($failure instanceof PermanentDeliveryFailure) {
+                    $row->update(['failed_at' => now(), 'attempts' => $row->attempts + 1]);
+                    logger()->warning('Неустранимая без вмешательства ошибка подготовки служебной доставки', [
+                        'id' => $row->id, 'failure_type' => $failure::class,
+                    ]);
+                } else {
+                    $this->recordFailure($row, $failure);
+                }
                 $row->update($this->clearLease());
 
                 return null;
@@ -263,7 +271,11 @@ final class StaffNotifications
                 return true;
             }
 
-            if ($failure instanceof RetryableDeliveryFailure) {
+            if ($failure instanceof PermanentDeliveryFailure) {
+                // Достоверно локальный/конфигурационный отказ: повторять только
+                // после исправления причины и явного reopen, без uncertain.
+                $row->update(['failed_at' => now()] + $this->clearLease());
+            } elseif ($failure instanceof RetryableDeliveryFailure) {
                 $row->update([
                     'available_at' => now()->addMinutes(2 ** $row->attempts),
                     'failed_at' => $row->attempts >= self::MAX_ATTEMPTS ? now() : null,

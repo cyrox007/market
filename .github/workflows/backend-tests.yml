@@ -133,14 +133,16 @@ jobs:
             docker exec "${{ job.services.redis.id }}" sh -c 'for db in 0 1; do redis-cli -n "$db" --scan --pattern "*market-staff-browser-limiter:*" | while IFS= read -r key; do redis-cli -n "$db" del "$key" >/dev/null; done; done'
           }
           reset_browser_budget
+          browser_failed=0
           if ! node tests/Manual/p01-presence-browser.mjs; then
             tail -80 /tmp/market-admin-browser-server.log
-            exit 1
-          fi
-          reset_browser_budget
-          if ! node tests/Manual/staff-notification-center-browser.mjs; then
-            tail -80 /tmp/market-admin-browser-server.log
-            exit 1
+            browser_failed=1
+          else
+            reset_browser_budget
+            if ! node tests/Manual/staff-notification-center-browser.mjs; then
+              tail -80 /tmp/market-admin-browser-server.log
+              browser_failed=1
+            fi
           fi
           reset_browser_budget
           export STAFF_MAIL_SMOKE=1
@@ -155,7 +157,11 @@ jobs:
             sleep 0.1
           done
           test -s "$ready"
-          node tests/Manual/staff-mail-browser.mjs
+          if ! node tests/Manual/staff-mail-browser.mjs; then
+            tail -80 /tmp/market-admin-browser-server.log
+            browser_failed=1
+          fi
+          test "$browser_failed" -eq 0
 
       - name: Upload staff center browser evidence
         if: always()

@@ -136,7 +136,8 @@ if (PHP_SAPI === 'cli-server') {
     $response = $kernel->handle($request);
     // Один безопасный диагноз стенда: не печатаем сообщение, SQL,
     // cookies, трассу, заголовки запроса или содержимое ответа.
-    if ($response->getStatusCode() === 500 && $request->isMethod('GET') && $request->is('office/staff-notifications/unread')) {
+    if ($response->getStatusCode() === 500) {
+        $unread = $request->isMethod('GET') && $request->is('office/staff-notifications/unread');
         $error = $response->exception ?? null;
         $projectRoot = realpath(__DIR__.'/../..').DIRECTORY_SEPARATOR;
         $relativeLocation = static function (string $file, int $line) use ($projectRoot): string {
@@ -165,8 +166,8 @@ if (PHP_SAPI === 'cli-server') {
             ];
         }
         $entry = json_encode(['status' => 500, 'exception' => $trace], JSON_INVALID_UTF8_SUBSTITUTE);
-        error_log('STAFF_SMOKE_UNREAD_500 '.$entry);
-        $artifact = '/tmp/staff-notifications-browser/unread-500.ndjson';
+        error_log(($unread ? 'STAFF_SMOKE_UNREAD_500 ' : 'STAFF_SMOKE_HTTP_500 ').$entry);
+        $artifact = '/tmp/staff-notifications-browser/'.($unread ? 'unread' : 'http').'-500.ndjson';
         if (is_dir(dirname($artifact)) && (! is_file($artifact) || filesize($artifact) < 32768)) {
             file_put_contents($artifact, $entry.PHP_EOL, FILE_APPEND | LOCK_EX);
         }

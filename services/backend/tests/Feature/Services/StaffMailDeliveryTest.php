@@ -72,7 +72,8 @@ final class StaffMailDeliveryTest extends TestCase
 
     private function recoverAndWork(): void
     {
-        app(StaffNotifications::class)->recover();
+        $result = app(StaffNotifications::class)->recover();
+        $this->assertSame(['events', 'deliveries'], array_keys($result));
         $this->work();
     }
 
@@ -176,4 +177,49 @@ final class StaffMailDeliveryTest extends TestCase
         $this->assertNotNull(StaffNotificationDelivery::query()->whereNull('uncertain_at')->sole()->skipped_at);
         $this->assertDatabaseCount('staff_notification_deliveries', 2);
     }
+    public function test_permanent_local_mail_failure_stops_until_controlled_reopen(): void
+    {
+        $this->recipient();
+        $this->enqueueOrder();
+        $delivery = StaffNotificationDelivery::sole();
+        $this->mock(MailEventService::class)->shouldReceive('sendStaffNotification')->once()
+            ->andThrow(new \App\Services\StaffNotifications\PermanentDeliveryFailure('Локальный отказ'));
+        $this->work();
+        $row = $delivery->fresh();
+        $this->assertSame(1, (int) $row->attempts);
+        $this->assertNotNull($row->failed_at);
+        $this->assertNull($row->uncertain_at);
+        $this->assertNull($row->sent_at);
+        $this->travel(2)->hours();
+        $this->recoverAndWork();
+        $this->assertSame(1, (int) $delivery->fresh()->attempts);
+        // Только явное решение после устранения причины.
+        $this->assertTrue(app(StaffNotifications::class)->reopenDelivery($delivery->id));
+        $this->assertNull($delivery->fresh()->failed_at);
+    }
+
+    public function test_prepare_exception_never_calls_transport_and_has_bounded_attempts(): void
+    {
+        $this->recipient();
+        $channel = $this->mock(\App\Services\StaffNotifications\ContextualDeliveryChannel::class);
+        $channel->shouldReceive('accepts')->andReturn(true);
+        $channel->shouldReceive('prepare')->times(5)->andThrow(new RuntimeException('Синтетический отказ подготовки'));
+        $channel->shouldReceive('send')->never();
+        config(['staff_notifications.channels.mail' => \App\Services\StaffNotifications\ContextualDeliveryChannel::class]);
+        $this->enqueueOrder();
+        $delivery = StaffNotificationDelivery::sole();
+        for ($attempt = 1; $attempt <= 5; $attempt++) {
+            $this->work();
+            $row = $delivery->fresh();
+            $this->assertSame($attempt, (int) $row->attempts);
+            $this->assertNull($row->uncertain_at);
+            $this->assertNull($row->sent_at);
+            $this->assertSame($attempt === 5, $row->failed_at !== null);
+            $this->travel(40)->minutes();
+            $result = app(StaffNotifications::class)->recover();
+            $this->assertSame(['events' => 0, 'deliveries' => $attempt === 5 ? 0 : 1], $result);
+        }
+        $this->assertSame(0, Queue::size());
+    }
+
 }

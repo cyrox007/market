@@ -5,6 +5,7 @@ namespace Tests\Unit\Services;
 use App\Services\Mail\MailDeliveryException;
 use App\Services\Mail\StaffSmtpTransport;
 use App\Services\StaffNotifications\RetryableDeliveryFailure;
+use App\Services\StaffNotifications\PermanentDeliveryFailure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Mailer\Transport\Smtp\SmtpTransport;
@@ -76,6 +77,23 @@ final class StaffSmtpTransportTest extends TestCase
                 proc_terminate($process);
             }
             proc_close($process);
+        }
+    }
+
+    public function test_rejects_invalid_envelope_before_any_transport_attempt(): void
+    {
+        $channel = new StaffSmtpTransport(new SmtpTransport(), 'employee@example.test');
+        $message = (new Email)->from('store@example.test')->to('other@example.test')
+            ->subject('Синтетическое письмо')->text('Синтетическое содержимое');
+
+        try {
+            $channel->send($message);
+            self::fail('Неожиданный получатель должен быть отклонён до подключения SMTP.');
+        } catch (PermanentDeliveryFailure $failure) {
+            self::assertNull($failure->getPrevious());
+            self::assertStringNotContainsString('example.test', $failure->getMessage());
+            self::assertTrue($channel->confirmedNotSent());
+            self::assertFalse($channel->accepted());
         }
     }
 }

@@ -3,6 +3,8 @@
 namespace App\Services\Mail;
 
 use App\Services\StaffNotifications\RetryableDeliveryFailure;
+use App\Services\StaffNotifications\PermanentDeliveryFailure;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use Symfony\Component\Mailer\Envelope;
 use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
 use Symfony\Component\Mailer\SentMessage;
@@ -35,11 +37,15 @@ final class StaffSmtpTransport implements TransportInterface
 
     public function send(RawMessage $message, ?Envelope $envelope = null): ?SentMessage
     {
-        $envelope ??= Envelope::create($message);
+        try {
+            $envelope ??= Envelope::create($message);
+        } catch (\Throwable) {
+            throw new PermanentDeliveryFailure('Некорректный конверт служебного письма.');
+        }
         $recipients = $envelope->getRecipients();
         if (count($recipients) !== 1 || $recipients[0]->getAddress() !== $this->recipientEmail) {
             // Включая глобальную переадресацию или добавление CC/BCC.
-            throw new RetryableDeliveryFailure('Некорректный получатель служебного письма.');
+            throw new PermanentDeliveryFailure('Некорректный получатель служебного письма.');
         }
 
         try {
@@ -48,18 +54,27 @@ final class StaffSmtpTransport implements TransportInterface
             $this->smtp->setRestartThreshold(PHP_INT_MAX);
             $stream = $this->smtp->getStream();
             if (! $stream instanceof SocketStream) {
-                throw new RetryableDeliveryFailure('Требуется сетевой SMTP.');
+                throw new PermanentDeliveryFailure('Требуется сетевой SMTP.');
             }
             $stream->setTimeout(max(0.1, min($stream->getTimeout(), 10.0)));
-            $this->smtp->start();
         } catch (\Throwable) {
+            throw new PermanentDeliveryFailure('Некорректная конфигурация SMTP.');
+        }
+
+        try {
+            $this->smtp->start();
+        } catch (TransportExceptionInterface) {
             throw new RetryableDeliveryFailure('SMTP недоступен до передачи письма.');
+        } catch (\Throwable) {
+            throw new PermanentDeliveryFailure('Невозможно начать SMTP-сеанс.');
         }
 
         $this->confirmedNotSent = false;
         try {
             $sent = $this->smtp->send($message, $envelope);
             $this->accepted = $sent !== null;
+            $this->confirmedNotSent = $sent === null;
+
             return $sent;
         } catch (UnexpectedResponseException $failure) {
             // Явный отрицательный ответ SMTP (включая ответ на завершение DATA).

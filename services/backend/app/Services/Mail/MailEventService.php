@@ -8,6 +8,7 @@ use App\Models\Mail\MailEventTemplate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use App\Services\StaffNotifications\RetryableDeliveryFailure;
+use App\Services\StaffNotifications\PermanentDeliveryFailure;
 use Symfony\Component\Mailer\Transport\Smtp\SmtpTransport;
 
 class MailEventService
@@ -235,7 +236,7 @@ class MailEventService
             $event = MailEvent::findByCode($eventCode);
             $template = $event?->category === 'transactional' ? $event->getActiveTemplate() : null;
             if (! $template) {
-                throw new RetryableDeliveryFailure('Служебный шаблон недоступен.');
+                throw new PermanentDeliveryFailure('Служебный шаблон недоступен.');
             }
             $rendered = $template->replaceVariables($variables, html: true);
             // Ссылку добавляет сервер, а не редактируемый шаблон. Видимый URL
@@ -248,13 +249,17 @@ class MailEventService
             $mailer = $manager->mailer((string) config('staff_notifications.mailer', 'smtp'));
             $transport = $mailer->getSymfonyTransport();
             if (! $transport instanceof SmtpTransport) {
-                throw new RetryableDeliveryFailure('Служебный канал требует прямой SMTP.');
+                throw new PermanentDeliveryFailure('Служебный канал требует прямой SMTP.');
             }
             $staffTransport = new StaffSmtpTransport($transport, $recipientEmail);
             $mailer->setSymfonyTransport($staffTransport);
+        } catch (\Illuminate\Database\QueryException) {
+            // Временный сбой обращения к шаблону до передачи безопасно повторить.
+            throw new RetryableDeliveryFailure('Не удалось прочитать служебный шаблон.');
         } catch (\Throwable) {
-            // До вызова транспорта письмо не могло быть принято.
-            throw new RetryableDeliveryFailure('Не удалось подготовить служебное письмо.');
+            // Ошибка конфигурации/шаблона/подготовки требует исправления,
+            // а не автоматического повторения одного и того же письма.
+            throw new PermanentDeliveryFailure('Не удалось подготовить служебное письмо.');
         }
 
         try {
@@ -266,16 +271,19 @@ class MailEventService
                     );
                 });
             if ($sent === null) {
-                throw new RetryableDeliveryFailure('Отправка служебного письма отменена.');
+                throw new PermanentDeliveryFailure('Отправка служебного письма отменена.');
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $failure) {
             // Например, Laravel listener после SMTP/250 может завершиться
             // ошибкой. Транспорт уже принял письмо: не повторять его.
             if ($staffTransport->accepted()) {
                 return;
             }
             if ($staffTransport->confirmedNotSent()) {
-                throw new RetryableDeliveryFailure('SMTP подтвердил непринятие служебного письма.');
+                if ($failure instanceof RetryableDeliveryFailure) {
+                    throw new RetryableDeliveryFailure('SMTP подтвердил непринятие служебного письма.');
+                }
+                throw new PermanentDeliveryFailure('Служебное письмо не передано SMTP.');
             }
             // Без original exception: текст/trace SMTP может содержать адрес,
             // тело и секреты. После начала передачи исход может быть неизвестен.

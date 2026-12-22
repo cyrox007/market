@@ -41,6 +41,14 @@ if ($mode === 'reject-connection') {
                 $count++;
                 $readingData = false;
                 if ($mode === 'drop-ack') {
+                    // Закрываем направление, в котором сервер возвращает ACK.
+                    // Продолжаем читать RSET/QUIT до закрытия клиента: не
+                    // провоцируем постороннюю ошибку записи в закрытый socket
+                    // при штатной попытке Symfony очистить SMTP-сеанс.
+                    stream_socket_shutdown($client, STREAM_SHUT_WR);
+                    while (fgets($client) !== false) {
+                        // Ничего не сохранять и не отвечать.
+                    }
                     break;
                 }
                 $respond(match ($mode) {

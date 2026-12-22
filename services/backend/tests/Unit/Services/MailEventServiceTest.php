@@ -6,6 +6,9 @@ use App\Models\Mail\MailEvent;
 use App\Models\Mail\MailEventLog;
 use App\Models\Mail\MailEventTemplate;
 use App\Services\Mail\MailEventService;
+use App\Services\StaffNotifications\PermanentDeliveryFailure;
+use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
@@ -158,5 +161,59 @@ class MailEventServiceTest extends TestCase
         $this->assertStringContainsString('ORD123', $log->body);
         $this->assertStringNotContainsString('{{name}}', $log->subject);
         $this->assertStringNotContainsString('{{order_number}}', $log->body);
+    }
+
+    public function test_staff_mail_disabled_template_is_permanent_without_mail_event_log(): void
+    {
+        $event = MailEvent::where('code', 'order.created.manager')->firstOrFail();
+        $event->templates()->update(['is_active' => false]);
+
+        $this->expectException(PermanentDeliveryFailure::class);
+        try {
+            $this->sendSyntheticStaffMail();
+        } finally {
+            $this->assertSame(0, MailEventLog::count());
+        }
+    }
+
+    public function test_staff_mail_non_smtp_transport_is_permanent_without_mail_event_log(): void
+    {
+        config(['staff_notifications.mailer' => 'array']);
+
+        $this->expectException(PermanentDeliveryFailure::class);
+        try {
+            $this->sendSyntheticStaffMail();
+        } finally {
+            $this->assertSame(0, MailEventLog::count());
+        }
+    }
+
+    public function test_staff_mail_cancelled_before_transport_is_permanent(): void
+    {
+        config([
+            'staff_notifications.mailer' => 'smtp',
+            'mail.mailers.smtp' => [
+                'transport' => 'smtp',
+                'host' => '127.0.0.1',
+                'port' => 1,
+                'timeout' => 1,
+            ],
+            'mail.from' => ['address' => 'store@example.test', 'name' => 'Магазин'],
+        ]);
+        Event::listen(MessageSending::class, static fn () => false);
+
+        $this->expectException(PermanentDeliveryFailure::class);
+        $this->sendSyntheticStaffMail();
+    }
+
+    private function sendSyntheticStaffMail(): void
+    {
+        $this->service->sendStaffNotification(
+            'order.created.manager',
+            'employee@example.test',
+            ['order_number' => 'TEST-1', 'order_date' => '22.12.2026 12:00'],
+            'http://127.0.0.1/office/orders/1',
+            'synthetic-mail:mail',
+        );
     }
 }
