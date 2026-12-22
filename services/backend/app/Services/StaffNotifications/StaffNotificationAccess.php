@@ -74,6 +74,15 @@ final class StaffNotificationAccess
         return $this->registeredType($type) instanceof LinksStaffNotificationTarget;
     }
 
+    public function targetLabel(string $code): ?string
+    {
+        $type = $this->registeredType($code);
+
+        return $type instanceof LinksStaffNotificationTarget
+            ? ($type->definition()['action'] ?? 'Открыть объект')
+            : null;
+    }
+
     /** Проверяет тот же доступ к объекту до формирования доверенной цели. */
     public function linkedTarget(StaffNotificationEvent $event, User $user): ?StaffNotificationTarget
     {

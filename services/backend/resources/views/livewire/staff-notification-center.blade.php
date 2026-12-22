@@ -295,7 +295,7 @@
                                     wire:click="openTarget('{{ $record->id }}')"
                                     wire:loading.attr="disabled"
                                 >
-                                    Открыть объект
+                                    {{ $targetTypes[$record->type] }}
                                 </x-filament::button>
                             @endif
                         </div>

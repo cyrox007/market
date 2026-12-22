@@ -89,12 +89,17 @@ if (PHP_SAPI === 'cli-server') {
     $app->afterBootstrapping(LoadConfiguration::class, static function (): void {
         // AppServiceProvider уже в boot() создаёт RateLimiter; настраиваем его до загрузки провайдеров.
         // Сессии и их блокировки по-прежнему используют SQLite.
+        // Независимые процессы Chromium не должны наследовать счётчики входа
+        // предыдущего теста. В пределах одного сценария лимиты остаются штатными,
+        // включая повторный вход и несколько вкладок.
+        $scenario = (string) ($_SERVER['HTTP_X_STAFF_SMOKE_SCENARIO'] ?? '');
+        $suffix = preg_match('/\A[1-6]\z/', $scenario) === 1 ? $scenario : 'admin-session';
         config([
             'database.redis.client' => 'predis',
             'cache.stores.staff-smoke-limiter' => [
                 'driver' => 'redis',
                 'connection' => 'cache',
-                'prefix' => 'market-staff-browser-limiter:',
+                'prefix' => 'market-staff-browser-limiter:'.$suffix.':',
             ],
             'cache.limiter' => 'staff-smoke-limiter',
         ]);
@@ -200,6 +205,24 @@ if (($argv[1] ?? null) === 'reset-unread') {
     User::query()->where('email', 'admin-session-smoke@example.test')->sole()
         ->unreadNotifications()->update(['read_at' => now()]);
 
+    exit(0);
+}
+if (in_array($argv[1] ?? null, ['unsubscribe-orders', 'subscribe-orders'], true)) {
+    $operator = User::query()->where('email', 'admin-session-smoke@example.test')->sole();
+    app(\App\Services\StaffNotifications\StaffNotificationSubscriptions::class)->setEnabled(
+        $operator, 'order.created', $argv[1] === 'subscribe-orders'
+    );
+    exit(0);
+}
+if (($argv[1] ?? null) === 'new-order') {
+    $event = DB::transaction(static function () {
+        $order = \App\Models\Order\Order::factory()->create();
+
+        return app(StaffNotifications::class)->register('order.created', (string) $order->id, ['order_id' => $order->id]);
+    });
+    app(StaffNotifications::class)->processEvent($event->id);
+    $order = \App\Models\Order\Order::findOrFail($event->payload['order_id']);
+    echo json_encode(['id' => $order->id, 'number' => $order->number], JSON_THROW_ON_ERROR);
     exit(0);
 }
 $product = Product::query()->where('sku', 'ADMIN-SESSION-SMOKE')->sole();

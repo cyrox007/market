@@ -11,7 +11,7 @@ if (!selectedScenario) {
   // A rejected Playwright waiter or a stuck browser must never hide the other
   // regressions. Use the same Laravel stand, but isolate each browser process.
   const failed = [];
-  for (const id of [1, 2, 3, 4, 5]) {
+  for (const id of [1, 2, 3, 4, 5, 6]) {
     const result = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], {
       env: { ...process.env, STAFF_BROWSER_SCENARIO: String(id) },
       stdio: 'inherit',
@@ -22,10 +22,10 @@ if (!selectedScenario) {
       console.error('FAIL: процесс Chromium #' + id, result.error ?? result.signal ?? result.status);
     }
   }
-  assert.deepEqual(failed, [], 'Независимые сценарии Chromium должны пройти все пять проверок.');
+  assert.deepEqual(failed, [], 'Независимые сценарии Chromium должны пройти все шесть проверок.');
   process.exit(0);
 }
-assert([1, 2, 3, 4, 5].includes(selectedScenario), 'Неизвестный сценарий Chromium.');
+assert([1, 2, 3, 4, 5, 6].includes(selectedScenario), 'Неизвестный сценарий Chromium.');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
 const helper = 'tests/Manual/AdminSessionBrowserFixture.php';
 const fixture = 'tests/Manual/StaffNotificationCenterBrowserFixture.php';
@@ -55,7 +55,10 @@ async function scenario(name, seed, run) {
       execFileSync('php', [fixture, 'reset-unread']);
       execFileSync('php', [fixture, ...seed]);
     }
-    context = await browser.newContext({ viewport: { width: 1440, height: 950 } });
+    context = await browser.newContext({
+      viewport: { width: 1440, height: 950 },
+      extraHTTPHeaders: { 'X-Staff-Smoke-Scenario': String(selectedScenario) },
+    });
     const page = await context.newPage();
     const trigger = page.getByTestId('staff-notifications-trigger');
     // Filament's teleported outer wrapper has a zero-sized box; its native fixed window is visible.
@@ -861,6 +864,72 @@ try {
     assert.equal(otherAttempts(), afterRefusal, 'Отклонённая перезагрузка не запускает цикл 419.');
     assert.equal(refusedNavigations, 0);
     assert.equal(maxOtherInFlight(), 1, 'Один компонент не запускает параллельные чтения счётчика.');
+
+  });
+  await scenario('N03: новый заказ, подписка, история и переход', null, async ({ page, trigger, tray, rows, waitBadge }) => {
+    execFileSync('php', [fixture, 'reset-unread']);
+    const seedOrder = () => JSON.parse(execFileSync('php', [fixture, 'new-order'], { encoding: 'utf8' }));
+    const first = seedOrder();
+    await page.reload();
+    await waitBadge(1);
+    await trigger.click();
+    await tray.waitFor({ state: 'visible' });
+    const row = rows.filter({ hasText: first.number });
+    await row.waitFor();
+    await page.screenshot({ path: artifacts + '/n03-order.png' });
+    execFileSync('php', [fixture, 'unsubscribe-orders']);
+    const ignored = seedOrder();
+    await page.reload();
+    await waitBadge(1);
+    await trigger.click();
+    await tray.waitFor({ state: 'visible' });
+    await row.waitFor();
+    assert.equal(await rows.filter({ hasText: ignored.number }).count(), 0);
+    execFileSync('php', [fixture, 'subscribe-orders']);
+    const second = seedOrder();
+    await page.reload();
+    await waitBadge(2);
+    await trigger.click();
+    await tray.waitFor({ state: 'visible' });
+    const newest = rows.filter({ hasText: second.number });
+    await newest.waitFor();
+    const mark = page.waitForResponse(item => calls(item.request(), 'markRead'));
+    await newest.getByTestId('staff-notification-read').click();
+    assert.equal((await mark).status(), 200);
+    await waitBadge(1);
+    await Promise.all([
+      page.waitForURL(url => url.pathname === '/office/orders/' + second.id && url.searchParams.get('staff_notification') === '1'),
+      newest.getByTestId('staff-notification-target').click(),
+    ]);
+    await page.screenshot({ path: artifacts + '/n03-order-target.png' });
+    const targetUrl = page.url();
+    await page.context().clearCookies();
+    await page.goto(targetUrl);
+    await page.waitForURL(url => url.pathname.endsWith('/login'));
+    await page.locator('input[type=email]').fill('admin-session-smoke@example.test');
+    await page.locator('input[type=password]').fill('browser-smoke-only');
+    const loginResponses = [];
+    const observeLogin = response => {
+      if (calls(response.request(), 'authenticate')) loginResponses.push(response.status());
+    };
+    page.on('response', observeLogin);
+    try {
+      await Promise.all([
+        page.waitForURL(url => url.pathname === '/office/orders/' + second.id && url.searchParams.get('staff_notification') === '1'),
+        page.locator('form button[type=submit]').click(),
+      ]);
+    } catch (error) {
+      console.error('N03 повторный вход:', JSON.stringify({
+        path: new URL(page.url()).pathname,
+        statuses: loginResponses,
+        alerts: (await page.getByRole('alert').allTextContents()).map(text => text.trim().slice(0, 200)),
+      }));
+      await page.screenshot({ path: artifacts + '/n03-login-failure.png' });
+      throw error;
+    } finally {
+      page.off('response', observeLogin);
+    }
+    await page.screenshot({ path: artifacts + '/n03-order-login-return.png' });
 
   });
   if (failures.length) throw new AggregateError(failures, 'Не прошли проверки Chromium: ' + failures.map(item => item.message).join('; '));

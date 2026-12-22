@@ -1,6 +1,9 @@
 <?php
 
 use App\Models\User;
+use App\Models\ActivityAuditEvent;
+use App\Filament\Resources\ActivityAudit\ActivityAuditResource;
+use App\Services\StaffNotifications\StaffNotifications;
 use App\Models\Product\Product;
 use App\Models\Order\Order;
 use Illuminate\Contracts\Console\Kernel;
@@ -17,31 +20,32 @@ if (getenv('ADMIN_SESSION_BROWSER_SMOKE') !== '1' || ! $app->environment('local'
     || ! str_ends_with(DB::connection()->getDatabaseName(), '/market-admin-session-smoke.sqlite')) {
     throw new RuntimeException('Требуется изолированная локальная база сценария.');
 }
+if (! config('activity_audit.enabled')) { throw new RuntimeException('P01 browser requires enabled audit.'); }
+if (($argv[1] ?? '') === 'state') {
+    $product = Product::findOrFail((int) $argv[2]);
+    $order = Order::findOrFail((int) $argv[3]);
+    $events = fn (string $subject, int $id) => ActivityAuditEvent::query()->where('subject_type', $subject)->where('subject_id', $id)->where('event_type', $subject.'.updated')->orderBy('created_at')->get()->map(fn ($event) => $event->only(['actor_id','actor_type','source','result','details']))->all();
+    echo json_encode(['name'=>$product->name,'contact_name'=>$order->contact_name,'product_events'=>$events('product',$product->id),'order_events'=>$events('order',$order->id)], JSON_THROW_ON_ERROR);
+    exit(0);
+}
 $a = User::factory()->create(['name' => 'P01 Анна', 'email' => 'p01-a@example.test', 'password' => 'browser-smoke-only']);
 $b = User::factory()->create(['name' => 'P01 Борис', 'email' => 'p01-b@example.test', 'password' => 'browser-smoke-only']);
-// Production seeds this permission dictionary entry. The isolated browser
-// database uses migrate without seed; ProductCollectionPolicy checks its existence
-// for manager navigation. Create the permission, but do not grant it.
 Permission::findOrCreate('viewAny product_collections', 'web');
 $manager = Role::findOrCreate('manager', 'web');
 $editor = Role::findOrCreate('editor', 'web');
-// Isolated fixture: the roles provide panel admission only; the precise
-// record permissions are granted to the test users below.
 $manager->syncPermissions([]);
 $editor->syncPermissions([]);
 $a->assignRole($manager);
-$b->assignRole($editor);
-foreach (['viewAny products', 'view products', 'update products', 'viewAny orders', 'view orders'] as $name) {
+$b->assignRole($manager, $editor);
+foreach (['viewAny products', 'view products', 'update products', 'viewAny orders', 'view orders', 'update orders'] as $name) {
     $permission = Permission::findOrCreate($name, 'web');
     $a->givePermissionTo($permission);
     $b->givePermissionTo($permission);
 }
-if ($a->can('viewAny product_collections') || $b->can('viewAny product_collections')) {
-    throw new RuntimeException('P01 fixture must not grant access to unrelated product collections.');
-}
-if ($a->can('update orders') || $b->can('update orders')) {
-    throw new RuntimeException('P01 fixture must have read-only access to orders for the view scenario.');
-}
+if ($a->can('viewAny product_collections') || $b->can('viewAny product_collections')) { throw new RuntimeException('P01 fixture must not grant access to unrelated product collections.'); }
 $product = Product::factory()->create(['name' => 'P01 товар']);
-$order = Order::factory()->create();
-echo json_encode(['product' => $product->id, 'order' => $order->id], JSON_THROW_ON_ERROR);
+$order = Order::factory()->create(['contact_name'=>'P01 покупатель','contact_phone'=>'+79001234567','contact_email'=>'p01-customer@example.test','comment'=>'P01 исходный комментарий']);
+$notifications = app(StaffNotifications::class);
+$event = $notifications->register('order.created', (string) $order->id, ['order_id'=>$order->id]);
+$notifications->processEvent($event->id);
+echo json_encode(['product'=>$product->id,'order'=>$order->id,'number'=>$order->number,'actor'=>$a->id,'journal'=>ActivityAuditResource::getUrl('index', ['tableFilters'=>['order'=>['id'=>$order->id]]], panel:'admin_sv')], JSON_THROW_ON_ERROR);

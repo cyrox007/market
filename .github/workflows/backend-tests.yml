@@ -101,6 +101,7 @@ jobs:
           CACHE_STORE: database
           QUEUE_CONNECTION: sync
           MAIL_MAILER: array
+          ACTIVITY_AUDIT_ENABLED: 'true'
           OPERATOR_DIAGNOSTICS_ENABLED: 'true'
         run: |
           set -euo pipefail

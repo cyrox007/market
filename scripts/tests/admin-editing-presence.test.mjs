@@ -9,15 +9,15 @@ const source = readFileSync(new URL('../../services/backend/resources/views/fila
  .replace('@js($presencePages)',JSON.stringify([{slug:'dashboard',url:'https://example.test/office'}]))
  .replace("@js((string) auth('web')->id())",'"17"')
  .replace("@js(url('/office/editing-presence'))",'"https://example.test/office/editing-presence"');
-function setup(all,{randomUUIDAvailable=true}={}) {
+function setup(all,{randomUUIDAvailable=true,transport,remove=()=>{},timers=new Map()}={}) {
  let tick,time=Date.now();const requests=[];const events={},documentEvents={};
- const document={hidden:false,visibilityState:'visible',querySelectorAll:()=>[],querySelector:()=>null,addEventListener(name,fn){documentEvents[name]=fn;}};
- const context={URL,Map,Array,String,JSON,Date:{now:()=>time},crypto:{ ...(randomUUIDAvailable ? {randomUUID} : {}), getRandomValues:randomFillSync },location:{href:'https://example.test/office/products/1/edit',pathname:'/office/products/1/edit'},
+ const document={hidden:false,visibilityState:'visible',querySelectorAll:selector=>selector==='[data-editing-presence]'?[{remove}]:[],querySelector:()=>null,addEventListener(name,fn){documentEvents[name]=fn;}};
+ const context={URL,Map,Array,String,JSON,AbortController,Date:{now:()=>time},crypto:{ ...(randomUUIDAvailable ? {randomUUID} : {}), getRandomValues:randomFillSync },location:{href:'https://example.test/office/products/1/edit',pathname:'/office/products/1/edit'},
  document,
- setInterval(fn){tick=fn;},setTimeout(){},
- fetch:async(url,options)=>{requests.push({...JSON.parse(options.body),_method:options.method});return {ok:true,json:async()=>({records:{}})};},
+ setInterval(fn){tick=fn;},setTimeout(fn,delay){const id=Symbol();timers.set(id,{fn,delay});return id;},clearTimeout(id){timers.delete(id);},
+ fetch:async(url,options)=>{requests.push({...JSON.parse(options.body),_method:options.method});return transport?transport(options):{ok:true,json:async()=>({records:{}})};},
  Livewire:{all},window:{Livewire:true,addEventListener(name,fn){events[name]=fn;}}};
- vm.runInNewContext(source,context);return {tick:()=>tick(),requests,events,documentEvents,document,location:context.location,advance:ms=>{time+=ms;}};
+ vm.runInNewContext(source,context);return {tick:()=>tick(),requests,events,documentEvents,document,location:context.location,advance:ms=>{time+=ms;},timers};
 }
 test('Livewire proxy exposes __instance object and nested offer edit uses $wire.$get',async()=>{
  const wire={$get(name){assert.equal(name,'mountedActions');return [{name:'edit',context:{recordKey:'25'}}];}};
@@ -86,4 +86,49 @@ test('N03 target query selects ViewOrder, explicit edit remains edit',async()=>{
  await t.tick();
  assert.deepEqual(JSON.parse(JSON.stringify(t.requests[1].page)),{kind:'resource',resource:'orders',action:'edit',record:'713'});
  assert.deepEqual(JSON.parse(JSON.stringify(t.requests[1].editing)),[{resource:'orders',record:'713'}]);
+});
+
+test('contact action on the notification view reports editing until modal closes',async()=>{
+ let actions=[];
+ const t=setup(()=>[{name:'orders',$wire:{$get:()=>actions}}]);
+ t.location.href='https://example.test/office/orders/713?staff_notification=1';t.location.pathname='/office/orders/713';
+ actions=[{name:'edit_contacts'}];await t.tick();
+ assert.equal(t.requests[0].page.action,'edit');assert.equal(t.requests[0].page.record,'713');
+ actions=[];await t.tick();
+ assert.equal(t.requests[1].page.action,'view');assert.equal(t.requests[1].editing.length,0);
+});
+test('timeout aborts stalled request, clears obsolete names, and next heartbeat works',async()=>{
+ let attempts=0,removed=0;
+ const t=setup(()=>[],{remove:()=>removed++,transport:({signal})=>{
+  attempts++;if(attempts===1)return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('abort'))));
+  return {ok:true,json:async()=>({records:{},ttl:90})};
+ }});
+ const first=t.tick();await t.tick();assert.equal(attempts,1);
+ [...t.timers.values()].find(x=>x.delay===8000).fn();await first;
+ assert(removed>0);await t.tick();assert.equal(attempts,2);
+});
+test('late response after closing a modal cannot restore the old state',async()=>{
+ let actions=[{name:'edit_contacts'}],finish,removed=0;
+ const t=setup(()=>[{name:'orders',$wire:{$get:()=>actions}}],{remove:()=>removed++,transport:()=>new Promise(resolve=>{finish=resolve;})});
+ t.location.href='https://example.test/office/orders/713';t.location.pathname='/office/orders/713';
+ const first=t.tick();actions=[];finish({ok:true,json:async()=>({records:{},ttl:90})});await first;
+ assert(removed>0);assert([...t.timers.values()].some(x=>x.delay===0));
+ const second=t.tick();finish({ok:true,json:async()=>({records:{},ttl:90})});await second;
+ assert.equal(t.requests[1].page.action,'view');
+});
+
+test('network loss and authorization failure clear presentation and resume without overlap',async()=>{
+ let mode='ok',removed=0;
+ const t=setup(()=>[],{remove:()=>removed++,transport:()=>{
+  if(mode==='network')throw new Error('offline');
+  return {ok:mode==='ok',json:async()=>({records:{},ttl:90})};
+ }});
+ await t.tick();
+ const ttl=[...t.timers.values()].find(x=>x.delay===90000);assert(ttl);
+ const before=removed;ttl.fn();assert(removed>before);
+ mode='network';await t.tick();const afterError=removed;assert(afterError>before);
+ t.events.offline();await t.tick();assert.equal(t.requests.filter(x=>x._method==='POST').length,2);
+ mode='unauthorized';await t.events.online();
+ assert(removed>afterError);
+ mode='ok';await t.tick();assert.equal(t.requests.filter(x=>x._method==='POST').length,4);
 });

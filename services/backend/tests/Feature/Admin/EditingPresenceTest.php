@@ -75,7 +75,7 @@ class EditingPresenceTest extends TestCase
  public function test_product_list_presence_queries_are_bounded():void {
   $products=Product::factory()->count(30)->create();
   $a=$this->operator('Анна');$b=$this->operator('Борис');$slug=ProductResource::getSlug();
-  $this->actingAs($a,'web')->postJson('/office/editing-presence',$this->payload($products->first(),(string)Str::uuid()))->assertOk();
+  foreach($products as $product){$this->actingAs($a->fresh(),'web')->postJson('/office/editing-presence',['actor_id'=>(string)$a->id,'window_id'=>(string)Str::uuid(),'targets'=>[],'page'=>['kind'=>'resource','resource'=>$slug,'action'=>'view','record'=>(string)$product->id]])->assertOk();}
   $this->actingAs($b,'web');
   $measure=function($count)use($products,$slug,$b){
    $this->actingAs($b->fresh(),'web');
@@ -93,6 +93,7 @@ class EditingPresenceTest extends TestCase
  }
 
  public function test_stale_product_form_cannot_overwrite_saved_name():void {
+  config(['activity_audit.enabled'=>true]);
   $a=$this->operator('Анна');$b=$this->operator('Борис');$p=Product::factory()->create(['name'=>'Начальное имя']);
   \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin_sv'));
   $this->actingAs($a,'web');
@@ -100,10 +101,16 @@ class EditingPresenceTest extends TestCase
   $this->actingAs($b,'web');
   $second=\Livewire\Livewire::test(\App\Filament\Resources\Products\Pages\EditProduct::class,['record'=>$p->id]);
   $this->actingAs($a,'web');
-  $first->fillForm(['name'=>'Изменение Анны'])->call('save',false)->assertHasNoFormErrors();
+  \App\Services\Audit\AuditExecutionContext::run(app(\App\Services\Audit\ActivityAudit::class)->context($a),fn()=>$first->fillForm(['name'=>'Изменение Анны'])->call('save',false)->assertHasNoFormErrors());
   $this->actingAs($b,'web');
-  $second->fillForm(['name'=>'Изменение Бориса'])->call('save',false)->assertHasFormErrors(['name'])->assertSet('data.name','Изменение Бориса');
+  \App\Services\Audit\AuditExecutionContext::run(app(\App\Services\Audit\ActivityAudit::class)->context($b),fn()=>$second->fillForm(['name'=>'Изменение Бориса'])->call('save',false)->assertHasFormErrors(['name'])->assertSet('data.name','Изменение Бориса'));
   $this->assertSame('Изменение Анны',$p->fresh()->name);
+  $events=\App\Models\ActivityAuditEvent::query()->where('event_type','product.updated')->where('subject_id',$p->id)->get();
+  $renames=$events->filter(fn($event)=>isset($event->details['changes']['name']));
+  $this->assertCount(1,$renames);
+  $this->assertEquals($a->id,$renames->first()->actor_id);
+  $this->assertEquals(['Начальное имя','Изменение Анны'],$renames->first()->details['changes']['name']);
+  $this->assertFalse($events->contains(fn($event)=>$event->actor_id==$b->id));
  }
 
  public function test_stale_order_contact_version_preserves_first_change():void {
@@ -138,6 +145,44 @@ class EditingPresenceTest extends TestCase
   \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin_sv'));
   $this->assertFalse(\App\Filament\Resources\Orders\OrderResource::canViewAny());
   $this->assertStringContainsString('orders',view('filament.editing-presence')->render());
+ }
+
+ public function test_native_record_gate_and_panel_acl_match_presence_for_custom_staff_permissions():void {
+  $panel=\Filament\Facades\Filament::getPanel('admin_sv');
+  \Filament\Facades\Filament::setCurrentPanel($panel);
+  foreach(['view products','update products','view orders','update orders'] as $name)Permission::findOrCreate($name,'web');
+  $viewer=Role::findOrCreate('viewer','web');$viewer->syncPermissions([]);
+  $custom=Role::findOrCreate('p01_custom_content','web');$custom->syncPermissions(['view products','update products','view orders']);
+  $member=User::factory()->create(['name'=>'Нестандартные права']);$member->assignRole([$viewer,$custom]);
+  $outside=User::factory()->create();$outside->assignRole($custom);
+  $denied=User::factory()->create();$denied->assignRole($viewer);
+  $observer=$this->operator('Наблюдатель');
+  $cases=[ [ProductResource::class,Product::factory()->create(),true], [\App\Filament\Resources\Orders\OrderResource::class,\App\Models\Order\Order::factory()->create(),false] ];
+  foreach($cases as [$resource,$record,$canEdit]){
+   $slug=$resource::getSlug();$id=(string)$record->getKey();$key=$slug.':'.$id;
+   $payload=fn($user,$action,$window)=>['actor_id'=>(string)$user->id,'window_id'=>$window,'targets'=>[],'page'=>['kind'=>'resource','resource'=>$slug,'record'=>$id,'action'=>$action]];
+   foreach([[$member,true,$canEdit,true],[$outside,true,$canEdit,false],[$denied,false,false,true]] as [$actor,$view,$edit,$panelAccess]){
+    $actor=$actor->fresh();$this->actingAs($actor,'web');
+    $this->assertSame($panelAccess,$actor->canAccessPanel($panel));
+    $this->assertSame($view,$resource::canView($record));$this->assertSame($edit,$resource::canEdit($record));
+    $this->assertSame($view,\Illuminate\Support\Facades\Gate::forUser($actor)->allows('view',$record));
+    $this->assertSame($edit,\Illuminate\Support\Facades\Gate::forUser($actor)->allows('update',$record));
+    if(!$panelAccess||!$view){
+     $this->postJson('/office/editing-presence',$payload($actor,'view',(string)Str::uuid()))->assertForbidden();
+     $this->postJson('/office/editing-presence',['actor_id'=>(string)$actor->id,'window_id'=>(string)Str::uuid(),'targets'=>[['resource'=>$slug,'record'=>$id]]])->assertForbidden();
+    }
+    if(!$panelAccess||!$edit)$this->postJson('/office/editing-presence',$payload($actor,'edit',(string)Str::uuid()))->assertForbidden();
+   }
+   $this->actingAs($member->fresh(),'web')->postJson('/office/editing-presence',$payload($member,'view',(string)Str::uuid()))->assertOk();
+   if($canEdit)$this->actingAs($member->fresh(),'web')->postJson('/office/editing-presence',$payload($member,'edit',(string)Str::uuid()))->assertOk();
+   $this->actingAs($observer->fresh(),'web')->postJson('/office/editing-presence',$payload($observer,'view',(string)Str::uuid()))->assertOk()->assertJsonPath('presence.'.$key.($canEdit?'.edit':'.view'),['Нестандартные права']);
+  }
+  $custom->syncPermissions([]);
+  foreach($cases as [$resource,$record]){
+   $slug=$resource::getSlug();$id=(string)$record->getKey();$payload=['actor_id'=>(string)$observer->id,'window_id'=>(string)Str::uuid(),'targets'=>[['resource'=>$slug,'record'=>$id]]];
+   $this->actingAs($observer->fresh(),'web')->postJson('/office/editing-presence',$payload)->assertOk()->assertJsonPath('presence.'.$slug.':'.$id.'.view',[])->assertJsonPath('presence.'.$slug.':'.$id.'.edit',[]);
+  }
+  $this->assertFalse(\App\Services\Audit\ActivityAudit::canView($member->fresh()));
  }
 
 }

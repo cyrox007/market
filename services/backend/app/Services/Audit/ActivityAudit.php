@@ -40,12 +40,12 @@ final class ActivityAudit
                 $tag = hash_hmac('sha256', $nonce, (string) config('app.key'));
             }
         } else {
-            if ($actor && $actor->hasAnyRole(['super_admin','admin','manager','editor','viewer'])) { $source = 'admin'; }
+            if ($actor && $actor->isStaff()) { $source = 'admin'; }
             $requestId = null;
             $tag = null;
         }
         return [
-            'actor_type' => $actor ? ($source === 'admin' && $actor->hasAnyRole(['super_admin','admin','manager','editor','viewer']) ? 'admin' : 'user') : (in_array($source, ['integration','bank','system'], true) ? $source : 'guest'),
+            'actor_type' => $actor ? ($source === 'admin' && $actor->isStaff() ? 'admin' : 'user') : (in_array($source, ['integration','bank','system'], true) ? $source : 'guest'),
             'source' => $source,
             'actor_id' => $actor?->id,
             'session_tag' => $tag,

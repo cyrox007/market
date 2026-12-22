@@ -11,6 +11,9 @@ use App\Services\StaffNotifications\EventType;
 use App\Services\StaffNotifications\Registry;
 use App\Services\StaffNotifications\RetryableDeliveryFailure;
 use App\Services\StaffNotifications\StaffNotifications;
+use App\Services\StaffNotifications\StaffNotificationSubscriptions;
+use App\Services\StaffNotifications\StaffNotificationAccess;
+use App\Services\StaffNotifications\StaffNotificationInbox;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
@@ -101,6 +104,52 @@ final class StaffNotificationsTest extends TestCase
         self::assertTrue($this->service->markRead($first, $notification->id));
         self::assertNotNull($notification->fresh()->read_at);
         self::assertNull($second->notifications()->firstOrFail()->read_at);
+    }
+
+    public function test_event_subscription_and_independent_inbox_channel_preserve_history_and_external_delivery(): void
+    {
+        $inboxOnly = $this->manager();
+        $externalOnly = $this->manager();
+        $disabled = $this->manager();
+        $settings = app(StaffNotificationSubscriptions::class);
+        $settings->setChannelEnabled($inboxOnly, 'test.created', 'fixture', false);
+        $settings->setChannelEnabled($externalOnly, 'test.created', StaffNotificationSubscriptions::INBOX, false);
+        $settings->setEnabled($disabled, 'test.created', false);
+        $event = $this->service->register('test.created', '77', ['id' => 77]);
+        $this->service->processEvent($event->id);
+
+        $this->assertDatabaseCount('notifications', 2);
+        $this->assertDatabaseCount('staff_notification_deliveries', 1);
+        $visible = $inboxOnly->notifications()->sole();
+        $hidden = $externalOnly->notifications()->sole();
+        $this->assertTrue($visible->data['staff_inbox_visible']);
+        $this->assertFalse($hidden->data['staff_inbox_visible']);
+        $registry = new Registry(['test.created' => StaffFixtureEvent::class], ['fixture' => StaffFixtureChannel::class]);
+        $inbox = new StaffNotificationInbox(new StaffNotificationAccess($registry));
+        $this->assertSame(1, $inbox->unreadCountFor($inboxOnly));
+        $this->assertSame(0, $inbox->unreadCountFor($externalOnly));
+        $this->assertTrue($inbox->recentFor($externalOnly)->isEmpty());
+        $this->assertSame(0, $inbox->markAllRead($externalOnly));
+        $this->assertFalse($this->service->markRead($externalOnly, $hidden->id));
+
+        $this->recoverAndWork();
+        $this->assertSame([$hidden->id.':fixture'], StaffFixtureChannel::$keys);
+        $this->assertNotNull(StaffNotificationDelivery::sole()->sent_at);
+        $settings->setEnabled($externalOnly, 'test.created', false);
+        $settings->setEnabled($externalOnly, 'test.created', true);
+        $settings->setEnabled($disabled, 'test.created', true);
+        $this->service->processEvent($event->id);
+        $this->assertSame(0, $disabled->notifications()->count());
+        $next = $this->service->register('test.created', '78', ['id' => 78]);
+        $this->service->processEvent($next->id);
+        $this->assertSame(2, $externalOnly->notifications()->count());
+        $this->assertSame(0, $inbox->unreadCountFor($externalOnly));
+        $this->assertSame(1, $disabled->notifications()->count());
+        $settings->setEnabled($externalOnly, 'test.created', false);
+        $this->recoverAndWork();
+        $this->assertNotNull(StaffNotificationDelivery::query()->where('notification_id', $externalOnly->notifications()->where('staff_event_id', $next->id)->sole()->id)->sole()->skipped_at);
+        $settings->setEnabled($inboxOnly, 'test.created', false);
+        $this->assertSame(2, $inbox->unreadCountFor($inboxOnly));
     }
 
     private function runDeliveryWorker(): void

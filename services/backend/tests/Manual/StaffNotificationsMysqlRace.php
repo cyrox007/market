@@ -69,6 +69,8 @@ if (isset($argv[1])) {
             $service->register('test.created', $subject, ['id' => 135]);
             usleep(300000);
         });
+    } elseif ($phase === 'new-order') {
+        app(StaffNotifications::class)->processEvent((int) $subject);
     } elseif ($phase === 'deliver') {
         $service->processDelivery((int) $subject);
     } else {
@@ -226,6 +228,23 @@ try {
         && $notification->fresh() !== null, 'T18: повтор миграций не повреждает пользователя и записи');
     $check(StaffNotificationDelivery::where('notification_id', $notification->id)->whereNotNull('sent_at')->count() === 1,
         'Восстановление обрабатывает постоянную запись доставки');
+    $permissions = ['view orders', 'update orders'];
+    foreach ($permissions as $permission) {
+        \Spatie\Permission\Models\Permission::findOrCreate($permission, 'web');
+    }
+    $user->givePermissionTo($permissions);
+    $otherUser->assignRole(Role::findOrCreate('editor', 'web'))->givePermissionTo($permissions);
+    $order = \App\Models\Order\Order::factory()->create();
+    $newOrder = DB::transaction(fn () => app(StaffNotifications::class)->register(
+        'order.created', (string) $order->id, ['order_id' => $order->id]
+    ));
+    $parallel('new-order', (string) $newOrder->id);
+    $check($newOrder->fresh()->processed_at !== null
+        && $user->notifications()->where('staff_event_id', $newOrder->id)->count() === 1
+        && $otherUser->notifications()->where('staff_event_id', $newOrder->id)->count() === 1,
+        'N03: два MySQL-воркера создают по одному уведомлению сотрудникам с правами заказа');
+    $newOrder->delete();
+
 } finally {
     unlink($path);
     if (is_file($path.'.probe')) {

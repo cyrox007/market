@@ -184,6 +184,12 @@ final class StaffNotificationInboxTest extends TestCase
             ProductResource::getUrl('edit', ['record' => $product], isAbsolute: false, panel: 'admin_sv'),
             $this->inbox->targetUrlFor($manager, $mine->id),
         );
+        // Старый тип может формировать штатную внутреннюю ссылку, но внешний
+        // URL без явно определённой выборки получателя закрыт.
+        $links = new \App\Services\StaffNotifications\StaffNotificationLinks(
+            new StaffNotificationAccess(new Registry(['inbox.fixture' => StaffInboxFixtureType::class]))
+        );
+        self::assertNull($links->absoluteFor(StaffNotificationEvent::findOrFail($mine->staff_event_id), $manager));
         self::assertNull($this->inbox->targetUrlFor($manager, $foreign->id));
         self::assertNull($this->inbox->targetUrlFor($colleague, $foreign->id));
 

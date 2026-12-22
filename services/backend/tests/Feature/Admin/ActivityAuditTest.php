@@ -370,4 +370,103 @@ class ActivityAuditTest extends TestCase
         $this->assertSame('database',$job->connection);
         $this->assertSame('activity-audit',$job->queue);
     }
+    public function test_order_contact_modal_conflict_records_only_the_successful_employee_and_no_contact_values(): void
+    {
+        \Spatie\Permission\Models\Permission::findOrCreate('viewAny product_collections', 'web');
+        $permissionRole = Role::findOrCreate('p01_custom_operator', 'web');
+        foreach (['viewAny orders', 'view orders', 'update orders'] as $name) {
+            $permissionRole->givePermissionTo(\Spatie\Permission\Models\Permission::findOrCreate($name, 'web'));
+        }
+        $base = Role::findOrCreate('manager', 'web');
+        $a = User::factory()->create(['name' => 'P01 оператор А']);
+        $b = User::factory()->create(['name' => 'P01 оператор Б']);
+        foreach ([$a, $b] as $operator) { $operator->assignRole($base, $permissionRole); }
+        $panel = Filament::getPanel('admin_sv');
+        Filament::setCurrentPanel($panel);
+        $this->assertTrue($a->canAccessPanel($panel));
+        $this->assertFalse(ActivityAudit::canView($a));
+        $order = Order::factory()->create(['status' => 'assembling', 'contact_name' => 'Исходное имя', 'contact_phone' => '+79001111111', 'contact_email' => 'initial@example.test', 'comment' => 'Исходный комментарий']);
+        $action = \Filament\Actions\Testing\TestAction::make('edit_contacts')->schemaComponent('customer', 'form');
+        $events = ActivityAuditEvent::query()->where('event_type', 'order.updated')->where('subject_id', $order->id);
+        $aContext = app(ActivityAudit::class)->context($a);
+        $bContext = app(ActivityAudit::class)->context($b);
+        $this->actingAs($a, 'web');
+        $one = Livewire::test(\App\Filament\Resources\Orders\Pages\EditOrder::class, ['record' => $order->id])->mountAction($action);
+        $this->actingAs($b, 'web');
+        $two = Livewire::test(\App\Filament\Resources\Orders\Pages\EditOrder::class, ['record' => $order->id])->mountAction($action);
+        $this->assertSame(0, (clone $events)->count());
+        $this->actingAs($a, 'web');
+        \App\Services\Audit\AuditExecutionContext::run($aContext, fn () => $one->setActionData(['contact_name' => 'Покупатель А', 'contact_phone' => '+79002222222', 'contact_email' => 'changed@example.test', 'comment' => 'Комментарий А'])->callMountedAction()->assertHasNoFormErrors());
+        $this->actingAs($b, 'web');
+        \App\Services\Audit\AuditExecutionContext::run($bContext, fn () => $two->setActionData(['contact_name' => 'Черновик Б'])->callMountedAction()->assertHasFormErrors(['contact_name'])->assertActionDataSet(['contact_name' => 'Черновик Б']));
+        $this->assertSame('Покупатель А', $order->fresh()->contact_name);
+        $this->assertSame(1, (clone $events)->count());
+        $event = (clone $events)->sole();
+        $this->assertEquals($a->id, $event->actor_id);
+        $this->assertSame('admin', $event->source);
+        $this->assertSame('admin', $event->actor_type);
+        $this->assertSame('success', $event->result);
+        foreach (['contact_name','contact_phone','contact_email','comment'] as $field) { $this->assertContains($field, $event->details['fields']); }
+        $this->assertArrayNotHasKey('changes', $event->details);
+        foreach (['Покупатель А','+79002222222','changed@example.test','Комментарий А','Черновик Б'] as $private) { $this->assertStringNotContainsString($private, json_encode($event->details, JSON_UNESCAPED_UNICODE)); }
+        $admin = User::factory()->create();
+        $admin->assignRole(Role::findOrCreate('super_admin', 'web'));
+        $this->actingAs($admin, 'web');
+        Livewire::test(ListActivityAudit::class)->filterTable('order', ['id' => $order->id])->searchTable('P01 оператор А')->assertCanSeeTableRecords([$event])->assertSee('Изменили заказ')->assertSee('Имя для связи')->assertSee('Телефон для связи')->assertDontSee('changed@example.test');
+    }
+
+    public function test_heartbeat_and_view_do_not_create_mutation_audit_rows(): void
+    {
+        $a = User::factory()->create();
+        $a->assignRole(Role::findOrCreate('super_admin', 'web'));
+        $order = Order::factory()->create();
+        $this->actingAs($a, 'web')->postJson('/office/editing-presence', [
+            'actor_id' => (string) $a->id, 'window_id' => (string) \Illuminate\Support\Str::uuid(), 'targets' => [],
+            'page' => ['kind' => 'resource', 'resource' => 'orders', 'action' => 'view', 'record' => (string) $order->id],
+        ])->assertOk();
+        $this->assertDatabaseMissing('activity_audit_events', ['event_type' => 'order.updated', 'subject_id' => $order->id]);
+    }
+
+    public function test_order_status_cancel_and_manual_payment_audit_rejects_stale_replays(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        \Illuminate\Support\Facades\Mail::fake();
+        $actor = User::factory()->create();
+        $actor->assignRole(Role::findOrCreate('super_admin', 'web'));
+        $this->actingAs($actor, 'web');
+        $ctx = app(ActivityAudit::class)->context($actor);
+        $svc = app(\App\Services\Order\OperatorOrder::class);
+        $advance = Order::factory()->create(['status'=>'assembling','payment_method'=>null]);
+        $method = \App\Models\Payment\PaymentMethod::create(['name'=>'Ручная оплата','code'=>'p01-cash','gateway'=>'manual']);
+        $paidOrder = Order::factory()->create(['status'=>'manager_processing','cooling_until'=>now()->addHour(),'payment_method'=>$method->code,'total'=>1000]);
+        $cancel = Order::factory()->create(['status'=>'manager_processing','cooling_until'=>now()->addHour()]);
+        \App\Services\Audit\AuditExecutionContext::run($ctx, function () use ($svc,$advance,$cancel,$paidOrder,$actor) {
+            $svc->advance($advance->id,'assembled',$actor->id);
+            try { $svc->advance($advance->id,'assembled',$actor->id); $this->fail('Повторное действие'); }
+            catch (\Illuminate\Validation\ValidationException) {}
+            $payments = app(\App\Services\Order\ManualOrderPayment::class);
+            $payment = $payments->record($paidOrder->id,null,true);
+            try { $payments->record($paidOrder->id,$payment->id,false); $this->fail('Старая отмена оплаты'); }
+            catch (\Illuminate\Validation\ValidationException) {}
+            $svc->cancel($cancel->id,'Проверка отмены');
+            try { $svc->cancel($cancel->id,'Повтор отмены'); $this->fail('Повторная отмена'); }
+            catch (\Illuminate\Validation\ValidationException) {}
+        });
+        foreach ([[$advance,'assembling','assembled'],[$cancel,'manager_processing','cancelled']] as [$order,$before,$after]) {
+            $events = ActivityAuditEvent::where('event_type','order.updated')->where('subject_id',$order->id)->get()->filter(fn($row)=>isset($row->details['new_status']));
+            $this->assertCount(1,$events);
+            $event = $events->first();
+            $this->assertSame($before,$event->details['previous_status']);
+            $this->assertSame($after,$event->details['new_status']);
+            $this->assertEquals($actor->id,$event->actor_id);
+        }
+        $events = ActivityAuditEvent::where('event_type','payment.updated')->where('subject_id',$paidOrder->id)->get();
+        $this->assertCount(1,$events);
+        $event = $events->first();
+        $this->assertSame('paid',$event->details['new_payment_status']);
+        $this->assertSame('pending',$event->details['previous_payment_status']);
+        $this->assertEquals([0,1000],$event->details['changes']['amount_paid']);
+        $this->assertEquals($actor->id,$event->actor_id);
+    }
+
 }

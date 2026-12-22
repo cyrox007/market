@@ -3,18 +3,20 @@
 return [
     'recovery_enabled' => env('STAFF_NOTIFICATIONS_RECOVERY_ENABLED', false),
 
-    // Зарезервировано для N03/N04: не зарегистрировано для обработки в N01.
+    // Email сотрудникам остаётся следующим этапом (N04).
     'planned' => [
         'order.created' => [
             'title' => 'Поступил новый заказ',
             'description' => 'Служебное уведомление о новом заказе покупателя.',
             'category' => 'Заказы',
             'channels' => ['mail' => true],
-            'recipients' => 'manager с доступом к админке и конкретному заказу',
+            'recipients' => 'Сотрудники с правом просмотра и редактирования заказа, подписанные на событие',
             'payload' => ['order_id' => 'int'],
             'mail_event' => 'order.created.manager',
         ],
     ],
-    'events' => [],
+    'events' => [
+        \App\Services\StaffNotifications\NewOrderEvent::CODE => \App\Services\StaffNotifications\NewOrderEvent::class,
+    ],
     'channels' => [],
 ];

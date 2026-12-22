@@ -12,7 +12,7 @@ class ViewOrder extends ViewRecord
     public function mount(int|string $record): void
     {
         parent::mount($record);
-        if (OrderResource::canEdit($this->record)) {
+        if (OrderResource::canEdit($this->record) && ! request()->boolean('staff_notification')) {
             $this->redirect(OrderResource::getUrl('edit', ['record' => $this->record]));
         }
     }

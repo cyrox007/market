@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
 const origin = 'http://127.0.0.1:19845';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
 const fixture = JSON.parse(execFileSync('php', ['tests/Manual/P01PresenceFixture.php'], { encoding:'utf8' }));
+const artifacts='/tmp/staff-notifications-browser'; mkdirSync(artifacts,{recursive:true});
+const state=()=>JSON.parse(execFileSync('php',['tests/Manual/P01PresenceFixture.php','state',String(fixture.product),String(fixture.order)],{encoding:'utf8'}));
 // Separate browser processes model two physical operators: background tabs in one
 // instance intentionally do not report presence.
 const browserA = await chromium.launch({ executablePath: process.env.CHROME_BIN });
@@ -55,7 +58,7 @@ try {
     });
   }
   async function open(page, path) {
-    const [resource,record,action='view']=path.split('/').slice(2);
+    const [resource,record,action='view']=new URL(path,origin).pathname.split('/').slice(2);
     // Attach the rejection handler immediately, even while navigation/readiness
     // are still pending. Otherwise Node can abort before diagnostic handling.
     const response=page.waitForResponse(r=>{
@@ -67,11 +70,10 @@ try {
       const nav=await page.goto(origin+path);
       console.log('P01 page navigation:',path,'status:',nav?.status(),'runtime:',JSON.stringify(await runtime(page)));
       assert.equal(nav?.status(),200,'Expected real resource page, not an error document');
-      assert.equal(new URL(page.url()).pathname,path,'Unexpected resource redirect');
+      assert.equal(new URL(page.url()).pathname,new URL(path,origin).pathname,'Unexpected resource redirect');
       assert.equal(await page.evaluate(()=>document.visibilityState),'visible','Each independent operator must have an active tab');
       await page.waitForFunction(()=>Boolean(window.Livewire)&&Boolean(window.__editingPresence),undefined,{timeout:8000});
       console.log('P01 hook ready',path,JSON.stringify(await runtime(page)));
-      await page.locator('h1').first().click({timeout:8000});
       const result=await response;if(result.error)throw result.error;
       const res=result.value;assert.equal(res.status(),200);
       return res.json();
@@ -85,12 +87,59 @@ try {
     await page.locator('h1').first().click();
     const r=await response;assert.equal(r.status(),200);return r.json();
   }
+
   await login(pageA,'p01-a@example.test');await login(pageB,'p01-b@example.test');
-  const order='/office/orders/'+fixture.order, product='/office/products/'+fixture.product;
-  await open(pageA,order);
+  const order='/office/orders/'+fixture.order+'?staff_notification=1', product='/office/products/'+fixture.product;
+  const orderHeartbeat=(page,action)=>page.waitForResponse(r=>{
+    if(r.request().method()!=='POST'||!r.url().endsWith('/office/editing-presence'))return false;
+    const p=r.request().postDataJSON().page;
+    return p?.resource==='orders'&&String(p.record)===String(fixture.order)&&p.action===action;
+  });
+  // Реальное событие N03, а не вручную составленная ссылка.
+  const target=pageA.getByTestId('staff-notification-row').filter({hasText:String(fixture.number)});
+  await pageA.getByTestId('staff-notifications-trigger').click();
+  await target.waitFor();
+  const viewed=orderHeartbeat(pageA,'view').then(value=>({value}),error=>({error}));
+  await Promise.all([pageA.waitForURL(u=>u.pathname==='/office/orders/'+fixture.order&&u.searchParams.get('staff_notification')==='1'),target.getByTestId('staff-notification-target').click()]);
+  const viewResult=await viewed;if(viewResult.error)throw viewResult.error;assert.equal(viewResult.value.status(),200);
   let result=await open(pageB,order);
   assert.deepEqual(result.presence['orders:'+fixture.order].view,['P01 Анна']);
-  await pageB.getByRole('status').filter({ hasText:'Просматривает: P01 Анна' }).waitFor();
+  await pageB.getByRole('status').filter({hasText:'Просматривает: P01 Анна'}).waitFor();
+  assert.equal(state().order_events.length,0,'View and heartbeat cannot write order.updated');
+  await pageB.screenshot({path:artifacts+'/p01-order-view-B.png'});
+  const modal=page=>page.locator('.fi-modal-window:visible').filter({hasText:'Данные покупателя'});
+  const field=page=>modal(page).getByLabel('Имя покупателя',{exact:true});
+  const editContacts=async page=>{
+    const editing=orderHeartbeat(page,'edit').then(value=>({value}),error=>({error}));
+    const section=page.locator('.fi-section').filter({has:page.getByText('Покупатель',{exact:true})});
+    await section.getByRole('button',{name:'Изменить',exact:true}).click();
+    await modal(page).waitFor();
+    const outcome=await editing;if(outcome.error)throw outcome.error;assert.equal(outcome.value.status(),200);
+  };
+  await editContacts(pageA);await editContacts(pageB);
+  assert.equal(state().order_events.length,0,'Opening the form cannot write order.updated');
+  await field(pageA).fill('P01 покупатель Анны');await field(pageB).fill('P01 черновик Бориса');
+  await pageA.screenshot({path:artifacts+'/p01-order-edit-A.png'});
+  await pageB.screenshot({path:artifacts+'/p01-order-edit-B.png'});
+  await modal(pageA).locator('button[type=submit]').click();
+  await pageA.getByText('Контакты сохранены',{exact:true}).waitFor();
+  await modal(pageA).waitFor({state:'hidden'});
+  assert.equal(state().contact_name,'P01 покупатель Анны');
+  await modal(pageB).locator('button[type=submit]').click();
+  await pageB.getByText('Контакты заказа изменились после открытия формы.',{exact:false}).waitFor();
+  assert.equal(await field(pageB).inputValue(),'P01 черновик Бориса');
+  const orderState=state();assert.equal(orderState.contact_name,'P01 покупатель Анны');
+  assert.equal(orderState.order_events.length,1);
+  assert.equal(Number(orderState.order_events[0].actor_id),Number(fixture.actor));
+  assert.equal(orderState.order_events[0].source,'admin');assert.equal(orderState.order_events[0].result,'success');
+  assert(orderState.order_events[0].details.fields.includes('contact_name'));
+  assert(!JSON.stringify(orderState.order_events).includes('P01 покупатель Анны'),'Audit must redact contact values');
+  await pageB.screenshot({path:artifacts+'/p01-order-stale-B.png'});
+  const closed=orderHeartbeat(pageB,'view').then(value=>({value}),error=>({error}));
+  await pageB.keyboard.press('Escape');await modal(pageB).waitFor({state:'hidden'});
+  const closedResult=await closed;if(closedResult.error)throw closedResult.error;assert.equal(closedResult.value.status(),200);
+  assert.equal(new URL(pageB.url()).searchParams.get('staff_notification'),'1');
+  console.log('P01_ORDER_CONCURRENT_PASS');
   await open(pageA,product);
   result=await open(pageB,product+'/edit');
   assert.deepEqual(result.presence['products:'+fixture.product].view,['P01 Анна']);
@@ -98,6 +147,54 @@ try {
   result=await update(pageB);
   assert.deepEqual(result.presence['products:'+fixture.product].edit,['P01 Анна']);
   await pageB.getByRole('status').filter({hasText:'Согласуйте изменения'}).waitFor();
+
+  // Реальная ошибка запроса и последующее восстановление на Chromium.
+  const postHeartbeat=req=>req.method()==='POST'&&req.url().endsWith('/office/editing-presence');
+  const routeFailure=async route=>{if(postHeartbeat(route.request()))await route.abort('failed');else await route.continue();};
+  await pageB.route('**/office/editing-presence',routeFailure);
+  try {
+    const failed=pageB.waitForEvent('requestfailed',{predicate:postHeartbeat});
+    await pageB.locator('h1').first().click();await failed;
+    await pageB.waitForFunction(()=>!document.querySelector('[data-editing-presence]'));
+  } finally {await pageB.unroute('**/office/editing-presence',routeFailure);}
+  result=await update(pageB);assert.deepEqual(result.presence['products:'+fixture.product].edit,['P01 Анна']);
+  await pageB.getByRole('status').filter({hasText:'Согласуйте изменения'}).waitFor();
+  const title=page=>page.locator('input[id="form.name"]:visible');
+  const save=async page=>{
+    const response=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes('/livewire/')&&(r.request().postDataJSON()?.components??[]).some(c=>c.calls?.some(call=>call.method==='save'))).then(value=>({value}),error=>({error}));
+    await page.getByRole('button',{name:'Сохранить',exact:true}).click();
+    const outcome=await response;if(outcome.error)throw outcome.error;assert.equal(outcome.value.status(),200);
+  };
+  assert.equal(state().product_events.length,0);
+  await title(pageA).fill('P01 товар Анны');await title(pageA).press('Tab');await pageA.waitForLoadState('networkidle');
+  await title(pageB).fill('P01 товар Бориса');await title(pageB).press('Tab');await pageB.waitForLoadState('networkidle');
+  await pageA.screenshot({path:artifacts+'/p01-product-edit-A.png'});
+  await pageB.screenshot({path:artifacts+'/p01-product-edit-B.png'});
+  await save(pageA);assert.equal(state().name,'P01 товар Анны');
+  await save(pageB);
+  await pageB.getByText('Карточка изменилась после открытия',{exact:false}).waitFor();
+  assert.equal(await title(pageB).inputValue(),'P01 товар Бориса');
+  const productState=state();assert.equal(productState.name,'P01 товар Анны');
+  const renames=productState.product_events.filter(e=>e.details.changes?.name);
+  assert.equal(renames.length,1);
+  assert.equal(Number(renames[0].actor_id),Number(fixture.actor));
+  assert.equal(renames[0].source,'admin');assert.equal(renames[0].result,'success');
+  assert.deepEqual(renames[0].details.changes.name,['P01 товар','P01 товар Анны']);
+  assert(productState.product_events.every(e=>Number(e.actor_id)===Number(fixture.actor)),'No successful stale product update');
+  await pageB.screenshot({path:artifacts+'/p01-product-stale-B.png'});
+  console.log('P01_PRODUCT_CONCURRENT_PASS');
+  await open(pageA,product+'/edit');result=await update(pageB);
+  assert.deepEqual(result.presence['products:'+fixture.product].edit,['P01 Анна']);
+  const same=await b.newPage();await same.bringToFront();
+  const own=await open(same,product+'/edit');
+  assert.deepEqual(own.presence['products:'+fixture.product].edit,['P01 Анна']);
+  await same.close();await pageB.bringToFront();
+  await b.clearCookies();
+  const denied=pageB.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/office/editing-presence')).then(value=>({value}),error=>({error}));
+  await pageB.locator('h1').first().click();const expired=await denied;if(expired.error)throw expired.error;
+  assert([401,403,419].includes(expired.value.status()),'Expired session cannot refresh presence');
+  await pageB.waitForFunction(()=>!document.querySelector('[data-editing-presence]'));
+  await login(pageB,'p01-b@example.test');await open(pageB,product+'/edit');
   await pageA.close();
   const expires=Date.now()+95000;
   do {
@@ -106,5 +203,33 @@ try {
     await new Promise(resolve=>setTimeout(resolve,1000));
   } while(Date.now()<expires);
   assert.deepEqual(result.presence['products:'+fixture.product].edit,[]);
+
+  const adminContext=await browserA.newContext();
+  const admin=await adminContext.newPage();
+  await login(admin,'admin-session-smoke@example.test');
+  assert.equal(new URL(fixture.journal).origin,origin);
+  await admin.goto(fixture.journal);
+  const orderRow=admin.getByRole('row').filter({hasText:'Изменили заказ'}).filter({hasText:'P01 Анна'});
+  await orderRow.waitFor();assert.equal(await orderRow.count(),1);
+  assert((await orderRow.textContent()).includes('Заказ #'+fixture.order));
+  assert((await orderRow.textContent()).includes('Имя для связи'));
+  assert.equal(await admin.getByRole('row').filter({hasText:'Изменили товар'}).count(),0,'Order filter excludes product changes.');
+  const search=admin.locator('.fi-ta input[type=search]').first();
+  await search.fill('P01 Борис');await orderRow.waitFor({state:'hidden'});
+  await search.fill('P01 Анна');await orderRow.waitFor();await admin.screenshot({path:artifacts+'/p01-audit-order.png'});
+  await orderRow.click();
+  const details=admin.locator('.fi-modal-window:visible').filter({hasText:'Код события'});
+  await details.waitFor();assert((await details.textContent()).includes('order.updated'));
+  assert((await details.textContent()).includes('Админка'));
+  assert(!(await details.textContent()).includes('P01 покупатель Анны'));
+  await admin.screenshot({path:artifacts+'/p01-audit-order-details.png'});
+  const unfiltered=new URL(fixture.journal);unfiltered.search='';await admin.goto(unfiltered.href);
+  await admin.locator('.fi-ta input[type=search]').first().fill('P01 Анна');
+  const productRow=admin.getByRole('row').filter({hasText:'Изменили товар'}).filter({hasText:'P01 Анна'}).filter({hasText:'Название'});
+  await productRow.waitFor();await productRow.click();
+  await admin.getByText('P01 товар → P01 товар Анны',{exact:true}).waitFor();
+  await admin.screenshot({path:artifacts+'/p01-audit-product-details.png'});
+  await adminContext.close();
+  console.log('P01_JOURNAL_UI_PASS');
   console.log('P01_BROWSER_PASS');
 } finally { await Promise.all([browserA.close(), browserB.close()]); }
