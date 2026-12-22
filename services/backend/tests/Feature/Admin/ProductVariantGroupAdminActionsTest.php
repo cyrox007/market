@@ -315,16 +315,17 @@ class ProductVariantGroupAdminActionsTest extends TestCase
             }
             // Реальный Livewire вызов. Filament обновляет partial action-modals; полный HTML
             // тестового wrapper после вызова может оставаться предыдущим. Проверяем состояние
-            // и тот же нативный renderer, которым браузер получает новую модалку.
+            // и содержимое нативного Placeholder; отображение проверяет отдельный Chromium-сценарий.
             $page->call('callMountedAction');
             $this->assertSame($draft, $page->get('mountedActions.0.data.name'));
             $modal = $page->instance()->getMountedAction();
             $this->assertNotNull($modal);
             $this->assertSame('Предложение больше недоступно', (string) $modal->getModalHeading());
             $this->assertNull($modal->getModalSubmitAction());
-            $html = $modal->toModalHtmlable()->toHtml();
-            $this->assertStringContainsString('Предложение больше недоступно', $html);
-            $this->assertStringContainsString($draft, $html);
+            $components = array_values($page->instance()->getMountedActionSchema()->getComponents());
+            $this->assertCount(1, $components);
+            $this->assertInstanceOf(\Filament\Forms\Components\Placeholder::class, $components[0]);
+            $this->assertStringContainsString($draft, (string) $components[0]->getContent());
             if ($operation === 'detach') {
                 $this->assertNull($offer->fresh()->parent_product_id);
                 $this->assertNotSame($draft, $offer->fresh()->name);
