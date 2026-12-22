@@ -3,6 +3,8 @@
 namespace App\Filament\Resources\Products\RelationManagers;
 
 use App\Models\Product\Product;
+use App\Filament\Support\GuardsProductAggregate;
+use App\Filament\Resources\Products\ProductResource;
 use App\Services\Product\SellableBundle;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
@@ -15,6 +17,8 @@ use Illuminate\Validation\ValidationException;
 
 class SellableBundleGroupsRelationManager extends RelationManager
 {
+    use GuardsProductAggregate;
+
     protected static string $relationship = 'sellableBundleGroups';
     protected static ?string $title = 'Группы составляющих комплекта';
     protected static ?string $recordTitleAttribute = 'name';
@@ -46,6 +50,11 @@ class SellableBundleGroupsRelationManager extends RelationManager
                     Notification::make()->title('Все активные цветовые предложения имеют корректный состав.')->success()->send();
                 }),
             Action::make('addGroup')
+                ->authorize(fn (): bool => ProductResource::canEdit($this->getOwnerRecord()))
+                ->databaseTransaction()
+                ->beforeFormFilled(fn () => $this->rememberAggregate('addGroup'))
+                ->beforeFormValidated(fn () => $this->guardAggregate('addGroup', 'component_group_id'))
+                ->after(fn () => $this->auditAggregate('addGroup'))
                 ->label('Добавить группу составляющих')
                 ->icon('heroicon-o-plus')
                 ->form([
@@ -87,6 +96,11 @@ class SellableBundleGroupsRelationManager extends RelationManager
                 }),
         ])->recordActions([
             Action::make('removeGroup')
+                ->authorize(fn (): bool => ProductResource::canEdit($this->getOwnerRecord()))
+                ->databaseTransaction()
+                ->mountUsing(fn () => $this->rememberAggregate('removeGroup'))
+                ->before(fn () => $this->guardAggregate('removeGroup', 'record'))
+                ->after(fn () => $this->auditAggregate('removeGroup'))
                 ->label('Убрать группу')
                 ->icon('heroicon-o-trash')
                 ->color('danger')

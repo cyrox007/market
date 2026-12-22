@@ -204,6 +204,122 @@ class ProductVariantGroupAdminActionsTest extends TestCase
         $this->assertDatabaseHas('product_product_attributes', ['product_id' => $offer->id, 'attribute_id' => $variant->id, 'custom_value' => 'Фоновая правка']);
     }
 
+
+    public function test_two_offer_forms_keep_independent_sibling_prices_and_drafts(): void
+    {
+        [$parent, $a, $b] = $this->mergedGroup();
+        $a->update(['price' => 1000]);
+        $b->update(['price' => 2000]);
+        $options = ['ownerRecord' => $parent->fresh(), 'pageClass' => EditProduct::class];
+        $first = Livewire::test(ProductVariantsRelationManager::class, $options)->mountTableAction('edit', $a->fresh());
+        $second = Livewire::test(ProductVariantsRelationManager::class, $options)->mountTableAction('edit', $b->fresh());
+        $first->set('mountedActions.0.data.price', 700)->callMountedAction()->assertHasNoActionErrors();
+        $second->set('mountedActions.0.data.price', 1500)->callMountedAction()->assertHasNoActionErrors();
+        $this->assertEquals(700, $a->fresh()->price);
+        $this->assertEquals(1500, $b->fresh()->price);
+        $this->assertEquals(700, $parent->fresh()->price);
+    }
+
+    public function test_offer_modal_rejects_parent_and_own_attribute_changes(): void
+    {
+        [$parent, $offer] = $this->mergedGroup();
+        $attribute = Attribute::create(['name' => 'Материал', 'slug' => 'p257-material', 'type' => 'string', 'allow_custom_value' => true]);
+        app(\App\Services\Product\OfferAttributeOverrides::class)->save($offer, $parent, [['attribute_id' => $attribute->id, 'custom_value' => 'Дерево']]);
+        $options = ['ownerRecord' => $parent, 'pageClass' => EditProduct::class];
+        $page = Livewire::test(ProductVariantsRelationManager::class, $options)->mountTableAction('edit', $offer);
+        $page->set('mountedActions.0.data.name', 'Другая цена и имя');
+        app(\App\Services\Product\OfferAttributeOverrides::class)->save($offer, $parent, [['attribute_id' => $attribute->id, 'custom_value' => 'Металл']]);
+        $page->callMountedAction()->assertHasActionErrors(['name'])->assertActionDataSet(['name' => 'Другая цена и имя']);
+        $this->assertDatabaseHas('product_product_attributes', ['product_id' => $offer->id, 'attribute_id' => $attribute->id, 'custom_value' => 'Металл']);
+
+        $page = Livewire::test(ProductVariantsRelationManager::class, $options)->mountTableAction('edit', $offer->fresh());
+        $page->set('mountedActions.0.data.name', 'Черновик при изменении родителя');
+        $parent->update(['description' => 'Изменили наследуемое описание']);
+        $page->callMountedAction()->assertHasActionErrors(['name'])->assertActionDataSet(['name' => 'Черновик при изменении родителя']);
+        $this->assertSame($offer->name, $offer->fresh()->name);
+    }
+
+    public function test_pivot_only_audit_and_rollback_are_atomic(): void
+    {
+        config(['activity_audit.enabled' => true]);
+        [$parent, $offer] = $this->mergedGroup();
+        $field = 'variation_custom_'.Attribute::ensureVariantAttribute()->id;
+        $options = ['ownerRecord' => $parent, 'pageClass' => EditProduct::class];
+        $eventCount = fn () => \App\Models\ActivityAuditEvent::query()->where('subject_type', 'product')->where('subject_id', $offer->id)
+            ->where('event_type', 'product.aggregate_updated')->count();
+        $page = Livewire::test(ProductVariantsRelationManager::class, $options)->mountTableAction('edit', $offer);
+        $page->set('mountedActions.0.data.'.$field, 'Только pivot')->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame(1, $eventCount());
+        $event = \App\Models\ActivityAuditEvent::query()->where('subject_id', $offer->id)->where('event_type', 'product.aggregate_updated')->sole();
+        $this->assertContains('variant_attributes', $event->details['fields']);
+        $this->assertStringNotContainsString('Только pivot', json_encode($event->details, JSON_UNESCAPED_UNICODE));
+
+        $page = Livewire::test(ProductVariantsRelationManager::class, $options)->mountTableAction('edit', $offer->fresh());
+        $page->set('mountedActions.0.data.'.$field, 'Будет отменено')->set('mountedActions.0.data.name', 'Исключение P257');
+        Product::updating(function (Product $product): void {
+            if ($product->name === 'Исключение P257') {
+                throw new \RuntimeException('P257 rollback');
+            }
+        });
+        try {
+            $page->callMountedAction();
+            $this->fail('Исключение обязано отменить составную запись');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('P257 rollback', $error->getMessage());
+        }
+        $this->assertDatabaseHas('product_product_attributes', ['product_id' => $offer->id, 'custom_value' => 'Только pivot']);
+        $this->assertDatabaseMissing('product_product_attributes', ['product_id' => $offer->id, 'custom_value' => 'Будет отменено']);
+        $this->assertSame($offer->name, $offer->fresh()->name);
+        $this->assertSame(1, $eventCount());
+    }
+
+
+    public function test_one_c_stock_update_conflicts_but_independent_reservation_does_not(): void
+    {
+        [$parent, $offer] = $this->mergedGroup();
+        $sync = app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class);
+        $sync->execute($offer, [['stockId' => 'p257-stock', 'stockName' => 'P257 склад', 'count' => 10]]);
+        $options = ['ownerRecord' => $parent, 'pageClass' => EditProduct::class];
+        $page = Livewire::test(ProductVariantsRelationManager::class, $options)->mountTableAction('edit', $offer->fresh());
+        $page->set('mountedActions.0.data.name', 'Черновик при изменении 1С');
+        $sync->execute($offer, [['stockId' => 'p257-stock', 'stockName' => 'P257 склад', 'count' => 25]]);
+        $page->callMountedAction()->assertHasActionErrors(['name'])->assertActionDataSet(['name' => 'Черновик при изменении 1С']);
+        $this->assertEquals(25, $offer->warehouseStocks()->sole()->quantity);
+        $this->assertNotSame('Черновик при изменении 1С', $offer->fresh()->name);
+
+        $page = Livewire::test(ProductVariantsRelationManager::class, $options)->mountTableAction('edit', $offer->fresh());
+        \Illuminate\Support\Facades\DB::table('product_warehouse_stocks')->where('product_id', $offer->id)->update(['reserved_quantity' => 2]);
+        $page->set('mountedActions.0.data.name', 'Независимый резерв')->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame('Независимый резерв', $offer->fresh()->name);
+        $this->assertEquals(2, $offer->warehouseStocks()->sole()->reserved_quantity);
+        $this->assertEquals(25, $offer->warehouseStocks()->sole()->quantity);
+    }
+
+
+    public function test_removed_or_detached_offer_keeps_read_only_draft(): void
+    {
+        foreach (['detach', 'delete'] as $operation) {
+            [$parent, $offer] = $this->mergedGroup();
+            $options = ['ownerRecord' => $parent, 'pageClass' => EditProduct::class];
+            $page = Livewire::test(ProductVariantsRelationManager::class, $options)->mountTableAction('edit', $offer);
+            $draft = 'Нельзя сохранить '.$operation;
+            $page->set('mountedActions.0.data.name', $draft);
+            if ($operation === 'detach') {
+                app(\App\Actions\Product\DetachVariantFromParentAction::class)->execute($offer);
+            } else {
+                $offer->delete();
+            }
+            $page->callMountedAction()->assertSee('Предложение больше недоступно')->assertSee($draft);
+            $this->assertSame($draft, $page->get('mountedActions.0.data.name'));
+            if ($operation === 'detach') {
+                $this->assertNull($offer->fresh()->parent_product_id);
+                $this->assertNotSame($draft, $offer->fresh()->name);
+            } else {
+                $this->assertNull($offer->fresh());
+            }
+        }
+    }
+
     protected function mergedGroup(): array
     {
         $a = Product::factory()->create(['name' => 'Стол белый']);

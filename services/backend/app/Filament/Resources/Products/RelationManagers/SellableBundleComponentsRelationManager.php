@@ -3,6 +3,8 @@
 namespace App\Filament\Resources\Products\RelationManagers;
 
 use App\Models\Product\Product;
+use App\Filament\Support\GuardsProductAggregate;
+use App\Filament\Resources\Products\ProductResource;
 use App\Services\Product\SellableBundle;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
@@ -15,6 +17,8 @@ use Illuminate\Validation\ValidationException;
 
 class SellableBundleComponentsRelationManager extends RelationManager
 {
+    use GuardsProductAggregate;
+
     protected static string $relationship = 'sellableBundleComponents';
     protected static ?string $title = 'Состав продаваемого комплекта (конкретные SKU)';
     protected static ?string $recordTitleAttribute = 'name';
@@ -38,6 +42,11 @@ class SellableBundleComponentsRelationManager extends RelationManager
             ])
             ->headerActions([
                 Action::make('bundlePrice')
+                    ->authorize(fn (): bool => ProductResource::canEdit($this->getOwnerRecord()))
+                    ->databaseTransaction()
+                    ->beforeFormFilled(fn () => $this->rememberAggregate('bundlePrice'))
+                    ->beforeFormValidated(fn () => $this->guardAggregate('bundlePrice', 'bundle_price'))
+                    ->after(fn () => $this->auditAggregate('bundlePrice'))
                     ->label('Цена комплекта')
                     ->form([\App\Filament\Forms\BundlePriceField::make()])
                     ->fillForm(fn (): array => ['bundle_price' => $this->getOwnerRecord()->bundle_price])
@@ -47,6 +56,11 @@ class SellableBundleComponentsRelationManager extends RelationManager
                         Notification::make()->title('Цена комплекта сохранена')->success()->send();
                     }),
                 Action::make('toggleBundle')
+                    ->authorize(fn (): bool => ProductResource::canEdit($this->getOwnerRecord()))
+                    ->databaseTransaction()
+                    ->mountUsing(fn () => $this->rememberAggregate('toggleBundle'))
+                    ->before(fn () => $this->guardAggregate('toggleBundle', 'record'))
+                    ->after(fn () => $this->auditAggregate('toggleBundle'))
                     ->label(fn (): string => $this->getOwnerRecord()->is_sellable_bundle
                         ? 'Отключить продажу комплектом' : 'Включить продажу комплектом')
                     ->icon('heroicon-o-shopping-cart')
@@ -65,6 +79,11 @@ class SellableBundleComponentsRelationManager extends RelationManager
                         Notification::make()->title('Режим продажи комплекта обновлён')->success()->send();
                     }),
                 Action::make('attachSku')
+                    ->authorize(fn (): bool => ProductResource::canEdit($this->getOwnerRecord()))
+                    ->databaseTransaction()
+                    ->beforeFormFilled(fn () => $this->rememberAggregate('attachSku'))
+                    ->beforeFormValidated(fn () => $this->guardAggregate('attachSku', 'component_product_id'))
+                    ->after(fn () => $this->auditAggregate('attachSku'))
                     ->label('Добавить SKU в состав')
                     ->icon('heroicon-o-plus')
                     ->form([
@@ -116,12 +135,17 @@ class SellableBundleComponentsRelationManager extends RelationManager
             ])
             ->recordActions([
                 Action::make('editQuantity')
+                    ->authorize(fn (): bool => ProductResource::canEdit($this->getOwnerRecord()))
+                    ->databaseTransaction()
+                    ->beforeFormFilled(fn () => $this->rememberAggregate('editQuantity'))
+                    ->beforeFormValidated(fn () => $this->guardAggregate('editQuantity', 'quantity'))
+                    ->after(fn () => $this->auditAggregate('editQuantity'))
                     ->label('Количество и порядок')
                     ->icon('heroicon-o-pencil')
-                    ->fillForm(fn (Product $record): array => [
-                        'quantity' => (int) $record->pivot->quantity,
-                        'sort_order' => (int) $record->pivot->sort_order,
-                    ])
+                    ->fillForm(function (Product $record): array {
+                        $current = $this->getOwnerRecord()->sellableBundleComponents()->where('products.id', $record->id)->firstOrFail();
+                        return ['quantity' => (int) $current->pivot->quantity, 'sort_order' => (int) $current->pivot->sort_order];
+                    })
                     ->form([
                         TextInput::make('quantity')->integer()->minValue(1)->maxValue(1000)->required(),
                         TextInput::make('sort_order')->integer()->minValue(0)->required(),
@@ -135,6 +159,11 @@ class SellableBundleComponentsRelationManager extends RelationManager
                         Product::flushAllProductCaches();
                     }),
                 Action::make('removeSku')
+                    ->authorize(fn (): bool => ProductResource::canEdit($this->getOwnerRecord()))
+                    ->databaseTransaction()
+                    ->mountUsing(fn () => $this->rememberAggregate('removeSku'))
+                    ->before(fn () => $this->guardAggregate('removeSku', 'record'))
+                    ->after(fn () => $this->auditAggregate('removeSku'))
                     ->label('Убрать')
                     ->icon('heroicon-o-trash')
                     ->color('danger')

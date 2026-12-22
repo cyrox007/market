@@ -28,15 +28,16 @@ class AttachProductsToVariableProductAction
      */
     public function execute(Product $parent, array $labels): array
     {
-        if ($parent->isVariant() || ! $parent->isVariable()) {
-            throw new InvalidArgumentException('Привязывать товары можно только к вариативной общей карточке.');
-        }
+        [$products, $addedCategoryNames] = DB::transaction(function () use ($parent, $labels): array {
+            $freshParent = Product::query()->lockForUpdate()->findOrFail($parent->id);
+            $parent->setRawAttributes($freshParent->getRawOriginal(), true)->setRelations([]);
+            if ($parent->isVariant() || ! $parent->isVariable()) {
+                throw new InvalidArgumentException('Привязывать товары можно только к вариативной общей карточке.');
+            }
 
-        $products = $this->loadAndValidateProducts($parent, array_keys($labels));
-        $resolvedLabels = $this->resolveLabels($parent, $products, $labels);
-        $addedCategoryNames = $this->newCategoryNames($parent, $products);
-
-        DB::transaction(function () use ($parent, $products, $resolvedLabels): void {
+            $products = $this->loadAndValidateProducts($parent, array_keys($labels));
+            $resolvedLabels = $this->resolveLabels($parent, $products, $labels);
+            $addedCategoryNames = $this->newCategoryNames($parent, $products);
             $taxonIds = $products->flatMap(fn (Product $product) => $product->taxons->pluck('id'))->unique()->values()->all();
             if ($taxonIds !== []) {
                 $parent->attachTaxons($taxonIds, invalidate: false);
@@ -52,7 +53,8 @@ class AttachProductsToVariableProductAction
                 $this->syncVariantVariationAttributesAction->execute($product->fresh(), $formData, $parent);
             }
 
-            Product::syncParentPriceFromVariants($parent->fresh());
+            Product::syncParentPriceFromVariants($parent);
+            return [$products, $addedCategoryNames];
         });
 
         $parent->fresh()->flushCache();
@@ -98,7 +100,7 @@ class AttachProductsToVariableProductAction
             throw new InvalidArgumentException('Выберите хотя бы один товар.');
         }
 
-        $products = Product::query()->whereIn('id', $ids)->with(['taxons', 'variants', 'attributes'])->get()->keyBy('id');
+        $products = Product::query()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->with(['taxons', 'variants' => fn ($query) => $query->lockForUpdate(), 'attributes'])->get()->keyBy('id');
 
         if ($products->count() !== count($ids)) {
             throw new InvalidArgumentException('Не все выбранные товары найдены.');
@@ -131,8 +133,9 @@ class AttachProductsToVariableProductAction
         $variantAttributeId = (int) Attribute::ensureVariantAttribute()->id;
 
         $seen = DB::table('product_product_attributes')
-            ->whereIn('product_id', $parent->variants()->pluck('id'))
+            ->whereIn('product_id', $parent->variants()->lockForUpdate()->pluck('id'))
             ->where('attribute_id', $variantAttributeId)
+            ->lockForUpdate()
             ->pluck('custom_value')
             ->filter()
             ->mapWithKeys(fn ($label) => [mb_strtolower(trim((string) $label)) => true])

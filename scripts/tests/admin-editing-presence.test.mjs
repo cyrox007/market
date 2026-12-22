@@ -141,3 +141,14 @@ test('late response for a previous list cannot put names on reused table cells',
  const first=t.tick();id='2';finish({ok:true,json:async()=>({presence:{'products:1':{view:['Коллега'],edit:[]}},ttl:90})});await first;
  assert.equal(painted,0);
 });
+
+test('kit composition is edit only on the product variant relation manager and closes to parent',async()=>{
+ let actions=[{name:'editKitComposition',context:{recordKey:'77'}}];
+ const t=setup(()=>[{name:'app.filament.resources.products.relation-managers.product-variants-relation-manager',$wire:{$get:()=>actions}}]);
+ await t.tick();
+ assert.equal(t.requests[0].page.record,'77');assert.equal(t.requests[0].page.action,'edit');
+ actions=[];await t.tick();assert.equal(t.requests[1].page.record,'1');
+ const other=setup(()=>[{name:'unrelated-component',$wire:{$get:()=>[{name:'editKitComposition',context:{recordKey:'88'}}]}}]);
+ await other.tick();assert.equal(other.requests[0].page.record,'1');
+ assert(!other.requests[0].editing.some(x=>x.record==='88'));
+});

@@ -87,6 +87,30 @@ final class ActivityAudit
         }
     }
 
+
+    /** Изменения связанных таблиц, у которых нет события Eloquent Product::updated. */
+    public function staffProductAggregateChanged(\App\Models\Product\Product $product, array $fields): void
+    {
+        if (! $this->enabled() || $fields === []) {
+            return;
+        }
+        try {
+            $actor = auth('web')->user();
+            $panel = \Filament\Facades\Filament::getPanel('admin_sv');
+            if (! $actor instanceof User || ! $actor->canAccessPanel($panel)
+                || ! \Illuminate\Support\Facades\Gate::forUser($actor)->allows('update', $product)) {
+                return;
+            }
+            $context = $this->context($actor);
+            $context['actor_type'] = 'admin';
+            $context['source'] = 'admin';
+            $this->bestEffort('admin', 'product.aggregate_updated', 'product', (int) $product->getKey(),
+                details: ['fields' => $fields], context: $context);
+        } catch (\Throwable $error) {
+            Log::warning('activity_audit_product_aggregate_failed', ['exception_type' => $error::class]);
+        }
+    }
+
     // No request bodies, arbitrary metadata, raw IPs, secrets or exception messages.
     // Only bounded, enumerated fields are accepted by this service.
     public function record(string $category, string $event, ?string $subject = null, ?int $id = null,

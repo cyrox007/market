@@ -18,6 +18,10 @@ class ApplyOneCStockSnapshotAction
     public function execute(Product $product, array $rows): array
     {
         return DB::transaction(function () use ($product, $rows): array {
+            // Составная форма сначала блокирует строку ТП, затем складские остатки.
+            // Синхронизация 1С использует тот же порядок, не удерживая складскую строку в ожидании ТП.
+            $fresh = Product::query()->lockForUpdate()->findOrFail($product->id);
+            $product->setRawAttributes($fresh->getRawOriginal(), true)->setRelations([]);
             $affectedWarehouseIds = ProductWarehouseStock::query()
                 ->where('product_id', $product->id)->pluck('warehouse_id')
                 ->map(fn ($id) => (int) $id)->all();
