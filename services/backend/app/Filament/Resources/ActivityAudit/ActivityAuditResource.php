@@ -69,12 +69,16 @@ final class ActivityAuditResource extends Resource
             \Filament\Tables\Filters\Filter::make('order')->label('Заказ')->schema([
                 \Filament\Forms\Components\TextInput::make('id')->numeric()->label('ID заказа'),
             ])->query(fn (Builder $query, array $data) => $query->when($data['id'] ?? null, fn (Builder $q, $id) => $q->where('subject_type', 'order')->where('subject_id', (int) $id))),
+            \Filament\Tables\Filters\Filter::make('product')->label('Товар')->schema([
+                \Filament\Forms\Components\TextInput::make('id')->numeric()->label('ID товара'),
+            ])->query(fn (Builder $query,array $data) => $query->when($data['id'] ?? null, fn (Builder $q,$id) => $q->where('subject_type','product')->where('subject_id',(int)$id))),
+            SelectFilter::make('event_type')->label('Тип действия')->options(ActivityAuditPresentation::EVENT_LABELS)->searchable(),
             \Filament\Tables\Filters\Filter::make('period')->label('Период')->schema([
                 \Filament\Forms\Components\DatePicker::make('from')->label('С'),
                 \Filament\Forms\Components\DatePicker::make('to')->label('По'),
             ])->query(fn (Builder $query, array $data) => $query
-                ->when($data['from'] ?? null, fn (Builder $q, $date) => $q->where('created_at', '>=', $date.' 00:00:00'))
-                ->when($data['to'] ?? null, fn (Builder $q, $date) => $q->where('created_at', '<', \Illuminate\Support\Carbon::parse($date)->addDay()->startOfDay()))),
+                ->when($data['from'] ?? null, fn (Builder $q, $date) => $q->where('created_at', '>=', \Illuminate\Support\Carbon::parse($date, config('app.admin_timezone','Europe/Moscow'))->startOfDay()->utc()))
+                ->when($data['to'] ?? null, fn (Builder $q, $date) => $q->where('created_at', '<', \Illuminate\Support\Carbon::parse($date, config('app.admin_timezone','Europe/Moscow'))->startOfDay()->addDay()->utc()))),
             \Filament\Tables\Filters\Filter::make('session')->label('Сессия')->schema([
                 \Filament\Forms\Components\TextInput::make('tag')->label('Полный ID сессии')->maxLength(64),
             ])->query(fn (Builder $query, array $data) => $query->when($data['tag'] ?? null, fn (Builder $q, $tag) => $q->where('session_tag', $tag))),

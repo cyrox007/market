@@ -2,10 +2,32 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 const origin = 'http://127.0.0.1:19845';
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
+const { chromium,request } = await import(process.env.PLAYWRIGHT_MODULE);
 const fixture = JSON.parse(execFileSync('php', ['tests/Manual/P01PresenceFixture.php'], { encoding:'utf8' }));
+// Независимый HTTP-клиент покупателя: штатный checkout, commit и очередь N03.
+const customer=await request.newContext({baseURL:origin,extraHTTPHeaders:{Accept:'application/json','X-P01-Checkout-Smoke':'1','Idempotency-Key':'p01-checkout-browser-0001'}});
+try {
+  const checkout=await customer.post('/api/v1/orders',{data:fixture.checkout});
+  const payload=await checkout.json();
+  assert.equal(checkout.status(),201,'Real guest checkout failed: '+JSON.stringify({message:payload.message,errors:payload.errors,error:payload.error}));
+  assert(payload.order?.id);
+  Object.assign(fixture,JSON.parse(execFileSync('php',['tests/Manual/P01PresenceFixture.php','checkout-result',String(payload.order.id)],{encoding:'utf8'})));
+  assert.equal(Number(fixture.order),Number(payload.order.id));
+  console.log('P01_REAL_CHECKOUT_TWO_RECIPIENTS_PASS',JSON.stringify({order:fixture.order,status:checkout.status()}));
+} finally {await customer.dispose();}
 const artifacts='/tmp/staff-notifications-browser'; mkdirSync(artifacts,{recursive:true});
 const state=()=>JSON.parse(execFileSync('php',['tests/Manual/P01PresenceFixture.php','state',String(fixture.product),String(fixture.order)],{encoding:'utf8'}));
+const historyCount=(s,subject,event,actor)=>s[subject+'_history'].filter(e=>e.source==='admin'&&e.event_type===subject+'.'+event&&Number(e.actor_id)===Number(actor)).length;
+function assertHistory(subject,view,edit){
+  const s=state();for(const actor of [fixture.actor,fixture.actor_b]) {
+    assert.equal(historyCount(s,subject,'view',actor),view,subject+' view actor '+actor);
+    assert.equal(historyCount(s,subject,'edit_opened',actor),edit,subject+' editor actor '+actor);
+    for(const entry of s[subject+'_history'].filter(e=>e.source==='admin'&&Number(e.actor_id)===Number(actor)&&['view','edit_opened'].some(x=>e.event_type===subject+'.'+x))) {
+      assert.equal(entry.result,'success');assert(entry.created_at&&Number.isFinite(Date.parse(entry.created_at)));
+      assert(!entry.details?.changes,'Opening is not a mutation');
+    }
+  }
+}
 // Separate browser processes model two physical operators: background tabs in one
 // instance intentionally do not report presence.
 const browserA = await chromium.launch({ executablePath: process.env.CHROME_BIN });
@@ -90,6 +112,7 @@ try {
   }
 
   await login(pageA,'p01-a@example.test');await login(pageB,'p01-b@example.test');
+  const forbidden=await pageB.request.get(fixture.journal,{maxRedirects:0});assert.equal(forbidden.status(),403,'Manager must not access global audit');
   const order='/office/orders/'+fixture.order+'?staff_notification=1', product='/office/products/'+fixture.product;
   const orderHeartbeat=(page,action)=>page.waitForResponse(r=>{
     if(r.request().method()!=='POST'||!r.url().endsWith('/office/editing-presence'))return false;
@@ -97,15 +120,18 @@ try {
     return p?.resource==='orders'&&String(p.record)===String(fixture.order)&&p.action===action;
   });
   // Реальное событие N03, а не вручную составленная ссылка.
-  const target=pageA.getByTestId('staff-notification-row').filter({hasText:String(fixture.number)});
-  await pageA.getByTestId('staff-notifications-trigger').click();
-  await target.waitFor();
-  const viewed=orderHeartbeat(pageA,'view').then(value=>({value}),error=>({error}));
-  await Promise.all([pageA.waitForURL(u=>u.pathname==='/office/orders/'+fixture.order&&u.searchParams.get('staff_notification')==='1'),target.getByTestId('staff-notification-target').click()]);
-  const viewResult=await viewed;if(viewResult.error)throw viewResult.error;assert.equal(viewResult.value.status(),200);
-  let result=await open(pageB,order);
+
+  const fromNotification=async page=>{
+    const target=page.getByTestId('staff-notification-row').filter({hasText:String(fixture.number)});
+    await page.getByTestId('staff-notifications-trigger').click();await target.waitFor();
+    const viewed=orderHeartbeat(page,'view').then(value=>({value}),error=>({error}));
+    await Promise.all([page.waitForURL(u=>u.pathname==='/office/orders/'+fixture.order&&u.searchParams.get('staff_notification')==='1'),target.getByTestId('staff-notification-target').click()]);
+    const viewResult=await viewed;if(viewResult.error)throw viewResult.error;assert.equal(viewResult.value.status(),200);return viewResult.value.json();
+  };
+  await fromNotification(pageA);let result=await fromNotification(pageB);
   assert.deepEqual(result.presence['orders:'+fixture.order].view,['P01 Анна']);
   await pageB.getByRole('status').filter({hasText:'Просматривает: P01 Анна'}).waitFor();
+  assertHistory('order',1,0);
   assert.equal(state().order_events.length,0,'View and heartbeat cannot write order.updated');
   await pageB.screenshot({path:artifacts+'/p01-order-view-B.png'});
   const modal=page=>page.locator('.fi-modal-window:visible').filter({hasText:'Данные покупателя'});
@@ -117,7 +143,13 @@ try {
     await modal(page).waitFor();
     const outcome=await editing;if(outcome.error)throw outcome.error;assert.equal(outcome.value.status(),200);
   };
-  await editContacts(pageA);await editContacts(pageB);
+  await editContacts(pageA);
+  result=await update(pageB);assert.deepEqual(result.presence['orders:'+fixture.order].edit,['P01 Анна']);
+  await pageB.getByRole('status').filter({hasText:'Редактирует: P01 Анна'}).waitFor();
+  assert.equal(historyCount(state(),'order','view',fixture.actor_b),1);
+  assert.equal(historyCount(state(),'order','edit_opened',fixture.actor),1);
+  await editContacts(pageB);
+  assertHistory('order',1,1);
   assert.equal(state().order_events.length,0,'Opening the form cannot write order.updated');
   await field(pageA).fill('P01 покупатель Анны');await field(pageB).fill('P01 черновик Бориса');
   await pageA.screenshot({path:artifacts+'/p01-order-edit-A.png'});
@@ -140,17 +172,21 @@ try {
   await pageB.keyboard.press('Escape');await modal(pageB).waitFor({state:'hidden'});
   const closedResult=await closed;if(closedResult.error)throw closedResult.error;assert.equal(closedResult.value.status(),200);
   assert.equal(new URL(pageB.url()).searchParams.get('staff_notification'),'1');
+  assertHistory('order',1,1);
+  console.log('P01_ORDER_HISTORY_PASS');
   console.log('P01_ORDER_CONCURRENT_PASS');
   await open(pageA,product);
   result=await open(pageB,product);
   assert.deepEqual(result.presence['products:'+fixture.product].view,['P01 Анна']);
   await pageB.getByRole('status').filter({hasText:'Просматривает: P01 Анна'}).waitFor();
+  assertHistory('product',1,0);
   result=await open(pageB,product+'/edit');
   assert.deepEqual(result.presence['products:'+fixture.product].view,['P01 Анна']);
   await open(pageA,product+'/edit');
   result=await update(pageB);
   assert.deepEqual(result.presence['products:'+fixture.product].edit,['P01 Анна']);
   await pageB.getByRole('status').filter({hasText:'Согласуйте изменения'}).waitFor();
+  assertHistory('product',1,1);
 
   // Реальная ошибка запроса и последующее восстановление на Chromium.
   const postHeartbeat=req=>req.method()==='POST'&&req.url().endsWith('/office/editing-presence');
@@ -172,6 +208,7 @@ try {
   assert.equal(state().product_events.length,0);
   await title(pageA).fill('P01 товар Анны');await title(pageA).press('Tab');await pageA.waitForLoadState('networkidle');
   await title(pageB).fill('P01 товар Бориса');await title(pageB).press('Tab');await pageB.waitForLoadState('networkidle');
+  assertHistory('product',1,1);
   await pageA.screenshot({path:artifacts+'/p01-product-edit-A.png'});
   await pageB.screenshot({path:artifacts+'/p01-product-edit-B.png'});
   // T17: a heartbeat is in flight when the real form is saved.
@@ -195,6 +232,8 @@ try {
   assert.deepEqual(renames[0].details.changes.name,['P01 товар','P01 товар Анны']);
   assert(productState.product_events.every(e=>Number(e.actor_id)===Number(fixture.actor)),'No successful stale product update');
   await pageB.screenshot({path:artifacts+'/p01-product-stale-B.png'});
+  assertHistory('product',1,1);
+  console.log('P01_PRODUCT_HISTORY_PASS');
   console.log('P01_PRODUCT_CONCURRENT_PASS');
   // T06: native Filament offer editor, only presence — saving composite forms is #257.
   await open(pageA,'/office/products/'+fixture.variable+'/edit');
@@ -260,6 +299,11 @@ try {
     try{const component=c.$wire?c:c.__instance;const value=(component?.$wire||c).$get('tableFilters');return String(value?.order?.id)===id;}catch{return false;}
   }),String(fixture.order));
   console.log('P01 actual order audit filter:',new URL(admin.url()).searchParams.get('filters[order][id]'));
+  for(const employee of ['P01 Анна','P01 Борис']) for(const action of ['Открыли заказ','Открыли редактор заказа']) {
+    const row=admin.getByRole('row').filter({hasText:employee}).filter({has:admin.getByText(action,{exact:true})});
+    await row.waitFor();assert.equal(await row.count(),1);assert((await row.textContent()).includes('Заказ #'+fixture.order));
+  }
+  await admin.screenshot({path:artifacts+'/p01-audit-order-history.png'});
   const orderRow=admin.getByRole('row').filter({hasText:'Изменили заказ'}).filter({hasText:'P01 Анна'});
   await orderRow.waitFor();assert.equal(await orderRow.count(),1);
   assert((await orderRow.textContent()).includes('Заказ #'+fixture.order));
@@ -277,6 +321,10 @@ try {
   await admin.screenshot({path:artifacts+'/p01-audit-order-details.png'});
   const unfiltered=new URL(fixture.journal);unfiltered.search='';await admin.goto(unfiltered.href);
   await admin.locator('.fi-ta input[type=search]').first().fill('P01 Анна');
+  for(const action of ['Открыли карточку товара','Открыли редактор товара']){
+    await admin.getByRole('row').filter({hasText:'Товар #'+fixture.product}).filter({hasText:'P01 Анна'}).filter({has:admin.getByText(action,{exact:true})}).first().waitFor();
+  }
+  await admin.screenshot({path:artifacts+'/p01-audit-product-history.png'});
   const productRow=admin.getByRole('row').filter({hasText:'Изменили товар'}).filter({hasText:'P01 Анна'}).filter({hasText:'Название'});
   await productRow.waitFor();const productDetails=productRow.getByText('Подробности',{exact:true});
   if(await productDetails.count())await productDetails.click();else await productRow.click();

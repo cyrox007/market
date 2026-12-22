@@ -13,27 +13,28 @@ final class ActivityAuditPresentation
     private const SUBJECTS = ['product' => 'Товар', 'user' => 'Пользователь', 'order' => 'Заказ', 'role' => 'Роль', 'address' => 'Адрес', 'category' => 'Категория', 'cart_item' => 'Позиция корзины', 'permission' => 'Разрешение'];
     private const FIELDS = ['name' => 'Название', 'price' => 'Цена', 'sale_price' => 'Цена со скидкой', 'total' => 'Сумма', 'status' => 'Статус', 'comment' => 'Комментарий', 'is_active' => 'Активность', 'is_enabled' => 'Включено', 'is_coming_soon' => 'Скоро', 'allow_preorder' => 'Предзаказ', 'amount_paid' => 'Оплачено', 'roles' => 'Роли', 'password' => 'Пароль', 'email' => 'Почта', 'phone' => 'Телефон', 'contact_email' => 'Почта для связи', 'contact_phone' => 'Телефон для связи', 'contact_name' => 'Имя для связи', 'address_id' => 'Адрес', 'payment_method' => 'Способ оплаты', 'delivery_type' => 'Способ доставки', 'configuration' => 'Комплектация'];
 
+    public const EVENT_LABELS = [
+        'audit.view' => 'Открыли журнал', 'audit.export' => 'Выгрузили CSV',
+        'audit.user_timeline_view' => 'Открыли историю пользователя', 'audit.settings_changed' => 'Изменили настройки аудита',
+        'admin.login' => 'Вход в админку', 'auth.login' => 'Вход в аккаунт', 'auth.logout' => 'Выход из аккаунта',
+        'auth.session_ended' => 'Сессия завершена', 'auth.register' => 'Регистрация',
+        'product.updated' => 'Изменили товар', 'product.created' => 'Создали товар', 'product.deleted' => 'Удалили товар',
+        'order.updated' => 'Изменили заказ', 'order.created' => 'Создали заказ', 'order.deleted' => 'Удалили заказ',
+        'checkout.submit' => 'Оформили заказ', 'checkout.one_click' => 'Заказ в один клик',
+        'order.view' => 'Открыли заказ', 'order.edit_opened' => 'Открыли редактор заказа',
+        'product.view' => 'Открыли карточку товара', 'product.edit_opened' => 'Открыли редактор товара', 'order.cancel' => 'Отмена заказа',
+        'order.cancellation_request' => 'Запросили отмену заказа',
+        'payment.updated' => 'Обновили платёж', 'refund.updated' => 'Обновили возврат',
+        'role.permissions_saved' => 'Сохранили права роли', 'user.roles_changed' => 'Изменили роли пользователя',
+        'user.roles_assigned' => 'Назначили роли пользователю', 'user.updated' => 'Изменили пользователя',
+        'profile.updated' => 'Изменили профиль', 'address.created' => 'Добавили адрес',
+        'address.updated' => 'Изменили адрес', 'address.deleted' => 'Удалили адрес',
+        'catalog.product_view' => 'Просмотрели товар', 'catalog.search' => 'Поиск по каталогу', 'catalog.list' => 'Открыли каталог',
+    ];
+
     public static function action(ActivityAuditEvent $event): string
     {
-        $labels = [
-            'audit.view' => 'Открыли журнал', 'audit.export' => 'Выгрузили CSV',
-            'audit.user_timeline_view' => 'Открыли историю пользователя', 'audit.settings_changed' => 'Изменили настройки аудита',
-            'admin.login' => 'Вход в админку', 'auth.login' => 'Вход в аккаунт', 'auth.logout' => 'Выход из аккаунта',
-            'auth.session_ended' => 'Сессия завершена', 'auth.register' => 'Регистрация',
-            'product.updated' => 'Изменили товар', 'product.created' => 'Создали товар', 'product.deleted' => 'Удалили товар',
-            'order.updated' => 'Изменили заказ', 'order.created' => 'Создали заказ', 'order.deleted' => 'Удалили заказ',
-            'checkout.submit' => 'Оформили заказ', 'checkout.one_click' => 'Заказ в один клик',
-            'order.view' => 'Открыли заказ', 'order.cancel' => 'Отмена заказа',
-            'order.cancellation_request' => 'Запросили отмену заказа',
-            'payment.updated' => 'Обновили платёж', 'refund.updated' => 'Обновили возврат',
-            'role.permissions_saved' => 'Сохранили права роли', 'user.roles_changed' => 'Изменили роли пользователя',
-            'user.roles_assigned' => 'Назначили роли пользователю', 'user.updated' => 'Изменили пользователя',
-            'profile.updated' => 'Изменили профиль', 'address.created' => 'Добавили адрес',
-            'address.updated' => 'Изменили адрес', 'address.deleted' => 'Удалили адрес',
-            'catalog.product_view' => 'Просмотрели товар', 'catalog.search' => 'Поиск по каталогу', 'catalog.list' => 'Открыли каталог',
-        ];
-
-        return $labels[$event->event_type] ?? $event->event_type;
+        return self::EVENT_LABELS[$event->event_type] ?? $event->event_type;
     }
 
     public static function actor(ActivityAuditEvent $event): string

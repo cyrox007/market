@@ -61,7 +61,9 @@ class EditProduct extends EditRecord
         $this->openedProductVersion = $this->productVersion($this->getRecord());
         if ($this->getRecord()->isVariant() && $this->getRecord()->parentProduct !== null) {
             $this->redirect(ProductResource::getUrl('edit', ['record' => $this->getRecord()->parentProduct]));
+            return;
         }
+        app(\App\Services\Audit\ActivityAudit::class)->staffRecordOpened($this->getRecord(), true);
     }
 
     protected function getFormActions(): array

@@ -84,6 +84,8 @@ class OrderWorkspace
         return Section::make('Покупатель')->key('customer')->afterHeader([
             Action::make('edit_contacts')->label('Изменить')->icon('heroicon-o-pencil-square')->color('gray')->size('sm')
                 ->visible(fn (Order $record) => OrderResource::canEdit($record))
+                ->authorize(fn (Order $record) => OrderResource::canEdit($record))
+                ->afterFormFilled(fn (Order $record) => app(\App\Services\Audit\ActivityAudit::class)->staffRecordOpened($record, true))
                 ->modalHeading('Данные покупателя')
                 ->fillForm(fn (Order $record) => $record->only(['contact_name', 'contact_phone', 'contact_email', 'comment']) + ['contact_version' => app(OperatorOrder::class)->contactVersion($record)])
                 ->schema([

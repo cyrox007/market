@@ -3,7 +3,6 @@
 use App\Models\User;
 use App\Models\ActivityAuditEvent;
 use App\Filament\Resources\ActivityAudit\ActivityAuditResource;
-use App\Services\StaffNotifications\StaffNotifications;
 use App\Models\Product\Product;
 use App\Models\Order\Order;
 use Illuminate\Contracts\Console\Kernel;
@@ -51,11 +50,26 @@ if (($argv[1] ?? '') === 'cleanup-notification') {
     echo json_encode(['p01_admin_notification_before'=>$adminCount,'p01_notification_after'=>0,'n02_initial_notifications'=>$remaining],JSON_THROW_ON_ERROR);
     exit(0);
 }
+if (($argv[1] ?? '') === 'checkout-result') {
+    $order=Order::findOrFail((int)$argv[2]);
+    $event=\App\Models\StaffNotificationEvent::where('event_key','order.created:'.$order->id)->sole();
+    $a=User::where('email','p01-a@example.test')->sole();
+    $b=User::where('email','p01-b@example.test')->sole();
+    if (!$order->guest_checkout || $order->contact_name !== 'P01 покупатель' || $event->payload !== ['order_id'=>$order->id] || !$event->processed_at || $order->items()->count()!==1 || $a->notifications()->where('staff_event_id',$event->id)->count()!==1 || $b->notifications()->where('staff_event_id',$event->id)->count()!==1) {
+        throw new RuntimeException('Реальный checkout не создал заказ и по одному N03 уведомлению двум операторам.');
+    }
+    echo json_encode(['order'=>$order->id,'number'=>$order->number,'journal'=>ActivityAuditResource::getUrl('index',['filters'=>['order'=>['id'=>$order->id]]],panel:'admin_sv')],JSON_THROW_ON_ERROR);
+    exit(0);
+}
 if (($argv[1] ?? '') === 'state') {
     $product = Product::findOrFail((int) $argv[2]);
     $order = Order::findOrFail((int) $argv[3]);
-    $events = fn (string $subject, int $id) => ActivityAuditEvent::query()->where('subject_type', $subject)->where('subject_id', $id)->where('event_type', $subject.'.updated')->orderBy('created_at')->get()->map(fn ($event) => $event->only(['actor_id','actor_type','source','result','details']))->all();
-    echo json_encode(['name'=>$product->name,'contact_name'=>$order->contact_name,'product_events'=>$events('product',$product->id),'order_events'=>$events('order',$order->id)], JSON_THROW_ON_ERROR);
+
+    $history = fn(string $subject,int $id) => ActivityAuditEvent::query()->where('subject_type',$subject)->where('subject_id',$id)->orderBy('created_at')->get()->map(fn($event)=>$event->only(['event_type','actor_id','actor_type','source','result','details','created_at']))->all();
+    $productHistory=$history('product',$product->id);$orderHistory=$history('order',$order->id);
+    // Расчёты checkout могут создать storefront order.updated, это не действия операторов.
+    $updates=fn(array $events,string $subject)=>array_values(array_filter($events,fn($e)=>$e['event_type']===$subject.'.updated'&&$e['source']==='admin'));
+    echo json_encode(['name'=>$product->name,'contact_name'=>$order->contact_name,'product_history'=>$productHistory,'order_history'=>$orderHistory,'product_events'=>$updates($productHistory,'product'),'order_events'=>$updates($orderHistory,'order')],JSON_THROW_ON_ERROR);
     exit(0);
 }
 $a = User::factory()->create(['name' => 'P01 Анна', 'email' => 'p01-a@example.test', 'password' => 'browser-smoke-only']);
@@ -76,8 +90,10 @@ if ($a->can('viewAny product_collections') || $b->can('viewAny product_collectio
 $product = Product::factory()->create(['name' => 'P01 товар']);
 $variable = Product::factory()->create(['name'=>'P01 вариативный','is_variable'=>true]);
 $offer = Product::factory()->create(['name'=>'P01 предложение','parent_product_id'=>$variable->id]);
-$order = Order::factory()->create(['contact_name'=>'P01 покупатель','contact_phone'=>'+79001234567','contact_email'=>'p01-customer@example.test','comment'=>'P01 исходный комментарий']);
-$notifications = app(StaffNotifications::class);
-$event = $notifications->register('order.created', (string) $order->id, ['order_id'=>$order->id]);
-$notifications->processEvent($event->id);
-echo json_encode(['product'=>$product->id,'variable'=>$variable->id,'offer'=>$offer->id,'order'=>$order->id,'number'=>$order->number,'actor'=>$a->id,'journal'=>ActivityAuditResource::getUrl('index', ['filters'=>['order'=>['id'=>$order->id]]], panel:'admin_sv')], JSON_THROW_ON_ERROR);
+// Отдельный SKU для реального гостевого checkout (не меняем товар конкурентного редактирования).
+$sku = Product::factory()->create(['name'=>'P01 checkout SKU','price'=>1000,'stock'=>5,'backorder'=>false]);
+$warehouse = \App\Models\Inventory\Warehouse::create(['address_snapshot'=>['path'=>[['kind'=>'region','externalId'=>'region48']]],'name'=>'P01 warehouse','address'=>'Тестовый склад','latitude'=>52.6,'longitude'=>39.6,'source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true,'pickup_enabled'=>true]);
+$warehouse->productStocks()->create(['product_id'=>$sku->id,'quantity'=>5]);
+\App\Models\Payment\PaymentMethod::updateOrCreate(['code'=>'cash'],['name'=>'Наличные','gateway'=>'manual','is_active'=>true,'is_enabled'=>true]);
+$body=['contact_name'=>'P01 покупатель','contact_phone'=>'+79001234567','contact_email'=>'p01-customer@example.test','comment'=>'P01 исходный комментарий','payment_method'=>'cash','delivery_type'=>'pickup','pickup_directory_external_id'=>'p01-house','warehouse_id'=>$warehouse->id,'items'=>[['product_id'=>$sku->id,'quantity'=>1]],'accept_offer'=>true,'accept_personal_data'=>true];
+echo json_encode(['product'=>$product->id,'variable'=>$variable->id,'offer'=>$offer->id,'actor'=>$a->id,'actor_b'=>$b->id,'checkout'=>$body],JSON_THROW_ON_ERROR);

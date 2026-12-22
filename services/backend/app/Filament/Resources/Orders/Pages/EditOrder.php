@@ -23,6 +23,12 @@ class EditOrder extends EditRecord
 {
     protected static string $resource = OrderResource::class;
 
+    public function mount(int|string $record): void
+    {
+        parent::mount($record);
+        app(\App\Services\Audit\ActivityAudit::class)->staffRecordOpened($this->getRecord(), true);
+    }
+
     protected function getHeaderActions(): array
     {
         $order = $this->record;
