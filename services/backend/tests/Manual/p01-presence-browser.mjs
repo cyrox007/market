@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+const origin = 'http://127.0.0.1:19845';
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
+const fixture = JSON.parse(execFileSync('php', ['tests/Manual/P01PresenceFixture.php'], { encoding:'utf8' }));
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+const a = await browser.newContext(), b = await browser.newContext();
+try {
+  const pageA = await a.newPage(), pageB = await b.newPage();
+  async function login(page, email) {
+    await page.goto(origin+'/office/login');
+    await page.locator('input[type=email]').fill(email);
+    await page.locator('input[type=password]').fill('browser-smoke-only');
+    await Promise.all([page.waitForURL(url=>!url.pathname.endsWith('/login')),page.locator('form button[type=submit]').click()]);
+  }
+  async function open(page, path) {
+    const response=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/office/editing-presence'));
+    await page.goto(origin+path);
+    const r=await response;assert.equal(r.status(),200);
+    return r.json();
+  }
+  async function update(page) {
+    const response=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/office/editing-presence'));
+    await page.locator('h1').first().click();
+    const r=await response;assert.equal(r.status(),200);return r.json();
+  }
+  await login(pageA,'p01-a@example.test');await login(pageB,'p01-b@example.test');
+  const order='/office/orders/'+fixture.order, product='/office/products/'+fixture.product;
+  await open(pageA,order);
+  let result=await open(pageB,order);
+  assert.deepEqual(result.presence['orders:'+fixture.order].view,['P01 Анна']);
+  await pageB.getByRole('status').filter({ hasText:'Просматривает: P01 Анна' }).waitFor();
+  await open(pageA,product);
+  result=await open(pageB,product+'/edit');
+  assert.deepEqual(result.presence['products:'+fixture.product].view,['P01 Анна']);
+  await open(pageA,product+'/edit');
+  result=await update(pageB);
+  assert.deepEqual(result.presence['products:'+fixture.product].edit,['P01 Анна']);
+  await pageB.getByRole('status').filter({hasText:'Согласуйте изменения'}).waitFor();
+  await pageA.close();
+  result=await update(pageB);
+  assert.deepEqual(result.presence['products:'+fixture.product].edit,[]);
+  console.log('P01_BROWSER_PASS');
+} finally { await browser.close(); }

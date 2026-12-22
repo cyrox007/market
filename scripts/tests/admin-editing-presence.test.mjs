@@ -66,3 +66,12 @@ test('idle tab expires locally after two minutes, while interactions resume repo
  await t.tick();
  assert.equal(t.requests.at(-1)._method,'POST');
 });
+test('canonical view URL without /view suffix names the actual record; list stays index',async()=>{
+ const t=setup(()=>[]);
+ t.location.href='https://example.test/office/products/42';t.location.pathname='/office/products/42';
+ await t.tick();
+ assert.deepEqual(JSON.parse(JSON.stringify(t.requests[0].page)),{kind:'resource',resource:'products',action:'view',record:'42'});
+ assert.equal(t.requests[0].editing.length,0);
+ t.location.href='https://example.test/office/products';t.location.pathname='/office/products';
+ await t.tick();assert.equal(t.requests[1].page.action,'index');assert.equal(t.requests[1].editing.length,0);
+});

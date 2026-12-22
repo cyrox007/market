@@ -130,6 +130,11 @@ jobs:
             exit 1
           fi
 
+          if ! node tests/Manual/p01-presence-browser.mjs; then
+            tail -80 /tmp/market-admin-browser-server.log
+            exit 1
+          fi
+
       - name: Upload staff center browser evidence
         if: always()
         uses: actions/upload-artifact@v4

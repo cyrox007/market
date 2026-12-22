@@ -3,7 +3,7 @@
 $presenceResources=[];
 foreach(\Filament\Facades\Filament::getPanel('admin_sv')->getResources() as $resource){
  if(!array_key_exists('index',$resource::getPages()) || !$resource::canViewAny()) continue;
- $presenceResources[]=['slug'=>$resource::getSlug(),'url'=>$resource::getUrl('index'),'product'=>str_ends_with($resource,'\\Products\\ProductResource')];
+ $presenceResources[]=['slug'=>$resource::getSlug(),'url'=>$resource::getUrl('index'),'product'=>str_ends_with($resource,'\\Products\\ProductResource'),'actions'=>array_keys($resource::getPages())];
 }
 // Filament pages (sync, integration tools etc.) are whitelisted on the server too.
 $presencePages=[];
@@ -16,12 +16,12 @@ foreach(\Filament\Facades\Filament::getPanel('admin_sv')->getPages() as $page){
 <script>
 (()=>{
  if(window.__editingPresence)return;window.__editingPresence=true;
- const resources=@js($presenceResources), pages=@js($presencePages), actorId=@js((string) auth('web')->id());
+ const resources=@js($presenceResources).sort((a,b)=>new URL(b.url).pathname.length-new URL(a.url).pathname.length), pages=@js($presencePages), actorId=@js((string) auth('web')->id());
  const windowId=typeof crypto.randomUUID==='function'?crypto.randomUUID():
   'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const v=crypto.getRandomValues(new Uint8Array(1))[0]&15;return (c==='x'?v:(v&3)|8).toString(16);});
- let busy=false, reported=false, lastInteractionAt=Date.now();
+ let busy=false, reported=false, pageActive=true, lastInteractionAt=Date.now();
  const endpoint=@js(url('/office/editing-presence'));
- function target(url,editOnly=false){try{const path=new URL(url,location.href).pathname;for(const r of resources){const base=new URL(r.url).pathname;const tail=path.slice(base.length).match(/^\/([^/]+)(?:\/(edit|operator-edit))?$/);if(path.startsWith(base)&&tail&&(!editOnly||tail[2])&&!['create','import','sort'].includes(tail[1]))return {resource:r.slug,record:decodeURIComponent(tail[1])};}}catch{}return null;}
+ function target(url,editOnly=false){try{const path=new URL(url,location.href).pathname;for(const r of resources){const base=new URL(r.url).pathname;const tail=path.slice(base.length).match(/^\/([^/]+)(?:\/(edit|view|operator-edit))?$/);if(path.startsWith(base+'/')&&tail&&(!editOnly||['edit','operator-edit'].includes(tail[2]))&&!['create','import','sort'].includes(tail[1]))return {resource:r.slug,record:decodeURIComponent(tail[1])};}}catch{}return null;}
  function currentPage(){
   const path=new URL(location.href).pathname.replace(/\/+$/,'')||'/';
   if(path==='/office') return {kind:'dashboard'};
@@ -30,7 +30,8 @@ foreach(\Filament\Facades\Filament::getPanel('admin_sv')->getPages() as $page){
    if(path===base) return {kind:'resource',resource:r.slug,action:'index'};
    if(!path.startsWith(base+'/'))continue;
    const tail=path.slice(base.length+1).split('/').map(decodeURIComponent);
-   if(tail.length===1&&tail[0]==='create') return {kind:'resource',resource:r.slug,action:'create'};
+   if(tail.length===1&&tail[0]==='create'&&(!r.actions||r.actions.includes('create'))) return {kind:'resource',resource:r.slug,action:'create'};
+   if(tail.length===1&&!['create','import','sort'].includes(tail[0])&&(!r.actions||r.actions.includes('view'))) return {kind:'resource',resource:r.slug,action:'view',record:tail[0]};
    if(tail.length===2&&['edit','view','operator-edit'].includes(tail[1]))
     return {kind:'resource',resource:r.slug,action:tail[1]==='operator-edit'?'edit':tail[1],record:tail[0]};
   }
@@ -43,7 +44,7 @@ foreach(\Filament\Facades\Filament::getPanel('admin_sv')->getPages() as $page){
  async function tick(){if(busy||!window.Livewire)return;busy=true;
   try {
   // A background/idle tab is not evidence of someone working.
-  if(document.hidden===true||document.visibilityState==='hidden'||Date.now()-lastInteractionAt>120000){
+  if(!pageActive||document.hidden===true||document.visibilityState==='hidden'||Date.now()-lastInteractionAt>120000){
    if(reported){reported=false;await release();}
    return;
   }
@@ -58,19 +59,32 @@ foreach(\Filament\Facades\Filament::getPanel('admin_sv')->getPages() as $page){
   }
   // An open edit modal takes precedence over the underlying list or parent editor.
   const current=editing.length ? {kind:'resource',resource:editing.at(-1).resource,action:'edit',record:editing.at(-1).record} : currentPage();
+  const sentPath=location.href;
   const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':document.querySelector('meta[name="csrf-token"]')?.content||''},body:JSON.stringify({window_id:windowId,actor_id:actorId,targets:[...rows.values()].map(x=>x.target),editing:editing.slice(0,5),page:current})});
-   if(!response.ok)return;reported=true;const result=await response.json();document.querySelectorAll('[data-editing-presence]').forEach(e=>e.remove());
+   if(!response.ok){document.querySelectorAll('[data-editing-presence]').forEach(e=>e.remove());return;}reported=true;const result=await response.json();
+   if(!pageActive||document.hidden===true||document.visibilityState==='hidden'){reported=false;await release();return;}
+   if(sentPath!==location.href)return;
+   document.querySelectorAll('[data-editing-presence]').forEach(e=>e.remove());
+   const describe=(key)=>{const entry=result.presence?.[key]||{view:[],edit:result.records?.[key]||[]};return ['view','edit'].filter(mode=>entry[mode]?.length).map(mode=>{const names=entry[mode];return (mode==='edit'?'Редактирует: ':'Просматривает: ')+names.slice(0,3).join(', ')+(names.length>3?' и ещё '+(names.length-3):'');}).join(' · ');};
    for(const [key,{element,link}] of rows){
-    const names=result.records[key]||[];
+    const description=describe(key);
     const cell=element?.querySelector('td.fi-ta-cell-name')||link.closest('td');
-    if(!names.length||!cell)continue;
+    if(!description||!cell)continue;
     const badge=document.createElement('small');
     badge.dataset.editingPresence='1';
-    badge.textContent='Редактирует: '+names.join(', ');
+    badge.textContent=description;
     badge.style.cssText='display:block;color:#d97706;padding:0 1rem .5rem;font-size:.75rem;font-weight:500;letter-spacing:normal;text-transform:none;overflow-wrap:anywhere;white-space:normal';
     cell.append(badge);
    }
-   for(const t of editing){const names=result.records[t.resource+':'+t.record]||[];if(names.length){const banner=document.createElement('div');banner.dataset.editingPresence='1';banner.setAttribute('role','status');banner.textContent='Эту карточку также редактирует: '+names.join(', ')+'. Сохранение доступно; согласуйте изменения.';banner.style.cssText='padding:12px;background:#fff7ed;color:#92400e;border:1px solid #f59e0b;margin:8px';(document.querySelector('[role="dialog"] form')||document.querySelector('main'))?.prepend(banner);}}
+   if(current.kind==='resource'&&['view','edit'].includes(current.action)){
+    const key=current.resource+':'+current.record,description=describe(key);
+    if(description){const banner=document.createElement('div');banner.dataset.editingPresence='1';banner.setAttribute('role','status');
+     const conflict=current.action==='edit'&&(result.presence?.[key]?.edit||result.records?.[key]||[]).length;
+     banner.textContent=description+(conflict?'. Согласуйте изменения перед сохранением.':'');
+     banner.style.cssText='padding:12px;background:#fff7ed;color:#92400e;border:1px solid #f59e0b;margin:8px';
+     (document.querySelector('[role="dialog"] form')||document.querySelector('main'))?.prepend(banner);
+    }
+   }
   }catch{}finally{busy=false;}
  }
  const markInteraction=()=>{lastInteractionAt=Date.now();};
@@ -82,7 +96,8 @@ foreach(\Filament\Facades\Filament::getPanel('admin_sv')->getPages() as $page){
  document.addEventListener('livewire:navigated',()=>{markInteraction();tick();});
  document.addEventListener('click',()=>setTimeout(tick,500));
  setTimeout(tick,1000);
- window.addEventListener('pagehide',()=>{reported=false;release();});
+ window.addEventListener('pagehide',()=>{pageActive=false;reported=false;release();});
+ window.addEventListener('pageshow',()=>{pageActive=true;markInteraction();tick();});
 })();
 </script>
 

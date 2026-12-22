@@ -85,8 +85,9 @@ class OrderWorkspace
             Action::make('edit_contacts')->label('Изменить')->icon('heroicon-o-pencil-square')->color('gray')->size('sm')
                 ->visible(fn (Order $record) => OrderResource::canEdit($record))
                 ->modalHeading('Данные покупателя')
-                ->fillForm(fn (Order $record) => $record->only(['contact_name', 'contact_phone', 'contact_email', 'comment']))
+                ->fillForm(fn (Order $record) => $record->only(['contact_name', 'contact_phone', 'contact_email', 'comment']) + ['contact_version' => app(OperatorOrder::class)->contactVersion($record)])
                 ->schema([
+                    \Filament\Forms\Components\Hidden::make('contact_version')->required(),
                     TextInput::make('contact_name')->label('Имя покупателя')->required()->maxLength(255),
                     TextInput::make('contact_phone')->label('Телефон')->required()
                         ->mutateStateForValidationUsing(fn (?string $state) => PhoneNumber::normalize($state))->rule(new PhoneNumberRule),

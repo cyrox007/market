@@ -122,11 +122,21 @@ class OperatorOrder
         });
     }
 
+    public function contactVersion(Order $order): string
+    {
+        return hash_hmac('sha256', serialize($order->only(['id', 'contact_name', 'contact_phone', 'contact_email', 'comment'])), (string) config('app.key'));
+    }
+
     public function updateContacts(int $id, array $data): void
     {
         DB::transaction(function () use ($id, $data): void {
             $order = Order::lockForUpdate()->findOrFail($id);
             Gate::authorize('update', $order);
+            if (! is_string($data['contact_version'] ?? null) || ! hash_equals($this->contactVersion($order), $data['contact_version'])) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'contact_name' => 'Контакты заказа изменились после открытия формы. Скопируйте введённые данные и сравните с актуальной карточкой.',
+                ]);
+            }
             $order->fill(Arr::only($data, ['contact_name', 'contact_phone', 'contact_email', 'comment']));
             $order->contact_phone = PhoneNumber::normalize($order->contact_phone);
             if (! $order->isDirty()) {

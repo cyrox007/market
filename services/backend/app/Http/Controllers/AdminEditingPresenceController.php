@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use Filament\Facades\Filament;
+use App\Models\User;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -41,26 +43,45 @@ class AdminEditingPresenceController extends Controller
 
         $visible = [];
         $editing = [];
+        $records = [];
+        $requested = array_merge($data['targets'], $data['editing'] ?? []);
+        $rawPage = $data['page'] ?? null;
+        if (($rawPage['kind'] ?? null) === 'resource' && in_array($rawPage['action'] ?? null, ['view', 'edit'], true)
+            && filled($rawPage['record'] ?? null)) {
+            $requested[] = ['resource' => $rawPage['resource'] ?? '', 'record' => $rawPage['record']];
+        }
+        foreach (collect($requested)->groupBy('resource') as $slug => $targets) {
+            $class = $resources[$slug] ?? null;
+            abort_unless($class, 422);
+            $found = $class::getEloquentQuery()->whereKey($targets->pluck('record')->unique()->all())->get()->keyBy(fn ($record) => (string) $record->getKey());
+            foreach ($targets as $target) {
+                $record = $found->get($target['record']);
+                abort_unless($record, 403);
+                $key = $slug.':'.$target['record'];
+                $records[$key] = $record;
+            }
+        }
         foreach (['targets', 'editing'] as $kind) {
             foreach ($data[$kind] ?? [] as $target) {
-                $class = $resources[$target['resource']] ?? null;
-                abort_unless($class, 422);
-                $record = $class::getEloquentQuery()->whereKey($target['record'])->first();
-                abort_unless($record && ($kind === 'editing'
-                    ? $class::canEdit($record)
-                    : $class::canView($record)), 403);
-
+                $class = $resources[$target['resource']];
                 $key = $target['resource'].':'.$target['record'];
+                $record = $records[$key];
+                abort_unless($kind === 'editing' ? $class::canEdit($record) : $class::canView($record), 403);
                 $visible[$key] = $target;
                 if ($kind === 'editing') {
                     $editing[$key] = $target;
                 }
             }
         }
-
-        // Optional for compatibility with existing installations of the edit warning.
-        // Never trust arbitrary URLs or resource names supplied by the browser.
-        $page = $this->authorizedPage($data['page'] ?? null, $panel, $resources);
+        $page = $this->authorizedPage($rawPage, $panel, $resources, $records);
+        if (($page['record_key'] ?? null) !== null) {
+            $target = ['resource' => $page['resource_slug'], 'record' => $page['record_key']];
+            $key = $target['resource'].':'.$target['record'];
+            $visible[$key] = $target;
+            if ($page['page_action'] === 'edit') {
+                $editing[$key] = $target;
+            }
+        }
 
         DB::transaction(function () use ($data, $editing, $page, $user): void {
             $expires = now()->addSeconds(90);
@@ -96,23 +117,58 @@ class AdminEditingPresenceController extends Controller
             }
         });
 
+        // A bounded batch of records and peers, independent of the number of table rows.
+        $presence = [];
         $result = [];
         foreach ($visible as $key => $target) {
-            $result[$key] = DB::table('admin_editing_presence as p')
-                ->join('users as u', 'u.id', '=', 'p.user_id')
-                ->where('p.resource', $target['resource'])
-                ->where('p.record_key', $target['record'])
-                ->where('p.expires_at', '>', now())
-                ->where('p.window_id', '!=', $data['window_id'])
-                ->select('u.name')->distinct()->pluck('name')->all();
+            $presence[$key] = ['view' => [], 'edit' => []];
+            $result[$key] = [];
+        }
+        if ($visible !== []) {
+            $pairs = collect($visible)->groupBy('resource');
+            $filter = function ($query, string $resourceColumn) use ($pairs): void {
+                $query->where(function ($query) use ($pairs, $resourceColumn): void {
+                    foreach ($pairs as $slug => $targets) {
+                        $query->orWhere(fn ($q) => $q->where($resourceColumn, $slug)->whereIn('record_key', $targets->pluck('record')->all()));
+                    }
+                });
+            };
+            $edits = DB::table('admin_editing_presence')->where('expires_at', '>', now())->where('user_id', '!=', $user->id);
+            $filter($edits, 'resource');
+            $views = DB::table('admin_panel_presence')->where('expires_at', '>', now())->where('user_id', '!=', $user->id)
+                ->where('page_kind', 'resource')->whereIn('page_action', ['view', 'edit']);
+            $filter($views, 'resource_slug');
+            $rows = $views->select('user_id', 'resource_slug as resource', 'record_key', 'page_action as action')
+                ->unionAll($edits->select('user_id', 'resource', 'record_key')->selectRaw("'edit' as action"))->get();
+            $peers = User::query()->with(['roles.permissions', 'permissions'])->whereKey($rows->pluck('user_id')->unique()->all())->get()->keyBy('id');
+            $byRecord = [];
+            foreach ($rows as $row) {
+                $key = $row->resource.':'.$row->record_key;
+                $peer = $peers->get($row->user_id);
+                if (! $peer || ! $peer->canAccessPanel($panel)
+                    || ! Gate::forUser($peer)->allows($row->action === 'edit' ? 'update' : 'view', $records[$key])) {
+                    continue;
+                }
+                $old = $byRecord[$key][$peer->id]['action'] ?? null;
+                if ($old !== 'edit') {
+                    $byRecord[$key][$peer->id] = ['action' => $row->action, 'name' => $peer->name];
+                }
+            }
+            foreach ($byRecord as $key => $people) {
+                ksort($people);
+                foreach ($people as $person) {
+                    $presence[$key][$person['action']][] = $person['name'];
+                }
+                $result[$key] = $presence[$key]['edit'];
+            }
         }
 
-        return response()->json(['records' => $result, 'ttl' => 90])
+        return response()->json(['records' => $result, 'presence' => $presence, 'ttl' => 90])
             ->header('Cache-Control', 'no-store, private');
     }
 
     /** @return array<string, string|null>|null */
-    private function authorizedPage(?array $page, $panel, array $resources): ?array
+    private function authorizedPage(?array $page, $panel, array $resources, array $records): ?array
     {
         if ($page === null) {
             return null;
@@ -153,7 +209,7 @@ class AdminEditingPresenceController extends Controller
         if (in_array($action, ['edit', 'view'], true)) {
             $recordKey = $page['record'] ?? null;
             abort_unless(filled($recordKey), 422);
-            $record = $class::getEloquentQuery()->whereKey($recordKey)->first();
+            $record = $records[$page['resource'].':'.$recordKey] ?? null;
             abort_unless($record && ($action === 'edit'
                 ? $class::canEdit($record)
                 : $class::canView($record)), 403);

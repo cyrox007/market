@@ -54,4 +54,68 @@ class EditingPresenceTest extends TestCase
   $this->assertDatabaseMissing('admin_editing_presence',['user_id'=>$b->id]);
  }
 
+ public function test_order_view_and_edit_are_grouped_by_employee_and_current_acl():void {
+  $order=\App\Models\Order\Order::factory()->create();
+  $role=Role::findOrCreate('manager','web');
+  foreach(['viewAny orders','view orders','update orders'] as $name)$role->givePermissionTo(Permission::findOrCreate($name,'web'));
+  $a=User::factory()->create(['name'=>'Анна']);$a->assignRole($role);
+  $b=User::factory()->create(['name'=>'Борис']);$b->assignRole($role);
+  $slug=\App\Filament\Resources\Orders\OrderResource::getSlug();$key=$slug.':'.$order->id;
+  $window=(string)Str::uuid();
+  $request=fn($user,$action,$id)=>['actor_id'=>(string)$user->id,'window_id'=>$id,'targets'=>[], 'page'=>['kind'=>'resource','resource'=>$slug,'action'=>$action,'record'=>(string)$order->id]];
+  $this->actingAs($a,'web')->postJson('/office/editing-presence',$request($a,'view',$window))->assertOk()->assertJsonPath('presence.'.$key.'.view',[]);
+  $this->actingAs($b,'web')->postJson('/office/editing-presence',$request($b,'view',(string)Str::uuid()))->assertOk()->assertJsonPath('presence.'.$key.'.view',['Анна']);
+  $this->actingAs($a,'web')->postJson('/office/editing-presence',$request($a,'edit',(string)Str::uuid()))->assertOk()->assertJsonPath('presence.'.$key.'.view',['Борис'])->assertJsonPath('presence.'.$key.'.edit',[]);
+  $this->actingAs($b,'web')->postJson('/office/editing-presence',$request($b,'edit',(string)Str::uuid()))->assertOk()->assertJsonPath('presence.'.$key.'.edit',['Анна'])->assertJsonPath('presence.'.$key.'.view',[]);
+  $a->removeRole($role);$a->assignRole(Role::findOrCreate('editor','web'));
+  $this->actingAs($b,'web')->postJson('/office/editing-presence',$request($b,'view',(string)Str::uuid()))->assertOk()->assertJsonPath('presence.'.$key.'.edit',[]);
+  $this->actingAs($a->fresh(),'web')->postJson('/office/editing-presence',$request($a,'view',$window))->assertForbidden();
+ }
+
+ public function test_product_list_presence_queries_are_bounded():void {
+  $products=Product::factory()->count(30)->create();
+  $a=$this->operator('Анна');$b=$this->operator('Борис');$slug=ProductResource::getSlug();
+  $this->actingAs($a,'web')->postJson('/office/editing-presence',$this->payload($products->first(),(string)Str::uuid()))->assertOk();
+  $this->actingAs($b,'web');
+  $measure=function($count)use($products,$slug,$b){
+   \Illuminate\Support\Facades\DB::enableQueryLog();
+   \Illuminate\Support\Facades\DB::flushQueryLog();
+   $this->postJson('/office/editing-presence',['actor_id'=>(string)$b->id,'window_id'=>(string)Str::uuid(),'targets'=>$products->take($count)->map(fn($p)=>['resource'=>$slug,'record'=>(string)$p->id])->values()->all()])->assertOk();
+   $queries=\Illuminate\Support\Facades\DB::getQueryLog();
+   \Illuminate\Support\Facades\DB::disableQueryLog();
+   return count($queries);
+  };
+  $one=$measure(1);$many=$measure(30);
+  $this->assertLessThanOrEqual($one+2,$many);
+ }
+
+ public function test_stale_product_form_cannot_overwrite_saved_name():void {
+  $a=$this->operator('Анна');$b=$this->operator('Борис');$p=Product::factory()->create(['name'=>'Начальное имя']);
+  \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin_sv'));
+  $this->actingAs($a,'web');
+  $first=\Livewire\Livewire::test(\App\Filament\Resources\Products\Pages\EditProduct::class,['record'=>$p->id]);
+  $this->actingAs($b,'web');
+  $second=\Livewire\Livewire::test(\App\Filament\Resources\Products\Pages\EditProduct::class,['record'=>$p->id]);
+  $this->actingAs($a,'web');
+  $first->fillForm(['name'=>'Изменение Анны'])->call('save',false)->assertHasNoFormErrors();
+  $this->actingAs($b,'web');
+  $second->fillForm(['name'=>'Изменение Бориса'])->call('save',false)->assertHasFormErrors(['name'])->assertSet('data.name','Изменение Бориса');
+  $this->assertSame('Изменение Анны',$p->fresh()->name);
+ }
+
+ public function test_stale_order_contact_version_preserves_first_change():void {
+  $user=$this->operator('Анна');$this->actingAs($user,'web');
+  $order=\App\Models\Order\Order::factory()->create(['contact_name'=>'Первый']);
+  $service=app(\App\Services\Order\OperatorOrder::class);
+  $version=$service->contactVersion($order);
+  $service->updateContacts($order->id,['contact_version'=>$version,'contact_name'=>'Анна']);
+  try {
+   $service->updateContacts($order->id,['contact_version'=>$version,'contact_name'=>'Борис']);
+   $this->fail('Устаревший снимок должен быть отклонён');
+  } catch (\Illuminate\Validation\ValidationException $error) {
+   $this->assertArrayHasKey('contact_name',$error->errors());
+  }
+  $this->assertSame('Анна',$order->fresh()->contact_name);
+ }
+
 }
