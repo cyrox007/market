@@ -20,6 +20,15 @@ use Tests\TestCase;
 
 final class NewOrderStaffNotificationTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'staff_notifications.mail_enabled' => true,
+            'staff_notifications.mail_activation_id' => '123e4567-e89b-42d3-a456-426614174000',
+        ]);
+    }
+
     private function staff(?string $role, array $permissions): User
     {
         foreach ($permissions as $permission) {

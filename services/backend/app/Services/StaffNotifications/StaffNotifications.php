@@ -36,6 +36,9 @@ final class StaffNotifications
             'event_key' => $key,
             'type' => $type,
             'payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            // Снимок эпохи при регистрации исходного факта. Повторный register
+            // обновляет только event_key и не может включить почту задним числом.
+            'mail_activation_id' => StaffMailActivation::current(),
             'available_at' => now(),
         ], ['event_key'], ['event_key']);
 
@@ -52,7 +55,7 @@ final class StaffNotifications
             $this->processEvent($id);
         }
 
-        $deliveries = $this->dueDeliveries()->orderBy('id')->limit($limit)->pluck('id');
+        $deliveries = $this->dueDeliveries()->orderBy('id')->limit($limit)->get(['id', 'channel']);
 
         return ['events' => $events->count(), 'deliveries' => $this->queueDeliveries($deliveries)];
     }
@@ -64,7 +67,7 @@ final class StaffNotifications
     {
         $deliveries = $this->dueDeliveries()
             ->whereIn('notification_id', DatabaseNotification::query()->where('staff_event_id', $eventId)->select('id'))
-            ->orderBy('id')->limit(500)->pluck('id');
+            ->orderBy('id')->limit(500)->get(['id', 'channel']);
 
         return $this->queueDeliveries($deliveries);
     }
@@ -81,9 +84,15 @@ final class StaffNotifications
         $queued = 0;
         $connection = config('queue.default');
         $driver = config('queue.connections.'.$connection.'.driver');
-        foreach ($deliveries as $id) {
+        foreach ($deliveries as $delivery) {
+            $id = (int) $delivery->id;
+            // Даже при выключенном/недоступном worker не оставляем
+            // не начатые письма чужой эпохи для автоматического повтора.
+            if ($delivery->channel === 'mail' && $this->suppressInactiveQueuedMail($id)) {
+                continue;
+            }
             if (! is_string($driver) || in_array($driver, ['sync', 'null', 'deferred', 'background', 'failover'], true)) {
-                break;
+                continue;
             }
             try {
                 DeliverStaffNotification::dispatch($id)->afterCommit();
@@ -130,6 +139,9 @@ final class StaffNotifications
                         $inbox = $subscriptions->channelEnabled($settings, StaffNotificationSubscriptions::INBOX, $definition['inbox'] ?? true);
                         $channels = [];
                         foreach ($definition['channels'] as $name => $default) {
+                            if ($name === 'mail' && ! StaffMailActivation::allows($event)) {
+                                continue;
+                            }
                             $channel = $this->registry->channel($name);
                             if ($channel && $subscriptions->channelEnabled($settings, $name, $default)
                                 && (! $channel instanceof ContextualDeliveryChannel || $channel->accepts($recipient))) {
@@ -208,6 +220,12 @@ final class StaffNotifications
                 return null;
             }
 
+            if (! $this->mailDeliveryAllowed($row)) {
+                $this->suppressMail($row);
+
+                return null;
+            }
+
             $token = (string) Str::uuid();
             $row->update(['lease_token' => $token, 'lease_until' => now()->addSeconds(self::LEASE_SECONDS)]);
 
@@ -271,6 +289,14 @@ final class StaffNotifications
                 return true;
             }
 
+            if ($failure instanceof SuppressedDelivery && $row->channel === 'mail') {
+                // Адаптер подтвердил, что SMTP ещё не начинался. Смена
+                // допуска не влияет на уже подтверждённые или неизвестные исходы.
+                $this->suppressMail($row);
+
+                return true;
+            }
+
             if ($failure instanceof PermanentDeliveryFailure) {
                 // Достоверно локальный/конфигурационный отказ: повторять только
                 // после исправления причины и явного reopen, без uncertain.
@@ -299,7 +325,7 @@ final class StaffNotifications
         return DB::transaction(function () use ($id, $confirmedNotSent): bool {
             $row = StaffNotificationDelivery::query()->lockForUpdate()->find($id);
             if (! $row || ! $row->failed_at || $row->sent_at || $row->skipped_at ||
-                ($row->uncertain_at && ! $confirmedNotSent)) {
+                ($row->uncertain_at && ! $confirmedNotSent) || ! $this->mailDeliveryAllowed($row)) {
                 return false;
             }
 
@@ -348,6 +374,9 @@ final class StaffNotifications
         }
 
         $defaults = $type->definition()['channels'];
+        if ($row->channel === 'mail' && ! StaffMailActivation::allows($event)) {
+            return $this->skipDelivery($row, 'mail_activation_mismatch');
+        }
         if (! array_key_exists($row->channel, $defaults)) {
             return $this->skipDelivery($row, 'channel_unregistered');
         }
@@ -377,6 +406,53 @@ final class StaffNotifications
             'channel' => $channel, 'recipient' => $recipient,
             'message' => $message, 'key' => $row->notification_id.':'.$row->channel,
         ];
+    }
+
+
+    /** Не начатая доставка допускается только в эпохе её исходного события. */
+    private function mailDeliveryAllowed(StaffNotificationDelivery $row): bool
+    {
+        if ($row->channel !== 'mail') {
+            return true;
+        }
+
+        if (StaffMailActivation::current() === null) {
+            return false;
+        }
+
+        $activationId = StaffNotificationEvent::query()
+            ->whereIn('id', DatabaseNotification::query()->whereKey($row->notification_id)->select('staff_event_id'))
+            ->value('mail_activation_id');
+
+        return StaffMailActivation::allowsId($activationId);
+    }
+
+    /** Проверка перед постановкой задачи: не вмешиваемся в активный lease,
+     * а истёкшая начатая попытка обрабатывается обычным N01 карантином.
+     */
+    private function suppressInactiveQueuedMail(int $id): bool
+    {
+        return DB::transaction(function () use ($id): bool {
+            $row = StaffNotificationDelivery::query()->lockForUpdate()->find($id);
+            if (! $row || $row->sent_at || $row->skipped_at || $row->failed_at) {
+                return true;
+            }
+            if ($row->channel !== 'mail' || $row->attempt_started_at
+                || ($row->lease_until && now()->lt($row->lease_until))
+                || $this->mailDeliveryAllowed($row)) {
+                return false;
+            }
+
+            $this->suppressMail($row);
+
+            return true;
+        }, 3);
+    }
+
+    private function suppressMail(StaffNotificationDelivery $row): void
+    {
+        $row->update(['skipped_at' => now()] + $this->clearLease());
+        $this->skipDelivery($row, 'mail_activation_mismatch');
     }
 
     private function skipDelivery(StaffNotificationDelivery $row, string $reason): null

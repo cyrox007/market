@@ -4,6 +4,8 @@ namespace App\Services\Mail;
 
 use App\Services\StaffNotifications\RetryableDeliveryFailure;
 use App\Services\StaffNotifications\PermanentDeliveryFailure;
+use App\Services\StaffNotifications\StaffMailActivation;
+use App\Services\StaffNotifications\SuppressedDelivery;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use Symfony\Component\Mailer\Envelope;
 use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
@@ -33,10 +35,13 @@ final class StaffSmtpTransport implements TransportInterface
     public function __construct(
         private SmtpTransport $smtp,
         #[\SensitiveParameter] private string $recipientEmail,
+        private string $activationId,
     ) {}
 
     public function send(RawMessage $message, ?Envelope $envelope = null): ?SentMessage
     {
+        $this->assertActive();
+
         try {
             $envelope ??= Envelope::create($message);
         } catch (\Throwable) {
@@ -60,6 +65,10 @@ final class StaffSmtpTransport implements TransportInterface
         } catch (\Throwable) {
             throw new PermanentDeliveryFailure('Некорректная конфигурация SMTP.');
         }
+
+        // Laravel MessageSending и подготовка транспорта могут изменить
+        // конфигурацию; повторяем проверку перед фактическим подключением.
+        $this->assertActive();
 
         try {
             $this->smtp->start();
@@ -86,6 +95,13 @@ final class StaffSmtpTransport implements TransportInterface
             throw new MailDeliveryException('Результат SMTP-передачи неизвестен.');
         } catch (\Throwable) {
             throw new MailDeliveryException('Результат SMTP-передачи неизвестен.');
+        }
+    }
+
+    private function assertActive(): void
+    {
+        if (! StaffMailActivation::allowsId($this->activationId)) {
+            throw new SuppressedDelivery('Системная активация почтового канала изменилась.');
         }
     }
 

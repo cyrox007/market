@@ -6,6 +6,10 @@ return [
     // Служебные письма используют отдельный экземпляр штатного прямого SMTP.
     'mailer' => env('STAFF_NOTIFICATIONS_MAILER', 'smtp'),
 
+    // Fail closed: новый UUID задаётся при каждом явном включении.
+    'mail_enabled' => env('STAFF_NOTIFICATIONS_MAIL_ENABLED', false),
+    'mail_activation_id' => env('STAFF_NOTIFICATIONS_MAIL_ACTIVATION_ID'),
+
     'events' => [
         \App\Services\StaffNotifications\NewOrderEvent::CODE => \App\Services\StaffNotifications\NewOrderEvent::class,
     ],

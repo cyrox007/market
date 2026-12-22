@@ -7,6 +7,7 @@ use App\Models\Mail\MailEventLog;
 use App\Models\Mail\MailEventTemplate;
 use App\Services\Mail\MailEventService;
 use App\Services\StaffNotifications\PermanentDeliveryFailure;
+use App\Services\StaffNotifications\SuppressedDelivery;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -165,6 +166,7 @@ class MailEventServiceTest extends TestCase
 
     public function test_staff_mail_disabled_template_is_permanent_without_mail_event_log(): void
     {
+        $this->enableStaffMail();
         $event = MailEvent::where('code', 'order.created.manager')->firstOrFail();
         $event->templates()->update(['is_active' => false]);
 
@@ -178,6 +180,7 @@ class MailEventServiceTest extends TestCase
 
     public function test_staff_mail_non_smtp_transport_is_permanent_without_mail_event_log(): void
     {
+        $this->enableStaffMail();
         config(['staff_notifications.mailer' => 'array']);
 
         $this->expectException(PermanentDeliveryFailure::class);
@@ -190,6 +193,7 @@ class MailEventServiceTest extends TestCase
 
     public function test_staff_mail_cancelled_before_transport_is_permanent(): void
     {
+        $this->enableStaffMail();
         config([
             'staff_notifications.mailer' => 'smtp',
             'mail.mailers.smtp' => [
@@ -204,6 +208,62 @@ class MailEventServiceTest extends TestCase
 
         $this->expectException(PermanentDeliveryFailure::class);
         $this->sendSyntheticStaffMail();
+    }
+
+
+    public function test_direct_staff_mail_is_disabled_by_default_without_transport_resolution(): void
+    {
+        // Проверяем реальные default значения config, не подменяем сервис.
+        $this->assertFalse(config('staff_notifications.mail_enabled'));
+        $resolved = false;
+        $this->app->bind('mail.manager', static function () use (&$resolved) {
+            $resolved = true;
+            throw new \LogicException('SMTP transport must not be resolved.');
+        });
+
+        $this->expectException(SuppressedDelivery::class);
+        try {
+            $this->sendSyntheticStaffMail();
+        } finally {
+            $this->assertFalse($resolved);
+            $this->assertSame(0, MailEventLog::count());
+        }
+    }
+
+    public function test_staff_mail_rechecks_activation_inside_transport_after_message_sending_listener(): void
+    {
+        $this->enableStaffMail();
+        config([
+            'staff_notifications.mailer' => 'smtp',
+            'mail.mailers.smtp' => [
+                'transport' => 'smtp',
+                'host' => '127.0.0.1',
+                'port' => 1,
+                'timeout' => 1,
+            ],
+            'mail.from' => ['address' => 'store@example.test', 'name' => 'Магазин'],
+        ]);
+        $called = false;
+        Event::listen(MessageSending::class, static function () use (&$called): void {
+            $called = true;
+            config(['staff_notifications.mail_enabled' => false]);
+        });
+
+        $this->expectException(SuppressedDelivery::class);
+        try {
+            $this->sendSyntheticStaffMail();
+        } finally {
+            $this->assertTrue($called, 'Переключатель изменён после подготовки сообщения, до SMTP.');
+            $this->assertSame(0, MailEventLog::count());
+        }
+    }
+
+    private function enableStaffMail(): void
+    {
+        config([
+            'staff_notifications.mail_enabled' => true,
+            'staff_notifications.mail_activation_id' => '123e4567-e89b-42d3-a456-426614174000',
+        ]);
     }
 
     private function sendSyntheticStaffMail(): void

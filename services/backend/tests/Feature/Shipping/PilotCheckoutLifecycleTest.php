@@ -55,7 +55,11 @@ class PilotCheckoutLifecycleTest extends TestCase
     public function test_checkout_registers_one_staff_event_and_replay_does_not_queue_another(): void
     {
         [, , $body] = $this->scenario();
-        config(['queue.default' => 'database']);
+        config([
+            'queue.default' => 'database',
+            'staff_notifications.mail_enabled' => true,
+            'staff_notifications.mail_activation_id' => '123e4567-e89b-42d3-a456-426614174000',
+        ]);
         $recipient = \App\Models\User::factory()->create(['email_order_notifications' => false])
             ->assignRole(\Spatie\Permission\Models\Role::findOrCreate('editor', 'web'));
         foreach (['view orders', 'update orders'] as $permission) {
@@ -69,6 +73,7 @@ class PilotCheckoutLifecycleTest extends TestCase
         $event = \App\Models\StaffNotificationEvent::query()->sole();
         $this->assertSame('order.created:'.$id, $event->event_key);
         $this->assertSame(['order_id' => $id], $event->payload);
+        $this->assertSame('123e4567-e89b-42d3-a456-426614174000', $event->mail_activation_id);
         $this->assertNull($event->processed_at);
         $this->assertDatabaseCount('staff_notification_deliveries', 0);
         Queue::assertPushed(\App\Jobs\ProcessStaffNotificationEvent::class, 1);
@@ -91,6 +96,37 @@ class PilotCheckoutLifecycleTest extends TestCase
         $this->withHeader('X-Order-Token', $first->json('guest_order_token'))
             ->postJson('/api/v1/order-access/'.$id.'/cancel')->assertOk();
         $this->assertDatabaseCount('staff_notification_events', 1);
+    }
+
+    public function test_default_disabled_staff_email_preserves_checkout_and_notification_center(): void
+    {
+        [, , $body] = $this->scenario();
+        // В тестовом окружении нет явной эксплуатационной активации.
+        $this->assertFalse(config('staff_notifications.mail_enabled'));
+        $this->assertNull(config('staff_notifications.mail_activation_id'));
+        config(['queue.default' => 'database']);
+        $recipient = \App\Models\User::factory()->create()
+            ->assignRole(\Spatie\Permission\Models\Role::findOrCreate('editor', 'web'));
+        foreach (['view orders', 'update orders'] as $permission) {
+            $recipient->givePermissionTo(\Spatie\Permission\Models\Permission::findOrCreate($permission, 'web'));
+        }
+        $this->mock(\App\Services\Mail\MailEventService::class)
+            ->shouldReceive('sendStaffNotification')->never();
+        $first = $this->postJson('/api/v1/orders', $body)->assertCreated();
+        $event = \App\Models\StaffNotificationEvent::query()->sole();
+        $this->assertSame('order.created:'.$first->json('order.id'), $event->event_key);
+        $this->assertNull($event->mail_activation_id);
+        Queue::assertPushed(\App\Jobs\ProcessStaffNotificationEvent::class, 1);
+        (new \App\Jobs\ProcessStaffNotificationEvent($event->id))
+            ->handle(app(\App\Services\StaffNotifications\StaffNotifications::class));
+        $this->assertNotNull($event->fresh()->processed_at);
+        $this->assertSame(1, app(\App\Services\StaffNotifications\StaffNotificationInbox::class)->unreadCountFor($recipient));
+        $this->assertTrue($recipient->notifications()->sole()->data['staff_inbox_visible']);
+        $this->assertDatabaseCount('staff_notification_deliveries', 0);
+        Queue::assertNotPushed(\App\Jobs\DeliverStaffNotification::class);
+        // Обычное покупательское письмо по-прежнему поставлено в очередь.
+        Queue::assertPushed(\Illuminate\Events\CallQueuedListener::class,
+            fn ($job) => $job->class === \App\Listeners\Mail\SendOrderCreatedMail::class);
     }
 
     public function test_checkout_outer_rollback_does_not_dispatch_staff_event_or_mail(): void

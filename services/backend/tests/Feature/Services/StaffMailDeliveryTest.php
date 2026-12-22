@@ -6,6 +6,8 @@ use App\Filament\Resources\Orders\OrderResource;
 use App\Jobs\ProcessStaffNotificationEvent;
 use App\Models\Order\Order;
 use App\Models\StaffNotificationDelivery;
+use App\Models\StaffNotificationEvent;
+use App\Models\StaffNotificationPreference;
 use App\Models\User;
 use App\Services\Mail\MailDeliveryException;
 use App\Services\Mail\MailEventService;
@@ -24,6 +26,10 @@ use Spatie\Permission\Models\Role;
 
 final class StaffMailDeliveryTest extends TestCase
 {
+    private const ACTIVATION_A = '123e4567-e89b-42d3-a456-426614174000';
+
+    private const ACTIVATION_B = '123e4567-e89b-42d3-a456-426614174001';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -39,6 +45,7 @@ final class StaffMailDeliveryTest extends TestCase
         RefreshDatabaseState::$migrated = false;
         $this->artisan('migrate:fresh', ['--force' => true])->assertSuccessful();
         config(['queue.default' => 'database', 'app.url' => 'https://market.example.test', 'mail.default' => 'array']);
+        $this->activate(self::ACTIVATION_A);
         foreach (['view orders', 'update orders'] as $permission) {
             Permission::findOrCreate($permission, 'web');
         }
@@ -75,6 +82,249 @@ final class StaffMailDeliveryTest extends TestCase
         $result = app(StaffNotifications::class)->recover();
         $this->assertSame(['events', 'deliveries'], array_keys($result));
         $this->work();
+    }
+
+    private function activate(?string $generation): void
+    {
+        config([
+            'staff_notifications.mail_enabled' => $generation !== null,
+            'staff_notifications.mail_activation_id' => $generation,
+        ]);
+    }
+
+    private function registerOrder(Order $order): StaffNotificationEvent
+    {
+        return DB::transaction(fn () => app(StaffNotifications::class)->register(
+            NewOrderEvent::CODE, (string) $order->id, ['order_id' => $order->id]
+        ));
+    }
+
+    private function deliveryFor(User $recipient, Order $order): StaffNotificationDelivery
+    {
+        $event = StaffNotificationEvent::query()->where('event_key', NewOrderEvent::CODE.':'.$order->id)->sole();
+        $notification = $recipient->notifications()->where('staff_event_id', $event->id)->sole();
+
+        return StaffNotificationDelivery::query()->where('notification_id', $notification->id)->where('channel', 'mail')->sole();
+    }
+
+    public function test_delayed_events_registered_before_activation_never_generate_mail_and_preferences_survive(): void
+    {
+        $recipient = $this->recipient();
+        $inboxOnly = $this->recipient();
+        $globalOff = $this->recipient();
+        $settings = app(StaffNotificationSubscriptions::class);
+        $settings->setChannelEnabled($inboxOnly, NewOrderEvent::CODE, 'mail', false);
+        $settings->setEnabled($globalOff, NewOrderEvent::CODE, false);
+        $preferences = StaffNotificationPreference::query()->orderBy('id')->get()->toArray();
+
+        $this->activate(null);
+        $delayedOrder = Order::factory()->create();
+        $delayed = $this->registerOrder($delayedOrder);
+        $this->assertNull($delayed->processed_at);
+        $this->assertNull($delayed->mail_activation_id);
+        $disabledOrder = $this->enqueueOrder();
+        $this->assertNull(StaffNotificationEvent::query()->where('event_key', NewOrderEvent::CODE.':'.$disabledOrder->id)->sole()->mail_activation_id);
+        $this->assertDatabaseCount('staff_notification_deliveries', 0);
+        $this->assertSame(0, Queue::size());
+
+        // Одного true недостаточно: без корректного идентификатора активации
+        // переходное поколение не имеет права на внешнюю отправку.
+        foreach ([null, 'not-a-uuid'] as $invalid) {
+            config(['staff_notifications.mail_enabled' => true, 'staff_notifications.mail_activation_id' => $invalid]);
+            $invalidOrder = $this->enqueueOrder();
+            $invalidEvent = StaffNotificationEvent::query()->where('event_key', NewOrderEvent::CODE.':'.$invalidOrder->id)->sole();
+            $this->assertNull($invalidEvent->mail_activation_id);
+            $this->assertDatabaseCount('staff_notification_deliveries', 0);
+        }
+
+        $this->activate(self::ACTIVATION_A);
+        // Повторная регистрация сохраняет первоначальный null, не делает
+        // отложенное старое событие новым событием активного поколения.
+        $same = $this->registerOrder($delayedOrder);
+        $this->assertSame($delayed->id, $same->id);
+        $this->assertNull($same->mail_activation_id);
+        $result = app(StaffNotifications::class)->recover();
+        $this->assertSame(['events' => 1, 'deliveries' => 0], $result);
+        $this->assertNotNull($delayed->fresh()->processed_at);
+        $this->assertSame(0, Queue::size());
+        $this->assertDatabaseCount('staff_notification_deliveries', 0);
+
+        $newOrder = $this->enqueueOrder();
+        $newEvent = StaffNotificationEvent::query()->where('event_key', NewOrderEvent::CODE.':'.$newOrder->id)->sole();
+        $this->assertSame(self::ACTIVATION_A, $newEvent->mail_activation_id);
+        $delivery = $this->deliveryFor($recipient, $newOrder);
+        $this->mock(MailEventService::class)->shouldReceive('sendStaffNotification')->once()
+            ->withArgs(fn (string $code, string $address, array $variables, string $url, string $key) =>
+                $address === $recipient->email && $key === $delivery->notification_id.':mail');
+        $this->work();
+        $this->assertNotNull($delivery->fresh()->sent_at);
+        $this->assertDatabaseCount('staff_notification_deliveries', 1);
+        $this->assertSame(5, app(StaffNotificationInbox::class)->unreadCountFor($recipient));
+        $this->assertSame(5, app(StaffNotificationInbox::class)->unreadCountFor($inboxOnly));
+        $this->assertSame(0, $globalOff->notifications()->count());
+        $this->assertSame($preferences, StaffNotificationPreference::query()->orderBy('id')->get()->toArray());
+    }
+
+    public function test_disabling_system_skips_queued_and_claimed_unstarted_mail_and_recovery_cannot_replay(): void
+    {
+        $recipient = $this->recipient();
+        $queued = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $claimed = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $service = app(StaffNotifications::class);
+        $token = $service->claimDelivery($claimed->id);
+        $this->assertNotNull($token);
+        $this->assertNull($claimed->fresh()->attempt_started_at);
+        $this->assertSame(2, Queue::size());
+
+        // Оставив прежний UUID при отключении, подтверждаем приоритет false.
+        config(['staff_notifications.mail_enabled' => false]);
+        $this->mock(MailEventService::class)->shouldReceive('sendStaffNotification')->never();
+        $this->assertNull($service->beginDelivery($claimed->id, $token));
+        $result = $service->recover();
+        $this->assertSame(['events' => 0, 'deliveries' => 0], $result);
+        $this->work();
+        foreach ([$queued, $claimed] as $delivery) {
+            $row = $delivery->fresh();
+            $this->assertNotNull($row->skipped_at);
+            $this->assertNull($row->sent_at);
+            $this->assertNull($row->uncertain_at);
+            $this->assertNull($row->lease_token);
+            $this->assertSame(0, (int) $row->attempts);
+        }
+        $this->activate(self::ACTIVATION_B);
+        $this->recoverAndWork();
+        $this->assertFalse($service->reopenDelivery($queued->id));
+        $this->assertFalse($service->reopenDelivery($claimed->id));
+        $this->assertSame(2, app(StaffNotificationInbox::class)->unreadCountFor($recipient));
+    }
+
+    public function test_new_activation_rejects_old_generation_even_if_workers_never_saw_disabled_state(): void
+    {
+        $recipient = $this->recipient();
+        $pending = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $claimed = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $service = app(StaffNotifications::class);
+        $oldToken = $service->claimDelivery($claimed->id);
+        $this->assertNotNull($oldToken);
+        $delayedOrder = Order::factory()->create();
+        $oldEvent = $this->registerOrder($delayedOrder);
+        $this->assertSame(self::ACTIVATION_A, $oldEvent->mail_activation_id);
+        $unqueuedOrder = Order::factory()->create();
+        $unqueuedEvent = $this->registerOrder($unqueuedOrder);
+        $service->processEvent($unqueuedEvent->id);
+        $unqueued = $this->deliveryFor($recipient, $unqueuedOrder);
+        // Старый N04 delivery, у которого после миграции нет эпохи.
+        $legacyOrder = Order::factory()->create();
+        $legacyEvent = $this->registerOrder($legacyOrder);
+        $service->processEvent($legacyEvent->id);
+        $legacyEvent->update(['mail_activation_id' => null]);
+        $legacy = $this->deliveryFor($recipient, $legacyOrder);
+        $this->assertSame(2, Queue::size());
+
+        // Перезапуск работников мог не наблюдать промежуточный false:
+        // прежний UUID не должен считаться разрешением новой активации.
+        $this->activate(null);
+        $this->activate(self::ACTIVATION_B);
+        $this->assertNull($service->beginDelivery($claimed->id, $oldToken));
+        $this->assertSame(self::ACTIVATION_A, $this->registerOrder($delayedOrder)->mail_activation_id);
+        $this->assertSame(0, $service->queueEventDeliveries($unqueuedEvent->id));
+        $result = $service->recover();
+        $this->assertSame(['events' => 1, 'deliveries' => 0], $result);
+        $fresh = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $this->mock(MailEventService::class)->shouldReceive('sendStaffNotification')->once()
+            ->withArgs(fn (string $code, string $address, array $variables, string $url, string $key) =>
+                $key === $fresh->notification_id.':mail');
+        $this->work();
+        foreach ([$pending, $claimed, $unqueued, $legacy] as $previous) {
+            $this->assertNotNull($previous->fresh()->skipped_at);
+            $this->assertSame(0, (int) $previous->fresh()->attempts);
+        }
+        $this->assertNotNull($fresh->fresh()->sent_at);
+        $this->assertNotNull($oldEvent->fresh()->processed_at);
+        $this->assertDatabaseCount('staff_notification_deliveries', 5);
+        $this->assertSame(6, app(StaffNotificationInbox::class)->unreadCountFor($recipient));
+    }
+
+    public function test_switch_preserves_sent_and_started_outcomes_and_quarantines_expired_started_attempt(): void
+    {
+        $recipient = $this->recipient();
+        $confirmed = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $started = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $ambiguous = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $failed = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $service = app(StaffNotifications::class);
+        $confirmedToken = $service->claimDelivery($confirmed->id);
+        $startedToken = $service->claimDelivery($started->id);
+        $ambiguousToken = $service->claimDelivery($ambiguous->id);
+        $failedToken = $service->claimDelivery($failed->id);
+        foreach ([$confirmedToken, $startedToken, $ambiguousToken, $failedToken] as $token) {
+            $this->assertNotNull($token);
+        }
+        $this->assertNotNull($service->beginDelivery($confirmed->id, $confirmedToken));
+        $this->assertNotNull($service->beginDelivery($started->id, $startedToken));
+        $this->assertNotNull($service->beginDelivery($ambiguous->id, $ambiguousToken));
+        $this->assertTrue($service->finishDelivery($ambiguous->id, $ambiguousToken, new MailDeliveryException('Результат SMTP неизвестен')));
+        $this->assertNotNull($service->beginDelivery($failed->id, $failedToken));
+        $this->assertTrue($service->finishDelivery($failed->id, $failedToken, new \App\Services\StaffNotifications\PermanentDeliveryFailure('Локальный отказ')));
+        $beforeAmbiguous = $ambiguous->fresh()->toArray();
+        $beforeFailed = $failed->fresh()->toArray();
+
+        // SMTP уже начат. Смена конфигурации не стирает lease/результат.
+        $this->activate(null);
+        $this->mock(MailEventService::class)->shouldReceive('sendStaffNotification')->never();
+        $this->recoverAndWork();
+        $this->assertNotNull($started->fresh()->attempt_started_at);
+        $this->assertSame($startedToken, $started->fresh()->lease_token);
+        $this->assertNull($started->fresh()->skipped_at);
+        $this->assertSame($beforeAmbiguous, $ambiguous->fresh()->toArray());
+        $this->assertTrue($service->finishDelivery($confirmed->id, $confirmedToken, null));
+        $confirmedState = $confirmed->fresh()->toArray();
+        // По истечении lease уже начатая операция карантинируется даже
+        // при отключённой почте, поскольку исход внешней отправки неизвестен.
+        $this->travel(91)->seconds();
+        $this->recoverAndWork();
+        $this->assertNotNull($started->fresh()->uncertain_at);
+        $this->assertNotNull($started->fresh()->failed_at);
+        $this->assertNull($started->fresh()->skipped_at);
+        $this->assertFalse($service->finishDelivery($started->id, $startedToken, null));
+
+        $this->activate(self::ACTIVATION_B);
+        $this->recoverAndWork();
+        $this->assertFalse($service->reopenDelivery($confirmed->id));
+        $this->assertFalse($service->reopenDelivery($started->id, true));
+        $this->assertFalse($service->reopenDelivery($ambiguous->id, true));
+        $this->assertFalse($service->reopenDelivery($failed->id));
+        $this->assertSame($beforeFailed, $failed->fresh()->toArray());
+        $this->assertSame($confirmedState, $confirmed->fresh()->toArray());
+        $this->assertSame($beforeAmbiguous, $ambiguous->fresh()->toArray());
+        $this->assertSame(4, app(StaffNotificationInbox::class)->unreadCountFor($recipient));
+    }
+
+    public function test_late_generation_change_after_begin_skips_only_if_transport_was_not_called(): void
+    {
+        $recipient = $this->recipient();
+        $delivery = $this->deliveryFor($recipient, $this->enqueueOrder());
+        $this->mock(MailEventService::class)->shouldReceive('sendStaffNotification')->never();
+        $service = app(StaffNotifications::class);
+        $token = $service->claimDelivery($delivery->id);
+        $this->assertNotNull($token);
+        $attempt = $service->beginDelivery($delivery->id, $token);
+        $this->assertNotNull($attempt);
+        $this->activate(self::ACTIVATION_B);
+
+        try {
+            $attempt['channel']->send($attempt['recipient'], $attempt['message'], $attempt['key']);
+            $this->fail('Старое письмо не должно обращаться к транспорту новой эпохи.');
+        } catch (\App\Services\StaffNotifications\SuppressedDelivery $failure) {
+            $this->assertTrue($service->finishDelivery($delivery->id, $token, $failure));
+        }
+
+        $row = $delivery->fresh();
+        $this->assertNotNull($row->skipped_at);
+        $this->assertNull($row->failed_at);
+        $this->assertNull($row->uncertain_at);
+        $this->assertNull($row->sent_at);
+        $this->recoverAndWork();
     }
 
     public function test_confirmed_mail_rejection_is_retried_with_identical_key_but_success_is_never_replayed(): void

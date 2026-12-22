@@ -24,6 +24,8 @@ function configureStaffMailSmoke(): void
     config([
         'app.url' => 'http://127.0.0.1:19845',
         'staff_notifications.mailer' => 'smtp',
+        'staff_notifications.mail_enabled' => true,
+        'staff_notifications.mail_activation_id' => '123e4567-e89b-42d3-a456-426614174000',
         'mail.mailers.smtp' => [
             'transport' => 'smtp', 'scheme' => 'smtp', 'host' => '127.0.0.1', 'port' => 19846,
             'username' => null, 'password' => null, 'timeout' => 5, 'local_domain' => 'n04.loopback',

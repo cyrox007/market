@@ -7,13 +7,25 @@ use App\Services\Mail\StaffSmtpTransport;
 use App\Services\StaffNotifications\RetryableDeliveryFailure;
 use App\Services\StaffNotifications\PermanentDeliveryFailure;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\TestCase;
+use Tests\TestCase;
+use App\Services\StaffNotifications\SuppressedDelivery;
 use Symfony\Component\Mailer\Transport\Smtp\SmtpTransport;
 use Symfony\Component\Mailer\Transport\Smtp\Stream\SocketStream;
 use Symfony\Component\Mime\Email;
 
 final class StaffSmtpTransportTest extends TestCase
 {
+    private const ACTIVATION_ID = '123e4567-e89b-42d3-a456-426614174000';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'staff_notifications.mail_enabled' => true,
+            'staff_notifications.mail_activation_id' => self::ACTIVATION_ID,
+        ]);
+    }
+
     public static function replies(): array
     {
         return [
@@ -45,7 +57,7 @@ final class StaffSmtpTransportTest extends TestCase
             self::assertTrue(ctype_digit($port) && (int) $port > 0, 'Локальный SMTP должен запуститься.');
             $smtp = new SmtpTransport((new SocketStream)->setHost('127.0.0.1')
                 ->setPort((int) $port)->disableTls()->setTimeout(2));
-            $channel = new StaffSmtpTransport($smtp, 'employee@example.test');
+            $channel = new StaffSmtpTransport($smtp, 'employee@example.test', self::ACTIVATION_ID);
             $message = (new Email)->from('store@example.test')->to('employee@example.test')
                 ->subject('Синтетическое письмо')->text('Синтетическое содержимое');
             $failure = null;
@@ -82,7 +94,7 @@ final class StaffSmtpTransportTest extends TestCase
 
     public function test_rejects_invalid_envelope_before_any_transport_attempt(): void
     {
-        $channel = new StaffSmtpTransport(new SmtpTransport(), 'employee@example.test');
+        $channel = new StaffSmtpTransport(new SmtpTransport(), 'employee@example.test', self::ACTIVATION_ID);
         $message = (new Email)->from('store@example.test')->to('other@example.test')
             ->subject('Синтетическое письмо')->text('Синтетическое содержимое');
 
@@ -92,6 +104,22 @@ final class StaffSmtpTransportTest extends TestCase
         } catch (PermanentDeliveryFailure $failure) {
             self::assertNull($failure->getPrevious());
             self::assertStringNotContainsString('example.test', $failure->getMessage());
+            self::assertTrue($channel->confirmedNotSent());
+            self::assertFalse($channel->accepted());
+        }
+    }
+
+    public function test_rejects_stale_activation_before_any_transport_attempt(): void
+    {
+        $channel = new StaffSmtpTransport(new SmtpTransport(), 'employee@example.test', self::ACTIVATION_ID);
+        config(['staff_notifications.mail_activation_id' => '123e4567-e89b-42d3-a456-426614174001']);
+        $message = (new Email)->from('store@example.test')->to('employee@example.test')
+            ->subject('Синтетическое письмо')->text('Синтетическое содержимое');
+
+        $this->expectException(SuppressedDelivery::class);
+        try {
+            $channel->send($message);
+        } finally {
             self::assertTrue($channel->confirmedNotSent());
             self::assertFalse($channel->accepted());
         }

@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use App\Services\StaffNotifications\RetryableDeliveryFailure;
 use App\Services\StaffNotifications\PermanentDeliveryFailure;
+use App\Services\StaffNotifications\StaffMailActivation;
+use App\Services\StaffNotifications\SuppressedDelivery;
 use Symfony\Component\Mailer\Transport\Smtp\SmtpTransport;
 
 class MailEventService
@@ -232,6 +234,11 @@ class MailEventService
         string $url,
         string $deliveryKey,
     ): void {
+        $activationId = StaffMailActivation::current();
+        if ($activationId === null) {
+            throw new SuppressedDelivery('Системный почтовый канал отключён.');
+        }
+
         try {
             $event = MailEvent::findByCode($eventCode);
             $template = $event?->category === 'transactional' ? $event->getActiveTemplate() : null;
@@ -251,7 +258,7 @@ class MailEventService
             if (! $transport instanceof SmtpTransport) {
                 throw new PermanentDeliveryFailure('Служебный канал требует прямой SMTP.');
             }
-            $staffTransport = new StaffSmtpTransport($transport, $recipientEmail);
+            $staffTransport = new StaffSmtpTransport($transport, $recipientEmail, $activationId);
             $mailer->setSymfonyTransport($staffTransport);
         } catch (\Illuminate\Database\QueryException) {
             // Временный сбой обращения к шаблону до передачи безопасно повторить.
@@ -260,6 +267,12 @@ class MailEventService
             // Ошибка конфигурации/шаблона/подготовки требует исправления,
             // а не автоматического повторения одного и того же письма.
             throw new PermanentDeliveryFailure('Не удалось подготовить служебное письмо.');
+        }
+
+        // Повторная проверка непосредственно перед входом в Laravel Mailer;
+        // подготовка шаблона и транспорта не должна пережить смену активации.
+        if (! StaffMailActivation::allowsId($activationId)) {
+            throw new SuppressedDelivery('Системная активация почтового канала изменилась.');
         }
 
         try {
@@ -280,6 +293,9 @@ class MailEventService
                 return;
             }
             if ($staffTransport->confirmedNotSent()) {
+                if ($failure instanceof SuppressedDelivery) {
+                    throw $failure;
+                }
                 if ($failure instanceof RetryableDeliveryFailure) {
                     throw new RetryableDeliveryFailure('SMTP подтвердил непринятие служебного письма.');
                 }

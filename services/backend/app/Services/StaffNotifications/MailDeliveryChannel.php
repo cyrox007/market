@@ -25,7 +25,7 @@ final class MailDeliveryChannel implements ContextualDeliveryChannel
 
     public function prepare(StaffNotificationEvent $event, User $recipient, EventType $type): ?array
     {
-        if (! $this->accepts($recipient) || ! $type instanceof MailStaffNotificationEvent) {
+        if (! StaffMailActivation::allows($event) || ! $this->accepts($recipient) || ! $type instanceof MailStaffNotificationEvent) {
             return null;
         }
         $message = $type->mailMessage($event->payload);
@@ -34,11 +34,16 @@ final class MailDeliveryChannel implements ContextualDeliveryChannel
             return null;
         }
 
-        return array_replace($message, ['url' => $url]);
+        return array_replace($message, ['url' => $url, 'mail_activation_id' => $event->mail_activation_id]);
     }
 
     public function send(User $recipient, array $message, string $deliveryKey): void
     {
+        $activationId = $message['mail_activation_id'] ?? null;
+        if (! StaffMailActivation::allowsId(is_string($activationId) ? $activationId : null)) {
+            throw new SuppressedDelivery('Служебное письмо не относится к текущей активации канала.');
+        }
+
         $this->mail->sendStaffNotification(
             $message['template'], trim($recipient->email), $message['variables'], $message['url'], $deliveryKey,
         );
