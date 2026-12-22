@@ -21,6 +21,14 @@ if (getenv('ADMIN_SESSION_BROWSER_SMOKE') !== '1' || ! $app->environment('local'
     throw new RuntimeException('Требуется изолированная локальная база сценария.');
 }
 if (! config('activity_audit.enabled')) { throw new RuntimeException('P01 browser requires enabled audit.'); }
+if (($argv[1] ?? '') === 'expire-b') {
+    // Только изолированное окружение, проверенное выше, и созданный тестовый сотрудник.
+    $operator = User::where('email','p01-b@example.test')->sole();
+    if (DB::table('sessions')->where('user_id',$operator->id)->delete() < 1) {
+        throw new RuntimeException('Нет активной тестовой сессии для проверки истечения.');
+    }
+    exit(0);
+}
 if (($argv[1] ?? '') === 'state') {
     $product = Product::findOrFail((int) $argv[2]);
     $order = Order::findOrFail((int) $argv[3]);

@@ -9,9 +9,9 @@ const source = readFileSync(new URL('../../services/backend/resources/views/fila
  .replace('@js($presencePages)',JSON.stringify([{slug:'dashboard',url:'https://example.test/office'}]))
  .replace("@js((string) auth('web')->id())",'"17"')
  .replace("@js(url('/office/editing-presence'))",'"https://example.test/office/editing-presence"');
-function setup(all,{randomUUIDAvailable=true,transport,remove=()=>{},timers=new Map()}={}) {
+function setup(all,{randomUUIDAvailable=true,transport,remove=()=>{},timers=new Map(),tableRows=()=>[],append=()=>{}}={}) {
  let tick,time=Date.now();const requests=[];const events={},documentEvents={};
- const document={hidden:false,visibilityState:'visible',querySelectorAll:selector=>selector==='[data-editing-presence]'?[{remove}]:[],querySelector:()=>null,addEventListener(name,fn){documentEvents[name]=fn;}};
+ const document={hidden:false,visibilityState:'visible',querySelectorAll:selector=>selector==='[data-editing-presence]'?[{remove}]:selector==='.fi-ta a[href]'?tableRows():[],querySelector:()=>null,createElement:()=>({dataset:{},style:{}}),addEventListener(name,fn){documentEvents[name]=fn;}};
  const context={URL,Map,Array,String,JSON,AbortController,Date:{now:()=>time},crypto:{ ...(randomUUIDAvailable ? {randomUUID} : {}), getRandomValues:randomFillSync },location:{href:'https://example.test/office/products/1/edit',pathname:'/office/products/1/edit'},
  document,
  setInterval(fn){tick=fn;},setTimeout(fn,delay){const id=Symbol();timers.set(id,{fn,delay});return id;},clearTimeout(id){timers.delete(id);},
@@ -131,4 +131,13 @@ test('network loss and authorization failure clear presentation and resume witho
  mode='unauthorized';await t.events.online();
  assert(removed>afterError);
  mode='ok';await t.tick();assert.equal(t.requests.filter(x=>x._method==='POST').length,4);
+});
+
+test('late response for a previous list cannot put names on reused table cells',async()=>{
+ let id='1',finish,painted=0;
+ const cell={append(){painted++;}},row={querySelector(){return cell;}};
+ const t=setup(()=>[],{tableRows:()=>[{href:'https://example.test/office/products/'+id,closest:()=>row}],transport:()=>new Promise(resolve=>{finish=resolve;})});
+ t.location.href='https://example.test/office/products';t.location.pathname='/office/products';
+ const first=t.tick();id='2';finish({ok:true,json:async()=>({presence:{'products:1':{view:['Коллега'],edit:[]}},ttl:90})});await first;
+ assert.equal(painted,0);
 });

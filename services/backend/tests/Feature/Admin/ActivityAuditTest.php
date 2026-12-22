@@ -469,4 +469,25 @@ class ActivityAuditTest extends TestCase
         $this->assertEquals($actor->id,$event->actor_id);
     }
 
+    public function test_order_audit_records_legacy_payment_and_delivery_changes_but_not_sealed_rejection(): void
+    {
+        $actor = User::factory()->create();
+        $actor->assignRole(Role::findOrCreate('super_admin', 'web'));
+        $ctx = app(ActivityAudit::class)->context($actor);
+        $order = Order::factory()->create(['checkout_snapshot'=>null,'delivery_type'=>'delivery','payment_method'=>null]);
+        \App\Models\Payment\PaymentMethod::create(['name'=>'Ручная оплата','code'=>'p01-safe-cash','gateway'=>'manual']);
+        $events = ActivityAuditEvent::where('event_type','order.updated')->where('subject_id',$order->id);
+        \App\Services\Audit\AuditExecutionContext::run($ctx, fn()=> $order->update(['delivery_type'=>'pickup','payment_method'=>'p01-safe-cash']));
+        $event=(clone $events)->sole();
+        $this->assertContains('payment_method',$event->details['fields']);
+        $this->assertContains('delivery_type',$event->details['fields']);
+        $this->assertEquals($actor->id,$event->actor_id);
+        $order->sealCheckout();
+        try { $order->fresh()->update(['delivery_type'=>'delivery','payment_method'=>null]); $this->fail('Запечатанный заказ изменён'); }
+        catch (\Illuminate\Validation\ValidationException $exception) { $this->assertNotEmpty($exception->errors()); }
+        $this->assertCount(1,(clone $events)->get()->filter(fn($row)=>array_intersect(['payment_method','delivery_type'],$row->details['fields']??[])));
+        $this->assertSame('pickup',$order->fresh()->delivery_type);
+        $this->assertSame('p01-safe-cash',$order->fresh()->payment_method);
+    }
+
 }

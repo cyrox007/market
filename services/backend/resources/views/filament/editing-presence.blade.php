@@ -66,7 +66,7 @@ foreach(\Filament\Facades\Filament::getPanel('admin_sv')->getPages() as $page){
   }
   // An open edit modal takes precedence over the underlying list or parent editor.
   const current=editing.length ? {kind:'resource',resource:editing.at(-1).resource,action:'edit',record:editing.at(-1).record} : currentPage();
-  return {rows,editing,current,signature:JSON.stringify([location.href,current,editing])};
+  return {rows,editing,current,signature:JSON.stringify([location.href,current,editing,[...rows.keys()]])};
  }
  async function tick(){if(!window.Livewire)return;if(busy){pending=true;return;}busy=true;
   try {

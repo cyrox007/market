@@ -222,10 +222,19 @@ try {
   const own=await open(same,product+'/edit');
   assert.deepEqual(own.presence['products:'+fixture.product].edit,['P01 Анна']);
   await same.close();await pageB.bringToFront();
-  await b.clearCookies();
-  const denied=pageB.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/office/editing-presence')).then(value=>({value}),error=>({error}));
-  await pageB.locator('h1').first().click();const expired=await denied;if(expired.error)throw expired.error;
-  assert([401,403,419].includes(expired.value.status()),'Expired session cannot refresh presence');
+  // Не принимаем ответ уже начатого при возврате фокуса heartbeat за новый.
+  await update(pageB);await pageB.waitForLoadState('networkidle');
+  execFileSync('php',['tests/Manual/P01PresenceFixture.php','expire-b']);
+  const authStatus=await pageB.request.get(origin+'/office/session-status',{headers:{Accept:'application/json'}});
+  assert.equal(authStatus.status(),401,'Изолированная база подтверждает истечение сессии');
+  await pageB.waitForLoadState('networkidle');await b.clearCookies();
+  // Сопоставляем ответ с новым request после истечения, не с предыдущим in-flight.
+  const refusedRequest=pageB.waitForRequest(postHeartbeat).then(value=>({value}),error=>({error}));
+  await pageB.locator('h1').first().click();const expired=await refusedRequest;if(expired.error)throw expired.error;
+  const refused=await expired.value.response();
+  const hadCookie=Boolean((await expired.value.allHeaders()).cookie);
+  console.log('P01 expired heartbeat:',JSON.stringify({cookiePresent:hadCookie,status:refused?.status()}));
+  assert(refused&&[401,403,419].includes(refused.status()),'Expired session cannot refresh presence: '+refused?.status());
   await pageB.waitForFunction(()=>!document.querySelector('[data-editing-presence]'));
   await login(pageB,'p01-b@example.test');await open(pageB,product+'/edit');
   await pageA.close();
