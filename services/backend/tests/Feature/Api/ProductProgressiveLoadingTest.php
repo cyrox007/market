@@ -137,12 +137,26 @@ class ProductProgressiveLoadingTest extends TestCase
             'location_ids' => [$region->id], 'adjustment_type' => 'discount_percent', 'amount' => 50,
         ]);
 
+        // Воспроизводим переход секунды непосредственно при загрузке цены рекомендации.
+        $this->freezeTime();
+        $clock = now()->copy();
+        $crossed = false;
+        DB::listen(function ($query) use (&$crossed, $clock, $related): void {
+            if (! $crossed && str_contains($query->sql, 'pricing_base')
+                && str_contains($query->sql, 'AS pricing_rule_id')
+                && (int) ($query->bindings[array_key_last($query->bindings)] ?? 0) === (int) $related->id) {
+                $crossed = true;
+                $this->travelTo($clock->copy()->addSecond());
+            }
+        });
+
         foreach ([[$region, 650, 7, 500, 3], [$other, 1300, 0, 1000, 0]] as [$location, $price, $stock, $relatedPrice, $relatedStock]) {
             $url = '/api/v1/products/'.$product->slug.'?shipping_location_id='.$location->id;
             $full = $this->getJson($url)->assertOk()
                 ->assertJsonPath('related.data.0.id', $related->id)
                 ->assertJsonPath('related.data.0.price', $relatedPrice)
                 ->assertJsonPath('related.data.0.stock', $relatedStock);
+            $this->assertTrue($crossed, 'SQL рекомендации должен пересечь границу секунды');
             $core = $this->getJson($url.'&include_related=0&include_bundle=0')->assertOk()
                 ->assertJsonPath('product.price', $price)->assertJsonPath('product.stock', $stock)
                 ->assertJsonPath('product.in_stock', $stock > 0);
@@ -198,5 +212,35 @@ class ProductProgressiveLoadingTest extends TestCase
     public function test_core_keeps_not_found_status(): void
     {
         $this->getJson('/api/v1/products/absent-product?include_related=0&include_bundle=0')->assertNotFound();
+    }
+
+    public function test_private_offer_expiring_during_price_sql_keeps_current_public_discount(): void
+    {
+        $this->freezeTime();
+        $clock = now()->copy();
+        $product = Product::factory()->create(['state' => 'active', 'price' => 1500]);
+        PricingRule::create([
+            'name' => 'Открытая акция', 'is_active' => true, 'target_type' => 'products',
+            'product_ids' => [$product->id], 'audience_type' => 'all',
+            'adjustment_type' => 'discount_percent', 'amount' => 20,
+        ]);
+        $link = PrivatePriceLink::create([
+            'name' => 'Закрытое предложение', 'product_id' => $product->id, 'price' => 1000,
+            'expires_at' => $clock->copy()->addSecond(),
+        ]);
+        $this->postJson('/api/v1/private-offers/activate', ['token' => $link->rotateToken()])->assertOk();
+        $crossed = false;
+        DB::listen(function ($query) use (&$crossed, $clock): void {
+            if (! $crossed && str_contains($query->sql, 'pricing_base') && str_contains($query->sql, 'AS pricing_rule_id')) {
+                $crossed = true;
+                $this->travelTo($clock->copy()->addSecond());
+            }
+        });
+        $url = '/api/v1/products/'.$product->slug.'?include_related=0&include_bundle=0';
+        $context = ['X-Private-Price-Context' => (string) $link->id];
+        $this->getJson($url, $context)->assertOk()->assertJsonPath('product.price', 1200);
+        $this->assertTrue($crossed, 'Допуск должен истечь после SQL расчёта');
+        $this->getJson($url, $context)->assertOk()->assertJsonPath('product.price', 1200);
+        $this->getJson($url)->assertOk()->assertJsonPath('product.price', 1200);
     }
 }

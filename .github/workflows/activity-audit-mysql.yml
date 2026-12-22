@@ -69,6 +69,10 @@ jobs:
         run: php -r '$pdo=new PDO("mysql:host=127.0.0.1;dbname=activity_audit_ci","audit_test","audit_test"); echo $pdo->query("SELECT VERSION()")->fetchColumn(), PHP_EOL;'
       - name: Audit feature tests on MySQL
         run: vendor/bin/phpunit tests/Feature/Admin/ActivityAuditTest.php
+      - name: Цены каталога и оформления заказа на MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Pricing/VisualPricingTest.php
+          vendor/bin/phpunit tests/Feature/Api/ProductProgressiveLoadingTest.php
       - name: 1C permissions migration on MySQL
         run: vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
       - name: Служебные уведомления на MySQL

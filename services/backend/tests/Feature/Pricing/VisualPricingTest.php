@@ -250,4 +250,42 @@ class VisualPricingTest extends TestCase
         $this->assertEquals(500, $engine->price($sku, $region));
         $this->assertEquals(1000, $engine->price($sku, null));
     }
+
+    public function test_preload_respects_rule_windows_customer_and_revision_on_next_read(): void
+    {
+        $this->freezeTime();
+        $clock = now()->copy();
+        $sku = Product::factory()->create(['price' => 1000]);
+        $region = ShippingLocation::factory()->create();
+        $buyer = User::factory()->create();
+        $other = User::factory()->create();
+        $rule = $this->rule([
+            'location_ids' => [$region->id], 'audience_type' => 'users',
+            'user_ids' => [$buyer->id], 'amount' => 50,
+            'starts_at' => $clock->copy()->addSecond(), 'ends_at' => $clock->copy()->addSeconds(3),
+        ]);
+        $engine = app(PricingEngine::class);
+        request()->attributes->set('pricing_customer', $buyer);
+        $this->assertEquals(1000, $engine->price($sku, $region));
+
+        $this->travelTo($clock->copy()->addSecond());
+        $engine->preload([$sku->id], $region);
+        \Illuminate\Support\Facades\DB::enableQueryLog();
+        \Illuminate\Support\Facades\DB::flushQueryLog();
+        try {
+            $this->assertEquals(500, $engine->price($sku, $region));
+            $this->assertEmpty(array_filter(\Illuminate\Support\Facades\DB::getQueryLog(), fn ($q) => str_contains($q['query'], 'pricing_base')));
+        } finally {
+            \Illuminate\Support\Facades\DB::disableQueryLog();
+        }
+        request()->attributes->set('pricing_customer', $other);
+        $this->assertEquals(1000, $engine->price($sku, $region));
+        request()->attributes->set('pricing_customer', $buyer);
+        $this->assertEquals(1000, $engine->price($sku, null));
+        $rule->update(['amount' => 25]);
+        $this->assertEquals(750, $engine->price($sku, $region));
+
+        $this->travelTo($clock->copy()->addSeconds(3));
+        $this->assertEquals(1000, $engine->price($sku, $region));
+    }
 }
