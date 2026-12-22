@@ -5,13 +5,34 @@ use App\Models\Product\Product;
 use App\Models\User;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Cookie\CookieValuePrefix;
+use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
 
 require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
-$app->make(Kernel::class)->bootstrap();
+$fail = static function (Throwable $failure): never {
+    $cause = $failure instanceof \Illuminate\Database\QueryException ? $failure->getPrevious() : $failure;
+    $info = $cause instanceof PDOException ? ($cause->errorInfo ?? []) : [];
+    $sqlstate = preg_match('/\A[A-Z0-9]{5}\z/', (string) ($info[0] ?? '')) ? $info[0] : 'none';
+    $driver = is_int($info[1] ?? null) ? (string) $info[1] : 'none';
+    fwrite(STDERR, 'N05_LOCK_FIXTURE_FAIL '.$failure::class.' at '.basename($failure->getFile()).':'.$failure->getLine()
+        .' SQLSTATE='.$sqlstate.' driver='.$driver.PHP_EOL);
+    exit(1);
+};
+$app->afterBootstrapping(LoadConfiguration::class, static function (): void {
+    // Те же параметры изолированной SQLite fixture, что у HTTP stand и
+    // прочих CLI. Не изменяем настройки рабочего приложения.
+    if (getenv('ADMIN_SESSION_BROWSER_SMOKE') === '1' && getenv('APP_ENV') === 'local'
+        && getenv('DB_CONNECTION') === 'sqlite'
+        && str_ends_with((string) getenv('DB_DATABASE'), '/market-admin-session-smoke.sqlite')) {
+        config(['database.connections.sqlite.transaction_mode' => 'IMMEDIATE',
+            'database.connections.sqlite.busy_timeout' => 5000]);
+    }
+});
+try { $app->make(Kernel::class)->bootstrap(); } catch (Throwable $failure) { $fail($failure); }
+set_exception_handler($fail);
 
 if (getenv('ADMIN_SESSION_BROWSER_SMOKE') !== '1' || ! $app->environment('local')
     || config('app.url') !== 'http://127.0.0.1:19845'
@@ -63,10 +84,8 @@ if (in_array($operation, ['lock-cookie', 'probe-lock-cookie'], true)) {
         }
         $sessions->where('id', $sessionId);
         $session = $sessions->sole();
-    } catch (Throwable) {
-        // Не выводим cookie, ID сессии или подробности исключения.
-        fwrite(STDERR, "Не найдена подтверждённая браузерная сессия тестового оператора.\n");
-        exit(1);
+    } catch (Throwable $failure) {
+        $fail($failure);
     }
 } else {
     $session = $sessions->sole();
