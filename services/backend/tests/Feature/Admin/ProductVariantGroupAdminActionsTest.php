@@ -304,12 +304,17 @@ class ProductVariantGroupAdminActionsTest extends TestCase
             $page = Livewire::test(ProductVariantsRelationManager::class, $options)->mountTableAction('edit', $offer);
             $draft = 'Нельзя сохранить '.$operation;
             $page->set('mountedActions.0.data.name', $draft);
+            $this->assertSame($draft, $page->get('mountedActions.0.data.name'));
+            $this->assertSame((int) $offer->id, $page->get('openedAggregateRecordIds.edit'));
             if ($operation === 'detach') {
                 app(\App\Actions\Product\DetachVariantFromParentAction::class)->execute($offer);
+                $this->assertNull($offer->fresh()->parent_product_id);
             } else {
                 $offer->delete();
+                $this->assertNull($offer->fresh());
             }
-            $page->callMountedAction()->assertSee('Предложение больше недоступно')->assertSee($draft);
+            // Реальный Livewire вызов. Тестовый helper может пропустить вызов, если больше нет Action.
+            $page->call('callMountedAction')->assertSee('Предложение больше недоступно')->assertSee($draft);
             $this->assertSame($draft, $page->get('mountedActions.0.data.name'));
             if ($operation === 'detach') {
                 $this->assertNull($offer->fresh()->parent_product_id);

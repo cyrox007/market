@@ -61,6 +61,18 @@ if (($argv[1] ?? '') === 'checkout-result') {
     echo json_encode(['order'=>$order->id,'number'=>$order->number,'journal'=>ActivityAuditResource::getUrl('index',['filters'=>['order'=>['id'=>$order->id]]],panel:'admin_sv')],JSON_THROW_ON_ERROR);
     exit(0);
 }
+if (($argv[1]??'')==='detach-aggregate-offer') {
+    // Только ранее созданное синтетическое ТП и его тестовая корневая карточка.
+    $offer=Product::findOrFail((int)$argv[2]);
+    if ($offer->name !== 'P01 предложение Анны' || $offer->parentProduct?->name !== 'P01 вариативный') {
+        throw new RuntimeException('Unexpected fixture for detach');
+    }
+    app(\App\Actions\Product\DetachVariantFromParentAction::class)->execute($offer);
+    if ($offer->fresh()->parent_product_id !== null) {
+        throw new RuntimeException('Detach was not persisted');
+    }
+    exit(0);
+}
 if (($argv[1]??'')==='aggregate-state') {
     $offer=Product::findOrFail((int)$argv[2]);
     if (!str_starts_with($offer->name,'P01 предложение')&&!str_starts_with($offer->name,'P257 предложение комплекта')) {
@@ -71,7 +83,7 @@ if (($argv[1]??'')==='aggregate-state') {
     $value=DB::table('product_product_attributes')->where('product_id',$offer->id)->where('attribute_id',$attr->id)->value('custom_value');
     $events=ActivityAuditEvent::query()->where('subject_type','product')->where('subject_id',$offer->id)->where('source','admin')
         ->whereIn('event_type',['product.updated','product.aggregate_updated','product.edit_opened'])->orderBy('id')->get()->map(fn($e)=>$e->only(['event_type','actor_id','result','details']))->all();
-    echo json_encode(['name'=>$offer->name,'variant'=>$value,'price'=>(float)$offer->price,'bundle_price'=>$offer->bundle_price===null?null:(float)$offer->bundle_price,'components'=>$components,'events'=>$events],JSON_THROW_ON_ERROR);
+    echo json_encode(['name'=>$offer->name,'parent_product_id'=>$offer->parent_product_id,'variant'=>$value,'price'=>(float)$offer->price,'bundle_price'=>$offer->bundle_price===null?null:(float)$offer->bundle_price,'components'=>$components,'events'=>$events],JSON_THROW_ON_ERROR);
     exit(0);
 }
 if (($argv[1] ?? '') === 'state') {
