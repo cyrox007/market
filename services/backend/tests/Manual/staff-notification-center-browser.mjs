@@ -903,33 +903,49 @@ try {
     ]);
     await page.screenshot({ path: artifacts + '/n03-order-target.png' });
     const targetUrl = page.url();
-    await page.context().clearCookies();
-    await page.goto(targetUrl);
-    await page.waitForURL(url => url.pathname.endsWith('/login'));
-    await page.locator('input[type=email]').fill('admin-session-smoke@example.test');
-    await page.locator('input[type=password]').fill('browser-smoke-only');
-    const loginResponses = [];
-    const observeLogin = response => {
-      if (calls(response.request(), 'authenticate')) loginResponses.push(response.status());
-    };
-    page.on('response', observeLogin);
+    // Проверяем прямой вход без авторизации в действительно независимой сессии.
+    // Очистка cookies у активной страницы гоняется с её in-flight session responses.
+    await page.close();
+    const anonymous = await browser.newContext({
+      viewport: { width: 1440, height: 950 },
+      extraHTTPHeaders: { 'X-Staff-Smoke-Scenario': String(selectedScenario) },
+    });
     try {
-      await Promise.all([
-        page.waitForURL(url => url.pathname === '/office/orders/' + second.id && url.searchParams.get('staff_notification') === '1'),
-        page.locator('form button[type=submit]').click(),
-      ]);
-    } catch (error) {
-      console.error('N03 повторный вход:', JSON.stringify({
-        path: new URL(page.url()).pathname,
-        statuses: loginResponses,
-        alerts: (await page.getByRole('alert').allTextContents()).map(text => text.trim().slice(0, 200)),
-      }));
-      await page.screenshot({ path: artifacts + '/n03-login-failure.png' });
-      throw error;
+      assert.equal((await anonymous.cookies()).length, 0, 'Контекст прямого входа должен быть новым');
+      const session = await anonymous.request.get(origin + '/office/session-status', { headers: { Accept: 'application/json' } });
+      assert.equal(session.status(), 401, 'Прямой вход проверяется без авторизации');
+      const loginPage = await anonymous.newPage();
+      await loginPage.addInitScript(() => { if (!localStorage.getItem('theme')) localStorage.setItem('theme', 'light'); });
+      const navigation = await loginPage.goto(targetUrl);
+      console.log('N03 анонимный переход:', JSON.stringify({status:navigation?.status(),path:new URL(loginPage.url()).pathname}));
+      await loginPage.waitForURL(url => url.pathname.endsWith('/login'));
+      await loginPage.locator('input[type=email]').fill('admin-session-smoke@example.test');
+      await loginPage.locator('input[type=password]').fill('browser-smoke-only');
+      const loginResponses = [];
+      const observeLogin = response => {
+        if (calls(response.request(), 'authenticate')) loginResponses.push(response.status());
+      };
+      loginPage.on('response', observeLogin);
+      try {
+        await Promise.all([
+          loginPage.waitForURL(url => url.pathname === '/office/orders/' + second.id && url.searchParams.get('staff_notification') === '1'),
+          loginPage.locator('form button[type=submit]').click(),
+        ]);
+      } catch (error) {
+        console.error('N03 повторный вход:', JSON.stringify({
+          path: new URL(loginPage.url()).pathname,
+          statuses: loginResponses,
+          alerts: (await loginPage.getByRole('alert').allTextContents()).map(text => text.trim().slice(0, 200)),
+        }));
+        await loginPage.screenshot({ path: artifacts + '/n03-login-failure.png' });
+        throw error;
+      } finally {
+        loginPage.off('response', observeLogin);
+      }
+      await loginPage.screenshot({ path: artifacts + '/n03-order-login-return.png' });
     } finally {
-      page.off('response', observeLogin);
+      await anonymous.close();
     }
-    await page.screenshot({ path: artifacts + '/n03-order-login-return.png' });
 
   });
   if (failures.length) throw new AggregateError(failures, 'Не прошли проверки Chromium: ' + failures.map(item => item.message).join('; '));
