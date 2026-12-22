@@ -55,7 +55,10 @@ async function scenario(name, seed, run) {
       execFileSync('php', [fixture, 'reset-unread']);
       execFileSync('php', [fixture, ...seed]);
     }
-    context = await browser.newContext({ viewport: { width: 1440, height: 950 } });
+    context = await browser.newContext({
+      viewport: { width: 1440, height: 950 },
+      extraHTTPHeaders: { 'X-Staff-Smoke-Scenario': String(selectedScenario) },
+    });
     const page = await context.newPage();
     const trigger = page.getByTestId('staff-notifications-trigger');
     // Filament's teleported outer wrapper has a zero-sized box; its native fixed window is visible.
@@ -905,10 +908,27 @@ try {
     await page.waitForURL(url => url.pathname.endsWith('/login'));
     await page.locator('input[type=email]').fill('admin-session-smoke@example.test');
     await page.locator('input[type=password]').fill('browser-smoke-only');
-    await Promise.all([
-      page.waitForURL(url => url.pathname === '/office/orders/' + second.id && url.searchParams.get('staff_notification') === '1'),
-      page.locator('form button[type=submit]').click(),
-    ]);
+    const loginResponses = [];
+    const observeLogin = response => {
+      if (calls(response.request(), 'authenticate')) loginResponses.push(response.status());
+    };
+    page.on('response', observeLogin);
+    try {
+      await Promise.all([
+        page.waitForURL(url => url.pathname === '/office/orders/' + second.id && url.searchParams.get('staff_notification') === '1'),
+        page.locator('form button[type=submit]').click(),
+      ]);
+    } catch (error) {
+      console.error('N03 повторный вход:', JSON.stringify({
+        path: new URL(page.url()).pathname,
+        statuses: loginResponses,
+        alerts: (await page.getByRole('alert').allTextContents()).map(text => text.trim().slice(0, 200)),
+      }));
+      await page.screenshot({ path: artifacts + '/n03-login-failure.png' });
+      throw error;
+    } finally {
+      page.off('response', observeLogin);
+    }
     await page.screenshot({ path: artifacts + '/n03-order-login-return.png' });
 
   });

@@ -89,12 +89,17 @@ if (PHP_SAPI === 'cli-server') {
     $app->afterBootstrapping(LoadConfiguration::class, static function (): void {
         // AppServiceProvider уже в boot() создаёт RateLimiter; настраиваем его до загрузки провайдеров.
         // Сессии и их блокировки по-прежнему используют SQLite.
+        // Независимые процессы Chromium не должны наследовать счётчики входа
+        // предыдущего теста. В пределах одного сценария лимиты остаются штатными,
+        // включая повторный вход и несколько вкладок.
+        $scenario = (string) ($_SERVER['HTTP_X_STAFF_SMOKE_SCENARIO'] ?? '');
+        $suffix = preg_match('/\A[1-6]\z/', $scenario) === 1 ? $scenario : 'admin-session';
         config([
             'database.redis.client' => 'predis',
             'cache.stores.staff-smoke-limiter' => [
                 'driver' => 'redis',
                 'connection' => 'cache',
-                'prefix' => 'market-staff-browser-limiter:',
+                'prefix' => 'market-staff-browser-limiter:'.$suffix.':',
             ],
             'cache.limiter' => 'staff-smoke-limiter',
         ]);
