@@ -237,6 +237,38 @@ try {
   console.log('P01_PRODUCT_CONCURRENT_PASS');
   // Два независимых оператора: реально сохраняем составные формы ТП и комплекта.
   const aggregateState=id=>JSON.parse(execFileSync('php',['tests/Manual/P01PresenceFixture.php','aggregate-state',String(id)],{encoding:'utf8'}));
+  async function submitAggregate(page,modal,record,label,{settle=true}={}) {
+    // Как обычная форма P01: сначала завершаем blur/Livewire sync активного поля,
+    // затем ждём именно запрос сохранения, а не случайный heartbeat/partial render.
+    await page.bringToFront();
+    if(settle){
+      if(await modal.locator('input:focus, textarea:focus').count())await page.keyboard.press('Tab');
+      await page.waitForLoadState('networkidle');
+    }
+    const invalid=await modal.evaluate(form=>Array.from(form.elements??[]).filter(field=>field.validity&&!field.validity.valid).map(field=>({id:field.id,type:field.type,code:field.validity.valueMissing?'required':field.validity.badInput?'bad-input':'constraint'})));
+    assert.deepEqual(invalid,[],label+' native form constraints');
+    const response=page.waitForResponse(r=>{
+      if(r.request().method()!=='POST'||!r.url().includes('/livewire/'))return false;
+      try{return (r.request().postDataJSON()?.components??[]).some(c=>c.calls?.some(call=>call.method==='callMountedAction'));}catch{return false;}
+    }).then(value=>({value}),error=>({error}));
+    await modal.locator('button[type=submit]').click();
+    const outcome=await response;
+    if(outcome.error){
+      console.error('P260 submit missing',label,JSON.stringify(aggregateState(record)));
+      throw outcome.error;
+    }
+    const result=outcome.value;
+    const diagnostics={status:result.status(),errors:[]};
+    if(result.status()===200){
+      try{const json=await result.json();diagnostics.errors=(json.components??[]).flatMap(c=>Object.keys(JSON.parse(c.snapshot??'{}').memo?.errors??{}));}catch{}
+    }
+    console.log('P260 matched submit',label,JSON.stringify(diagnostics));
+    assert.equal(result.status(),200,label+' Livewire submit status');
+  }
+  async function expectAggregateClosed(modal,record,label) {
+    try{await modal.waitFor({state:'hidden'});}
+    catch(error){console.error('P260 submit did not close',label,JSON.stringify(aggregateState(record)));throw error;}
+  }
   const offerModal=page=>page.locator('.fi-modal-window:visible').filter({hasText:'Редактирование торгового предложения'});
   async function mountOffer(page) {
     await open(page,'/office/products/'+fixture.variable+'/edit');
@@ -263,13 +295,13 @@ try {
     await offerVariant(page).fill(variant);await offerVariant(page).press('Tab');
   }
   await pageA.screenshot({path:artifacts+'/p257-offer-edit-A.png'});
-  await offerModal(pageA).locator('button[type=submit]').click();await offerModal(pageA).waitFor({state:'hidden'});
+  await submitAggregate(pageA,offerModal(pageA),fixture.offer,'offer A');await expectAggregateClosed(offerModal(pageA),fixture.offer,'offer A');
   const committedOffer=aggregateState(fixture.offer);assert.equal(committedOffer.name,'P01 предложение Анны');assert.equal(committedOffer.variant,'P257 вариант Анны');assert.equal(committedOffer.price,1234);
   const renamed=committedOffer.events.filter(e=>e.details.changes?.name);
   assert.equal(renamed.length,1);assert.equal(Number(renamed[0].actor_id),Number(fixture.actor));
   assert(committedOffer.events.some(e=>e.event_type==='product.aggregate_updated'&&e.details.fields?.includes('variant_attributes')&&Number(e.actor_id)===Number(fixture.actor)));
   assert.equal(committedOffer.events.filter(e=>e.event_type==='product.edit_opened').length,2);
-  await offerModal(pageB).locator('button[type=submit]').click();
+  await submitAggregate(pageB,offerModal(pageB),fixture.offer,'offer B stale');
   await pageB.getByText('Карточка изменилась после открытия',{exact:false}).first().waitFor();
   assert.equal(await offerName(pageB).inputValue(),'P01 предложение Бориса');assert.equal(await offerPrice(pageB).inputValue(),'2345');assert.equal(await offerVariant(pageB).inputValue(),'P257 черновик Бориса');
   assert.deepEqual(aggregateState(fixture.offer),committedOffer,'Second stale editor must not overwrite SKU or pivot or audit');
@@ -297,11 +329,11 @@ try {
   assert.equal(await kitQty(pageA).inputValue(),'1');assert.equal(await kitQty(pageB).inputValue(),'1');
   await kitQty(pageA).fill('2');await kitPrice(pageA).fill('2500');await kitQty(pageB).fill('3');await kitPrice(pageB).fill('3100');
   await pageA.screenshot({path:artifacts+'/p257-kit-edit-A.png'});
-  await kitModal(pageA).locator('button[type=submit]').click();await kitModal(pageA).waitFor({state:'hidden'});
+  await submitAggregate(pageA,kitModal(pageA),fixture.kit_offer,'kit A');await expectAggregateClosed(kitModal(pageA),fixture.kit_offer,'kit A');
   const committedKit=aggregateState(fixture.kit_offer);assert.equal(committedKit.price,2500);assert.equal(committedKit.bundle_price,2500);assert.deepEqual(committedKit.components,[{sku:Number(fixture.kit_sku),qty:2}]);
   assert(committedKit.events.some(e=>e.event_type==='product.aggregate_updated'&&e.details.fields?.includes('bundle_components')&&Number(e.actor_id)===Number(fixture.actor)));
   assert.equal(committedKit.events.filter(e=>e.event_type==='product.edit_opened').length,2);
-  await kitModal(pageB).locator('button[type=submit]').click();
+  await submitAggregate(pageB,kitModal(pageB),fixture.kit_offer,'kit B stale');
   await pageB.getByText('Карточка изменилась после открытия',{exact:false}).first().waitFor();
   assert.equal(await kitQty(pageB).inputValue(),'3');assert.equal(await kitPrice(pageB).inputValue(),'3100');assert.deepEqual(aggregateState(fixture.kit_offer),committedKit);
   await pageB.screenshot({path:artifacts+'/p257-kit-stale-B.png'});await pageB.keyboard.press('Escape');await kitModal(pageB).waitFor({state:'hidden'});
@@ -309,10 +341,10 @@ try {
   // Отвязка в другой операции: отправляем настоящий запрос уже открытого редактора.
   await mountOffer(pageB);
   const detachedDraft='P257 черновик отвязанного предложения';
-  await offerName(pageB).fill(detachedDraft);
+  await offerName(pageB).fill(detachedDraft);await offerName(pageB).press('Tab');await pageB.waitForLoadState('networkidle');
   execFileSync('php',['tests/Manual/P01PresenceFixture.php','detach-aggregate-offer',String(fixture.offer)]);
   const detachedState=aggregateState(fixture.offer);assert.equal(detachedState.parent_product_id,null);
-  await offerModal(pageB).locator('button[type=submit]').click();
+  await submitAggregate(pageB,offerModal(pageB),fixture.offer,'detached B',{settle:false});
   const unavailable=pageB.locator('.fi-modal-window:visible').filter({hasText:'Предложение больше недоступно'});
   await unavailable.waitFor();await unavailable.getByText(detachedDraft,{exact:false}).first().waitFor();
   assert.equal(await unavailable.locator('button[type=submit]').count(),0);
