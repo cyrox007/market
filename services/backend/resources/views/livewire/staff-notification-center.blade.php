@@ -222,6 +222,17 @@
         <div id="staff-notifications-history" class="space-y-4" x-show="!blocked" x-bind:inert="Boolean(blocked)">
             <div class="flex flex-wrap gap-2">
                 <x-filament::button
+                    tag="a"
+                    color="gray"
+                    size="sm"
+                    outlined
+                    icon="heroicon-o-cog-6-tooth"
+                    :href="\App\Filament\Pages\StaffNotificationPreferences::getUrl(panel: 'admin_sv')"
+                    data-testid="staff-preferences-tray-link"
+                >
+                    Настройки уведомлений
+                </x-filament::button>
+                <x-filament::button
                     color="gray"
                     size="sm"
                     outlined

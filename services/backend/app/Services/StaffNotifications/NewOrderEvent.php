@@ -10,7 +10,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 
-final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksStaffNotificationTarget, MailStaffNotificationEvent
+final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksStaffNotificationTarget, MailStaffNotificationEvent, ConfiguresStaffNotificationPreferences
 {
     public const CODE = 'order.created';
 
@@ -29,8 +29,14 @@ final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksSta
             'category' => 'Заказы',
             'channels' => ['mail' => true],
             'inbox' => true,
+            'subscribed' => true,
             'action' => 'Открыть заказ',
         ];
+    }
+
+    public function allowsPreferences(User $user): bool
+    {
+        return Gate::forUser($user)->allows('receiveStaffNotifications', Order::class);
     }
 
     public function payload(array $input): array

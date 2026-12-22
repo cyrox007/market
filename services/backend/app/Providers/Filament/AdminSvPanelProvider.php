@@ -3,6 +3,8 @@
 namespace App\Providers\Filament;
 
 use App\Filament\Pages\CatalogSyncPage;
+use App\Filament\Pages\StaffNotificationPreferences;
+use Filament\Actions\Action;
 use App\Http\Middleware\EnsureAccountEmailSession;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -43,6 +45,13 @@ class AdminSvPanelProvider extends PanelProvider
                     ? view('filament.staff-notification-center')->render()
                     : '',
             )
+            ->userMenuItems([
+                Action::make('staff-notification-preferences')
+                    ->label('Настройки уведомлений')
+                    ->icon('heroicon-o-bell')
+                    ->url(fn (): string => StaffNotificationPreferences::getUrl(panel: 'admin_sv'))
+                    ->extraAttributes(['data-testid' => 'staff-preferences-menu-link']),
+            ])
             ->login()
             ->plugin(ThemeEdinburghPlugin::make())
             ->viteTheme('resources/css/filament/admin_sv/theme.css')

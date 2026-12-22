@@ -93,6 +93,7 @@ jobs:
         timeout-minutes: 8
         env:
           ADMIN_SESSION_BROWSER_SMOKE: '1'
+          STAFF_PREFERENCES_SMOKE: '1'
           APP_ENV: local
           APP_LOCALE: ru
           APP_URL: http://127.0.0.1:19845
@@ -160,6 +161,11 @@ jobs:
           done
           test -s "$ready"
           if ! node tests/Manual/staff-mail-browser.mjs; then
+            tail -80 /tmp/market-admin-browser-server.log
+            browser_failed=1
+          fi
+          reset_browser_budget
+          if ! node tests/Manual/staff-preferences-browser.mjs; then
             tail -80 /tmp/market-admin-browser-server.log
             browser_failed=1
           fi

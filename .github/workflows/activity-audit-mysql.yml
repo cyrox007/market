@@ -99,6 +99,7 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php
           vendor/bin/phpunit tests/Feature/Services/StaffMailDeliveryTest.php
+          vendor/bin/phpunit tests/Feature/Admin/StaffNotificationPreferencesTest.php
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationInboxTest.php
           vendor/bin/phpunit tests/Feature/Services/NewOrderStaffNotificationTest.php
           vendor/bin/phpunit tests/Feature/Shipping/PilotCheckoutLifecycleTest.php
@@ -124,6 +125,7 @@ jobs:
           php tests/Manual/StaffNotificationsMysqlRace.php | tee "$race_log"
           grep -Fxq N01_MYSQL_RACE_PASS "$race_log"
           grep -Fxq N04_SMTP_MYSQL_RACE_PASS "$race_log"
+          grep -Fxq N05_MYSQL_PREFERENCES_PASS "$race_log"
 
       - name: Профиль истории и счётчика уведомлений на MySQL
         run: |

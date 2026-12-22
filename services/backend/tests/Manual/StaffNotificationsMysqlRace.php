@@ -78,6 +78,11 @@ if (isset($argv[1])) {
         });
     } elseif ($phase === 'new-order') {
         app(StaffNotifications::class)->processEvent((int) $subject);
+    } elseif ($phase === 'preferences-different' || $phase === 'preferences-same') {
+        $recipient = User::query()->findOrFail((int) $subject);
+        $channel = $phase === 'preferences-same' ? 'mail' : ($index === '0' ? 'database' : 'mail');
+        app(\App\Services\StaffNotifications\StaffNotificationSubscriptions::class)
+            ->setChannelEnabled($recipient, 'order.created', $channel, $phase === 'preferences-same');
     } elseif ($phase === 'deliver-mail') {
         configureStaffMailSmoke();
         app(StaffNotifications::class)->processDelivery((int) $subject);
@@ -219,6 +224,8 @@ try {
     $migration = require database_path('migrations/2026_12_21_130000_create_staff_notification_core.php');
     $leases = require database_path('migrations/2026_12_21_130200_add_staff_notification_delivery_leases.php');
     $activation = require database_path('migrations/2026_12_22_130100_add_staff_mail_activation_to_events.php');
+    $watermarks = require database_path('migrations/2026_12_22_130200_add_staff_subscription_watermarks.php');
+    $watermarks->down();
     $activation->down();
     $leases->down();
     $migration->down();
@@ -232,12 +239,25 @@ try {
         'payload' => json_encode(['id' => 135], JSON_THROW_ON_ERROR),
         'available_at' => now(),
     ]);
+    $legacyPreferenceId = DB::table('staff_notification_preferences')->insertGetId([
+        'user_id' => $user->id, 'event_type' => 'order.created', 'channel' => 'mail', 'enabled' => false,
+    ]);
     $activation->up();
+    $watermarks->up();
     $legacy = StaffNotificationEvent::find($legacyId);
     $check(\Illuminate\Support\Facades\Schema::hasColumn('staff_notification_events', 'mail_activation_id')
         && $legacy !== null && $legacy->mail_activation_id === null
         && $legacy->event_key === 'test.created:legacy-'.$subject && $legacy->payload === ['id' => 135],
         'N04-R01: миграция заполненной схемы сохраняет событие с NULL эпохой');
+    $legacyPreference = \App\Models\StaffNotificationPreference::query()->findOrFail($legacyPreferenceId);
+    $check(\Illuminate\Support\Facades\Schema::hasColumn('staff_notification_events', 'registered_at')
+        && \Illuminate\Support\Facades\Schema::hasColumn('staff_notification_preferences', 'enabled_since')
+        && $legacy->getRawOriginal('registered_at') === null
+        && $legacyPreference->getRawOriginal('enabled_since') === null
+        && ! $legacyPreference->enabled && $legacyPreference->user_id === $user->id
+        && $legacyPreference->event_type === 'order.created' && $legacyPreference->channel === 'mail',
+        'N05: миграция заполненной схемы сохраняет прежнее событие и явное отключение');
+    $legacyPreference->delete();
     $legacy->delete();
     $check(User::find($user->id)?->hasRole('manager') === true, 'Обновление заполненной схемы сохраняет пользователя и роль');
     $parallel('register', $subject);
@@ -302,6 +322,31 @@ try {
             $mailStaff->delete();
         }
     }
+
+    // N05: две независимые MySQL-сессии проходят общий барьер и изменяют
+    // разные поля одного сотрудника, затем одну и ту же настройку.
+    $subscriptions = app(\App\Services\StaffNotifications\StaffNotificationSubscriptions::class);
+    $preferences = \App\Models\StaffNotificationPreference::query()->where('user_id', $user->id)->where('event_type', 'order.created');
+    $otherPreferences = \App\Models\StaffNotificationPreference::query()->where('user_id', $otherUser->id)->where('event_type', 'order.created');
+    $subscriptions->setChannelEnabled($otherUser, 'order.created', 'mail', false);
+    $otherBefore = (clone $otherPreferences)->sole()->getRawOriginal();
+    $parallel('preferences-different', (string) $user->id);
+    $saved = (clone $preferences)->get()->keyBy('channel');
+    $check($saved->count() === 2 && $saved->has('database') && $saved->has('mail')
+        && ! $saved->get('database')->enabled && ! $saved->get('mail')->enabled,
+        'N05 T24: два MySQL-воркера сохраняют разные каналы без потери значений');
+    $parallel('preferences-same', (string) $user->id);
+    $mail = (clone $preferences)->where('channel', 'mail')->sole();
+    $check($mail->enabled && $mail->getRawOriginal('enabled_since') !== null
+        && (clone $preferences)->count() === 2
+        && ! (clone $preferences)->where('channel', 'database')->sole()->enabled,
+        'N05 T25: конкурентное включение одного канала не создаёт дубликат');
+    $since = $mail->getRawOriginal('enabled_since');
+    $subscriptions->setChannelEnabled($user, 'order.created', 'mail', true);
+    $check((clone $preferences)->where('channel', 'mail')->sole()->getRawOriginal('enabled_since') === $since
+        && (clone $otherPreferences)->sole()->getRawOriginal() === $otherBefore,
+        'N05: повторная запись не меняет момент включения, другой сотрудник не изменён');
+    echo "N05_MYSQL_PREFERENCES_PASS\n";
 
 } finally {
     unlink($path);

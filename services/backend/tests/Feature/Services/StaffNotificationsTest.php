@@ -140,6 +140,16 @@ final class StaffNotificationsTest extends TestCase
         $settings->setEnabled($disabled, 'test.created', true);
         $this->service->processEvent($event->id);
         $this->assertSame(0, $disabled->notifications()->count());
+        $cutoff = StaffNotificationPreference::query()->max('enabled_since');
+        $expression = \App\Services\StaffNotifications\StaffNotificationClock::databaseTimestamp()->getValue(DB::connection()->getQueryGrammar());
+        $limit = hrtime(true) + 2_000_000_000;
+        do {
+            $stamp = DB::query()->selectRaw($expression.' as stamp')->first()->stamp;
+            if (\Carbon\CarbonImmutable::parse($stamp, 'UTC')->greaterThan(\Carbon\CarbonImmutable::parse($cutoff, 'UTC'))) {
+                break;
+            }
+        } while (hrtime(true) < $limit);
+        $this->assertTrue(\Carbon\CarbonImmutable::parse($stamp, 'UTC')->greaterThan(\Carbon\CarbonImmutable::parse($cutoff, 'UTC')));
         $next = $this->service->register('test.created', '78', ['id' => 78]);
         $this->service->processEvent($next->id);
         $this->assertSame(2, $externalOnly->notifications()->count());

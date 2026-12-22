@@ -19,6 +19,42 @@ final class Registry
         return app($events[$code]);
     }
 
+    /** @return iterable<string, EventType> */
+    public function events(): iterable
+    {
+        foreach (array_keys($this->events ?? config('staff_notifications.events', [])) as $code) {
+            yield $code => $this->event($code);
+        }
+    }
+
+    /** @return array<string, array{label:string,default:bool,system_available:bool}> */
+    public function preferenceChannels(EventType $event): array
+    {
+        $definition = $event->definition();
+        $channels = [
+            StaffNotificationSubscriptions::INBOX => [
+                'label' => 'Центр уведомлений',
+                'default' => $definition['inbox'] ?? true,
+                'system_available' => true,
+            ],
+        ];
+
+        foreach ($definition['channels'] as $name => $default) {
+            $channel = $this->channel($name);
+            if (! $channel || $name === StaffNotificationSubscriptions::INBOX || $name === StaffNotificationSubscriptions::ALL_CHANNELS) {
+                continue;
+            }
+
+            $channels[$name] = [
+                'label' => $channel instanceof DescribesStaffNotificationChannel ? $channel->preferenceLabel() : $channel->name(),
+                'default' => $default,
+                'system_available' => $channel instanceof DescribesStaffNotificationChannel ? $channel->systemAvailable() : true,
+            ];
+        }
+
+        return $channels;
+    }
+
     public function channel(string $name): ?DeliveryChannel
     {
         $channels = $this->channels ?? config('staff_notifications.channels', []);
