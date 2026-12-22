@@ -32,9 +32,29 @@ class BundleCompositionFormTest extends TestCase
             ['group_id' => $group->id, 'product_id' => $sku->id, 'quantity' => 1],
         ]);
         $page = Livewire::test(ProductVariantsRelationManager::class, ['ownerRecord' => $root, 'pageClass' => EditProduct::class]);
+        $baseline = \Illuminate\Support\Facades\DB::transactionLevel();
+        $snapshotSeen = false;
+        $fillLevel = null;
+        \Illuminate\Support\Facades\DB::listen(function ($query) use ($baseline, $offer, &$snapshotSeen, &$fillLevel): void {
+            if (! str_contains($query->sql, 'sellable_bundle_components') || ! in_array((int) $offer->id, array_map('intval', array_filter($query->bindings, 'is_numeric')), true)) {
+                return;
+            }
+            $level = $query->connection->transactionLevel();
+            $joined = str_contains(strtolower($query->sql), ' join ');
+            if (! $joined && $level > $baseline) {
+                $snapshotSeen = true;
+            }
+            if ($snapshotSeen && $joined && str_contains($query->sql, 'pivot_quantity') && $fillLevel === null) {
+                $fillLevel = $level;
+            }
+        });
         $page->mountTableAction('editKitComposition', $offer)
             ->assertActionDataSet(['sku_'.$group->id => $sku->id, 'qty_'.$group->id => 1, 'bundle_price' => null])
             ->assertFormFieldExists('sku_'.$group->id, fn (Select $field): bool => $field->isPreloaded() && isset($field->getOptions()[$sku->id], $field->getOptions()[$other->id]));
+        $this->assertTrue($snapshotSeen);
+        $this->assertNotNull($fillLevel);
+        $this->assertGreaterThan($baseline, $fillLevel, 'Состав формы прочитан до освобождения блокировок снимка');
+        $this->assertSame($baseline, \Illuminate\Support\Facades\DB::transactionLevel());
         $page->setActionData(['sku_'.$group->id => $sku->id, 'qty_'.$group->id => 1, 'bundle_price' => 1300])
             ->callMountedAction()->assertHasNoActionErrors();
         $this->assertEquals(1300, $offer->fresh()->bundle_price);

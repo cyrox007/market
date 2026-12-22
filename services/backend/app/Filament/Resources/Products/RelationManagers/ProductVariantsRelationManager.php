@@ -85,15 +85,31 @@ class ProductVariantsRelationManager extends RelationManager
         if ($parentActions !== [] || ! in_array($name, ['edit', 'editKitComposition'], true) || ! $key) {
             return parent::resolveTableAction($action, $parentActions);
         }
-        // Проверяем саму связь таблицы: Action::getRecord(false) также может вернуть запись
-        // контейнера схемы (родительскую), хотя выбранного предложения в таблице уже нет.
-        if ($this->getTableRecord((string) $key) !== null) {
+        $root = $this->getOwnerRecord();
+        \Illuminate\Support\Facades\Gate::authorize('view', $root);
+        \Illuminate\Support\Facades\Gate::authorize('update', $root);
+        // Проверяем саму связь и текущие права на конкретное ТП, в том числе при
+        // повторной гидратации: одного дозволения редактировать родителя недостаточно.
+        $scoped = $this->getTableRecord((string) $key);
+        if ($scoped instanceof Product) {
+            \Illuminate\Support\Facades\Gate::authorize('view', $scoped);
+            \Illuminate\Support\Facades\Gate::authorize('update', $scoped);
             return parent::resolveTableAction($action, $parentActions);
         }
         if ((string) ($this->openedAggregateRecordIds[$name] ?? '') !== (string) $key) {
             return Action::make($name)->livewire($this)->disabled();
         }
-        \Illuminate\Support\Facades\Gate::authorize('update', $this->getOwnerRecord());
+        // Используем запись только для повторной авторизации, не для наполнения
+        // редактора. Если она всё ещё в родительской связи, но отфильтрована, либо
+        // существует за пределами глобальных scopes, отклоняем раскрытие черновика.
+        $current = Product::query()->find($key);
+        if ($current) {
+            \Illuminate\Support\Facades\Gate::authorize('view', $current);
+            \Illuminate\Support\Facades\Gate::authorize('update', $current);
+            abort_if((int) $current->parent_product_id === (int) $root->getKey(), 403);
+        } else {
+            abort_if(\Illuminate\Support\Facades\DB::table('products')->where('id', $key)->exists(), 403);
+        }
 
         return Action::make($name)
             ->livewire($this)
@@ -167,7 +183,9 @@ class ProductVariantsRelationManager extends RelationManager
                         ->default($transferCode ? $parentProduct->stock : 0)
                         ->required()
                         ->visible(fn (): bool => ! $parentProduct->is_sellable_bundle
-                            && ! ProductStockSettings::getInstance()->warehouse_accounting_enabled)
+                            && ! app(ProductStockSettings::class)->usesWarehouseAccounting())
+                        ->dehydrated(fn (): bool => ! $parentProduct->is_sellable_bundle
+                            && ! app(ProductStockSettings::class)->usesWarehouseAccounting())
                         ->helperText('Используется, если складской учёт выключен в настройках остатков.'),
 
                     Toggle::make('backorder')
@@ -371,7 +389,7 @@ class ProductVariantsRelationManager extends RelationManager
 
                 WarehouseStocksFormComponents::warehouseStocksRepeater(saveRelationship: ! $transferCode)
                     ->default(fn () => $transferCode ? $parentProduct->warehouseStocks()->get(['warehouse_id', 'quantity'])->toArray() : [])
-                    ->visible(fn (): bool => $transferCode || ProductStockSettings::getInstance()->warehouse_accounting_enabled)
+                    ->visible(fn (): bool => $transferCode || app(ProductStockSettings::class)->usesWarehouseAccounting())
                     ->helperText('Остатки по складам. Склады подтягиваются из 1С при синхронизации (stockId).'),
             ])
             ->collapsible()

@@ -335,6 +335,116 @@ class ProductVariantGroupAdminActionsTest extends TestCase
         }
     }
 
+
+    public function test_common_stock_is_not_an_editable_field_in_current_warehouse_mode(): void
+    {
+        [$parent, $offer] = $this->mergedGroup();
+        // Historical DB switch is ignored by the current accessor; do not re-enable old accounting.
+        $settings = \App\Models\Settings\ProductStockSettings::getInstance();
+        $settings->update(['warehouse_accounting_enabled' => false]);
+        $this->assertFalse((bool) $settings->fresh()->getRawOriginal('warehouse_accounting_enabled'));
+        $this->assertTrue(app(\App\Models\Settings\ProductStockSettings::class)->usesWarehouseAccounting());
+
+        $offer->updateQuietly(['stock' => 10]);
+        $page = Livewire::test(ProductVariantsRelationManager::class, ['ownerRecord' => $parent, 'pageClass' => EditProduct::class])
+            ->mountTableAction('edit', $offer->fresh())
+            ->assertFormFieldExists('stock', fn (\Filament\Forms\Components\TextInput $field): bool => $field->isHidden() && ! $field->isDehydrated());
+        $offer->updateQuietly(['stock' => 25]);
+        $page->set('mountedActions.0.data.name', 'Не изменять производный остаток')
+            ->set('mountedActions.0.data.stock', 2)
+            ->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame('Не изменять производный остаток', $offer->fresh()->name);
+        $this->assertSame(25, (int) $offer->fresh()->getRawOriginal('stock'));
+    }
+
+    public function test_conditional_common_stock_form_protects_legacy_mode_without_enabling_it(): void
+    {
+        // Проверяем условный контракт формы, не меняя действующий жёсткий getter в production.
+        $this->mock(\App\Models\Settings\ProductStockSettings::class, function ($mock): void {
+            $mock->shouldReceive('usesWarehouseAccounting')->andReturn(false);
+        });
+        [$parent, $offer] = $this->mergedGroup();
+        $offer->updateQuietly(['stock' => 10]);
+        $options = ['ownerRecord' => $parent, 'pageClass' => EditProduct::class];
+        $page = Livewire::test(ProductVariantsRelationManager::class, $options)->mountTableAction('edit', $offer->fresh())
+            ->assertFormFieldExists('stock', fn (\Filament\Forms\Components\TextInput $field): bool => $field->isVisible() && $field->isDehydrated());
+        $page->set('mountedActions.0.data.stock', 12);
+        $offer->updateQuietly(['stock' => 25]);
+        $page->callMountedAction()->assertHasActionErrors(['name'])->assertActionDataSet(['stock' => 12]);
+        $this->assertSame(25, (int) $offer->fresh()->getRawOriginal('stock'));
+        Livewire::test(ProductVariantsRelationManager::class, $options)->mountTableAction('edit', $offer->fresh())
+            ->set('mountedActions.0.data.stock', 30)->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame(30, (int) $offer->fresh()->getRawOriginal('stock'));
+    }
+
+    public function test_initial_offer_snapshot_and_relationship_fill_use_one_short_transaction(): void
+    {
+        [$parent, $offer] = $this->mergedGroup();
+        $baseline = \Illuminate\Support\Facades\DB::transactionLevel();
+        $snapshotSeen = false;
+        $fillLevel = null;
+        \Illuminate\Support\Facades\DB::listen(function ($query) use ($baseline, $offer, &$snapshotSeen, &$fillLevel): void {
+            if (! str_contains($query->sql, 'product_product_attributes') || ! in_array((int) $offer->id, array_map('intval', array_filter($query->bindings, 'is_numeric')), true)) {
+                return;
+            }
+            $level = $query->connection->transactionLevel();
+            $joined = str_contains(strtolower($query->sql), ' join ');
+            if (! $joined && $level > $baseline) {
+                $snapshotSeen = true;
+            }
+            if ($snapshotSeen && $joined && str_contains($query->sql, 'pivot_custom_value') && $fillLevel === null) {
+                $fillLevel = $level;
+            }
+        });
+        $field = 'variation_custom_'.Attribute::ensureVariantAttribute()->id;
+        $original = \Illuminate\Support\Facades\DB::table('product_product_attributes')->where('product_id', $offer->id)
+            ->where('attribute_id', Attribute::ensureVariantAttribute()->id)->value('custom_value');
+        $page = Livewire::test(ProductVariantsRelationManager::class, ['ownerRecord' => $parent, 'pageClass' => EditProduct::class])
+            ->mountTableAction('edit', $offer);
+        $this->assertTrue($snapshotSeen, 'Снимок действительно прочитан в транзакции');
+        $this->assertNotNull($fillLevel, 'Зафиксирована реальная загрузка pivot формы Filament');
+        $this->assertGreaterThan($baseline, $fillLevel, 'Заполнение связанных полей должно происходить до освобождения блокировок снимка');
+        $this->assertSame($baseline, \Illuminate\Support\Facades\DB::transactionLevel(), 'После открытия транзакция освобождена');
+        $page->assertActionDataSet([$field => $original]);
+        app(\App\Actions\Product\SyncVariantVariationAttributesAction::class)->execute($offer, [$field => 'Изменено после открытия'], $parent);
+        $page->set('mountedActions.0.data.'.$field, 'Черновик')->callMountedAction()->assertHasActionErrors(['name'])->assertActionDataSet([$field => 'Черновик']);
+    }
+
+    public function test_revoked_offer_view_right_never_returns_previous_draft_even_after_detach(): void
+    {
+        foreach ([false, true] as $detach) {
+            [$parent, $offer] = $this->mergedGroup();
+            $user = User::factory()->create();
+            $user->assignRole(Role::findOrCreate('editor', 'web'));
+            foreach (['viewAny products', 'view products', 'update products'] as $name) {
+                $user->givePermissionTo(\Spatie\Permission\Models\Permission::findOrCreate($name, 'web'));
+            }
+            $this->actingAs($user);
+            $deny = false;
+            \Illuminate\Support\Facades\Gate::before(function (User $actor, string $ability, array $arguments) use ($user, $offer, &$deny): ?bool {
+                $record = $arguments[0] ?? null;
+                if ($deny && $actor->is($user) && $ability === 'view' && $record instanceof Product && $record->is($offer)) {
+                    return false;
+                }
+                return null;
+            });
+            $page = Livewire::test(ProductVariantsRelationManager::class, ['ownerRecord' => $parent, 'pageClass' => EditProduct::class])
+                ->mountTableAction('edit', $offer);
+            $draft = 'P260 запрещённый черновик';
+            $page->set('mountedActions.0.data.name', $draft);
+            $this->assertSame($draft, $page->get('mountedActions.0.data.name'));
+            if ($detach) {
+                app(\App\Actions\Product\DetachVariantFromParentAction::class)->execute($offer);
+                $this->assertNull($offer->fresh()->parent_product_id);
+            }
+            $deny = true;
+            $this->assertTrue(\Illuminate\Support\Facades\Gate::forUser($user)->allows('update', $parent));
+            $this->assertFalse(\Illuminate\Support\Facades\Gate::forUser($user)->allows('view', $offer->fresh()));
+            $page->call('callMountedAction')->assertStatus(403)->assertDontSee($draft)->assertDontSee('Предложение больше недоступно');
+            $this->assertNotSame($draft, $offer->fresh()->name);
+        }
+    }
+
     protected function mergedGroup(): array
     {
         $a = Product::factory()->create(['name' => 'Стол белый']);

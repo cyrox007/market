@@ -4,6 +4,7 @@ namespace App\Services\Product;
 
 use App\Models\Product\Attribute;
 use App\Models\Product\Product;
+use App\Models\Settings\ProductStockSettings;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -128,6 +129,17 @@ final class ProductAggregateVersion
                     ['product_id', 'attribute_id', 'attribute_value_id', 'custom_value', 'sort_order']);
                 // Привязываемые карточки заблокированы; сервис привязки повторно проверяет их состояние.
                 $this->rows(DB::table('products')->whereIn('id', array_diff($selectedSkuIds, $ids)), ['id', 'parent_product_id']);
+            }
+        }
+        if ($scope !== 'kit' && ! $root->is_sellable_bundle) {
+            // Считываем режим после блокирующих чтений агрегата: в MySQL обычное
+            // чтение впервые создаёт согласованный snapshot для последующего fill.
+            $data['warehouse_accounting'] = app(ProductStockSettings::class)->usesWarehouseAccounting();
+            if ($scope === 'offer' && ! $data['warehouse_accounting']) {
+                // В общем режиме stock является редактируемым полем, а не производным остатком.
+                $data['offer']['stock'] = $offer->getRawOriginal('stock');
+                ksort($data['offer']);
+                unset($data['stocks']);
             }
         }
         return [hash('sha256', serialize($data)), $root, $offer, $this->sectionHashes($data)];

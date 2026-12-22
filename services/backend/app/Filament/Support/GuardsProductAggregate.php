@@ -3,11 +3,13 @@
 namespace App\Filament\Support;
 
 use App\Models\Product\Product;
+use App\Models\Product\Attribute;
 use App\Services\Audit\ActivityAudit;
 use App\Services\Product\ProductAggregateVersion;
 use App\Services\Product\StaleProductAggregate;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 
@@ -23,6 +25,59 @@ trait GuardsProductAggregate
     /** Только состояние текущего запроса; не передаётся браузеру. */
     protected array $aggregateBefore = [];
 
+
+    /** Служебное состояние единственного запроса открытия, не состояние Livewire. */
+    protected ?array $aggregateMount = null;
+
+    /**
+     * Filament строит схему, заполняет scalar-поля и загружает relationships
+     * последовательно. Сначала блокируем снимок, затем открываем всю форму
+     * в этой же короткой транзакции. Блокировки освобождаются до ответа браузеру.
+     */
+    public function mountAction(string $name, array $arguments = [], array $context = []): mixed
+    {
+        if (! ($context['table'] ?? false) || ($context['bulk'] ?? false) || ! empty($this->mountedActions)
+            || ! in_array($name, ['edit', 'editKitComposition', 'create', 'attachExisting', 'attach',
+                'bundlePrice', 'attachSku', 'editQuantity', 'addGroup'], true)) {
+            return parent::mountAction($name, $arguments, $context);
+        }
+        $root = $this->getOwnerRecord();
+        $offer = $root;
+        if (static::$relationship === 'variants' && in_array($name, ['edit', 'editKitComposition'], true)) {
+            $offer = $this->getTableRecord((string) ($context['recordKey'] ?? ''));
+            if (! $offer instanceof Product) {
+                return parent::mountAction($name, $arguments, $context);
+            }
+        }
+        // Авторизация и scoped lookup перед открытием транзакции, чтобы не создавать
+        // преждевременный MySQL consistent read до блокирующего снимка.
+        Gate::authorize('view', $root);
+        Gate::authorize('update', $root);
+        Gate::authorize('view', $offer);
+        Gate::authorize('update', $offer);
+        $scope = $this->aggregateScope($name, $root, $offer);
+        if ($scope !== 'kit' && $root->isVariable()) {
+            // Системный атрибут создаётся штатным builder схемы. Инициализируем его
+            // до снимка, чтобы сама форма не изменила собственную версию при открытии.
+            Attribute::ensureVariantAttribute();
+        }
+        try {
+            return DB::transaction(function () use ($root, $offer, $name, $arguments, $context): mixed {
+                $this->openedAggregateVersions[$name] = app(ProductAggregateVersion::class)->capture($root, $offer, $this->aggregateScope($name, $root, $offer));
+                $this->openedAggregateRecordIds[$name] = (int) $offer->getKey();
+                $this->aggregateMount = ['action' => $name, 'id' => (int) $offer->getKey()];
+                try {
+                    return parent::mountAction($name, $arguments, $context);
+                } finally {
+                    $this->aggregateMount = null;
+                }
+            });
+        } catch (StaleProductAggregate $error) {
+            Notification::make()->title('Карточка изменилась после открытия')->warning()->send();
+            return null;
+        }
+    }
+
     private function aggregateScope(string $action, Product $root, Product $offer): string
     {
         return match ($action) {
@@ -35,8 +90,15 @@ trait GuardsProductAggregate
     {
         $root = $this->getOwnerRecord();
         $offer ??= $root;
+        Gate::authorize('view', $root);
         Gate::authorize('update', $root);
+        Gate::authorize('view', $offer);
         Gate::authorize('update', $offer);
+        if ($this->aggregateMount === ['action' => $action, 'id' => (int) $offer->getKey()]) {
+            // Снимок уже получен до построения схемы; родительский mount продолжает
+            // работу под теми же блокировками, не меняем версию после fill.
+            return;
+        }
         try {
             $this->openedAggregateVersions[$action] = app(ProductAggregateVersion::class)->capture($root, $offer, $this->aggregateScope($action, $root, $offer));
             $this->openedAggregateRecordIds[$action] = (int) $offer->getKey();
@@ -45,7 +107,9 @@ trait GuardsProductAggregate
             $this->getMountedAction()?->cancel();
             throw $error;
         }
+        Gate::authorize('view', $root);
         Gate::authorize('update', $root);
+        Gate::authorize('view', $offer);
         Gate::authorize('update', $offer);
     }
 
@@ -53,7 +117,9 @@ trait GuardsProductAggregate
     {
         $root = $this->getOwnerRecord();
         $offer ??= $root;
+        Gate::authorize('view', $root);
         Gate::authorize('update', $root);
+        Gate::authorize('view', $offer);
         Gate::authorize('update', $offer);
         $schema = $this->getMountedActionSchema();
         $ids = [];
@@ -87,7 +153,9 @@ trait GuardsProductAggregate
                 filled($path) ? $path.'.'.$field : $field => 'Карточка изменилась. Сравните с актуальной версией перед сохранением.',
             ]);
         }
+        Gate::authorize('view', $root);
         Gate::authorize('update', $root);
+        Gate::authorize('view', $offer);
         Gate::authorize('update', $offer);
     }
     protected function auditAggregate(string $action, ?Product $offer = null): void
