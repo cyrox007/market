@@ -96,14 +96,17 @@ class EditingPresenceTest extends TestCase
   config(['activity_audit.enabled'=>true]);
   $a=$this->operator('Анна');$b=$this->operator('Борис');$p=Product::factory()->create(['name'=>'Начальное имя']);
   \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin_sv'));
+  $aContext=app(\App\Services\Audit\ActivityAudit::class)->context($a);
+  $bContext=app(\App\Services\Audit\ActivityAudit::class)->context($b);
+  $this->assertSame('admin',$aContext['actor_type']);$this->assertSame('admin',$bContext['actor_type']);
   $this->actingAs($a,'web');
   $first=\Livewire\Livewire::test(\App\Filament\Resources\Products\Pages\EditProduct::class,['record'=>$p->id]);
   $this->actingAs($b,'web');
   $second=\Livewire\Livewire::test(\App\Filament\Resources\Products\Pages\EditProduct::class,['record'=>$p->id]);
   $this->actingAs($a,'web');
-  \App\Services\Audit\AuditExecutionContext::run(app(\App\Services\Audit\ActivityAudit::class)->context($a),fn()=>$first->fillForm(['name'=>'Изменение Анны'])->call('save',false)->assertHasNoFormErrors());
+  \App\Services\Audit\AuditExecutionContext::run($aContext,fn()=>$first->fillForm(['name'=>'Изменение Анны'])->call('save',false)->assertHasNoFormErrors());
   $this->actingAs($b,'web');
-  \App\Services\Audit\AuditExecutionContext::run(app(\App\Services\Audit\ActivityAudit::class)->context($b),fn()=>$second->fillForm(['name'=>'Изменение Бориса'])->call('save',false)->assertHasFormErrors(['name'])->assertSet('data.name','Изменение Бориса'));
+  \App\Services\Audit\AuditExecutionContext::run($bContext,fn()=>$second->fillForm(['name'=>'Изменение Бориса'])->call('save',false)->assertHasFormErrors(['name'])->assertSet('data.name','Изменение Бориса'));
   $this->assertSame('Изменение Анны',$p->fresh()->name);
   $events=\App\Models\ActivityAuditEvent::query()->where('event_type','product.updated')->where('subject_id',$p->id)->get();
   $renames=$events->filter(fn($event)=>isset($event->details['changes']['name']));
@@ -169,9 +172,9 @@ class EditingPresenceTest extends TestCase
     $this->assertSame($edit,\Illuminate\Support\Facades\Gate::forUser($actor)->allows('update',$record));
     if(!$panelAccess||!$view){
      $this->postJson('/office/editing-presence',$payload($actor,'view',(string)Str::uuid()))->assertForbidden();
-     $this->postJson('/office/editing-presence',['actor_id'=>(string)$actor->id,'window_id'=>(string)Str::uuid(),'targets'=>[['resource'=>$slug,'record'=>$id]]])->assertForbidden();
+     $this->actingAs($actor->fresh(),'web')->postJson('/office/editing-presence',['actor_id'=>(string)$actor->id,'window_id'=>(string)Str::uuid(),'targets'=>[['resource'=>$slug,'record'=>$id]]])->assertForbidden();
     }
-    if(!$panelAccess||!$edit)$this->postJson('/office/editing-presence',$payload($actor,'edit',(string)Str::uuid()))->assertForbidden();
+    if(!$panelAccess||!$edit)$this->actingAs($actor->fresh(),'web')->postJson('/office/editing-presence',$payload($actor,'edit',(string)Str::uuid()))->assertForbidden();
    }
    $this->actingAs($member->fresh(),'web')->postJson('/office/editing-presence',$payload($member,'view',(string)Str::uuid()))->assertOk();
    if($canEdit)$this->actingAs($member->fresh(),'web')->postJson('/office/editing-presence',$payload($member,'edit',(string)Str::uuid()))->assertOk();

@@ -109,7 +109,7 @@ try {
   assert.equal(state().order_events.length,0,'View and heartbeat cannot write order.updated');
   await pageB.screenshot({path:artifacts+'/p01-order-view-B.png'});
   const modal=page=>page.locator('.fi-modal-window:visible').filter({hasText:'Данные покупателя'});
-  const field=page=>modal(page).getByLabel('Имя покупателя',{exact:true});
+  const field=page=>modal(page).locator('input[id$=".contact_name"]');
   const editContacts=async page=>{
     const editing=orderHeartbeat(page,'edit').then(value=>({value}),error=>({error}));
     const section=page.locator('.fi-section').filter({has:page.getByText('Покупатель',{exact:true})});
@@ -268,7 +268,8 @@ try {
 } catch(error) {
   for(const [label,page] of [['A',pageA],['B',pageB]])if(page&&!page.isClosed()){
     console.error('P01 browser failure',label,new URL(page.url()).pathname,
-      'alerts:',(await page.locator('[role="alert"], [role="status"], .fi-fo-field-wrp-error-message').allTextContents()).map(x=>x.trim().slice(0,200)));
+      'alerts:',(await page.locator('[role="alert"], [role="status"], .fi-fo-field-wrp-error-message').allTextContents()).map(x=>x.trim().slice(0,200)),
+      'inputs:',await page.locator('.fi-modal-window:visible input').evaluateAll(nodes=>nodes.map(el=>({id:el.id,type:el.type,name:el.name}))));
     await page.screenshot({path:artifacts+'/p01-failure-'+label+'.png'}).catch(()=>{});
   }
   throw error;
