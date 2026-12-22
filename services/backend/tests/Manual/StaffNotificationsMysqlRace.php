@@ -20,7 +20,13 @@ require __DIR__.'/StaffMailSmokeFixture.php';
 
 // Laravel CLI по умолчанию отрисовывает исключение, но не гарантирует exit(1) у standalone-скрипта.
 set_exception_handler(static function (Throwable $failure): never {
-    fwrite(STDERR, $failure::class.' at '.basename($failure->getFile()).':'.$failure->getLine().PHP_EOL);
+    // Только безопасные диагностические коды, без SQL, значений и SMTP debug.
+    $cause = $failure instanceof \Illuminate\Database\QueryException ? $failure->getPrevious() : $failure;
+    $info = $cause instanceof PDOException ? ($cause->errorInfo ?? []) : [];
+    $sqlstate = preg_match('/^[A-Z0-9]{5}$/D', (string) ($info[0] ?? '')) ? $info[0] : 'none';
+    $driver = is_int($info[1] ?? null) ? (string) $info[1] : 'none';
+    fwrite(STDERR, 'N01_RACE_DIAG '.$failure::class.' at '.basename($failure->getFile()).':'.$failure->getLine()
+        .' SQLSTATE='.$sqlstate.' driver='.$driver.PHP_EOL);
     exit(1);
 });
 
@@ -177,7 +183,13 @@ $parallel = static function (string $phase, string $subject, array $env = [], ?i
 
         foreach ($workers as $worker) {
             if ($worker->wait() !== 0) {
-                throw new RuntimeException($worker->getErrorOutput());
+                // Дочерний обработчик формирует только class/file/line/SQLSTATE.
+                // Не выводим произвольный stderr и сообщение исключения.
+                if (preg_match('/^N01_RACE_DIAG [A-Za-z0-9_\\\\]+ at [A-Za-z0-9_.-]+:[0-9]+ SQLSTATE=[A-Z0-9a-z]+ driver=[0-9a-z]+$/m',
+                    $worker->getErrorOutput(), $diagnostic)) {
+                    fwrite(STDERR, $diagnostic[0].PHP_EOL);
+                }
+                throw new RuntimeException('Дочерний процесс конкурентного теста завершился с ошибкой.');
             }
         }
     } finally {
@@ -206,11 +218,27 @@ try {
     $check(StaffNotificationEvent::count() === 0, 'Старт миграционного прогона без данных N01');
     $migration = require database_path('migrations/2026_12_21_130000_create_staff_notification_core.php');
     $leases = require database_path('migrations/2026_12_21_130200_add_staff_notification_delivery_leases.php');
+    $activation = require database_path('migrations/2026_12_22_130100_add_staff_mail_activation_to_events.php');
+    $activation->down();
     $leases->down();
     $migration->down();
     $check(User::find($user->id)?->is($user) === true, 'Откат N01 не затрагивает пользователя старой схемы');
     $migration->up();
     $leases->up();
+    // Воспроизводим переход со старой схемы, где события уже существовали.
+    $legacyId = DB::table('staff_notification_events')->insertGetId([
+        'event_key' => 'test.created:legacy-'.$subject,
+        'type' => 'test.created',
+        'payload' => json_encode(['id' => 135], JSON_THROW_ON_ERROR),
+        'available_at' => now(),
+    ]);
+    $activation->up();
+    $legacy = StaffNotificationEvent::find($legacyId);
+    $check(\Illuminate\Support\Facades\Schema::hasColumn('staff_notification_events', 'mail_activation_id')
+        && $legacy !== null && $legacy->mail_activation_id === null
+        && $legacy->event_key === 'test.created:legacy-'.$subject && $legacy->payload === ['id' => 135],
+        'N04-R01: миграция заполненной схемы сохраняет событие с NULL эпохой');
+    $legacy->delete();
     $check(User::find($user->id)?->hasRole('manager') === true, 'Обновление заполненной схемы сохраняет пользователя и роль');
     $parallel('register', $subject);
     $check(StaffNotificationEvent::where('event_key', $key)->count() === 1, 'T04: конкурентная регистрация сохраняет одну запись');
