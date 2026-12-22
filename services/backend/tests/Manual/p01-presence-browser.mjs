@@ -3,8 +3,11 @@ import { execFileSync } from 'node:child_process';
 const origin = 'http://127.0.0.1:19845';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
 const fixture = JSON.parse(execFileSync('php', ['tests/Manual/P01PresenceFixture.php'], { encoding:'utf8' }));
-const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
-const a = await browser.newContext(), b = await browser.newContext();
+// Separate browser processes model two physical operators: background tabs in one
+// instance intentionally do not report presence.
+const browserA = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+const browserB = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+const a = await browserA.newContext(), b = await browserB.newContext();
 try {
   const pageA = await a.newPage(), pageB = await b.newPage();
   async function login(page, email) {
@@ -26,9 +29,17 @@ try {
       const p=r.request().postDataJSON().page;
       return p?.resource===resource&&String(p.record)===record&&p.action===action;
     });
-    await page.goto(origin+path);
-    const r=await response;assert.equal(r.status(),200);
-    return r.json();
+    try {
+      await page.goto(origin+path);
+      assert.equal(new URL(page.url()).pathname,path,'Unexpected resource redirect');
+      assert.equal(await page.evaluate(()=>document.visibilityState),'visible','Each independent operator must have an active tab');
+      const r=await response;assert.equal(r.status(),200);
+      return r.json();
+    } catch (error) {
+      response.catch(()=>{});
+      console.error('P01 heartbeat failed:', path, 'actual:', page.url(), 'visibility:', await page.evaluate(()=>document.visibilityState));
+      throw error;
+    }
   }
   async function update(page) {
     const response=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/office/editing-presence'));
@@ -57,4 +68,4 @@ try {
   } while(Date.now()<expires);
   assert.deepEqual(result.presence['products:'+fixture.product].edit,[]);
   console.log('P01_BROWSER_PASS');
-} finally { await browser.close(); }
+} finally { await Promise.all([browserA.close(), browserB.close()]); }
