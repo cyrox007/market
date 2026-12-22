@@ -19,6 +19,10 @@ if (getenv('ADMIN_SESSION_BROWSER_SMOKE') !== '1' || ! $app->environment('local'
 }
 $a = User::factory()->create(['name' => 'P01 Анна', 'email' => 'p01-a@example.test', 'password' => 'browser-smoke-only']);
 $b = User::factory()->create(['name' => 'P01 Борис', 'email' => 'p01-b@example.test', 'password' => 'browser-smoke-only']);
+// Production seeds this permission dictionary entry. The isolated browser
+// database uses migrate without seed; ProductCollectionPolicy checks its existence
+// for manager navigation. Create the permission, but do not grant it.
+Permission::findOrCreate('viewAny product_collections', 'web');
 $manager = Role::findOrCreate('manager', 'web');
 $editor = Role::findOrCreate('editor', 'web');
 // Isolated fixture: the roles provide panel admission only; the precise
@@ -31,6 +35,9 @@ foreach (['viewAny products', 'view products', 'update products', 'viewAny order
     $permission = Permission::findOrCreate($name, 'web');
     $a->givePermissionTo($permission);
     $b->givePermissionTo($permission);
+}
+if ($a->can('viewAny product_collections') || $b->can('viewAny product_collections')) {
+    throw new RuntimeException('P01 fixture must not grant access to unrelated product collections.');
 }
 if ($a->can('update orders') || $b->can('update orders')) {
     throw new RuntimeException('P01 fixture must have read-only access to orders for the view scenario.');
