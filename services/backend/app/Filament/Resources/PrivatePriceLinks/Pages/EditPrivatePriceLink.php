@@ -9,10 +9,10 @@ class EditPrivatePriceLink extends \App\Filament\Resources\Pages\EditRecord
             ->modalDescription('Прежняя ссылка перестанет действовать. Новая останется доступна на этой странице.')
             ->authorize(fn (): bool => \App\Filament\Resources\PrivatePriceLinks\PrivatePriceLinkResource::canEdit($this->record))
             ->action(function (): void {
-                $this->record->rotateToken();
+                $url = url('/offer/'.$this->record->rotateToken());
                 $this->record->refresh();
                 $this->fillForm();
-                \Filament\Notifications\Notification::make()->title('Новая ссылка готова')->success()->send();
+                \Filament\Notifications\Notification::make()->title('Новая ссылка готова')->body($url)->persistent()->success()->send();
             })];
     }
 }
