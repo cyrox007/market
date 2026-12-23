@@ -92,7 +92,7 @@ final class StaffNotificationPreferencesTest extends TestCase
             $this->element($html, 'staff-preferences-event-order.created')->getAttribute('wire:click'));
         $this->assertSame("setChannel('order.created', 'mail', false)",
             $this->element($html, 'staff-preferences-channel-order.created-mail')->getAttribute('wire:click'));
-        $page->assertSee('не активирован системой');
+        $page->assertSee('Канал выключен системой. Ваша настройка сохранится.');
         $this->assertDatabaseCount('staff_notification_preferences', 0);
     }
 
@@ -137,7 +137,7 @@ final class StaffNotificationPreferencesTest extends TestCase
         $staff = $this->staff();
         $this->actingAs($staff, 'web');
         Livewire::test(StaffNotificationPreferences::class)
-            ->assertSee('не активирован системой')
+            ->assertSee('Канал выключен системой. Ваша настройка сохранится.')
             ->call('setChannel', NewOrderEvent::CODE, 'mail', false)->assertSuccessful();
         $this->assertFalse($this->preference($staff, 'mail')->enabled);
 
@@ -146,7 +146,7 @@ final class StaffNotificationPreferencesTest extends TestCase
         $this->assertSwitch($page->html(), 'staff-preferences-channel-order.created-mail', false);
         $page->call('setChannel', NewOrderEvent::CODE, 'mail', true)->assertSuccessful();
         config(['staff_notifications.mail_enabled' => false]);
-        $disabledAgain = Livewire::test(StaffNotificationPreferences::class)->assertSee('не активирован системой');
+        $disabledAgain = Livewire::test(StaffNotificationPreferences::class)->assertSee('Канал выключен системой. Ваша настройка сохранится.');
         $this->assertSwitch($disabledAgain->html(), 'staff-preferences-channel-order.created-mail', true);
         $this->assertTrue($this->preference($staff, 'mail')->enabled);
     }

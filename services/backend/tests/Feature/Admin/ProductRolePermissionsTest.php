@@ -33,8 +33,9 @@ class ProductRolePermissionsTest extends TestCase
         $this->actingAs($manager);
         $this->assertTrue(PrivatePriceLinkResource::canCreate());
         $this->assertTrue(PrivatePriceLinkResource::canEdit(new \App\Models\Pricing\PrivatePriceLink));
-        $this->assertFalse(PrivatePriceLinkResource::canDelete(new \App\Models\Pricing\PrivatePriceLink));
+        $this->assertTrue(PrivatePriceLinkResource::canDelete(new \App\Models\Pricing\PrivatePriceLink));
         $this->actingAs($editor);
         $this->assertFalse(PrivatePriceLinkResource::canCreate());
+        $this->assertFalse(PrivatePriceLinkResource::canDelete(new \App\Models\Pricing\PrivatePriceLink));
     }
 }

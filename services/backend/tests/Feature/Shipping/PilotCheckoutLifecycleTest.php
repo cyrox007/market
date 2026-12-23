@@ -95,7 +95,10 @@ class PilotCheckoutLifecycleTest extends TestCase
         $this->assertDatabaseCount('orders', 1);
         $this->withHeader('X-Order-Token', $first->json('guest_order_token'))
             ->postJson('/api/v1/order-access/'.$id.'/cancel')->assertOk();
-        $this->assertDatabaseCount('staff_notification_events', 1);
+        $this->assertDatabaseCount('staff_notification_events', 2);
+        $this->assertDatabaseHas('staff_notification_events', ['type' => 'order.created']);
+        $cancelled = \App\Models\StaffNotificationEvent::where('type', 'order.cancelled')->sole();
+        $this->assertSame(['order_id' => (int) $id], $cancelled->payload);
     }
 
     public function test_default_disabled_staff_email_preserves_checkout_and_notification_center(): void
