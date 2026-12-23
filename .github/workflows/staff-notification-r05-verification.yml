@@ -136,7 +136,7 @@ jobs:
           for phase in "${phases[@]}"; do
             if [[ "$phase" == baseline ]]; then git show "$base:services/backend/$inbox" > "$inbox"; else cp "$root/inbox.current" "$inbox"; fi
             export STAFF_R05_TRACE="$output/$phase-server.jsonl"
-            setsid env PHP_CLI_SERVER_WORKERS=12 php -d opcache.enable_cli=0 -S 127.0.0.1:19847 -t public "$fixture" > "$root/server-$phase.log" 2>&1 &
+            setsid env APP_ENV=local PHP_CLI_SERVER_WORKERS=12 php -d opcache.enable_cli=0 -S 127.0.0.1:19847 -t public "$fixture" > "$root/server-$phase.log" 2>&1 &
             server_pid=$!
             curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:19847/up >/dev/null
             python3 ../../.github/scripts/staff-r05/http_profile.py "$root/fixture.json" "$output/$phase-http.json"

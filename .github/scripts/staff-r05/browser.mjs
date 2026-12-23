@@ -30,8 +30,34 @@ async function browserStaff(actor,index) {
     await context.addCookies([{name:actor.cookie.slice(0,equal),value:actor.cookie.slice(equal+1),url:origin,httpOnly:true,sameSite:'Lax'}]);
     const page=await context.newPage();
     const records=[],requests=new Map(),reads=[];
-    const result={index,nav:{},polls:records};
+    const result={index,nav:{},polls:records,diagnostics:{network:[],errors:[]}};
     results.push(result);
+    const safePath=url=>{
+        const parsed=new URL(url);
+        return parsed.origin===origin?parsed.pathname:'external';
+    };
+    const push=(list,value)=>{list.push(value);if(list.length>40)list.shift();};
+    page.on('console',message=>{
+        if (!['error','warning'].includes(message.type())) return;
+        const text=message.text();
+        const category=/Alpine Expression Error/i.test(text)?'alpine':/Livewire/i.test(text)?'livewire':
+            /SyntaxError/i.test(text)?'syntax':/ReferenceError|is not defined/i.test(text)?'reference':
+            /Failed to load resource/i.test(text)?'resource':'other';
+        push(result.diagnostics.errors,{kind:message.type(),category});
+    });
+    page.on('pageerror',error=>push(result.diagnostics.errors,{kind:'pageerror',category:error.name}));
+    page.on('response',response=>{
+        if(response.status()>=400) push(result.diagnostics.network,{path:safePath(response.url()),status:response.status(),type:response.request().resourceType()});
+    });
+    page.on('requestfailed',request=>push(result.diagnostics.network,{path:safePath(request.url()),failure:safeReason(request.failure()?.errorText),type:request.resourceType()}));
+    const readiness=()=>page.evaluate(()=>{
+        const root=document.querySelector('[data-unread-endpoint]');
+        const state=root&&window.Alpine?.$data(root);
+        return {root:Boolean(root),alpine:Boolean(window.Alpine),livewire:Boolean(window.Livewire),visibility:document.visibilityState,
+            ready:document.readyState,badge:document.querySelector('[data-testid=staff-notifications-count]')?.textContent?.trim()??null,
+            count:state?.count??null,interval:state?.interval!=null,request:Boolean(state?.request),blocked:state?.blocked??null,
+            scripts:Array.from(document.scripts).filter(s=>s.src).map(s=>{const u=new URL(s.src);return u.origin===location.origin?u.pathname:'external';}).slice(0,30)};
+    }).catch(()=>({unavailable:true}));
     let seq=0, controlled=false;
     await page.route('**/office/staff-notifications/unread',async route=>{
         const tag='browser-'+index+'-poll-'+(++seq);
@@ -66,12 +92,18 @@ async function browserStaff(actor,index) {
     assert.equal(result.nav.status,200);
     assert.equal(result.nav.path,target,'Expected authenticated real admin page, not login.');
     await page.bringToFront();
-    await page.waitForFunction(count=>{
-        const pageRoot=document.querySelector('[data-unread-endpoint]');
-        const state=pageRoot&&window.Alpine?.$data(pageRoot);
-        return document.visibilityState==='visible' && state?.interval!=null
-            && state.request===null && state.count===count;
-    },expected,{timeout:90000,polling:50});
+    try {
+        await page.waitForFunction(count=>{
+            const pageRoot=document.querySelector('[data-unread-endpoint]');
+            const state=pageRoot&&window.Alpine?.$data(pageRoot);
+            return document.visibilityState==='visible' && state?.interval!=null
+                && state.request===null && state.count===count;
+        },expected,{timeout:90000,polling:50});
+    } catch(error) {
+        result.diagnostics.readiness=await readiness();
+        throw error;
+    }
+    result.diagnostics.readiness=await readiness();
     result.nav.ready_ns=now();
     return {page,result,records,reads,activate:()=>{controlled=true;}};
 }

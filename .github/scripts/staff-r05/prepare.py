@@ -11,7 +11,14 @@ def replace_once(text, old, new):
 
 def prepare_http():
     src = (ROOT / "StaffNotificationInboxHttpFixture.php").read_text()
-    src = replace_once(src, "    $started = hrtime(true);\n    $request = Request::capture();\n    if (! in_array($request->path(), ['up', 'office/staff-notifications/unread', 'office/editing-presence'], true)) {",
+    src = replace_once(src, "getenv('APP_ENV') !== 'testing'", "(getenv('APP_ENV') !== 'testing' && !(PHP_SAPI === 'cli-server' && getenv('APP_ENV') === 'local'))")
+    src = replace_once(src, """    $started = hrtime(true);
+    $request = Request::capture();
+    if (! in_array($request->path(), ['up', 'office/staff-notifications/unread', 'office/editing-presence'], true)) {
+        http_response_code(404);
+
+        return;
+    }""",
 """    if (($_SERVER['REMOTE_ADDR'] ?? null) !== '127.0.0.1') {
         http_response_code(403);
         return;
@@ -23,10 +30,10 @@ def prepare_http():
     }
     define('LARAVEL_START', microtime(true));
     $started = hrtime(true);
-    $request = Request::capture();
-    if (! in_array($request->path(), ['up', 'office/staff-notifications/unread', 'office/editing-presence', 'office/session-status', 'livewire/update'], true)
-        && ! preg_match('#\\Aoffice/products/\\d+/edit\\z#', $request->path())
-        && ! str_starts_with($request->path(), 'livewire/livewire.js')) {""")
+    // As in the existing Chromium fixture, let real Laravel routes serve
+    // all dynamically registered Livewire/Filament assets on this loopback
+    // disposable database, instead of guessing version-specific JS paths.
+    $request = Request::capture();""")
     src = replace_once(src, """    // Count SQL across the actual route/middleware once the application has bootstrapped.
     $queryCount = $lockQueries = 0;
     DB::listen(static function ($query) use (&$queryCount, &$lockQueries): void {
