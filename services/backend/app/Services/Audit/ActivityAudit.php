@@ -169,6 +169,34 @@ final class ActivityAudit
                 $safe[$key] = $value;
             }
         }
+        if (in_array($event, ['staff_notifications.recover_started', 'staff_notifications.recover_completed'], true)
+            && $category === 'admin') {
+            foreach (['limit', 'events', 'deliveries', 'events_selected', 'deliveries_selected',
+                'dispatch_initiated', 'dispatch_errors', 'skipped', 'quarantined', 'deferred'] as $key) {
+                if (is_int($details[$key] ?? null) && $details[$key] >= 0 && $details[$key] <= 500) {
+                    $safe[$key] = $details[$key];
+                }
+            }
+        }
+        if ($event === 'staff_notifications.recover_completed' && $category === 'admin') {
+            if (in_array($details['status'] ?? null, ['completed', 'partial', 'error'], true)) {
+                $safe['status'] = $details['status'];
+            }
+            if (in_array($details['reason_code'] ?? null, ['queue_dispatch_failed', 'queue_driver_unavailable'], true)) {
+                $safe['reason_code'] = $details['reason_code'];
+            }
+        }
+        if ($event === 'staff_notifications.reopen_delivery' && $subject === 'staff_notification_delivery' && $category === 'admin') {
+            foreach (['confirmed_not_sent', 'worker_stopped'] as $key) {
+                if (is_bool($details[$key] ?? null)) {
+                    $safe[$key] = $details[$key];
+                }
+            }
+            $reason = $details['previous_reason_code'] ?? null;
+            if (is_string($reason) && \App\Services\StaffNotifications\StaffNotificationReason::tryFrom($reason)) {
+                $safe['previous_reason_code'] = $reason;
+            }
+        }
         if ($event === 'audit.settings_changed') {
             foreach (config('activity_audit.retention_days') as $categoryKey => $defaultDays) {
                 $days = $details['retention_days'][$categoryKey] ?? null;

@@ -1,0 +1,103 @@
+name: Staff notifications R05 real order FPM verification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/staff-notification-r05-fpm.yml'
+      - '.github/scripts/staff-r05/prepare_fpm.py'
+      - '.github/scripts/staff-r05/fpm.sh'
+      - '.github/scripts/staff-r05/http_profile.py'
+      - 'services/backend/app/Models/User.php'
+      - 'services/backend/app/Services/StaffNotifications/StaffNotificationInbox.php'
+      - 'services/backend/app/Services/StaffNotifications/NewOrderEvent.php'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staff-r05-fpm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inbox-live:
+    if: github.head_ref == 'feature/n06-staff-notification-reliability' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    # Лабораторный бюджет расширенной матрицы (до 10 сотрудников, обе версии).
+    # Браузерный timeout 8s остаётся критерием каждого штатного запроса.
+    timeout-minutes: 40
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=3s --health-retries=10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      APP_LOCALE: ru
+      APP_URL: http://127.0.0.1:19847
+      APP_DEBUG: 'false'
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: database
+      CACHE_PREFIX: 'staff-r05:'
+      SESSION_DRIVER: database
+      SESSION_BLOCK_STORE: database
+      SESSION_SECURE_COOKIE: 'false'
+      QUEUE_CONNECTION: database
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+      STAFF_INBOX_HTTP_PROFILE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Подготовка FPM, nginx, Chromium и точной MySQL fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --tag staff-r05-fpm:ci .
+          docker pull nginx:stable
+          php artisan migrate:fresh --force
+          php artisan db:seed --class=RolesAndPermissionsSeeder --force
+          php artisan filament:assets
+          (cd ../.. && npm ci --no-audit --no-fund)
+          npm run build --workspaces=false
+          npm install --prefix "$RUNNER_TEMP/staff-r05-browser" --no-audit --no-fund --save-exact playwright@1.58.2
+      - name: Настоящие FPM/nginx, HTTP, Chromium, 100k, ACL заказов
+        shell: bash
+        run: bash ../../.github/scripts/staff-r05/fpm.sh
+      - name: Evidence (only synthetic statistics, no cookies/session IDs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-r05-fpm-order-acl
+          path: /tmp/staff-r05-fpm/
+          if-no-files-found: warn

@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Services\StaffNotifications\StaffNotificationOperationsAccess;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -75,7 +76,11 @@ class RolesAndPermissionsSeeder extends Seeder
 
         // Preserve deliberately delegated audit grants, never grant them by default.
         $auditPermissions = ['viewAny activity_audit', 'export activity_audit'];
-        $existingAuditGrants = $admin->permissions()->whereIn('name', $auditPermissions)->get();
+        $operationsPermissions = StaffNotificationOperationsAccess::PERMISSIONS;
+        $existingAuditGrants = $admin->permissions()->whereIn('name', [...$auditPermissions, ...$operationsPermissions])->get();
+        $managerOperations = $manager->permissions()->whereIn('name', $operationsPermissions)->get();
+        $editorOperations = $editor->permissions()->whereIn('name', $operationsPermissions)->get();
+        $viewerOperations = $viewer->permissions()->whereIn('name', $operationsPermissions)->get();
         // Admin - все кроме управления ролями и разрешениями
         $adminPermissions = Permission::whereNotIn('name', [
             'viewAny roles',
@@ -90,6 +95,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'delete permissions',
             'update private_price_links',
             ...$auditPermissions,
+            ...$operationsPermissions,
         ])->get();
         $admin->syncPermissions($adminPermissions->merge($existingAuditGrants));
 
@@ -127,7 +133,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'update product_collections',
             'delete product_collections',
         ])->get();
-        $manager->syncPermissions($managerPermissions);
+        $manager->syncPermissions($managerPermissions->merge($managerOperations));
 
         // Editor - управление контентом
         $editorPermissions = Permission::whereIn('name', [
@@ -154,13 +160,13 @@ class RolesAndPermissionsSeeder extends Seeder
             'viewAny newsletter_subscribers',
             'view newsletter_subscribers',
         ])->get();
-        $editor->syncPermissions($editorPermissions);
+        $editor->syncPermissions($editorPermissions->merge($editorOperations));
 
         // Viewer - только просмотр
         $viewerPermissions = Permission::where(fn ($q) => $q->where('name', 'like', 'viewAny%')->orWhere('name', 'like', 'view %'))
-            ->whereNotIn('name', $auditPermissions)
+            ->whereNotIn('name', [...$auditPermissions, ...$operationsPermissions])
             ->get();
-        $viewer->syncPermissions($viewerPermissions);
+        $viewer->syncPermissions($viewerPermissions->merge($viewerOperations));
 
         \App\Support\ProductRolePermissions::apply();
 

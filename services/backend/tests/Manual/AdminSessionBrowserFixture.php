@@ -5,13 +5,34 @@ use App\Models\Product\Product;
 use App\Models\User;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Cookie\CookieValuePrefix;
+use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
 
 require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
-$app->make(Kernel::class)->bootstrap();
+$fail = static function (Throwable $failure): never {
+    $cause = $failure instanceof \Illuminate\Database\QueryException ? $failure->getPrevious() : $failure;
+    $info = $cause instanceof PDOException ? ($cause->errorInfo ?? []) : [];
+    $sqlstate = preg_match('/\A[A-Z0-9]{5}\z/', (string) ($info[0] ?? '')) ? $info[0] : 'none';
+    $driver = is_int($info[1] ?? null) ? (string) $info[1] : 'none';
+    fwrite(STDERR, 'N05_LOCK_FIXTURE_FAIL '.$failure::class.' at '.basename($failure->getFile()).':'.$failure->getLine()
+        .' SQLSTATE='.$sqlstate.' driver='.$driver.PHP_EOL);
+    exit(1);
+};
+$app->afterBootstrapping(LoadConfiguration::class, static function (): void {
+    // Те же параметры изолированной SQLite fixture, что у HTTP stand и
+    // прочих CLI. Не изменяем настройки рабочего приложения.
+    if (getenv('ADMIN_SESSION_BROWSER_SMOKE') === '1' && getenv('APP_ENV') === 'local'
+        && getenv('DB_CONNECTION') === 'sqlite'
+        && str_ends_with((string) getenv('DB_DATABASE'), '/market-admin-session-smoke.sqlite')) {
+        config(['database.connections.sqlite.transaction_mode' => 'IMMEDIATE',
+            'database.connections.sqlite.busy_timeout' => 5000]);
+    }
+});
+try { $app->make(Kernel::class)->bootstrap(); } catch (Throwable $failure) { $fail($failure); }
+set_exception_handler($fail);
 
 if (getenv('ADMIN_SESSION_BROWSER_SMOKE') !== '1' || ! $app->environment('local')
     || config('app.url') !== 'http://127.0.0.1:19845'
@@ -43,13 +64,13 @@ if ($operation === 'cookie-name') {
     exit(0);
 }
 
-if (! in_array($operation, ['lock', 'lock-cookie'], true)) {
+if (! in_array($operation, ['lock', 'lock-cookie', 'probe-lock-cookie'], true)) {
     throw new InvalidArgumentException('Неизвестный шаг теста.');
 }
 
 $user = User::query()->where('email', $email)->sole();
 $sessions = DB::table('sessions')->where('user_id', $user->id);
-if ($operation === 'lock-cookie') {
+if (in_array($operation, ['lock-cookie', 'probe-lock-cookie'], true)) {
     try {
         $encrypted = rawurldecode(trim((string) fgets(STDIN)));
         $encrypter = app('encrypter');
@@ -63,20 +84,49 @@ if ($operation === 'lock-cookie') {
         }
         $sessions->where('id', $sessionId);
         $session = $sessions->sole();
-    } catch (Throwable) {
-        // Не выводим cookie, ID сессии или подробности исключения.
-        fwrite(STDERR, "Не найдена подтверждённая браузерная сессия тестового оператора.\n");
-        exit(1);
+    } catch (Throwable $failure) {
+        $fail($failure);
     }
 } else {
     $session = $sessions->sole();
 }
-$lock = Cache::lock('session:'.$session->id, 15);
+$lockKey = 'session:'.$session->id;
+$proof = static fn (string $owner): string => hash_hmac('sha256', $lockKey.':'.$owner, (string) config('app.key'));
+if ($operation === 'probe-lock-cookie') {
+    // Только изолированный SQLite/DB cache стенд. Проверяем фактический
+    // key и владельца, не выводя ни cookie, ни session ID, ни owner.
+    $expected = trim((string) fgets(STDIN));
+    $connection = config('cache.stores.database.lock_connection') ?: config('cache.stores.database.connection');
+    $row = DB::connection($connection)->table(config('cache.stores.database.lock_table') ?: 'cache_locks')
+        ->where('key', Cache::getStore()->getPrefix().$lockKey)->first(['owner', 'expiration']);
+    $remaining = $row ? max(0, (int) $row->expiration - time()) : 0;
+    echo json_encode(['matching_holder' => $row && hash_equals($expected, $proof($row->owner)),
+        'remaining_seconds' => $remaining], JSON_THROW_ON_ERROR);
+    exit(0);
+}
+$lock = Cache::lock($lockKey, 15);
 if (! $lock->get()) {
-    throw new RuntimeException('Не удалось занять блокировку тестовой сессии.');
+    if ($operation !== 'lock-cookie') {
+        throw new RuntimeException('Не удалось занять блокировку тестовой сессии.');
+    }
+    // В N05 реальный POST уже перехвачен до сервера. Предыдущий
+    // независимый запрос может ещё владеть lock, а SQLite — не дать
+    // немедленно вставить новый. Ждём обычного освобождения через тот
+    // же контракт Laravel Lock, не удаляем lock и не меняем тайм-аут
+    // приложения; проверяем точного владельца отдельным probe ниже.
+    $connection = config('cache.stores.database.lock_connection') ?: config('cache.stores.database.connection');
+    $previous = DB::connection($connection)->table(config('cache.stores.database.lock_table') ?: 'cache_locks')
+        ->where('key', Cache::getStore()->getPrefix().$lockKey)->first(['expiration']);
+    $remaining = $previous ? max(0, (int) $previous->expiration - time()) : null;
+    echo 'WAIT '.json_encode(['lock_present' => $previous !== null, 'remaining_seconds' => $remaining], JSON_THROW_ON_ERROR).PHP_EOL;
+    fflush(STDOUT);
+    if ($remaining !== null && $remaining <= 4) {
+        throw new RuntimeException('Прежняя блокировка близка к истечению; тест не должен ждать её TTL.');
+    }
+    $lock->betweenBlockedAttemptsSleepFor(50)->block(3);
 }
 try {
-    echo "READY\n";
+    echo "READY ".$proof($lock->owner())."\n";
     fflush(STDOUT);
     if (trim((string) fgets(STDIN)) !== 'release') {
         throw new RuntimeException('Не получен сигнал снятия тестовой блокировки.');

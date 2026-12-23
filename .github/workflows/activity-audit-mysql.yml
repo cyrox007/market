@@ -97,7 +97,7 @@ jobs:
         run: vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
       - name: Служебные уведомления на MySQL
         run: |
-          vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php
+          vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php --exclude-group n06
           vendor/bin/phpunit tests/Feature/Services/StaffMailDeliveryTest.php
           vendor/bin/phpunit tests/Feature/Admin/StaffNotificationPreferencesTest.php
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationInboxTest.php
@@ -432,6 +432,58 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  staff-inbox-http-profile:
+    # Не смешиваем исторический N02 HTTP before/after с длинным общим
+    # MySQL job: дважды достигнут его общий дедлайн при работающем стенде.
+    # Тот же сравнительный сценарий, всё ещё обязателен на PR и develop.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - run: php artisan migrate:fresh --force
+
       - name: Сравнение HTTP-счётчика N02 до и после
         env:
           STAFF_INBOX_HTTP_PROFILE: '1'
@@ -649,4 +701,122 @@ jobs:
         with:
           name: n03-checkout-profile
           path: /tmp/n03-checkout/
+          if-no-files-found: ignore
+
+
+  staff-notification-reliability:
+    # Независимый стенд N06: реальные worker/broker/SMTP, без удлинения
+    # старого общего MySQL job или тайм-аутов прикладных запросов.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: database
+      CACHE_PREFIX: 'n06-recovery:'
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: database
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo, redis
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Реальные N06 worker, broker, lease и SMTP
+        run: |
+          set -euo pipefail
+          if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then
+            echo "Expected isolated MySQL CI services" >&2
+            exit 1
+          fi
+          php artisan migrate:fresh --force
+          export STAFF_MAIL_SMOKE=1
+          export STAFF_N06_RECOVERY_SMOKE=1
+          export STAFF_N06_BACKLOG_LOG=/tmp/n06-backlog.log
+          export STAFF_MAIL_SMOKE_CAPTURE="$(mktemp "$RUNNER_TEMP/n06-mail-capture.XXXXXX")"
+          export STAFF_SUBSCRIPTION_SMTP_BARRIER="$RUNNER_TEMP/n06-smtp-barrier"
+          export STAFF_N06_SMTP_MODE="$RUNNER_TEMP/n06-smtp-mode"
+          ready="$STAFF_MAIL_SMOKE_CAPTURE.ready"
+          python3 tests/Manual/staff-mail-smtp-sink.py "$STAFF_MAIL_SMOKE_CAPTURE" "$ready" &
+          smtp_pid=$!
+          trap 'kill "$smtp_pid" 2>/dev/null || true; rm -f "$STAFF_MAIL_SMOKE_CAPTURE" "$ready" "$STAFF_N06_SMTP_MODE"' EXIT
+          for attempt in {1..100}; do
+            [[ -s "$ready" ]] && break
+            kill -0 "$smtp_pid"
+            sleep 0.1
+          done
+          test -s "$ready"
+          # Исходный дефект воспроизводится тем же тестом на принятых файлах,
+          # только в изолированном CI checkout. Затем возвращаем текущие файлы.
+          if [[ "${GITHUB_HEAD_REF:-}" == feature/n06-staff-notification-reliability || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+            baseline=8ec87bf9a01a4891b0bedc1b7f6d6190731a42b0
+            git fetch --no-tags --depth=1 origin "$baseline"
+            (
+              paths=(app/Services/StaffNotifications/StaffNotifications.php app/Console/Commands/RecoverStaffNotifications.php app/Services/StaffNotifications/StaffNotificationRecoveryStatus.php)
+              trap 'git restore --source=HEAD -- "${paths[@]}"' EXIT
+              for path in "${paths[@]}"; do git show "$baseline:services/backend/$path" > "$path"; done
+              php tests/Manual/StaffNotificationRecoveryMysql.php --baseline | tee /tmp/n06-r01-baseline.log
+              grep -Fxq N06_R01_BASELINE_FALSE_SUCCESS /tmp/n06-r01-baseline.log
+            )
+            php artisan migrate:fresh --force
+          fi
+          php tests/Manual/StaffNotificationRecoveryMysql.php | tee /tmp/n06-recovery.log
+          grep -Fxq N06_MYSQL_RECOVERY_PASS /tmp/n06-recovery.log
+          grep -Fxq N06_R01_MYSQL_REDIS_PASS /tmp/n06-recovery.log
+          grep -Fxq N06_R01_REDIS_CACHE_PASS /tmp/n06-recovery.log
+          grep -Fxq N06_R02_CONCURRENT_DB_PASS /tmp/n06-recovery.log
+      - name: N06 профиль 100/10000/100000 записей диагностики
+        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feature/n06-staff-notification-reliability'
+        run: |
+          set -euo pipefail
+          php artisan migrate:fresh --force
+          php tests/Manual/StaffNotificationDiagnosticsMysqlProfile.php | tee /tmp/n06-diagnostic-profile.ndjson
+          grep -Fxq N06_DIAGNOSTICS_PROFILE_PASS /tmp/n06-diagnostic-profile.ndjson
+      - name: Проверки N06 CLI и админки на MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php --group n06
+          vendor/bin/phpunit tests/Feature/Admin/StaffNotificationDiagnosticsTest.php
+          vendor/bin/phpunit tests/Feature/Services/StaffRecoveryStatusTest.php
+      - name: Upload N06 isolation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-notification-reliability
+          path: |
+            /tmp/n06-recovery.log
+            /tmp/n06-r01-baseline.log
+            /tmp/n06-backlog.log
+            /tmp/n06-diagnostic-profile.ndjson
           if-no-files-found: ignore

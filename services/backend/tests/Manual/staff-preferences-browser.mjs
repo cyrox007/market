@@ -58,6 +58,7 @@ assert.equal(assertState('second', expected(true, true, true)), 0);
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 let lockHolder;
+let lockProof;
 let lockExit;
 const contexts = [];
 const pages = [];
@@ -299,7 +300,7 @@ async function holdMutation(page, key) {
         },
     };
 }
-async function failedMutation(page, key, status, writes, actor, values, handler = null) {
+async function failedMutation(page, key, status, writes, actor, values, handler = null, fixtureFailure = null) {
     await assertActionReady(page, key);
     const before = writes.length;
     const previous = state(actor);
@@ -307,10 +308,11 @@ async function failedMutation(page, key, status, writes, actor, values, handler 
     const reply = observe(status === 'network'
         ? page.waitForEvent('requestfailed', { predicate: isMutation })
         : page.waitForResponse(response => isMutation(response.request())));
+    const pending = fixtureFailure ? observe(Promise.race([observed(reply), fixtureFailure])) : reply;
     if (handler) await page.route('**/livewire/update', handler);
     try {
         await control(page, key).click();
-        const result = await observed(reply);
+        const result = await observed(pending);
         if (status !== 'network') {
             assert.equal(result.status(), status);
             if ([429, 503].includes(status)) assert.equal(result.headers()['retry-after'], '1');
@@ -332,18 +334,33 @@ async function cookieFor(context) {
     assert(cookie?.value, 'Требуется текущая тестовая cookie');
     return cookie.value;
 }
-async function lockSession(context) {
+async function lockSession(cookie) {
     lockHolder = spawn('php', [sessionFixture, 'lock-cookie']);
     lockExit = once(lockHolder, 'exit');
     const ready = deferred();
     let data = '';
+    let waitLogged = false;
     lockHolder.stdout.setEncoding('utf8').on('data', chunk => {
         data += chunk;
-        if (data.includes('READY')) ready.resolve();
+        const waited = data.match(/WAIT (\{[^\n]+\})\n/);
+        if (waited && !waitLogged) {
+            waitLogged = true;
+            console.log('N05_LOCK_WAIT', JSON.stringify(JSON.parse(waited[1])));
+        }
+        const matched = data.match(/READY ([a-f0-9]{64})\n/);
+        if (matched) {
+            lockProof = matched[1];
+            ready.resolve();
+        }
     });
-    lockHolder.once('exit', code => ready.reject(new Error('N05 lock holder ended: ' + code)));
+    let failure = '';
+    lockHolder.stderr.setEncoding('utf8').on('data', chunk => { failure += chunk; });
+    lockHolder.once('exit', code => {
+        const safe = failure.match(/N05_LOCK_FIXTURE_FAIL [A-Za-z0-9_\\\\]+ at [A-Za-z0-9_.-]+:[0-9]+ SQLSTATE=[A-Z0-9a-z]+ driver=[0-9a-z]+/);
+        ready.reject(new Error('N05 lock holder ended: ' + code + (safe ? ' · ' + safe[0] : '')));
+    });
     lockHolder.once('error', ready.reject);
-    lockHolder.stdin.write(await cookieFor(context) + '\n');
+    lockHolder.stdin.write(cookie + '\n');
     await bounded(ready.promise, 'N05: не получена блокировка сессии');
 }
 async function unlockSession() {
@@ -447,12 +464,55 @@ try {
     await page.reload();
     await expectSettings(page, values);
     await quiet(page);
-    await lockSession(first);
+    let actualLock = null;
+    let holderReady = false;
+    const fixtureFailure = deferred();
+    // Реальный POST задержан только тестовым route до получения блокировки
+    // именно его сессии. Preflight уже завершён; серверный 503 не подменяем.
     try {
-        await failedMutation(page, 'mail', 503, writes, 'first', values);
-    } finally { await unlockSession(); }
-    console.log('PASS N05: реальная блокировка сессии HTTP 503 без повтора');
-
+        await failedMutation(page, 'mail', 503, writes, 'first', values, async route => {
+            if (!isMutation(route.request())) { await route.continue(); return; }
+            try {
+                const name = JSON.parse(execFileSync('php', [sessionFixture, 'cookie-name'], { encoding: 'utf8' }));
+                const headers = await route.request().allHeaders();
+                const item = (headers.cookie ?? '').split(';').map(value => value.trim()).find(value => value.startsWith(name + '='));
+                assert(item, 'N05: фактический запрос без cookie');
+                const cookie = item.slice(name.length + 1);
+                await lockSession(cookie);
+                holderReady = true;
+                actualLock = JSON.parse(execFileSync('php', [sessionFixture, 'probe-lock-cookie'], {
+                    encoding: 'utf8', input: cookie + '\n' + lockProof + '\n',
+                }));
+                console.log('N05_LOCK_PROOF', JSON.stringify(actualLock));
+                assert.equal(actualLock.matching_holder, true, '503 должен относиться к той же тестовой блокировке');
+                assert(actualLock.remaining_seconds > 3, 'Блокировка должна действовать весь штатный тайм-аут 503');
+                await route.continue();
+            } catch (failure) {
+                fixtureFailure.reject(failure);
+                await route.abort();
+            }
+        }, fixtureFailure.promise);
+        assert.equal(actualLock?.matching_holder, true);
+    } finally {
+        if (holderReady) await unlockSession();
+        else if (lockHolder) {
+            if (lockHolder.exitCode === null && !lockHolder.stdin.destroyed && !lockHolder.stdin.writableEnded) {
+                lockHolder.stdin.end('release\n');
+            }
+            await bounded(lockExit, 'N05: завершение неудачной fixture');
+            lockHolder = undefined;
+        }
+    }
+    // Только явное повторное действие после освобождения подтверждённой
+    // блокировки. Затем возвращаем исходный флаг для остальных сценариев.
+    await page.reload();
+    await expectSettings(page, values);
+    await toggle(page, 'mail', true);
+    assertState('first', expected(true, true, true));
+    await toggle(page, 'mail', false);
+    assertState('first', values);
+    console.log('PASS N05: реальная блокировка сессии HTTP 503 без автоматического повтора, явное действие после release');
+    
     await page.reload();
     await expectSettings(page, values);
     await failedMutation(page, 'mail', 419, writes, 'first', values, async route => {

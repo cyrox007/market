@@ -169,6 +169,12 @@ jobs:
             tail -80 /tmp/market-admin-browser-server.log
             browser_failed=1
           fi
+          reset_browser_budget
+          export STAFF_DIAGNOSTICS_SMOKE=1
+          if ! node tests/Manual/staff-diagnostics-browser.mjs; then
+            tail -80 /tmp/market-admin-browser-server.log
+            browser_failed=1
+          fi
           test "$browser_failed" -eq 0
 
       - name: Upload staff center browser evidence

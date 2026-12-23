@@ -10,10 +10,13 @@ final class ActivityAuditPresentation
     public const RESULTS = ['success' => 'Успешно', 'denied' => 'Отказ', 'error' => 'Ошибка'];
     public const SOURCES = ['admin' => 'Админка', 'storefront' => 'Витрина', 'integration' => 'Интеграция', 'bank' => 'Банк', 'system' => 'Система'];
     private const ACTORS = ['admin' => 'Администратор', 'user' => 'Покупатель', 'guest' => 'Гость', 'integration' => 'Интеграция', 'bank' => 'Банк', 'system' => 'Система'];
-    private const SUBJECTS = ['product' => 'Товар', 'user' => 'Пользователь', 'order' => 'Заказ', 'role' => 'Роль', 'address' => 'Адрес', 'category' => 'Категория', 'cart_item' => 'Позиция корзины', 'permission' => 'Разрешение'];
+    private const SUBJECTS = ['product' => 'Товар', 'user' => 'Пользователь', 'order' => 'Заказ', 'role' => 'Роль', 'address' => 'Адрес', 'category' => 'Категория', 'cart_item' => 'Позиция корзины', 'permission' => 'Разрешение', 'staff_notification_delivery' => 'Служебная доставка'];
     private const FIELDS = ['name' => 'Название', 'price' => 'Цена', 'sale_price' => 'Цена со скидкой', 'total' => 'Сумма', 'status' => 'Статус', 'comment' => 'Комментарий', 'is_active' => 'Активность', 'is_enabled' => 'Включено', 'is_coming_soon' => 'Скоро', 'allow_preorder' => 'Предзаказ', 'amount_paid' => 'Оплачено', 'roles' => 'Роли', 'password' => 'Пароль', 'email' => 'Почта', 'phone' => 'Телефон', 'contact_email' => 'Почта для связи', 'contact_phone' => 'Телефон для связи', 'contact_name' => 'Имя для связи', 'address_id' => 'Адрес', 'payment_method' => 'Способ оплаты', 'delivery_type' => 'Способ доставки', 'configuration' => 'Комплектация', 'offer_attributes' => 'Собственные характеристики', 'variant_attributes' => 'Вариантные характеристики', 'variation_axes' => 'Оси вариаций', 'categories' => 'Категории', 'color_rows' => 'Цвета', 'warehouse_stocks' => 'Остатки по складам', 'images_gallery' => 'Изображения', 'bundle_groups' => 'Группы комплекта', 'bundle_components' => 'Состав и количества комплекта', 'bundle_price' => 'Цена комплекта', 'bundle_mode' => 'Режим комплекта', 'variants' => 'Торговые предложения', 'variant_labels' => 'Названия вариаций'];
 
     public const EVENT_LABELS = [
+        'staff_notifications.recover_started' => 'Начали восстановление служебных уведомлений',
+        'staff_notifications.recover_completed' => 'Завершили восстановление служебных уведомлений',
+        'staff_notifications.reopen_delivery' => 'Вернули служебную доставку в обработку',
         'audit.view' => 'Открыли журнал', 'audit.export' => 'Выгрузили CSV',
         'audit.user_timeline_view' => 'Открыли историю пользователя', 'audit.settings_changed' => 'Изменили настройки аудита',
         'admin.login' => 'Вход в админку', 'auth.login' => 'Вход в аккаунт', 'auth.logout' => 'Выход из аккаунта',
@@ -72,6 +75,11 @@ final class ActivityAuditPresentation
         if (isset($event->details['behavior_enabled'])) {
             return 'События каталога: '.($event->details['behavior_enabled'] ? 'включены' : 'выключены');
         }
+        if ($event->event_type === 'staff_notifications.recover_completed') {
+            return self::recoveryResult($event->details['status'] ?? null)
+                .(is_int($event->details['dispatch_initiated'] ?? null)
+                    ? ' · Инициировано постановок: '.$event->details['dispatch_initiated'] : '');
+        }
 
         return null;
     }
@@ -80,6 +88,42 @@ final class ActivityAuditPresentation
     {
         $details = $event->details ?? [];
         $lines = [];
+        if (in_array($event->event_type, ['staff_notifications.recover_started', 'staff_notifications.recover_completed'], true)) {
+            if ($event->event_type === 'staff_notifications.recover_completed') {
+                $lines['Итог цикла'] = self::recoveryResult($details['status'] ?? null);
+                $reason = match ($details['reason_code'] ?? null) {
+                    'queue_dispatch_failed' => 'Ошибка постановки в очередь',
+                    'queue_driver_unavailable' => 'Асинхронный драйвер недоступен',
+                    default => null,
+                };
+                if ($reason !== null) {
+                    $lines['Причина'] = $reason;
+                }
+            }
+            $labels = isset($details['events_selected']) ? [
+                'limit' => 'Лимит', 'events_selected' => 'Выбрано событий', 'deliveries_selected' => 'Выбрано доставок',
+                'dispatch_initiated' => 'Инициировано постановок', 'dispatch_errors' => 'Ошибок постановки',
+                'skipped' => 'Пропущено', 'quarantined' => 'Карантин', 'deferred' => 'Отложено без постановки',
+            ] : ['limit' => 'Лимит', 'events' => 'Выбрано событий (старый журнал)',
+                'deliveries' => 'Вызовы постановки без исключения (старый журнал)'];
+            foreach ($labels as $key => $label) {
+                if (isset($details[$key]) && is_int($details[$key])) {
+                    $lines[$label] = (string) $details[$key];
+                }
+            }
+            return $lines;
+        }
+        if ($event->event_type === 'staff_notifications.reopen_delivery') {
+            foreach (['confirmed_not_sent' => 'Подтверждено отсутствие принятия', 'worker_stopped' => 'Воркер остановлен'] as $key => $label) {
+                if (isset($details[$key]) && is_bool($details[$key])) {
+                    $lines[$label] = self::value($details[$key]);
+                }
+            }
+            if (is_string($details['previous_reason_code'] ?? null) && \App\Services\StaffNotifications\StaffNotificationReason::tryFrom($details['previous_reason_code'])) {
+                $lines['Предыдущая причина'] = $details['previous_reason_code'];
+            }
+            return $lines;
+        }
         foreach ($details['changes'] ?? [] as $field => [$before, $after]) {
             $lines[self::FIELDS[$field] ?? $field] = self::value($before).' → '.self::value($after);
         }
@@ -105,6 +149,16 @@ final class ActivityAuditPresentation
         }
 
         return $lines;
+    }
+
+    private static function recoveryResult(mixed $status): string
+    {
+        return match ($status) {
+            'completed' => 'Цикл завершён штатно',
+            'partial' => 'Частично выполнено',
+            'error' => 'Ошибка цикла',
+            default => 'Достоверный итог неизвестен',
+        };
     }
 
     private static function value(mixed $value): string

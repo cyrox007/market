@@ -573,6 +573,8 @@ class OrderController extends Controller
                     \App\Jobs\ProcessStaffNotificationEvent::dispatch($staffEventId);
                 } catch (\Throwable $failure) {
                     // Заказ уже зафиксирован; незавершённое событие подберёт штатное восстановление N01.
+                    // Безопасная причина только на исключительном пути, без запроса при успешном checkout.
+                    app(\App\Services\StaffNotifications\StaffNotifications::class)->recordEventQueueFailure($staffEventId);
                     logger()->warning('Не удалось поставить служебное событие в очередь', [
                         'id' => $staffEventId, 'failure_type' => $failure::class,
                     ]);

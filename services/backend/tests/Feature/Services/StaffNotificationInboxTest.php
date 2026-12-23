@@ -90,8 +90,11 @@ final class StaffNotificationInboxTest extends TestCase
         $extra = $this->insertNotification($manager, 3, now(), 'other-format');
         $this->assertNotNull($extra->staff_event_id);
 
-        for ($i = 0; $i < 102; $i++) {
-            $this->insertNotification($manager, 999, now(), 'filament');
+        // Более целого пакета скрытых записей с одинаковым временем:
+        // следующая выборка должна объединить оставшийся диапазон ID и старые даты.
+        $hiddenStamp = now();
+        for ($i = 0; $i < 202; $i++) {
+            $this->insertNotification($manager, 999, $hiddenStamp, 'filament');
         }
 
         $this->assertSame([$read->id], $this->inbox->recentFor($manager, 1)->modelKeys());
@@ -139,6 +142,100 @@ final class StaffNotificationInboxTest extends TestCase
 
         $manager->removeRole('manager');
         self::assertSame(0, $this->inbox->markAllRead($manager));
+    }
+
+    public function test_cursor_advances_across_empty_candidate_batches_and_preserves_filters(): void
+    {
+        $manager = $this->manager();
+        $colleague = $this->manager();
+        $stamp = now()->subMinutes(2);
+        $old = $this->insertNotification($manager, 1, $stamp->copy()->subSecond(), 'filament');
+        $read = $this->insertNotification($manager, 2, $stamp->copy()->subSecond(), 'filament');
+        $read->markAsRead();
+        $hidden = $this->insertNotification($manager, 999, $stamp, 'filament');
+        $format = $this->insertNotification($manager, 1, $stamp, 'other');
+        $invisible = $this->insertNotification($manager, 1, $stamp, 'filament');
+        $invisible->update(['data' => ['format' => 'filament', 'staff_inbox_visible' => false]]);
+        $wrongType = $this->insertNotification($manager, 1, $stamp, 'filament');
+        $wrongType->update(['type' => 'wrong.type']);
+        $foreign = $this->insertNotification($colleague, 1, $stamp, 'filament');
+
+        // Более двух пакетов физических строк без служебного события:
+        // в том числе более пакета с одинаковым timestamp. Они не должны
+        // останавливать сканирование и не должны попасть в результат.
+        $rows = [];
+        for ($i = 0; $i < 450; $i++) {
+            $rows[] = [
+                'id' => (string) Str::uuid(), 'type' => 'external.notification',
+                'notifiable_id' => $manager->id, 'notifiable_type' => $manager->getMorphClass(),
+                'staff_event_id' => null, 'data' => json_encode(['format' => 'filament'], JSON_THROW_ON_ERROR),
+                'created_at' => $i < 250 ? $stamp : $stamp->copy()->addSecond(), 'updated_at' => $stamp,
+                'read_at' => null,
+            ];
+        }
+        foreach (array_chunk($rows, 100) as $chunk) {
+            DB::table('notifications')->insert($chunk);
+        }
+
+        $cursor = ['created_at' => $stamp->copy()->addSeconds(2)->format('Y-m-d H:i:s'), 'id' => (string) Str::uuid()];
+        $page = $this->inbox->pageFor($manager, 1, true, $cursor);
+        self::assertSame([$old->id], $page['notifications']->modelKeys());
+        self::assertNull($page['next']);
+        $ids = [$old->id, $read->id];
+        rsort($ids, SORT_STRING);
+        $page = $this->inbox->pageFor($manager, 1, false, $cursor);
+        self::assertSame([$ids[0]], $page['notifications']->modelKeys());
+        self::assertNotNull($page['next']);
+        $next = $this->inbox->pageFor($manager, 1, false, $page['next']);
+        self::assertSame([$ids[1]], $next['notifications']->modelKeys());
+        self::assertNull($next['next']);
+
+        self::assertSame(1, $this->inbox->unreadCountFor($manager));
+        self::assertSame(1, $this->inbox->markAllRead($manager));
+        self::assertSame(0, $this->inbox->unreadCountFor($manager));
+        foreach ([$hidden, $format, $invisible, $wrongType, $foreign] as $notification) {
+            self::assertNull($notification->fresh()->read_at);
+        }
+        self::assertSame(450, DB::table('notifications')->where('notifiable_id', $manager->id)
+            ->whereNull('staff_event_id')->whereNull('read_at')->count());
+    }
+
+    public function test_badge_mixed_uuid_batches_use_exact_current_acl_and_filters(): void
+    {
+        $manager = $this->manager();
+        $colleague = $this->manager();
+        $stamp = now()->subMinute();
+        $expected = $afterRevocation = 0;
+        for ($i = 0; $i < 420; $i++) {
+            $object = $i % 3 === 0 ? 999 : ($i % 2 === 0 ? 1 : 2);
+            $format = $i % 13 === 0 ? 'external' : 'filament';
+            $note = $this->insertNotification($manager, $object, $stamp->copy()->subSeconds($i % 5), $format);
+            $read = $i % 7 === 0;
+            $hidden = $i % 11 === 0;
+            $mismatched = $i % 17 === 0;
+            if ($read) {
+                $note->markAsRead();
+            }
+            if ($hidden) {
+                $note->update(['data' => ['format' => $format, 'staff_inbox_visible' => false]]);
+            }
+            if ($mismatched) {
+                $note->update(['type' => 'wrong.type']);
+            }
+            if ($format === 'filament' && ! $read && ! $hidden && ! $mismatched && $object !== 999) {
+                $expected++;
+                $afterRevocation += (int) ($object === 1);
+            }
+        }
+        $this->insertNotification($colleague, 1, $stamp, 'filament');
+        $this->insertNotification($manager, 1, $stamp, 'filament', true);
+
+        StaffInboxFixtureType::$batches = 0;
+        self::assertSame($expected, $this->inbox->unreadCountFor($manager));
+        self::assertGreaterThan(1, StaffInboxFixtureType::$batches, 'Должен быть пройден хотя бы один курсор пакета.');
+        StaffInboxFixtureType::$visibleObjects = [1];
+        self::assertSame($afterRevocation, $this->inbox->unreadCountFor($manager));
+        self::assertSame(1, $this->inbox->unreadCountFor($colleague));
     }
 
     public function test_badge_uses_projected_batches_without_n_plus_one_or_body_models(): void

@@ -588,16 +588,57 @@ try {
     const { other, otherBell, otherTray, badgeOn, advance, countResponse, stage, waitIdle,
       mainAttempts, otherAttempts, maxOtherInFlight, setResponseMode, holdNextTimeout } = await useTabs(env, 2);
     // Two tabs share the same login. Each active tab can reach the real endpoint.
-    const beforeMain = mainAttempts();
-    await page.bringToFront();
-    const fromMain = countResponse(200, page);
-    await advance();
-    assert.equal((await (await fromMain).json()).count, 2);
-    assert.equal(mainAttempts() - beforeMain, 1);
-    await other.bringToFront();
-    const fromOther = countResponse(200);
-    await advance();
-    assert.equal((await (await fromOther).json()).count, 2);
+    const pollActiveTab = async (tab, attempts, name) => {
+      const statuses = [];
+      const failedRequests = [];
+      const onResponse = response => {
+        if (isPoll(response.request())) statuses.push(response.status());
+      };
+      const onRequestFailed = request => {
+        if (isPoll(request)) failedRequests.push(request.failure()?.errorText ?? 'UNKNOWN');
+      };
+      tab.on('response', onResponse);
+      tab.on('requestfailed', onRequestFailed);
+      let before = attempts();
+      try {
+        // Verify there is no previous request before arming the new observation.
+        // bringToFront does not itself assert document.visibilityState, while
+        // the production interval deliberately skips hidden/in-flight tabs.
+        await tab.waitForFunction(() => {
+          const root = document.querySelector('[data-unread-endpoint]');
+          const state = root && window.Alpine?.$data(root);
+          return state?.request === null && state.interval != null && !state.blocked && !state.disposed;
+        }, undefined, { polling: 50, timeout: 6500 });
+        before = attempts();
+        const response = countResponse(200, tab).then(value => ({ value }), error => ({ error }));
+        await tab.bringToFront();
+        await tab.waitForFunction(() => document.visibilityState === 'visible' && !document.hidden,
+          undefined, { timeout: 6500 });
+        // The shared clock is running: a natural tick after activation is also
+        // valid. Do not fast-forward a second tick if polling already started.
+        if (attempts() === before) await advance();
+        const outcome = await response;
+        if (outcome.error) throw outcome.error;
+        assert.equal((await outcome.value.json()).count, 2);
+        assert.equal(attempts() - before, 1, 'Active tab must send exactly one poll.');
+      } catch (error) {
+        const state = await tab.evaluate(() => {
+          const root = document.querySelector('[data-unread-endpoint]');
+          const data = root ? window.Alpine?.$data(root) : null;
+          return { visibility: document.visibilityState, hidden: document.hidden,
+            initialized: Boolean(data), request: Boolean(data?.request),
+            blocked: data?.blocked ?? null, retryAt: data?.retryAt ?? null };
+        }).catch(() => ({ unavailable: true }));
+        throw new Error('Опрос активной вкладки (' + name + '): ' + JSON.stringify({
+          state, attempts: attempts() - before, statuses, failedRequests,
+        }), { cause: error });
+      } finally {
+        tab.off('response', onResponse);
+        tab.off('requestfailed', onRequestFailed);
+      }
+    };
+    await pollActiveTab(page, mainAttempts, 'main');
+    await pollActiveTab(other, otherAttempts, 'other');
 
     // An older HTTP count must not overwrite the newer count produced by a real
     // markRead action in that very component.

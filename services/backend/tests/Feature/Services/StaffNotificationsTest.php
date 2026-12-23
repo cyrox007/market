@@ -14,16 +14,20 @@ use App\Services\StaffNotifications\StaffNotifications;
 use App\Services\StaffNotifications\StaffNotificationSubscriptions;
 use App\Services\StaffNotifications\StaffNotificationAccess;
 use App\Services\StaffNotifications\StaffNotificationInbox;
+use Spatie\Permission\Models\Permission;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use RuntimeException;
+use PHPUnit\Framework\Attributes\Group;
 use Spatie\Permission\Models\Role;
 
 final class StaffNotificationsTest extends TestCase
 {
     private StaffNotifications $service;
+
+    private User $operator;
 
     protected function setUp(): void
     {
@@ -47,6 +51,12 @@ final class StaffNotificationsTest extends TestCase
         StaffFixtureChannel::$keys = [];
         StaffFixtureEvent::$fail = false;
         Role::findOrCreate('manager', 'web');
+        config(['activity_audit.enabled' => true]);
+        // Отдельный оператор не является получателем fixture manager events.
+        $this->operator = User::factory()->create()->assignRole(Role::findOrCreate('viewer', 'web'));
+        foreach (['recover staff_notifications', 'viewQuarantine staff_notifications'] as $name) {
+            $this->operator->givePermissionTo(Permission::findOrCreate($name, 'web'));
+        }
         $registry = new Registry(['test.created' => StaffFixtureEvent::class], ['fixture' => StaffFixtureChannel::class]);
         $this->service = new StaffNotifications($registry);
         $this->app->instance(StaffNotifications::class, $this->service);
@@ -69,7 +79,7 @@ final class StaffNotificationsTest extends TestCase
         $again = $this->service->register('test.created', '1', ['id' => 2]);
         self::assertSame($first->id, $again->id);
         self::assertSame(['id' => 1], $again->payload);
-        $this->artisan('staff-notifications:recover')->assertSuccessful();
+        $this->artisan('staff-notifications:recover', ['--actor' => $this->operator->id])->assertSuccessful();
         self::assertNotNull($first->fresh()->processed_at);
         $this->assertDatabaseCount('notifications', 0);
     }
@@ -82,10 +92,10 @@ final class StaffNotificationsTest extends TestCase
         StaffNotificationPreference::create(['user_id' => $second->id, 'event_type' => 'test.created', 'channel' => 'fixture', 'enabled' => false]);
         $this->service->register('test.created', '7', ['id' => 7]);
         self::assertSame(0, StaffNotificationDelivery::count());
-        $this->artisan('staff-notifications:recover')->assertSuccessful();
+        $this->artisan('staff-notifications:recover', ['--actor' => $this->operator->id])->assertSuccessful();
         self::assertSame([], StaffFixtureChannel::$keys);
         self::assertSame(1, Queue::size());
-        $this->artisan('staff-notifications:recover')->assertSuccessful();
+        $this->artisan('staff-notifications:recover', ['--actor' => $this->operator->id])->assertSuccessful();
         self::assertSame(1, Queue::size());
         $this->runDeliveryWorker();
         $this->recoverAndWork();
@@ -197,11 +207,11 @@ final class StaffNotificationsTest extends TestCase
         self::assertNull($withoutType->findFor($user, $delivery->notification_id));
         self::assertFalse($withoutType->markRead($user, $delivery->notification_id));
         StaffFixtureChannel::$fail = false;
-        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id])->assertSuccessful();
+        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id, '--actor' => $this->operator->id])->assertSuccessful();
         $this->recoverAndWork();
         self::assertNotNull($delivery->fresh()->sent_at);
         self::assertCount(6, StaffFixtureChannel::$keys);
-        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id])->assertFailed();
+        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id, '--actor' => $this->operator->id])->assertFailed();
     }
 
     public function test_transient_failures_are_resumable_and_permission_is_rechecked(): void
@@ -260,8 +270,9 @@ final class StaffNotificationsTest extends TestCase
         self::assertFalse($this->service->finishDelivery($delivery->id, $new, null));
         $this->recoverAndWork();
         self::assertSame([], StaffFixtureChannel::$keys);
-        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id])->assertFailed();
-        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id, '--confirmed-not-sent' => true])->assertSuccessful();
+        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id, '--actor' => $this->operator->id])->assertFailed();
+        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id, '--actor' => $this->operator->id,
+            '--confirmed-not-sent' => true, '--worker-stopped' => true])->assertSuccessful();
         $this->recoverAndWork();
         self::assertSame([$delivery->notification_id.':fixture'], StaffFixtureChannel::$keys);
         self::assertNotNull($delivery->fresh()->sent_at);
@@ -273,7 +284,10 @@ final class StaffNotificationsTest extends TestCase
         $this->service->register('test.created', '25', ['id' => 25]);
         config(['queue.default' => 'sync']);
         $result = $this->service->recover();
-        self::assertSame(['events' => 1, 'deliveries' => 0], $result);
+        self::assertSame(['events' => 1, 'deliveries' => 0], array_intersect_key($result, array_flip(['events', 'deliveries'])));
+        self::assertSame('partial', $result['status']);
+        self::assertSame('queue_driver_unavailable', $result['reason_code']);
+        self::assertSame(1, $result['deferred']);
         $delivery = StaffNotificationDelivery::sole();
         self::assertSame([], StaffFixtureChannel::$keys);
         self::assertNotNull($this->service->claimDelivery($delivery->id));
@@ -305,6 +319,194 @@ final class StaffNotificationsTest extends TestCase
         self::assertNotNull(StaffNotificationDelivery::whereNull('uncertain_at')->sole()->skipped_at);
         self::assertSame(2, $manager->notifications()->count());
     }
+
+    #[Group('n06')]
+    public function test_manual_recovery_requires_an_authorized_staff_actor_and_enabled_audit(): void
+    {
+        $event = $this->service->register('test.created', 'n06-audit', ['id' => 113, 'secret' => 'N06_PRIVATE_CANARY']);
+        $buyer = User::factory()->create();
+        $buyer->givePermissionTo(Permission::findOrCreate('recover staff_notifications', 'web'));
+        $this->artisan('staff-notifications:recover')->assertFailed();
+        $this->artisan('staff-notifications:recover', ['--actor' => $buyer->id])->assertFailed();
+        config(['activity_audit.enabled' => false]);
+        $this->artisan('staff-notifications:recover', ['--actor' => $this->operator->id])->assertFailed();
+        self::assertNull($event->fresh()->processed_at);
+        config(['activity_audit.enabled' => true]);
+        $this->artisan('staff-notifications:recover', ['--actor' => $this->operator->id, '--limit' => 999])->assertSuccessful();
+        self::assertNotNull($event->fresh()->processed_at);
+        $audit = DB::table('activity_audit_events')->where('actor_id', $this->operator->id)
+            ->whereIn('event_type', ['staff_notifications.recover_started', 'staff_notifications.recover_completed'])
+            ->orderBy('id')->get();
+        self::assertCount(2, $audit);
+        self::assertSame(['staff_notifications.recover_started', 'staff_notifications.recover_completed'], $audit->pluck('event_type')->all());
+        $details = json_decode($audit[1]->details, true);
+        $expected = ['limit' => 500, 'events' => 1, 'deliveries' => 0,
+            'events_selected' => 1, 'deliveries_selected' => 0, 'dispatch_initiated' => 0,
+            'dispatch_errors' => 0, 'skipped' => 0, 'quarantined' => 0, 'deferred' => 0,
+            'status' => 'completed'];
+        ksort($expected);
+        ksort($details);
+        self::assertSame($expected, $details);
+        self::assertStringNotContainsString('N06_PRIVATE_CANARY', json_encode($audit));
+        $status = app(\App\Services\StaffNotifications\StaffNotificationRecoveryStatus::class)->latest();
+        self::assertSame('completed', $status['result']);
+        self::assertSame(1, $status['events']);
+        // Внутренний scheduled путь не подменяет manual actor.
+        $this->artisan('staff-notifications:recover', ['--scheduled' => true])->assertFailed();
+        config(['staff_notifications.recovery_enabled' => true]);
+        $this->artisan('staff-notifications:recover', ['--scheduled' => true, '--actor' => $this->operator->id])->assertFailed();
+        $this->artisan('staff-notifications:recover', ['--scheduled' => true])->assertSuccessful();
+        self::assertSame(2, DB::table('activity_audit_events')->where('actor_id', $this->operator->id)
+            ->whereIn('event_type', ['staff_notifications.recover_started', 'staff_notifications.recover_completed'])->count());
+    }
+
+    #[Group('n06')]
+    public function test_manual_uncertain_reopen_checks_permission_attestation_and_current_subscription(): void
+    {
+        $manager = $this->manager();
+        $event = $this->service->register('test.created', 'n06-uncertain', ['id' => 114]);
+        $this->service->processEvent($event->id);
+        $delivery = StaffNotificationDelivery::sole();
+        $lease = $this->service->claimDelivery($delivery->id);
+        self::assertNotNull($lease);
+        self::assertNotNull($this->service->beginDelivery($delivery->id, $lease));
+        self::assertTrue($this->service->finishDelivery($delivery->id, $lease, new RuntimeException('N06_RAW_EXCEPTION_CANARY')));
+        $before = $delivery->fresh()->getRawOriginal();
+        self::assertSame('transport_uncertain', $before['reason_code']);
+        $args = ['id' => $delivery->id, '--actor' => $this->operator->id, '--confirmed-not-sent' => true];
+        $this->artisan('staff-notifications:reopen-delivery', $args)->assertFailed();
+        $args['--worker-stopped'] = true;
+        $permission = Permission::findOrCreate('viewQuarantine staff_notifications', 'web');
+        $this->operator->revokePermissionTo($permission);
+        $this->artisan('staff-notifications:reopen-delivery', $args)->assertFailed();
+        $this->operator->givePermissionTo($permission);
+        $settings = app(StaffNotificationSubscriptions::class);
+        $settings->setEnabled($manager, 'test.created', false);
+        $this->artisan('staff-notifications:reopen-delivery', $args)->assertFailed();
+        $settings->setEnabled($manager, 'test.created', true);
+        $this->artisan('staff-notifications:reopen-delivery', $args)->assertFailed();
+        self::assertSame($before, $delivery->fresh()->getRawOriginal());
+        $entries = DB::table('activity_audit_events')->where('event_type', 'staff_notifications.reopen_delivery')
+            ->where('subject_id', $delivery->id)->get();
+        self::assertCount(4, $entries);
+        self::assertTrue($entries->every(fn ($entry) => $entry->result === 'denied' && $entry->actor_id === $this->operator->id));
+        self::assertStringNotContainsString('N06_RAW_EXCEPTION_CANARY', json_encode($entries));
+
+        // Новый допустимый факт после watermark; старое событие не оживает.
+        $cutoff = StaffNotificationPreference::query()->where('user_id', $manager->id)->max('enabled_since');
+        $expression = \App\Services\StaffNotifications\StaffNotificationClock::databaseTimestamp()->getValue(DB::connection()->getQueryGrammar());
+        $deadline = hrtime(true) + 2_000_000_000;
+        while (strcmp((string) DB::scalar('SELECT '.$expression), (string) $cutoff) <= 0) {
+            self::assertLessThan($deadline, hrtime(true));
+        }
+        $next = $this->service->register('test.created', 'n06-current', ['id' => 115]);
+        $this->service->processEvent($next->id);
+        $current = StaffNotificationDelivery::query()->where('id', '!=', $delivery->id)->sole();
+        $token = $this->service->claimDelivery($current->id);
+        self::assertNotNull($this->service->beginDelivery($current->id, $token));
+        self::assertTrue($this->service->finishDelivery($current->id, $token, new RuntimeException('N06_RAW_EXCEPTION_CANARY')));
+        $args['id'] = $current->id;
+        $this->artisan('staff-notifications:reopen-delivery', $args)->assertSuccessful();
+        self::assertSame($current->notification_id, $current->fresh()->notification_id);
+        self::assertNull($current->fresh()->uncertain_at);
+        self::assertSame('operator_reopened', $current->fresh()->reason_code);
+        $entry = DB::table('activity_audit_events')->where('event_type', 'staff_notifications.reopen_delivery')
+            ->where('subject_id', $current->id)->sole();
+        self::assertSame('success', $entry->result);
+        self::assertSame($this->operator->id, $entry->actor_id);
+        $details = json_decode($entry->details, true);
+        ksort($details); // JSON object key order is not a storage contract.
+        self::assertSame(['confirmed_not_sent' => true, 'previous_reason_code' => 'transport_uncertain', 'worker_stopped' => true], $details);
+        $this->recoverAndWork();
+        self::assertNotNull($current->fresh()->sent_at);
+        self::assertSame($before, $delivery->fresh()->getRawOriginal());
+    }
+
+    #[Group('n06')]
+    public function test_expired_started_attempt_is_quarantined_without_an_async_worker_and_migration_is_reversible(): void
+    {
+        $this->manager();
+        $event = $this->service->register('test.created', 'n06-expired', ['id' => 116]);
+        $this->service->processEvent($event->id);
+        $delivery = StaffNotificationDelivery::sole();
+        $lease = $this->service->claimDelivery($delivery->id);
+        self::assertNotNull($this->service->beginDelivery($delivery->id, $lease));
+        config(['queue.default' => 'sync']);
+        $this->travel(91)->seconds();
+        $result = $this->service->recover();
+        self::assertSame('completed', $result['status']);
+        self::assertSame(1, $result['quarantined']);
+        self::assertSame(0, $result['dispatch_initiated']);
+        $fresh = $delivery->fresh();
+        self::assertNotNull($fresh->uncertain_at);
+        self::assertSame('lease_expired_after_start', $fresh->reason_code);
+        self::assertNotNull($fresh->reason_at);
+        self::assertFalse($this->service->finishDelivery($delivery->id, $lease, null));
+        self::assertSame([], StaffFixtureChannel::$keys);
+        $identity = $fresh->only(['id', 'notification_id', 'channel', 'attempts', 'uncertain_at', 'failed_at']);
+        $migration = require database_path('migrations/2026_12_22_150000_add_staff_notification_diagnostic_reasons.php');
+        $migration->down();
+        $migration->up();
+        $legacy = $delivery->fresh();
+        self::assertSame($identity, $legacy->only(array_keys($identity)));
+        self::assertNull($legacy->reason_code);
+        self::assertNull($legacy->reason_at);
+        self::assertNotNull($event->fresh()->processed_at);
+    }
+
+
+    #[Group('n06')]
+    public function test_broker_push_failure_does_not_prevent_quarantine_of_later_selected_started_row(): void
+    {
+        $this->manager();
+        $first = $this->service->register('test.created', 'n06-broker-first', ['id' => 118]);
+        $this->service->processEvent($first->id);
+        $pending = StaffNotificationDelivery::sole();
+        $second = $this->service->register('test.created', 'n06-broker-second', ['id' => 119]);
+        $this->service->processEvent($second->id);
+        $started = StaffNotificationDelivery::query()->where('id', '!=', $pending->id)->sole();
+        $token = $this->service->claimDelivery($started->id);
+        self::assertNotNull($this->service->beginDelivery($started->id, $token));
+        $this->travel(91)->seconds();
+        // Отдельное имя подключения исключает уже созданный queue instance.
+        config(['queue.default' => 'n06-unavailable-db',
+            'queue.connections.n06-unavailable-db' => [
+                'driver' => 'database', 'connection' => null, 'table' => 'n06_unavailable_jobs',
+                'queue' => 'default', 'retry_after' => 90, 'after_commit' => false,
+            ],
+        ]);
+        $result = $this->service->recover();
+        self::assertSame('partial', $result['status']);
+        self::assertSame('queue_dispatch_failed', $result['reason_code']);
+        self::assertSame(0, $result['deliveries']);
+        self::assertSame(2, $result['deliveries_selected']);
+        self::assertSame(0, $result['deferred']);
+        self::assertSame(1, $result['dispatch_initiated']);
+        self::assertSame(1, $result['dispatch_errors']);
+        self::assertSame(1, $result['quarantined']);
+        self::assertSame('queue_dispatch_failed', $pending->fresh()->reason_code);
+        self::assertSame(0, (int) $pending->fresh()->attempts);
+        self::assertSame('lease_expired_after_start', $started->fresh()->reason_code);
+        self::assertNotNull($started->fresh()->uncertain_at);
+        self::assertSame([], StaffFixtureChannel::$keys);
+    }
+
+    #[Group('n06')]
+    public function test_reopen_rolls_back_when_required_audit_write_fails(): void
+    {
+        $this->manager();
+        $event = $this->service->register('test.created', 'n06-audit-rollback', ['id' => 117]);
+        $this->service->processEvent($event->id);
+        $delivery = StaffNotificationDelivery::sole();
+        $token = $this->service->claimDelivery($delivery->id);
+        self::assertNotNull($this->service->beginDelivery($delivery->id, $token));
+        self::assertTrue($this->service->finishDelivery($delivery->id, $token, new \App\Services\StaffNotifications\PermanentDeliveryFailure('N06_RAW_EXCEPTION_CANARY')));
+        $before = $delivery->fresh()->getRawOriginal();
+        \Illuminate\Support\Facades\Schema::drop('activity_audit_events');
+        $this->artisan('staff-notifications:reopen-delivery', ['id' => $delivery->id, '--actor' => $this->operator->id])->assertFailed();
+        self::assertSame($before, $delivery->fresh()->getRawOriginal());
+    }
+
 }
 
 final class StaffFixtureEvent implements EventType

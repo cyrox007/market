@@ -82,11 +82,16 @@ final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksSta
             ->filter(fn ($id) => is_int($id) && $id > 0)->unique()->values();
         $orders = self::orderScope()->whereKey($ids->all())->get()->keyBy('id');
 
-        return $events->filter(function ($event) use ($orders, $user): bool {
-            $order = $orders->get($event->payload['order_id'] ?? null);
+        return $user->withPermissionDefinitions(fn () => $events->filter(function ($event) use ($orders, $user): bool {
+            $id = $event->payload['order_id'] ?? null;
+            if (! is_int($id) || $id <= 0) {
+                return false;
+            }
+
+            $order = $orders->get($id);
 
             return $order !== null && $this->allowsOrder($user, $order);
-        })->keys()->all();
+        })->keys()->all());
     }
 
     public function message(array $payload): array

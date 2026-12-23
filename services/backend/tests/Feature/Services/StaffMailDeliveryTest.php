@@ -82,7 +82,9 @@ final class StaffMailDeliveryTest extends TestCase
     private function recoverAndWork(): void
     {
         $result = app(StaffNotifications::class)->recover();
-        $this->assertSame(['events', 'deliveries'], array_keys($result));
+        $this->assertArrayHasKey('events', $result);
+        $this->assertArrayHasKey('deliveries', $result);
+        $this->assertSame('completed', $result['status']);
         $this->work();
     }
 
@@ -361,7 +363,8 @@ final class StaffMailDeliveryTest extends TestCase
         $this->assertSame($delayed->id, $same->id);
         $this->assertNull($same->mail_activation_id);
         $result = app(StaffNotifications::class)->recover();
-        $this->assertSame(['events' => 1, 'deliveries' => 0], $result);
+        $this->assertSame(['events' => 1, 'deliveries' => 0], array_intersect_key($result, array_flip(['events', 'deliveries'])));
+        $this->assertSame('completed', $result['status']);
         $this->assertNotNull($delayed->fresh()->processed_at);
         $this->assertSame(0, Queue::size());
         $this->assertDatabaseCount('staff_notification_deliveries', 0);
@@ -398,7 +401,8 @@ final class StaffMailDeliveryTest extends TestCase
         $this->mock(MailEventService::class)->shouldReceive('sendStaffNotification')->never();
         $this->assertNull($service->beginDelivery($claimed->id, $token));
         $result = $service->recover();
-        $this->assertSame(['events' => 0, 'deliveries' => 0], $result);
+        $this->assertSame(['events' => 0, 'deliveries' => 0], array_intersect_key($result, array_flip(['events', 'deliveries'])));
+        $this->assertSame('completed', $result['status']);
         $this->work();
         foreach ([$queued, $claimed] as $delivery) {
             $row = $delivery->fresh();
@@ -446,7 +450,8 @@ final class StaffMailDeliveryTest extends TestCase
         $this->assertSame(self::ACTIVATION_A, $this->registerOrder($delayedOrder)->mail_activation_id);
         $this->assertSame(0, $service->queueEventDeliveries($unqueuedEvent->id));
         $result = $service->recover();
-        $this->assertSame(['events' => 1, 'deliveries' => 0], $result);
+        $this->assertSame(['events' => 1, 'deliveries' => 0], array_intersect_key($result, array_flip(['events', 'deliveries'])));
+        $this->assertSame('completed', $result['status']);
         $fresh = $this->deliveryFor($recipient, $this->enqueueOrder());
         $this->mock(MailEventService::class)->shouldReceive('sendStaffNotification')->once()
             ->withArgs(fn (string $code, string $address, array $variables, string $url, string $key) =>
@@ -684,7 +689,8 @@ final class StaffMailDeliveryTest extends TestCase
             $this->assertSame($attempt === 5, $row->failed_at !== null);
             $this->travel(40)->minutes();
             $result = app(StaffNotifications::class)->recover();
-            $this->assertSame(['events' => 0, 'deliveries' => $attempt === 5 ? 0 : 1], $result);
+            $this->assertSame(['events' => 0, 'deliveries' => $attempt === 5 ? 0 : 1], array_intersect_key($result, array_flip(['events', 'deliveries'])));
+            $this->assertSame('completed', $result['status']);
         }
         $this->assertSame(0, Queue::size());
     }

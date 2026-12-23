@@ -225,6 +225,8 @@ try {
     $leases = require database_path('migrations/2026_12_21_130200_add_staff_notification_delivery_leases.php');
     $activation = require database_path('migrations/2026_12_22_130100_add_staff_mail_activation_to_events.php');
     $watermarks = require database_path('migrations/2026_12_22_130200_add_staff_subscription_watermarks.php');
+    $reasons = require database_path('migrations/2026_12_22_150000_add_staff_notification_diagnostic_reasons.php');
+    $reasons->down();
     $watermarks->down();
     $activation->down();
     $leases->down();
@@ -244,11 +246,14 @@ try {
     ]);
     $activation->up();
     $watermarks->up();
+    $reasons->up();
     $legacy = StaffNotificationEvent::find($legacyId);
     $check(\Illuminate\Support\Facades\Schema::hasColumn('staff_notification_events', 'mail_activation_id')
         && $legacy !== null && $legacy->mail_activation_id === null
         && $legacy->event_key === 'test.created:legacy-'.$subject && $legacy->payload === ['id' => 135],
         'N04-R01: миграция заполненной схемы сохраняет событие с NULL эпохой');
+    $check($legacy->reason_code === null && $legacy->reason_at === null,
+        'N06: прежняя запись сохраняется без выдуманной диагностической причины');
     $legacyPreference = \App\Models\StaffNotificationPreference::query()->findOrFail($legacyPreferenceId);
     $check(\Illuminate\Support\Facades\Schema::hasColumn('staff_notification_events', 'registered_at')
         && \Illuminate\Support\Facades\Schema::hasColumn('staff_notification_preferences', 'enabled_since')

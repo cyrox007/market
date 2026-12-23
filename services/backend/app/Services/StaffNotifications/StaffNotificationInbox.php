@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Filament\Facades\Filament;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -76,7 +77,7 @@ final class StaffNotificationInbox
         }
 
         $count = 0;
-        foreach ($this->visibleBatches($recipient, true) as $batch) {
+        foreach ($this->visibleBatches($recipient, true, countOnly: true) as $batch) {
             $count += count($batch);
         }
 
@@ -151,17 +152,28 @@ final class StaffNotificationInbox
      * @param  array{created_at:string,id:string}|null  $before
      * @return iterable<list<stdClass>>
      */
-    private function visibleBatches(User $recipient, bool $unreadOnly, ?array $before = null, bool $refreshRecipient = false): iterable
+    private function visibleBatches(User $recipient, bool $unreadOnly, ?array $before = null, bool $refreshRecipient = false, bool $countOnly = false): iterable
     {
         $query = $this->candidates($recipient, $unreadOnly)
             ->reorder('created_at', 'desc')
             ->orderByDesc('id')
             ->select(['id', 'created_at', 'staff_event_id', 'type'])
             ->toBase();
+        $mysqlCount = $countOnly && $query->getConnection()->getDriverName() === 'mysql';
+        $afterId = null;
 
         do {
             $page = clone $query;
-            if ($before !== null) {
+            $joinedCount = $mysqlCount && $afterId !== null;
+            if ($joinedCount) {
+                $page = $this->seekMysqlUnreadCountBatch($recipient, $query, $afterId);
+            } elseif ($mysqlCount) {
+                // Первая порция остаётся двухэтапной, включая отсутствие
+                // чтения таблицы событий на обычной странице с пустым бейджем.
+                $page->reorder('id')->forceIndex('notifications_notifiable_type_notifiable_id_index');
+            } elseif ($before !== null && $query->getConnection()->getDriverName() === 'mysql') {
+                $page = $this->seekMysqlBatch($recipient, $query, $before);
+            } elseif ($before !== null) {
                 $page->where(static fn ($next) => $next
                     ->where('created_at', '<', $before['created_at'])
                     ->orWhere(static fn ($sameTime) => $sameTime
@@ -172,9 +184,23 @@ final class StaffNotificationInbox
                 return;
             }
 
-            $before = $this->cursor($batch->last());
-            $events = StaffNotificationEvent::query()->whereKey($batch->pluck('staff_event_id')->all())
-                ->get(['id', 'type', 'payload'])->keyBy('id');
+            // Курсор продвигается и по строкам, не прошедшим служебные фильтры.
+            // Они не передаются в механизм авторизации и не возвращаются клиенту.
+            if ($mysqlCount) {
+                $afterId = $batch->last()->id;
+            } else {
+                $before = $this->cursor($batch->last());
+            }
+            if ($joinedCount) {
+                // Те же модели с cast payload, но без второго SQL чтения событий.
+                $events = StaffNotificationEvent::hydrate($batch->filter(static fn ($row) => $row->event_id !== null)
+                    ->map(static fn ($row) => ['id' => $row->event_id, 'type' => $row->event_type, 'payload' => $row->event_payload])
+                    ->values()->all())->keyBy('id');
+            } else {
+                $eventIds = $batch->pluck('staff_event_id')->reject(static fn ($id) => $id === null)->unique()->all();
+                $events = $eventIds === [] ? new Collection : StaffNotificationEvent::query()->whereKey($eventIds)
+                    ->get(['id', 'type', 'payload'])->keyBy('id');
+            }
             if ($refreshRecipient) {
                 $recipient = $this->access->freshRecipient($recipient);
                 if (! $recipient) {
@@ -190,6 +216,70 @@ final class StaffNotificationInbox
             }
             yield $visible;
         } while ($batch->count() === self::BATCH_SIZE);
+    }
+
+    /**
+     * Диапазон по покрывающему индексу до чтения JSON и проверки текущих прав.
+     * MySQL при OR вместе с фильтрами JSON повторно сканировал префикс
+     * получателя. Здесь два непересекающихся диапазона, каждый ограничен
+     * размером пакета; после объединения читается не более 200 записей.
+     * Первая выборка остаётся прежней, чтобы редкие непрочитанные записи
+     * не требовали обхода всей истории порциями, если их меньше пакета.
+     *
+     * @param  array{created_at:string,id:string}  $before
+     */
+    private function seekMysqlBatch(User $recipient, Builder $candidates, array $before): Builder
+    {
+        $connection = $candidates->getConnection();
+        $timeline = $recipient->notifications()
+            ->whereNotNull('created_at')
+            ->reorder('created_at', 'desc')
+            ->orderByDesc('id')
+            ->select(['id', 'created_at'])
+            ->toBase()
+            ->forceIndex('notifications_inbox_timeline')
+            ->limit(self::BATCH_SIZE);
+
+        $sameTime = (clone $timeline)->where('created_at', $before['created_at'])->where('id', '<', $before['id']);
+        $older = (clone $timeline)->where('created_at', '<', $before['created_at']);
+        $seek = $connection->query()->fromSub($sameTime->unionAll($older), 'inbox_ranges')
+            ->select(['id', 'created_at'])
+            ->orderByDesc('created_at')->orderByDesc('id')->limit(self::BATCH_SIZE);
+
+        // LEFT JOIN сохраняет позицию сырого курсора и при пустом отборе
+        // кандидатов. Переиспользуются точные прежние фильтры candidates(),
+        // включая владельца, формат, видимость и read_at.
+        return $connection->query()->fromSub($seek, 'inbox_seek')
+            ->leftJoinSub((clone $candidates)->reorder(), 'inbox_candidate', 'inbox_candidate.id', '=', 'inbox_seek.id')
+            ->select(['inbox_seek.id', 'inbox_seek.created_at', 'inbox_candidate.staff_event_id', 'inbox_candidate.type'])
+            ->orderByDesc('inbox_seek.created_at')->orderByDesc('inbox_seek.id');
+    }
+
+    /**
+     * Счётчик не зависит от порядка истории. Обход UUID использует
+     * существующий индекс владельца (InnoDB дополняет его PK), без
+     * двух диапазонов времени и второго SQL чтения события. Пакет остаётся
+     * ограничен 200; разрешения вычисляет тот же механизм visibleBatches.
+     */
+    private function seekMysqlUnreadCountBatch(User $recipient, Builder $candidates, string $afterId): Builder
+    {
+        $connection = $candidates->getConnection();
+        $candidates = (clone $candidates)->reorder()->select(['id', 'staff_event_id', 'type']);
+        // Покрывающий range по владельцу и PK до чтения JSON.
+        // Сохраняем позицию и при пустом отборе кандидатов.
+        $ids = $recipient->notifications()->reorder('id')->select('id')->toBase()
+            ->forceIndex('notifications_notifiable_type_notifiable_id_index')
+            ->where('id', '>', $afterId)->limit(self::BATCH_SIZE);
+        $seek = $connection->query()->fromSub($ids, 'inbox_count_ids')
+            ->leftJoinSub($candidates, 'inbox_count_candidate', 'inbox_count_candidate.id', '=', 'inbox_count_ids.id')
+            ->select(['inbox_count_ids.id', 'inbox_count_candidate.staff_event_id', 'inbox_count_candidate.type']);
+
+        // Только данные событий, без текста уведомлений; ACL общий.
+        return $connection->query()->fromSub($seek, 'inbox_count_seek')
+            ->leftJoin('staff_notification_events as inbox_count_event', 'inbox_count_event.id', '=', 'inbox_count_seek.staff_event_id')
+            ->select(['inbox_count_seek.id', 'inbox_count_seek.staff_event_id', 'inbox_count_seek.type',
+                'inbox_count_event.id as event_id', 'inbox_count_event.type as event_type', 'inbox_count_event.payload as event_payload'])
+            ->orderBy('inbox_count_seek.id');
     }
 
     private function cursor(stdClass $row): array

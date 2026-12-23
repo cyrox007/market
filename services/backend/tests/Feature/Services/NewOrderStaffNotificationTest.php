@@ -16,6 +16,7 @@ use App\Services\StaffNotifications\StaffNotificationSubscriptions;
 use App\Services\StaffNotifications\StaffNotifications;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -266,6 +267,93 @@ final class NewOrderStaffNotificationTest extends TestCase
         app(StaffNotifications::class)->processEvent($event->id);
         $this->assertSame(0, $user->notifications()->count());
         $this->assertNotNull($event->fresh()->processed_at);
+    }
+
+    public function test_batch_order_access_matches_single_event_with_callbacks_and_invalid_payloads(): void
+    {
+        $staff = $this->staff('manager', ['view orders', 'update orders']);
+        $super = $this->staff('super_admin', []);
+        $viewer = $this->staff('viewer', ['view orders']);
+        $editor = $this->staff('editor', ['update orders']);
+        $role = Role::findOrCreate('batch-test-role', 'web');
+        $role->givePermissionTo(['view orders', 'update orders']);
+        $roleStaff = $this->staff('manager', [])->assignRole($role);
+        $first = Order::factory()->create();
+        $second = Order::factory()->create();
+        $deleted = Order::factory()->create();
+        DB::table('orders')->where('id', $deleted->id)->delete();
+
+        $events = collect([
+            1 => ['order_id' => $first->id],
+            2 => ['order_id' => $second->id],
+            3 => ['order_id' => (string) $first->id],
+            4 => ['order_id' => [$first->id]],
+            5 => ['order_id' => true],
+            6 => ['order_id' => $deleted->id],
+            7 => [],
+        ])->map(fn ($payload) => new StaffNotificationEvent(['payload' => $payload]));
+        $type = app(NewOrderEvent::class);
+
+        $assertEquivalent = function () use ($staff, $super, $viewer, $editor, $roleStaff, $events, $type): void {
+            foreach ([$staff, $super, $viewer, $editor, $roleStaff] as $user) {
+                $user = $user->fresh();
+                $expected = $events->filter(fn ($event) => $type->allows($user, $event->payload))->keys()->all();
+                $this->assertSame($expected, $type->allowedEventIds($user, $events));
+            }
+        };
+
+        $assertEquivalent();
+        $this->assertSame([1, 2], $type->allowedEventIds($staff->fresh(), $events));
+
+        // Future record-level restrictions and exceptional grants must still run through Gate.
+        Gate::before(static function ($user, $ability, $arguments) use ($second, $viewer): ?bool {
+            if (($arguments[0] ?? null) instanceof Order && $ability === 'update') {
+                if ($arguments[0]->is($second)) {
+                    return false;
+                }
+                if ($user->is($viewer)) {
+                    return true;
+                }
+            }
+
+            return null;
+        });
+        $afterCalls = 0;
+        Gate::after(static function ($user, $ability, $result, $arguments) use (&$afterCalls): void {
+            if (($arguments[0] ?? null) instanceof Order) {
+                $afterCalls++;
+            }
+        });
+        $assertEquivalent();
+        $afterCalls = 0;
+        $this->assertSame([1], $type->allowedEventIds($staff->fresh(), $events));
+        $this->assertSame(4, $afterCalls);
+        $this->assertSame([1], $type->allowedEventIds($viewer->fresh(), $events));
+
+        $staff->revokePermissionTo('update orders');
+        $this->assertSame([], $type->allowedEventIds($staff->fresh(), $events));
+        $staff->givePermissionTo('update orders');
+        $this->assertSame([1], $type->allowedEventIds($staff->fresh(), $events));
+    }
+
+    public function test_batch_does_not_reuse_a_grant_after_callbacks_change_user_permissions(): void
+    {
+        $staff = $this->staff('manager', ['view orders', 'update orders']);
+        $orders = Order::factory()->count(3)->create();
+        $events = $orders->mapWithKeys(fn ($order) => [$order->id => new StaffNotificationEvent(['payload' => ['order_id' => $order->id]])]);
+        Gate::before(static function ($user, $ability, $arguments) use ($orders): ?bool {
+            if ($ability === 'update' && ($arguments[0] ?? null) instanceof Order) {
+                if ($arguments[0]->is($orders[1])) {
+                    $user->revokePermissionTo('update orders');
+                } elseif ($arguments[0]->is($orders[2])) {
+                    $user->givePermissionTo('update orders');
+                }
+            }
+
+            return null;
+        });
+
+        $this->assertSame([$orders[0]->id, $orders[2]->id], app(NewOrderEvent::class)->allowedEventIds($staff->fresh(), $events));
     }
 
     public function test_center_uses_current_order_policy_and_self_subscription(): void
