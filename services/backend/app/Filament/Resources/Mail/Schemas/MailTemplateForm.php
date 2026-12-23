@@ -73,6 +73,8 @@ class MailTemplateForm
             ],
             'order.status_changed' => ['contact_name', 'order_number', 'old_status', 'new_status', 'order_total'],
             'order.cancelled' => ['contact_name', 'order_number', 'order_total', 'order_date'],
+            'order.created.manager' => ['staff_name', 'staff_greeting', 'order_number', 'order_date'],
+            'order.cancelled.manager' => ['staff_name', 'staff_greeting', 'order_number'],
             'user.registered' => ['user_name', 'user_email', 'login_url'],
             default => [],
         };

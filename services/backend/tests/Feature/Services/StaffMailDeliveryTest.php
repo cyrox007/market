@@ -552,6 +552,7 @@ final class StaffMailDeliveryTest extends TestCase
     public function test_confirmed_mail_rejection_is_retried_with_identical_key_but_success_is_never_replayed(): void
     {
         $user = $this->recipient();
+        $user->update(['name' => 'Иванова Анна Сергеевна']);
         $order = $this->enqueueOrder();
         $delivery = StaffNotificationDelivery::sole();
         $this->assertSame('mail', $delivery->channel);
@@ -568,6 +569,8 @@ final class StaffMailDeliveryTest extends TestCase
                 $this->assertSame($key, $deliveryKey);
                 $this->assertSame('https://market.example.test'.$path, $url);
                 $this->assertSame((string) $order->number, (string) $variables['order_number']);
+                $this->assertSame('Иванова Анна Сергеевна', $variables['staff_name']);
+                $this->assertSame('Здравствуйте, Иванова Анна Сергеевна!', $variables['staff_greeting']);
                 $this->assertArrayNotHasKey('contact_email', $variables);
                 $this->assertArrayNotHasKey('contact_phone', $variables);
                 $this->assertArrayNotHasKey('contact_name', $variables);
