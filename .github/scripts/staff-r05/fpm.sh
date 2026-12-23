@@ -9,6 +9,8 @@ order=app/Services/StaffNotifications/NewOrderEvent.php
 fixture=tests/Manual/StaffNotificationInboxR05Fixture.php
 cp "$inbox" "$root/inbox.php"
 cp "$order" "$root/order.php"
+profile_files=(app/Models/User.php vendor/spatie/laravel-permission/src/PermissionRegistrar.php vendor/spatie/laravel-permission/src/Traits/HasPermissions.php vendor/spatie/laravel-permission/src/Traits/HasRoles.php vendor/laravel/framework/src/Illuminate/Auth/Access/Gate.php)
+for i in "${!profile_files[@]}"; do cp "${profile_files[$i]}" "$root/source-$i.php"; done
 fpm_pid= nginx_pid=
 fpm_name=staff-r05-fpm-ci
 nginx_name=staff-r05-nginx-ci
@@ -22,18 +24,20 @@ stop_server() {
 restore_sources() {
   cp "$root/inbox.php" "$inbox"
   cp "$root/order.php" "$order"
+  for i in "${!profile_files[@]}"; do cp "$root/source-$i.php" "${profile_files[$i]}"; done
 }
 cleanup() {
   stop_server
   restore_sources
   rm -rf "$root"
-  rm -f ../../.github/scripts/staff-r05/browser_fpm.generated.mjs
+  rm -f ../../.github/scripts/staff-r05/browser_fpm.generated.mjs ../../.github/scripts/staff-r05/http_profile_fpm.py
 }
 trap cleanup EXIT
 python3 ../../.github/scripts/staff-r05/prepare_fpm.py
 php -l "$fixture"
 php -l "$inbox"
 php -l "$order"
+for file in "${profile_files[@]}"; do php -l "$file"; done
 node --check ../../.github/scripts/staff-r05/browser_fpm.generated.mjs
 (umask 077; php "$fixture" seed-r05 > "$root/fixture.json")
 test -s "$root/fixture.json"
@@ -43,23 +47,45 @@ git rev-parse HEAD > "$output/current.sha"
   docker run --rm --entrypoint php-fpm staff-r05-fpm:ci -v
   docker run --rm --entrypoint nginx nginx:stable -v 2>&1
   docker image inspect --format '{{.Id}}' staff-r05-fpm:ci nginx:stable
+  python3 -c 'import json,sys; print("permission_definitions", json.load(open(sys.argv[1]))["permission_definitions"])' "$root/fixture.json"
   nproc
   free -m
   echo 'FPM static workers=12, nginx default FastCGI buffering/client abort; OPcache enabled'
 } > "$output/environment.txt"
 export PLAYWRIGHT_MODULE="$RUNNER_TEMP/staff-r05-browser/node_modules/playwright/index.mjs"
 export CHROME_BIN="$(command -v google-chrome)"
+# Wait for the actual started FPM handlers to finish before changing synthetic
+# read states/roles; never regard an HTTP abort as completion on the server.
+drain() {
+  python3 - "$STAFF_R05_TRACE" <<'PY'
+import json,sys,time
+from pathlib import Path
+path=Path(sys.argv[1])
+deadline=time.monotonic()+90
+while True:
+    rows=[]
+    for line in path.read_text().splitlines():
+        try: rows.append(json.loads(line))
+        except json.JSONDecodeError: pass
+    started={r['tag'] for r in rows if r['phase']=='start'}
+    ended={r['tag'] for r in rows if r['phase']=='shutdown'}
+    if started <= ended: break
+    if time.monotonic() >= deadline: raise RuntimeError('Started FPM handlers remain active; no fixture state changes permitted.')
+    time.sleep(.25)
+PY
+}
 failed=0
-for variant in baseline gate-reuse; do
+for variant in baseline metadata-scope; do
   out="$output/$variant"
   mkdir -p "$out"
   restore_sources
   options=()
-  if [[ "$variant" = gate-reuse ]]; then options=(--gate-reuse); fi
+  if [[ "$variant" = metadata-scope ]]; then options=(--metadata-scope); fi
   python3 ../../.github/scripts/staff-r05/prepare_fpm.py "${options[@]}"
   php -l "$fixture"
   php -l "$inbox"
   php -l "$order"
+  for file in "${profile_files[@]}"; do php -l "$file"; done
   node --check ../../.github/scripts/staff-r05/browser_fpm.generated.mjs
   php "$fixture" r05-heavy
 export STAFF_R05_TRACE="$out/server.jsonl"
@@ -122,12 +148,13 @@ if ! curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-de
   exit 1
 fi
 
-python3 ../../.github/scripts/staff-r05/http_profile.py "$root/fixture.json" "$out/http.json"
+python3 ../../.github/scripts/staff-r05/http_profile_fpm.py "$root/fixture.json" "$out/http.json"
+drain
 # Heavy initial Filament route, four independent sessions, capture safe exception/fatal metadata.
 PYTHONPATH=../../.github/scripts/staff-r05 python3 - "$root/fixture.json" "$out/heavy-nav.json" <<'PY'
 import json,sys,os
 from pathlib import Path
-from http_profile import request,wave
+from http_profile_fpm import request,wave
 data=json.loads(Path(sys.argv[1]).read_text())
 route='/office/products/'+str(data['product'])+'/edit'
 rows=wave([lambda a=a,i=i:request(a,'GET',route,'heavy-nav-'+str(i)) for i,a in enumerate(data['actors'])])
@@ -137,12 +164,14 @@ for row in rows:
 Path(sys.argv[2]).write_text(json.dumps(rows,indent=2)+'\n')
 print(json.dumps(rows))
 PY
+drain
 if ! node ../../.github/scripts/staff-r05/browser_fpm.generated.mjs "$root/fixture.json" "$out/browser.json"; then failed=1; fi
+drain
 php "$fixture" r05-heavy
 PYTHONPATH=../../.github/scripts/staff-r05 python3 - "$root/fixture.json" "$out/revocation.json" <<'PY'
-import json,subprocess,sys
+import json,subprocess,sys,os,time
 from pathlib import Path
-from http_profile import request, validate_poll, FIXTURE
+from http_profile_fpm import request, validate_poll, FIXTURE
 data=json.loads(Path(sys.argv[1]).read_text())
 rows=[]
 try:
@@ -150,18 +179,39 @@ try:
         subprocess.run([*FIXTURE,label],check=True)
         row=request(data['actors'][0],'GET','/office/staff-notifications/unread',label)
         validate_poll(row,expected)
-        assert row['status']==200, label
         rows.append(row)
+        until=time.monotonic()+90
+        while time.monotonic()<until:
+            trace=[json.loads(line) for line in Path(os.environ['STAFF_R05_TRACE']).read_text().splitlines()]
+            if any(r['tag']==label and r['phase']=='shutdown' for r in trace): break
+            time.sleep(.25)
+        else: raise RuntimeError('Revocation handler did not finish; cannot test next rights state.')
 finally:
     subprocess.run([*FIXTURE,'r05-restore'],check=True)
 Path(sys.argv[2]).write_text(json.dumps(rows,indent=2)+'\n')
 print(json.dumps(rows))
 PY
 
+drain
 stop_server
 echo "R05_FPM_VARIANT_COMPLETE $variant"
 done
 restore_sources
-git diff --exit-code -- "$inbox" "$order"
+git diff --exit-code -- "$inbox" "$order" app/Models/User.php
+python3 - "$output" <<'PY'
+import json,sys
+from pathlib import Path
+out=Path(sys.argv[1])
+bad=[]
+for phase in ('baseline','metadata-scope'):
+    http=json.loads((out/phase/'http.json').read_text())['samples']
+    rows=http['ordinary_idle']+http['single']+[r for wave in http['concurrent'] for r in wave]
+    rows+=json.loads((out/phase/'heavy-nav.json').read_text())
+    rows+=json.loads((out/phase/'revocation.json').read_text())
+    bad.extend([{'phase':phase,'tag':r['tag'],'status':r['status']} for r in rows if r['status']!=200])
+print(json.dumps({'non_200':bad}))
+# Do not hide FPM errors as a passing verification.
+assert not bad
+PY
 test "$failed" -eq 0
-echo R05_FPM_GATE_AB_COMPLETE
+echo R05_FPM_METADATA_AB_COMPLETE

@@ -13,9 +13,7 @@ src = replace_once(src, """'payload' => json_encode(['sensitive' => in_array($ki
     """'payload' => json_encode(['order_id' => $number], JSON_THROW_ON_ERROR),""")
 src = replace_once(src, """    $product = \\App\\Models\\Product\\Product::factory()->create(['name'=>'R05: тестовая карточка','sku'=>'R05-SYNTHETIC']);""",
     """    $staff = Role::findOrCreate('manager', 'web');
-    foreach (['view orders','update orders','viewAny orders','view products','viewAny products','update products'] as $permission) {
-        $staff->givePermissionTo(Permission::findOrCreate($permission, 'web'));
-    }
+    $staff->syncPermissions(['view orders','update orders','viewAny orders','view products','viewAny products','update products']);
     $buyer = User::factory()->create(['email'=>'r05-buyer@example.test']);
     // Explicitly synthetic fixture; deleted/missing orders remain in historical events.
     $stamp = now()->subDay();
@@ -67,6 +65,7 @@ src = replace_once(src, "'sql_ms'=>$sqlMs,'handle_ms'=>($finished-$started)/1e6]
         'cpu_ms'=>($cpuAfter['ru_utime.tv_sec']-$cpuBefore['ru_utime.tv_sec']+$cpuAfter['ru_stime.tv_sec']-$cpuBefore['ru_stime.tv_sec'])*1000
             +($cpuAfter['ru_utime.tv_usec']-$cpuBefore['ru_utime.tv_usec']+$cpuAfter['ru_stime.tv_usec']-$cpuBefore['ru_stime.tv_usec'])/1000];""")
 src = replace_once(src, "$app = require __DIR__.'/../../bootstrap/app.php';", """function r05Stage(string $stage, int $started, int $rows): void {
+    if (! isset($GLOBALS['r05_stages'])) return;
     $value = &$GLOBALS['r05_stages'][$stage];
     $value ??= ['ms'=>0,'calls'=>0,'rows'=>0];
     $value['ms'] += (hrtime(true)-$started)/1e6;
@@ -74,6 +73,7 @@ src = replace_once(src, "$app = require __DIR__.'/../../bootstrap/app.php';", ""
     $value['rows'] += $rows;
 }
 $app = require __DIR__.'/../../bootstrap/app.php';""")
+src = replace_once(src, "'expected'=>20000,'history'=>100000,", "'expected'=>20000,'history'=>100000,'permission_definitions'=>Permission::count(),")
 path.write_text(src)
 inbox = Path("app/Services/StaffNotifications/StaffNotificationInbox.php")
 s = inbox.read_text()
@@ -94,14 +94,56 @@ s = replace_once(s, "$ids = $events->map(", "$r05Start = hrtime(true);\n        
 s = replace_once(s, "        $orders = self::orderScope()", "        if (function_exists('r05Stage')) \\r05Stage('order_payload_ids', $r05Start, $ids->count());\n        $r05Start = hrtime(true);\n        $orders = self::orderScope()")
 s = replace_once(s, "        return $events->filter(function ($event) use ($orders, $user): bool {", "        if (function_exists('r05Stage')) \\r05Stage('order_query_hydration', $r05Start, $orders->count());\n        $r05Start = hrtime(true);\n        $result = $events->filter(function ($event) use ($orders, $user): bool {")
 s = replace_once(s, "        })->keys()->all();", "        })->keys()->all();\n        if (function_exists('r05Stage')) \\r05Stage('order_policy', $r05Start, count($result));\n        return $result;")
-if "--gate-reuse" in sys.argv:
-    # Same Gate API and per-order view/update calls; no permission-result cache.
-    s = replace_once(s, "        $result = $events->filter(function ($event) use ($orders, $user): bool {",
-        "        $gate = Gate::forUser($user);\n        $result = $events->filter(function ($event) use ($orders, $user, $gate): bool {")
-    s = replace_once(s, "return $order !== null && $this->allowsOrder($user, $order);\n        })->keys()->all();",
-        "return $order !== null && $this->allowsOrder($user, $order, $gate);\n        })->keys()->all();")
-    s = replace_once(s, "private function allowsOrder(User $user, Order $order): bool\n    {\n        $gate = Gate::forUser($user);",
-        "private function allowsOrder(User $user, Order $order, ?\\Illuminate\\Contracts\\Auth\\Access\\Gate $gate = null): bool\n    {\n        $gate ??= Gate::forUser($user);")
+if "--metadata-scope" in sys.argv:
+    # Metadata only, per batch on the fresh User instance. No final permission or gate decision cache.
+    s = replace_once(s, "$result = $events->filter(function ($event) use ($orders, $user): bool {",
+        "$result = $user->withR05PermissionDefinitions(fn () => $events->filter(function ($event) use ($orders, $user): bool {")
+    s = replace_once(s, "        })->keys()->all();", "        })->keys()->all());")
+    user = Path("app/Models/User.php")
+    u = user.read_text()
+    u = replace_once(u, "    use \\App\\Models\\Traits\\TransactionalActivityAudit;",
+        """    use \\App\\Models\\Traits\\TransactionalActivityAudit;
+
+    private ?array $r05PermissionDefinitions = null;
+
+    public function withR05PermissionDefinitions(callable $work): mixed
+    {
+        if ($this->r05PermissionDefinitions !== null) return $work();
+        $this->r05PermissionDefinitions = [];
+        try {
+            return $work();
+        } finally {
+            $this->r05PermissionDefinitions = null;
+        }
+    }
+
+    public function checkPermissionTo($permission, $guardName = null): bool
+    {
+        $start = hrtime(true);
+        try {
+            if ($this->r05PermissionDefinitions === null || ! is_string($permission) || $this->getWildcardClass()) {
+                return $this->hasPermissionTo($permission, $guardName);
+            }
+            $guard = $guardName ?? $this->getDefaultGuardName();
+            $key = json_encode([$guard, $permission], JSON_THROW_ON_ERROR);
+            if (! array_key_exists($key, $this->r05PermissionDefinitions)) {
+                try {
+                    $this->r05PermissionDefinitions[$key] = $this->filterPermission($permission, $guard);
+                } catch (\\Spatie\\Permission\\Exceptions\\PermissionDoesNotExist) {
+                    $this->r05PermissionDefinitions[$key] = null;
+                }
+            }
+            $definition = $this->r05PermissionDefinitions[$key];
+            // Retain original hasPermissionTo (direct grant and role check);
+            // no grant result memo and no per-order decision memo.
+            return $definition !== null && $this->hasPermissionTo($definition, $guard);
+        } catch (\\Spatie\\Permission\\Exceptions\\PermissionDoesNotExist) {
+            return false;
+        } finally {
+            if (function_exists('r05Stage')) \\r05Stage('check_permission', $start, 1);
+        }
+    }""")
+    user.write_text(u)
 order.write_text(s)
 
 # Reuse real browser scenario, but create existing tabs before unread backlog
@@ -123,3 +165,109 @@ js = replace_once(js, "        const probe=await browserStaff(fixture.actors[0],
 js = replace_once(js, "} finally {\n    await Promise.all(browserInstances.map(b=>b.close().catch(()=>{})));", "} finally {\n    await Promise.all(browserInstances.map(b=>b.close().catch(()=>{})));\n    history('heavy');")
 js = replace_once(js, "four independent foreground browser processes, real refreshBadge", "four real foreground browser tabs established before synthetic backlog becomes unread, real refreshBadge")
 browser.with_name("browser_fpm.generated.mjs").write_text(js)
+
+# Diagnostic instrumentation in vendor copies only; source restored by shell.
+registrar = Path("vendor/spatie/laravel-permission/src/PermissionRegistrar.php")
+s = registrar.read_text()
+s = replace_once(s, """function getPermissions(array $params = [], bool $onlyOne = false): Collection
+    {
+        $this->loadPermissions();""", """function getPermissions(array $params = [], bool $onlyOne = false): Collection
+    {
+        $start = hrtime(true);
+        $this->loadPermissions();""")
+s = replace_once(s, """        return $permissions;
+    }
+
+    public function getPermissionClass()""", """        if (function_exists('r05Stage')) \\r05Stage('permission_lookup', $start, $permissions->count());
+        return $permissions;
+    }
+
+    public function getPermissionClass()""")
+registrar.write_text(s)
+permissions = Path("vendor/spatie/laravel-permission/src/Traits/HasPermissions.php")
+s = permissions.read_text()
+s = replace_once(s, """    public function checkPermissionTo($permission, $guardName = null): bool
+    {
+        try {
+            return $this->hasPermissionTo($permission, $guardName);
+        } catch (PermissionDoesNotExist $e) {
+            return false;
+        }
+    }""", """    public function checkPermissionTo($permission, $guardName = null): bool
+    {
+        $start = hrtime(true);
+        try {
+            return $this->hasPermissionTo($permission, $guardName);
+        } catch (PermissionDoesNotExist $e) {
+            if (function_exists('r05Stage')) \\r05Stage('missing_permission', $start, 1);
+            return false;
+        } finally {
+            if (function_exists('r05Stage')) \\r05Stage('check_permission', $start, 1);
+        }
+    }""")
+permissions.write_text(s)
+roles = Path("vendor/spatie/laravel-permission/src/Traits/HasRoles.php")
+s = roles.read_text()
+s = replace_once(s, """    public function hasRole($roles, ?string $guard = null): bool
+    {
+        $this->loadMissing('roles');""", """    public function hasRole($roles, ?string $guard = null): bool
+    {
+        $start = hrtime(true);
+        try {
+        $this->loadMissing('roles');""")
+s = replace_once(s, """        throw new \\TypeError('Unsupported type for $roles parameter to hasRole().');
+    }""", """        throw new \\TypeError('Unsupported type for $roles parameter to hasRole().');
+        } finally {
+            if (function_exists('r05Stage')) \\r05Stage('role_check', $start, 1);
+        }
+    }""")
+roles.write_text(s)
+gate = Path("vendor/laravel/framework/src/Illuminate/Auth/Access/Gate.php")
+s = gate.read_text()
+s = replace_once(s, """    public function raw($ability, $arguments = [])
+    {
+        $arguments = Arr::wrap($arguments);""", """    public function raw($ability, $arguments = [])
+    {
+        $arguments = Arr::wrap($arguments);
+        $start = hrtime(true);
+        $stage = ($arguments[0] ?? null) instanceof \\App\\Models\\Order\\Order ? 'gate_order' : 'gate_other';
+        try {""")
+s = replace_once(s, """            $this->dispatchGateEvaluatedEvent($user, $ability, $arguments, $result);
+        });
+    }""", """            $this->dispatchGateEvaluatedEvent($user, $ability, $arguments, $result);
+        });
+        } finally {
+            if (function_exists('r05Stage')) \\r05Stage($stage, $start, 1);
+        }
+    }""")
+s = replace_once(s, """    protected function callBeforeCallbacks($user, $ability, array $arguments)
+    {
+        foreach ($this->beforeCallbacks as $before) {""", """    protected function callBeforeCallbacks($user, $ability, array $arguments)
+    {
+        $start = hrtime(true);
+        try {
+        foreach ($this->beforeCallbacks as $before) {""")
+s = replace_once(s, """                return $result;
+            }
+        }
+    }
+
+    /**
+     * Call all of the after callbacks""", """                return $result;
+            }
+        }
+        } finally {
+            if (function_exists('r05Stage')) \\r05Stage('gate_before', $start, 1);
+        }
+    }
+
+    /**
+     * Call all of the after callbacks""")
+gate.write_text(s)
+# Diagnostic HTTP failures are observations, not successful delivery.
+profile = Path("../../.github/scripts/staff-r05/http_profile.py")
+s = profile.read_text()
+s = replace_once(s, '("client_error", 503, 429)', '("client_error", 503, 429, 500, 504)')
+s = replace_once(s, 'for i in range(3)', 'for i in range(2)')
+s = replace_once(s, 'for repeat in range(2):', 'for repeat in range(1):')
+profile.with_name("http_profile_fpm.py").write_text(s)

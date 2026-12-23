@@ -83,6 +83,7 @@ jobs:
           docker build --tag staff-r05-fpm:ci .
           docker pull nginx:stable
           php artisan migrate:fresh --force
+          php artisan db:seed --class=RolesAndPermissionsSeeder --force
           php artisan filament:assets
           (cd ../.. && npm ci --no-audit --no-fund)
           npm run build --workspaces=false
