@@ -141,6 +141,23 @@
     margin-inline-end: 0;
 }
 
+#staff-notifications-history > :first-child {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#staff-notifications-history > :first-child > .fi-btn {
+    white-space: normal;
+    text-align: center;
+    font-size: 0.8125rem;
+    padding-inline: 0.625rem;
+}
+
+#staff-notifications-history [data-testid="staff-notifications-read-all"] {
+    grid-column: 1 / -1;
+    justify-self: start;
+}
+
 .fi-modal:not(.fi-width-screen) .fi-modal-window .fi-modal-footer.fi-sticky {
     padding-top: 0.625rem !important;
     padding-bottom: 0.625rem !important;
