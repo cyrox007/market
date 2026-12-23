@@ -383,8 +383,9 @@ try {
     await openSettings(page, 'tray');
     assert.equal(preferenceLoads.length, 1, 'Настройки загружены только при открытии');
     await expectSettings(page, expected(true, true, true));
-    await page.getByTestId('staff-preferences-system-mail').waitFor();
-    assert.match(await page.getByTestId('staff-preferences-system-mail').innerText(), /не актив|отключ|выключ/i);
+    const mailAvailability = page.getByTestId('staff-preferences-card-order.created').getByTestId('staff-preferences-system-mail');
+    await mailAvailability.waitFor();
+    assert.match(await mailAvailability.innerText(), /не актив|отключ|выключ/i);
     assert.equal(await control(page, 'mail').isEnabled(), true, 'Системное отключение не блокирует личное предпочтение');
     await page.screenshot({ path: artifacts + '/n05-desktop.png', fullPage: true });
 

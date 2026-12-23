@@ -104,6 +104,13 @@ final class NewOrderEvent implements BatchAuthorizesStaffNotifications, LinksSta
         ];
     }
 
+    public function orderNumber(array $payload): ?string
+    {
+        $order = $this->order($payload);
+
+        return $order ? (string) $order->number : null;
+    }
+
     public function mailMessage(array $payload): ?array
     {
         $order = $this->order($payload);

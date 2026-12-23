@@ -106,6 +106,28 @@ final class NewOrderStaffNotificationTest extends TestCase
         $this->assertSame(2, $first->notifications()->count());
     }
 
+    public function test_cancellation_is_registered_once_and_respects_its_own_subscription(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake([\App\Jobs\ProcessStaffNotificationEvent::class]);
+        \Illuminate\Support\Facades\Event::fake([\App\Events\OrderCancelled::class, \App\Events\OrderStatusChanged::class]);
+        $enabled = $this->staff('manager', ['view orders', 'update orders']);
+        $disabled = $this->staff('manager', ['view orders', 'update orders']);
+        $subscriptions = app(StaffNotificationSubscriptions::class);
+        $code = \App\Services\StaffNotifications\OrderCancelledEvent::CODE;
+        $subscriptions->setEnabled($disabled, $code, false);
+        $this->assertTrue($subscriptions->enabled($disabled, NewOrderEvent::CODE));
+        $order = Order::factory()->create(['status' => 'new']);
+
+        $order->changeStatus(\App\Models\Order\OrderStatus::CANCELLED);
+        $order->changeStatus(\App\Models\Order\OrderStatus::CANCELLED);
+
+        $event = StaffNotificationEvent::where('type', $code)->sole();
+        $this->assertSame(['order_id' => $order->id], $event->payload);
+        app(StaffNotifications::class)->processEvent($event->id);
+        $this->assertSame(1, app(StaffNotificationInbox::class)->unreadCountFor($enabled));
+        $this->assertSame(0, app(StaffNotificationInbox::class)->unreadCountFor($disabled));
+    }
+
     public function test_mail_and_inbox_preferences_are_independent_and_global_opt_out_preserves_history(): void
     {
         $rights = ['view orders', 'update orders'];
