@@ -10,7 +10,10 @@ fixture=tests/Manual/StaffNotificationInboxR05Fixture.php
 cp "$inbox" "$root/inbox.php"
 cp "$order" "$root/order.php"
 fpm_pid= nginx_pid=
+fpm_name=staff-r05-fpm-$
+nginx_name=staff-r05-nginx-$
 cleanup() {
+  docker rm -f "$nginx_name" "$fpm_name" >/dev/null 2>&1 || true
   for pid in "$nginx_pid" "$fpm_pid"; do
     if [[ -n "$pid" ]]; then kill -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
@@ -29,8 +32,9 @@ test -s "$root/fixture.json"
 git rev-parse HEAD > "$output/current.sha"
 {
   php -v
-  php-fpm8.4 -v
-  nginx -v 2>&1
+  docker run --rm --entrypoint php-fpm staff-r05-fpm:ci -v
+  docker run --rm --entrypoint nginx nginx:stable -v 2>&1
+  docker image inspect --format '{{.Id}}' staff-r05-fpm:ci nginx:stable
   nproc
   free -m
   echo 'FPM static workers=12, nginx default FastCGI buffering/client abort; OPcache enabled'
@@ -44,8 +48,6 @@ pid = $root/fpm.pid
 error_log = $root/fpm.log
 daemonize = no
 [www]
-user = $(id -un)
-group = $(id -gn)
 listen = 127.0.0.1:19848
 pm = static
 pm.max_children = 12
@@ -82,9 +84,15 @@ http {
   }
 }
 EOF
-setsid env APP_ENV=local php-fpm8.4 -F -y "$root/fpm.conf" > "$root/fpm-stdout.log" 2>&1 &
+# Use the repository's existing PHP 8.4 FPM image (apt runner has no php8.4-fpm).
+mounts=(-v "$PWD:$PWD" -v "$root:$root" -v "$output:$output")
+env_args=(-e APP_ENV=local)
+for key in APP_LOCALE APP_URL APP_DEBUG DB_CONNECTION DB_HOST DB_PORT DB_DATABASE DB_USERNAME DB_PASSWORD CACHE_STORE CACHE_PREFIX SESSION_DRIVER SESSION_BLOCK_STORE SESSION_SECURE_COOKIE QUEUE_CONNECTION MAIL_MAILER STAFF_NOTIFICATIONS_MAILER STAFF_INBOX_HTTP_PROFILE STAFF_R05_TRACE; do
+  env_args+=(-e "$key")
+done
+setsid docker run --rm --name "$fpm_name" --network host --user "$(id -u):$(id -g)" "${mounts[@]}" "${env_args[@]}" --workdir "$PWD" --entrypoint php-fpm staff-r05-fpm:ci -F -y "$root/fpm.conf" > "$root/fpm-stdout.log" 2>&1 &
 fpm_pid=$!
-setsid nginx -c "$root/nginx.conf" -p "$root" -g 'daemon off;' > "$root/nginx-stdout.log" 2>&1 &
+setsid docker run --rm --name "$nginx_name" --network host --user "$(id -u):$(id -g)" "${mounts[@]}" --entrypoint nginx nginx:stable -c "$root/nginx.conf" -p "$root" -g 'daemon off;' > "$root/nginx-stdout.log" 2>&1 &
 nginx_pid=$!
 if ! curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:19847/up >/dev/null; then
   # Only configuration startup errors, avoid logging requests, sessions or SQL.

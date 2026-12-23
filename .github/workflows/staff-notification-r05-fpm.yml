@@ -80,8 +80,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends php8.4-fpm nginx
+          docker build --tag staff-r05-fpm:ci .
+          docker pull nginx:stable
           php artisan migrate:fresh --force
           php artisan filament:assets
           (cd ../.. && npm ci --no-audit --no-fund)
