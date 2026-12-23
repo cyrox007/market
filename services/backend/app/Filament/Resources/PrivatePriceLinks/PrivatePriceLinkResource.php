@@ -33,7 +33,13 @@ class PrivatePriceLinkResource extends Resource
     public static function canCreate(): bool { return static::canViewAny(); }
     public static function canEdit(\Illuminate\Database\Eloquent\Model $record): bool { return static::canViewAny(); }
     public static function canView(\Illuminate\Database\Eloquent\Model $record): bool { return static::canViewAny(); }
-    public static function canDelete(\Illuminate\Database\Eloquent\Model $record): bool { return (bool) auth()->user()?->hasRole('super_admin'); }
+    public static function canDelete(\Illuminate\Database\Eloquent\Model $record): bool
+    {
+        $user = auth()->user();
+
+        return $user !== null && ($user->hasRole('super_admin')
+            || ($user->hasRole('manager') && $user->can('update private_price_links')));
+    }
 
     public static function form(Schema $schema): Schema
     {
