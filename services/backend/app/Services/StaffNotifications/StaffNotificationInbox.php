@@ -223,6 +223,7 @@ final class StaffNotificationInbox
         $sameTime = (clone $timeline)->where('created_at', $before['created_at'])->where('id', '<', $before['id']);
         $older = (clone $timeline)->where('created_at', '<', $before['created_at']);
         $seek = $connection->query()->fromSub($sameTime->unionAll($older), 'inbox_ranges')
+            ->select(['id', 'created_at'])
             ->orderByDesc('created_at')->orderByDesc('id')->limit(self::BATCH_SIZE);
 
         // LEFT JOIN сохраняет позицию сырого курсора и при пустом отборе
