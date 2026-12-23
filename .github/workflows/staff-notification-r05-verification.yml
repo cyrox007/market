@@ -101,16 +101,24 @@ jobs:
           output=/tmp/staff-r05
           mkdir -p "$output"
           chmod 700 "$root"
-          inbox=app/Services/StaffNotifications/StaffNotificationInbox.php
           fixture=tests/Manual/StaffNotificationInboxR05Fixture.php
-          cp "$inbox" "$root/inbox.current"
-          appdiff=$(git -C ../.. diff --name-only "$base" HEAD -- services/backend/app services/backend/config services/backend/database/migrations services/backend/composer.json services/backend/composer.lock)
+          appdiff=$(git -C ../.. diff --name-only "$base" HEAD -- services/backend/app services/backend/config services/backend/database/migrations services/backend/routes services/backend/composer.json services/backend/composer.lock)
+          sources=()
           if [[ -z "$appdiff" ]]; then
             phases=(same-app-9b4b35d7)
           else
-            # A/B valid only for the scoped service change; never label a
-            # partial source replacement a full baseline.
-            test "$appdiff" = 'services/backend/app/Services/StaffNotifications/StaffNotificationInbox.php'
+            # Restore every changed application file for this scoped A/B.
+            # Reject additional dependencies rather than combining revisions.
+            while IFS= read -r source; do
+              case "$source" in
+                services/backend/app/Services/StaffNotifications/StaffNotificationInbox.php|services/backend/app/Services/StaffNotifications/NewOrderEvent.php|services/backend/app/Models/User.php|services/backend/app/Providers/AppServiceProvider.php) ;;
+                *) echo "Unsupported R05 baseline dependency: $source" >&2; exit 1 ;;
+              esac
+              file=${source#services/backend/}
+              mkdir -p "$root/current/$(dirname "$file")"
+              cp "$file" "$root/current/$file"
+              sources+=("$file")
+            done <<< "$appdiff"
             phases=(baseline current)
           fi
           git rev-parse HEAD > "$output/current.sha"
@@ -127,14 +135,20 @@ jobs:
           }
           cleanup() {
             stop_server
-            cp "$root/inbox.current" "$inbox"
+            for file in "${sources[@]}"; do cp "$root/current/$file" "$file"; done
             rm -rf "$root"
           }
           trap cleanup EXIT
           (umask 077; php "$fixture" seed-r05 > "$root/fixture.json")
           test -s "$root/fixture.json"
           for phase in "${phases[@]}"; do
-            if [[ "$phase" == baseline ]]; then git show "$base:services/backend/$inbox" > "$inbox"; else cp "$root/inbox.current" "$inbox"; fi
+            for file in "${sources[@]}"; do
+              if [[ "$phase" == baseline ]]; then
+                git show "$base:services/backend/$file" > "$file"
+              else
+                cp "$root/current/$file" "$file"
+              fi
+            done
             export STAFF_R05_TRACE="$output/$phase-server.jsonl"
             setsid env APP_ENV=local PHP_CLI_SERVER_WORKERS=12 php -d opcache.enable_cli=0 -S 127.0.0.1:19847 -t public "$fixture" > "$root/server-$phase.log" 2>&1 &
             server_pid=$!
@@ -144,7 +158,7 @@ jobs:
             stop_server
             echo "R05_HTTP_BROWSER_PHASE_PASS $phase"
           done
-          git diff --exit-code -- "$inbox"
+          git diff --exit-code -- app config database/migrations routes composer.json composer.lock
       - name: Evidence (only synthetic statistics, no cookies/session IDs)
         if: always()
         uses: actions/upload-artifact@v4
