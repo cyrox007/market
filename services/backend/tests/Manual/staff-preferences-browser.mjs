@@ -339,10 +339,19 @@ async function lockSession(cookie) {
     lockExit = once(lockHolder, 'exit');
     const ready = deferred();
     let data = '';
+    let waitLogged = false;
     lockHolder.stdout.setEncoding('utf8').on('data', chunk => {
         data += chunk;
+        const waited = data.match(/WAIT (\{[^\n]+\})\n/);
+        if (waited && !waitLogged) {
+            waitLogged = true;
+            console.log('N05_LOCK_WAIT', JSON.stringify(JSON.parse(waited[1])));
+        }
         const matched = data.match(/READY ([a-f0-9]{64})\n/);
-        if (matched) { lockProof = matched[1]; ready.resolve(); }
+        if (matched) {
+            lockProof = matched[1];
+            ready.resolve();
+        }
     });
     let failure = '';
     lockHolder.stderr.setEncoding('utf8').on('data', chunk => { failure += chunk; });

@@ -106,7 +106,24 @@ if ($operation === 'probe-lock-cookie') {
 }
 $lock = Cache::lock($lockKey, 15);
 if (! $lock->get()) {
-    throw new RuntimeException('Не удалось занять блокировку тестовой сессии.');
+    if ($operation !== 'lock-cookie') {
+        throw new RuntimeException('Не удалось занять блокировку тестовой сессии.');
+    }
+    // В N05 реальный POST уже перехвачен до сервера. Предыдущий
+    // независимый запрос может ещё владеть lock, а SQLite — не дать
+    // немедленно вставить новый. Ждём обычного освобождения через тот
+    // же контракт Laravel Lock, не удаляем lock и не меняем тайм-аут
+    // приложения; проверяем точного владельца отдельным probe ниже.
+    $connection = config('cache.stores.database.lock_connection') ?: config('cache.stores.database.connection');
+    $previous = DB::connection($connection)->table(config('cache.stores.database.lock_table') ?: 'cache_locks')
+        ->where('key', Cache::getStore()->getPrefix().$lockKey)->first(['expiration']);
+    $remaining = $previous ? max(0, (int) $previous->expiration - time()) : null;
+    echo 'WAIT '.json_encode(['lock_present' => $previous !== null, 'remaining_seconds' => $remaining], JSON_THROW_ON_ERROR).PHP_EOL;
+    fflush(STDOUT);
+    if ($remaining !== null && $remaining <= 4) {
+        throw new RuntimeException('Прежняя блокировка близка к истечению; тест не должен ждать её TTL.');
+    }
+    $lock->betweenBlockedAttemptsSleepFor(50)->block(3);
 }
 try {
     echo "READY ".$proof($lock->owner())."\n";
