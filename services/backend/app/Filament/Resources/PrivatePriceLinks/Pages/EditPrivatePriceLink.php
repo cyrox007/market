@@ -1,18 +1,39 @@
 <?php
+
 namespace App\Filament\Resources\PrivatePriceLinks\Pages;
-class EditPrivatePriceLink extends \App\Filament\Resources\Pages\EditRecord
+
+use App\Filament\Resources\Pages\EditRecord;
+use App\Filament\Resources\PrivatePriceLinks\PrivatePriceLinkResource;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
+
+class EditPrivatePriceLink extends EditRecord
 {
-    protected static string $resource = \App\Filament\Resources\PrivatePriceLinks\PrivatePriceLinkResource::class;
-    protected function getHeaderActions(): array
+    protected static string $resource = PrivatePriceLinkResource::class;
+
+    protected bool $rotateLinkOnSave = false;
+
+    public function saveAndRotateLink(): void
     {
-        return [\Filament\Actions\Action::make('rotate_link')->label('Выпустить новую ссылку')->requiresConfirmation()
-            ->modalDescription('Прежняя ссылка перестанет действовать. Новая останется доступна на этой странице.')
-            ->authorize(fn (): bool => \App\Filament\Resources\PrivatePriceLinks\PrivatePriceLinkResource::canEdit($this->record))
-            ->action(function (): void {
-                $url = url('/offer/'.$this->record->rotateToken());
-                $this->record->refresh();
-                $this->fillForm();
-                \Filament\Notifications\Notification::make()->title('Новая ссылка готова')->body($url)->persistent()->success()->send();
-            })];
+        $this->rotateLinkOnSave = true;
+        try {
+            $this->saveAndStay();
+        } finally {
+            $this->rotateLinkOnSave = false;
+        }
+    }
+
+    protected function handleRecordUpdate(Model $record, array $data): Model
+    {
+        if (! $this->rotateLinkOnSave) {
+            return parent::handleRecordUpdate($record, $data);
+        }
+
+        return DB::transaction(function () use ($record, $data): Model {
+            $updated = parent::handleRecordUpdate($record, $data);
+            $updated->rotateToken();
+
+            return $updated;
+        });
     }
 }
