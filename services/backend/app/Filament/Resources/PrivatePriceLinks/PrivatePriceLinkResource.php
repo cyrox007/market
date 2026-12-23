@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\PrivatePriceLinks;
 
 use App\Models\Pricing\PrivatePriceLink;
+use App\Models\Product\Product;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -43,8 +44,18 @@ class PrivatePriceLinkResource extends Resource
             TextInput::make('name')->label('Название объявления')->required()->maxLength(255),
             Select::make('product_id')->label('Товар / торговое предложение')->relationship('product', 'name',
                 modifyQueryUsing: fn (\Illuminate\Database\Eloquent\Builder $query) => $query->where('state', 'active')
-                    ->where(fn ($query) => $query->whereNull('is_variable')->orWhere('is_variable', false)))
-                ->searchable(['name', 'sku'])->required(),
+                    ->where(fn ($query) => $query->whereNull('is_variable')->orWhere('is_variable', false))
+                    ->with('media'))
+                ->searchable(['name', 'sku', 'external_id'])
+                ->searchPrompt('Введите название, SKU или код 1С')
+                ->searchingMessage('Ищем товары…')
+                ->allowHtml()
+                ->getOptionLabelFromRecordUsing(fn (Product $record): string => view(
+                    'filament.forms.private-price-product-option',
+                    ['product' => $record],
+                )->render())
+                ->belowContent(fn () => view('filament.forms.private-price-product-loading'))
+                ->required(),
             TextInput::make('price')->label('Цена по ссылке')->numeric()->minValue(0.01)->required()->prefix('₽'),
             Toggle::make('is_active')->label('Ссылка активна')->default(true),
             DateTimePicker::make('starts_at')->label('Начало действия'),
