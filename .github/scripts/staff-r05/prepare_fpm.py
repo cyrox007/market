@@ -131,6 +131,11 @@ s = replace_once(s, "        $orders = self::orderScope()", "        if (functio
 # Compare the actual candidate with the same code with the scope disabled.
 # Both use the same validation, Gate and ORM path.
 if "--baseline" in sys.argv:
+    provider = Path("app/Providers/AppServiceProvider.php")
+    p = provider.read_text()
+    p = replace_once(p, "        Gate::policy(Order::class, \\App\\Policies\\OrderPolicy::class);\n", "")
+    p = replace_once(p, "$user->hasSuperAdminRole()", "$user->hasRole('super_admin')")
+    provider.write_text(p)
     s = replace_once(s, "        return $user->withPermissionDefinitions(fn () => $events->filter(function ($event) use ($orders, $user): bool {",
         "        return $events->filter(function ($event) use ($orders, $user): bool {")
     s = replace_once(s, "        })->keys()->all());", "        })->keys()->all();")
@@ -177,6 +182,14 @@ js = replace_once(js, "    }));\n    for(const entry of active)", "    })]);\n  
 js = replace_once(js, "        assert.equal(state.count,expected,'Badge must retain exact prior count on transport failure.');", """        assert([expected,initialExpected].includes(state.count),'Badge must retain last exact count on transport failure.');
         if (entry.records.some(row=>row.controlled && row.count===expected)) assert.equal(state.count,expected);""")
 js = replace_once(js, "        const probe=await browserStaff(fixture.actors[0],4);", "        history('light');\n        const probe=await browserStaff(fixture.actors[0],4);\n        history('heavy');")
+js = replace_once(js, "        if(tags.every(tag=>trace.some(t=>t.tag===tag&&t.phase===phase))) return true;", """        // A browser abort can occur before nginx delivers the request to PHP.
+        // Only requests with a recorded PHP start can have a PHP shutdown.
+        const relevant=phase==='shutdown' ? tags.filter(tag=>trace.some(t=>t.tag===tag&&t.phase==='start')) : tags;
+        if(relevant.every(tag=>trace.some(t=>t.tag===tag&&t.phase===phase))) return true;""")
+js = replace_once(js, "    if(wanted.every(tag=>trace.some(t=>t.tag===tag&&t.phase==='shutdown')))break;", """    const started=wanted.filter(tag=>trace.some(t=>t.tag===tag&&t.phase==='start'));
+    if(started.every(tag=>trace.some(t=>t.tag===tag&&t.phase==='shutdown')))break;""")
+js = replace_once(js, "    one.shutdown_observed=one.trace.some(t=>t.phase==='shutdown');", """    one.handler_started=one.trace.some(t=>t.phase==='start');
+    one.shutdown_observed=one.trace.some(t=>t.phase==='shutdown');""")
 js = replace_once(js, "} finally {\n    await Promise.all(browserInstances.map(b=>b.close().catch(()=>{})));", "} finally {\n    await Promise.all(browserInstances.map(b=>b.close().catch(()=>{})));\n    history('heavy');")
 js = replace_once(js, "four independent foreground browser processes, real refreshBadge", "four real foreground browser tabs established before synthetic backlog becomes unread, real refreshBadge")
 browser.with_name("browser_fpm.generated.mjs").write_text(js)

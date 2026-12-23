@@ -9,7 +9,7 @@ order=app/Services/StaffNotifications/NewOrderEvent.php
 fixture=tests/Manual/StaffNotificationInboxR05Fixture.php
 cp "$inbox" "$root/inbox.php"
 cp "$order" "$root/order.php"
-profile_files=(app/Models/User.php vendor/spatie/laravel-permission/src/PermissionRegistrar.php vendor/spatie/laravel-permission/src/Traits/HasPermissions.php vendor/spatie/laravel-permission/src/Traits/HasRoles.php vendor/laravel/framework/src/Illuminate/Auth/Access/Gate.php)
+profile_files=(app/Models/User.php app/Providers/AppServiceProvider.php vendor/spatie/laravel-permission/src/PermissionRegistrar.php vendor/spatie/laravel-permission/src/Traits/HasPermissions.php vendor/spatie/laravel-permission/src/Traits/HasRoles.php vendor/laravel/framework/src/Illuminate/Auth/Access/Gate.php)
 for i in "${!profile_files[@]}"; do cp "${profile_files[$i]}" "$root/source-$i.php"; done
 fpm_pid= nginx_pid= status_pid=
 fpm_name=staff-r05-fpm-ci
@@ -226,13 +226,14 @@ stop_server
 echo "R05_FPM_VARIANT_COMPLETE $variant"
 done
 restore_sources
-git diff --exit-code -- "$inbox" "$order" app/Models/User.php
+git diff --exit-code -- "$inbox" "$order" app/Models/User.php app/Providers/AppServiceProvider.php
 python3 - "$output" <<'PY'
 import json,sys
 from pathlib import Path
 out=Path(sys.argv[1])
 bad=[]
 lookup_counts={}
+grant_counts={}
 for phase in ('baseline','candidate'):
     status=[json.loads(line) for line in (out/phase/'fpm-status.jsonl').read_text().splitlines()]
     assert any('active processes' in row for row in status), 'FPM status listener returned no metrics'
@@ -245,6 +246,7 @@ for phase in ('baseline','candidate'):
     matrix=profile['matrix']
     bad.extend([{'phase':phase,'tag':r['tag'],'status':r['status']} for r in profile['admin_controls'] if r['status']!=(201 if 'checkout' in r['tag'] else 200)])
     lookup_counts[phase]=[]
+    grant_counts[phase]=[]
     for group in matrix:
         for row in group['samples']:
             if row['status'] != 200 or (phase=='candidate' and (group['history']<100000 or group['workers']<10) and row['ms']>=8000):
@@ -252,6 +254,7 @@ for phase in ('baseline','candidate'):
             if group['history']==100000 and group['workers']==1:
                 handled=next((event for event in row['server'] if event['phase']=='handled'), {})
                 lookup_counts[phase].append(handled.get('stages', {}).get('permission_lookup', {}).get('calls', 0))
+                grant_counts[phase].append(handled.get('stages', {}).get('check_permission', {}).get('calls', 0))
     if phase=='candidate':
         browser=json.loads((out/phase/'browser.json').read_text())
         for tab in browser['results']:
@@ -259,11 +262,13 @@ for phase in ('baseline','candidate'):
             controlled=[r for r in tab['polls'] if r['controlled']]
             if not controlled or any(r.get('status')!=200 or r.get('count')!=browser['expected'] or r.get('failure') for r in controlled):
                 bad.append({'phase':phase,'tag':'browser-'+str(tab['index']),'reason':'controlled polling failed'})
-print(json.dumps({'acceptance_failures':bad,'100k_single_metadata_lookup_calls':lookup_counts}))
+print(json.dumps({'acceptance_failures':bad,'100k_single_metadata_lookup_calls':lookup_counts,'100k_single_native_grant_calls':grant_counts}))
 # Do not hide FPM errors as a passing verification.
 assert not bad
 assert len(lookup_counts['baseline'])==len(lookup_counts['candidate'])==3
 assert 0 < sum(lookup_counts['candidate']) < sum(lookup_counts['baseline']) / 2
+assert len(grant_counts['baseline'])==len(grant_counts['candidate'])==3
+assert 0 < sum(grant_counts['candidate']) < sum(grant_counts['baseline']) / 2
 PY
 test "$failed" -eq 0
 echo R05_FPM_ACL_AB_COMPLETE

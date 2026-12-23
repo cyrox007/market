@@ -336,6 +336,26 @@ final class NewOrderStaffNotificationTest extends TestCase
         $this->assertSame([1], $type->allowedEventIds($staff->fresh(), $events));
     }
 
+    public function test_batch_does_not_reuse_a_grant_after_callbacks_change_user_permissions(): void
+    {
+        $staff = $this->staff('manager', ['view orders', 'update orders']);
+        $orders = Order::factory()->count(3)->create();
+        $events = $orders->mapWithKeys(fn ($order) => [$order->id => new StaffNotificationEvent(['payload' => ['order_id' => $order->id]])]);
+        Gate::before(static function ($user, $ability, $arguments) use ($orders): ?bool {
+            if ($ability === 'update' && ($arguments[0] ?? null) instanceof Order) {
+                if ($arguments[0]->is($orders[1])) {
+                    $user->revokePermissionTo('update orders');
+                } elseif ($arguments[0]->is($orders[2])) {
+                    $user->givePermissionTo('update orders');
+                }
+            }
+
+            return null;
+        });
+
+        $this->assertSame([$orders[0]->id, $orders[2]->id], app(NewOrderEvent::class)->allowedEventIds($staff->fresh(), $events));
+    }
+
     public function test_center_uses_current_order_policy_and_self_subscription(): void
     {
         Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
