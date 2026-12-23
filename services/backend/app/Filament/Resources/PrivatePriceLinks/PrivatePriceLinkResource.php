@@ -3,10 +3,14 @@
 namespace App\Filament\Resources\PrivatePriceLinks;
 
 use App\Models\Pricing\PrivatePriceLink;
+use Filament\Actions\DeleteAction;
+use Filament\Actions\EditAction;
+use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Table;
@@ -27,6 +31,7 @@ class PrivatePriceLinkResource extends Resource
     }
     public static function canCreate(): bool { return static::canViewAny(); }
     public static function canEdit(\Illuminate\Database\Eloquent\Model $record): bool { return static::canViewAny(); }
+    public static function canView(\Illuminate\Database\Eloquent\Model $record): bool { return static::canViewAny(); }
     public static function canDelete(\Illuminate\Database\Eloquent\Model $record): bool { return (bool) auth()->user()?->hasRole('super_admin'); }
 
     public static function form(Schema $schema): Schema
@@ -56,15 +61,27 @@ class PrivatePriceLinkResource extends Resource
             \Filament\Tables\Columns\IconColumn::make('is_active')->label('Активна')->boolean(),
             \Filament\Tables\Columns\TextColumn::make('expires_at')->label('До')->dateTime(),
         ])->recordActions([
-            \Filament\Actions\EditAction::make(),
-            \Filament\Actions\Action::make('link')->label('Выпустить новую ссылку')->requiresConfirmation()
-                ->modalDescription('Предыдущая ссылка и доступ по ней перестанут действовать. Новую ссылку сохраните из уведомления.')
-                ->authorize(fn (PrivatePriceLink $record): bool => static::canEdit($record))
-                ->action(function (PrivatePriceLink $record): void {
-                    $url = url('/offer/'.$record->rotateToken());
-                    \Filament\Notifications\Notification::make()->title('Новая ссылка')->body($url)->persistent()->success()->send();
-                }),
+            ViewAction::make(),
+            EditAction::make(),
+            DeleteAction::make()
+                ->authorize(fn (PrivatePriceLink $record): bool => static::canDelete($record))
+                ->modalDescription('Предложение будет удалено. Доступ по ссылке прекратится.'),
         ]);
+    }
+
+    public static function infolist(Schema $schema): Schema
+    {
+        return $schema->components([
+            TextEntry::make('name')->label('Объявление'),
+            TextEntry::make('product.sku')->label('SKU'),
+            TextEntry::make('price')->label('Цена по ссылке')->money('RUB'),
+            TextEntry::make('expires_at')->label('Окончание действия')->dateTime(),
+            TextEntry::make('share_url')->label('Ссылка для объявления')
+                ->state(fn (PrivatePriceLink $record): ?string => $record->shareUrl())
+                ->placeholder('Ссылка недоступна. Выпустите новую в окне редактирования.')
+                ->copyable(fn (PrivatePriceLink $record): bool => filled($record->shareUrl()))
+                ->columnSpanFull(),
+        ])->columns(2);
     }
 
     public static function getPages(): array
