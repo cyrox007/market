@@ -126,6 +126,11 @@
     padding-bottom: 0.75rem !important;
 }
 
+#staff-notifications-center .fi-modal-header.fi-sticky > .fi-modal-close-btn {
+    top: 50%;
+    translate: 0 -50%;
+}
+
 .fi-modal:not(.fi-width-screen) .fi-modal-window .fi-modal-footer.fi-sticky {
     padding-top: 0.625rem !important;
     padding-bottom: 0.625rem !important;
