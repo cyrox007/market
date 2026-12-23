@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
+assert.equal(process.env.STAFF_INBOX_HTTP_PROFILE,'1');
+const origin='http://127.0.0.1:19847';
+const fixture=JSON.parse(readFileSync(process.argv[2],'utf8'));
+const output=process.argv[3], traceFile=process.env.STAFF_R05_TRACE;
+const expected=fixture.expected;
+const now=()=>Number(process.hrtime.bigint());
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const browserInstances=[];
+const results=[];
+const failures=[];
+
+function readTrace() {
+    if (!existsSync(traceFile)) return [];
+    return readFileSync(traceFile,'utf8').trim().split('\n').filter(Boolean).flatMap(line=>{
+        try { return [JSON.parse(line)]; } catch { return []; }
+    });
+}
+function safeReason(reason) {
+    return /^net::ERR_[A-Z_]{1,60}$/.test(reason??'')?reason:'other';
+}
+async function browserStaff(actor,index) {
+    // Separate real Chromium instances; each has one foreground page.
+    const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
+    browserInstances.push(browser);
+    const context=await browser.newContext({viewport:{width:1440,height:950}});
+    const equal=actor.cookie.indexOf('=');
+    await context.addCookies([{name:actor.cookie.slice(0,equal),value:actor.cookie.slice(equal+1),url:origin,httpOnly:true,sameSite:'Lax'}]);
+    const page=await context.newPage();
+    const records=[],requests=new Map(),reads=[];
+    const result={index,nav:{},polls:records};
+    results.push(result);
+    let seq=0, controlled=false;
+    await page.route('**/office/staff-notifications/unread',async route=>{
+        const tag='browser-'+index+'-poll-'+(++seq);
+        const item={tag,controlled,start_ns:now()};
+        records.push(item);
+        requests.set(route.request(),item);
+        await route.continue({headers:{...await route.request().allHeaders(),'X-Staff-R05-Request':tag}});
+    });
+    const target='/office/products/'+fixture.product+'/edit';
+    await page.route('**'+target,async route=>{
+        await route.continue({headers:{...await route.request().allHeaders(),'X-Staff-R05-Request':'browser-'+index+'-nav'}});
+    });
+    page.on('response',response=>{
+        const item=requests.get(response.request());
+        if (!item) return;
+        item.status=response.status();
+        item.finish_ns=now();
+        if (item.status===200) reads.push(response.json().then(body=>{
+            item.count=body.count;
+            assert.equal(body.count,expected,'Changed exact ACL count in browser response.');
+        },()=>{item.bodyUnavailable=true;}));
+    });
+    page.on('requestfailed',request=>{
+        const item=requests.get(request);
+        if (!item) return;
+        item.failure=safeReason(request.failure()?.errorText);
+        item.finish_ns=now();
+    });
+    const started=now();
+    const nav=await page.goto(origin+target,{waitUntil:'domcontentloaded',timeout:90000}); // measurement, not an app timeout
+    result.nav={start_ns:started,finish_ns:now(),status:nav?.status(),path:new URL(page.url()).pathname};
+    assert.equal(result.nav.status,200);
+    assert.equal(result.nav.path,target,'Expected authenticated real admin page, not login.');
+    await page.bringToFront();
+    await page.waitForFunction(count=>{
+        const pageRoot=document.querySelector('[data-unread-endpoint]');
+        const state=pageRoot&&window.Alpine?.$data(pageRoot);
+        return document.visibilityState==='visible' && state?.interval!=null
+            && state.request===null && state.count===count;
+    },expected,{timeout:90000,polling:50});
+    result.nav.ready_ns=now();
+    return {page,result,records,reads,activate:()=>{controlled=true;}};
+}
+try {
+    const active=await Promise.all(fixture.actors.slice(0,2).map(browserStaff));
+    // Invoke the exact component method called by its real 30s interval.
+    // No fake clock, stub response or timeout manipulation.
+    for(const entry of active) {
+        await entry.page.waitForFunction(()=>{
+            const root=document.querySelector('[data-unread-endpoint]');
+            const state=root&&window.Alpine?.$data(root);
+            return document.visibilityState==='visible' && state?.interval!=null && state.request===null;
+        },undefined,{timeout:90000,polling:50});
+        entry.activate();
+    }
+    await Promise.all(active.map(async entry=>{
+        const started=now();
+        const state=await entry.page.evaluate(async()=>{
+            const root=document.querySelector('[data-unread-endpoint]');
+            const alpine=window.Alpine.$data(root);
+            await alpine.refreshBadge();
+            return {count:alpine.count, request:alpine.request!==null, visible:document.visibilityState, blocked:alpine.blocked};
+        });
+        entry.result.pollMethod={start_ns:started,finish_ns:now(),state};
+        assert.equal(state.count,expected,'Badge must retain exact prior count on transport failure.');
+        assert.equal(state.request,false);
+        assert.equal(state.visible,'visible');
+        assert.equal(state.blocked,null);
+    }));
+    for(const entry of active) {
+        await Promise.all(entry.reads);
+        assert(entry.records.some(row=>row.controlled),'Actual browser polling request absent.');
+    }
+} catch(error) {
+    failures.push({name:error.name,message:String(error.message).slice(0,250)});
+} finally {
+    await Promise.all(browserInstances.map(b=>b.close().catch(()=>{})));
+}
+// A cancelled browser fetch can leave PHP executing after the browser stops
+// waiting. Correlate monotonic timestamps with the real PHP worker trace.
+const wanted=results.flatMap(x=>x.polls).map(x=>x.tag);
+const until=Date.now()+90000;
+let trace=[];
+do {
+    trace=readTrace();
+    if(wanted.every(tag=>trace.some(t=>t.tag===tag&&t.phase==='shutdown')))break;
+    await pause(500);
+} while(Date.now()<until);
+const report={scope:'actual Chromium authenticated Filament; two independent foreground browser processes, real refreshBadge method and unchanged production 8s timeout',expected,results,failures,
+    server:wanted.map(tag=>({tag,trace:trace.filter(t=>t.tag===tag)}))};
+for(const one of report.server) {
+    const client=results.flatMap(x=>x.polls).find(x=>x.tag===one.tag);
+    const handled=one.trace.find(x=>x.phase==='handled');
+    one.handler_after_client_finish_ms=handled&&client.finish_ns?Math.max(0,(handled.handle_finish_ns-client.finish_ns)/1e6):null;
+    one.shutdown_observed=one.trace.some(t=>t.phase==='shutdown');
+}
+writeFileSync(output,JSON.stringify(report,null,2)+'\n');
+console.log(JSON.stringify(report));
+assert.deepEqual(failures,[],'Browser harness or auth/ACL assertion failed.');

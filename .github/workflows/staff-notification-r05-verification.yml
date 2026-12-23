@@ -1,0 +1,322 @@
+name: Staff notifications R05-R07 targeted verification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/staff-notification-r05-verification.yml'
+      - '.github/scripts/staff-r05/**'
+      - 'services/backend/app/Services/StaffNotifications/**'
+      - 'services/backend/resources/views/livewire/staff-notification-center.blade.php'
+      - 'services/backend/tests/Manual/StaffNotificationInboxHttpFixture.php'
+      - 'services/backend/tests/Manual/StaffNotificationRecoveryBenchmark.php'
+      - 'services/backend/tests/Manual/staff-notification-center-browser.mjs'
+      - 'services/backend/tests/Manual/staff-preferences-browser.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staff-r05-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inbox-live:
+    if: github.head_ref == 'feature/n06-staff-notification-reliability' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    # Только лабораторный бюджет: браузерный timeout 8s неизменён.
+    timeout-minutes: 18
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=3s --health-retries=10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      APP_LOCALE: ru
+      APP_URL: http://127.0.0.1:19847
+      APP_DEBUG: 'false'
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: database
+      CACHE_PREFIX: 'staff-r05:'
+      SESSION_DRIVER: database
+      SESSION_BLOCK_STORE: database
+      SESSION_SECURE_COOKIE: 'false'
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+      STAFF_INBOX_HTTP_PROFILE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Подготовка Chromium и точной MySQL fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          php artisan migrate:fresh --force
+          php artisan filament:assets
+          (cd ../.. && npm ci --no-audit --no-fund)
+          npm run build --workspaces=false
+          npm install --prefix "$RUNNER_TEMP/staff-r05-browser" --no-audit --no-fund --save-exact playwright@1.58.2
+          python3 ../../.github/scripts/staff-r05/prepare.py http
+          php -l tests/Manual/StaffNotificationInboxR05Fixture.php
+          node --check ../../.github/scripts/staff-r05/browser.mjs
+      - name: Настоящие HTTP, Chromium, 100k, конкурентный polling и административные операции
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=9b4b35d7adb3637b2c4b4c2c44d3eb3cab487a08
+          git fetch --no-tags --depth=1 origin "$base"
+          root=$(mktemp -d)
+          output=/tmp/staff-r05
+          mkdir -p "$output"
+          chmod 700 "$root"
+          inbox=app/Services/StaffNotifications/StaffNotificationInbox.php
+          fixture=tests/Manual/StaffNotificationInboxR05Fixture.php
+          cp "$inbox" "$root/inbox.current"
+          appdiff=$(git -C ../.. diff --name-only "$base" HEAD -- services/backend/app services/backend/config services/backend/database/migrations services/backend/composer.json services/backend/composer.lock)
+          if [[ -z "$appdiff" ]]; then
+            phases=(same-app-9b4b35d7)
+          else
+            # A/B valid only for the scoped service change; never label a
+            # partial source replacement a full baseline.
+            test "$appdiff" = 'services/backend/app/Services/StaffNotifications/StaffNotificationInbox.php'
+            phases=(baseline current)
+          fi
+          git rev-parse HEAD > "$output/current.sha"
+          printf '%s\n' "$base" > "$output/baseline.sha"
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/staff-r05-browser/node_modules/playwright/index.mjs"
+          export CHROME_BIN="$(command -v google-chrome)"
+          server_pid=
+          stop_server() {
+            if [[ -n "$server_pid" ]]; then
+              kill -- "-$server_pid" 2>/dev/null || true
+              wait "$server_pid" 2>/dev/null || true
+              server_pid=
+            fi
+          }
+          cleanup() {
+            stop_server
+            cp "$root/inbox.current" "$inbox"
+            rm -rf "$root"
+          }
+          trap cleanup EXIT
+          (umask 077; php "$fixture" seed-r05 > "$root/fixture.json")
+          test -s "$root/fixture.json"
+          for phase in "${phases[@]}"; do
+            if [[ "$phase" == baseline ]]; then git show "$base:services/backend/$inbox" > "$inbox"; else cp "$root/inbox.current" "$inbox"; fi
+            export STAFF_R05_TRACE="$output/$phase-server.jsonl"
+            setsid env PHP_CLI_SERVER_WORKERS=12 php -d opcache.enable_cli=0 -S 127.0.0.1:19847 -t public "$fixture" > "$root/server-$phase.log" 2>&1 &
+            server_pid=$!
+            curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:19847/up >/dev/null
+            python3 ../../.github/scripts/staff-r05/http.py "$root/fixture.json" "$output/$phase-http.json"
+            node ../../.github/scripts/staff-r05/browser.mjs "$root/fixture.json" "$output/$phase-browser.json"
+            stop_server
+            echo "R05_HTTP_BROWSER_PHASE_PASS $phase"
+          done
+          git diff --exit-code -- "$inbox"
+      - name: Evidence (only synthetic statistics, no cookies/session IDs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-r05-http-browser-100k
+          path: /tmp/staff-r05/
+          if-no-files-found: warn
+
+  browser-repeat:
+    if: github.head_ref == 'feature/n06-staff-notification-reliability' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        repeat: [1, 2, 3]
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=3s --health-retries=10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      ADMIN_SESSION_BROWSER_SMOKE: '1'
+      STAFF_PREFERENCES_SMOKE: '1'
+      APP_ENV: local
+      APP_LOCALE: ru
+      APP_URL: http://127.0.0.1:19845
+      DB_CONNECTION: sqlite
+      SESSION_DRIVER: database
+      CACHE_STORE: database
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+      ACTIVITY_AUDIT_ENABLED: 'true'
+      OPERATOR_DIAGNOSTICS_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Независимый стенд и целевые реальные N02/N05
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DB_DATABASE="$RUNNER_TEMP/market-admin-session-smoke.sqlite"
+          export OPERATOR_DIAGNOSTICS_UNTIL="$(date -u -d '+30 minutes' +%FT%TZ)"
+          touch "$DB_DATABASE"
+          php artisan migrate --force
+          php artisan filament:assets
+          (cd ../.. && npm ci --no-audit --no-fund)
+          npm run build --workspaces=false
+          npm install --prefix "$RUNNER_TEMP/admin-browser" --no-audit --no-fund --save-exact playwright@1.58.2
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/admin-browser/node_modules/playwright/index.mjs"
+          export CHROME_BIN="$(command -v google-chrome)"
+          export STAFF_SMOKE_OVERLAP_DIR="$RUNNER_TEMP/market-staff-overlap"
+          mkdir "$STAFF_SMOKE_OVERLAP_DIR"
+          mkdir -p /tmp/staff-r06
+          php tests/Manual/AdminSessionBrowserFixture.php seed >/dev/null
+          setsid env PHP_CLI_SERVER_WORKERS=2 php -S 127.0.0.1:19845 -t public tests/Manual/StaffNotificationCenterBrowserFixture.php >"$RUNNER_TEMP/staff-r06-server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill -- "-$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:19845/up >/dev/null
+          failed=0
+          if ! STAFF_BROWSER_SCENARIO=4 node tests/Manual/staff-notification-center-browser.mjs 2>&1 | tee /tmp/staff-r06/n02.log; then failed=1; fi
+          # Each job is a fresh database and runner; N05 uses its existing seed/auth.
+          php artisan cache:clear
+          if ! node tests/Manual/staff-preferences-browser.mjs 2>&1 | tee /tmp/staff-r06/n05.log; then failed=1; fi
+          test "$failed" -eq 0
+          echo "R06_INDEPENDENT_BROWSER_PASS ${{ matrix.repeat }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staff-r06-browser-${{ matrix.repeat }}
+          path: |
+            /tmp/staff-r06/
+            /tmp/staff-notifications-browser/
+          if-no-files-found: warn
+
+  recovery-target:
+    if: github.head_ref == 'feature/n06-staff-notification-reliability' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - size: M
+            mode: redis
+          - size: XL
+            mode: database
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=3s --health-retries=10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: database
+      CACHE_PREFIX: 'staff-r07:'
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: database
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+      N06_RECOVERY_BENCH: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo, redis
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Сопоставимые точечные cold M Redis100/550 и warm XL DB500
+        shell: bash
+        run: |
+          set -euo pipefail
+          php artisan migrate:fresh --force
+          base=97cdd1ad1289717dfb5bce82d80e961d555d54f1
+          git fetch --no-tags --depth=1 origin "$base"
+          mkdir -p /tmp/staff-r07/baseline
+          for path in app/Services/StaffNotifications/StaffNotifications.php app/Console/Commands/RecoverStaffNotifications.php app/Services/StaffNotifications/StaffNotificationRecoveryStatus.php; do
+            git show "$base:services/backend/$path" > "/tmp/staff-r07/baseline/$(basename "$path")"
+          done
+          git rev-parse HEAD > /tmp/staff-r07/current.sha
+          printf '%s\n' "$base" > /tmp/staff-r07/baseline.sha
+          export N06_BENCH_VARIANTS='{"N06-R01":"/tmp/staff-r07/baseline","N06-R02":""}'
+          python3 ../../.github/scripts/staff-r05/prepare.py recovery
+          php -l tests/Manual/StaffNotificationRecoveryBenchmarkR07.php
+          php tests/Manual/StaffNotificationRecoveryBenchmarkR07.php "${{ matrix.size }}" "${{ matrix.mode }}" | tee /tmp/staff-r07/recovery.ndjson
+          grep -Fxq N06_R02_RECOVERY_BENCH_PASS /tmp/staff-r07/recovery.ndjson
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staff-r07-${{ matrix.size }}-${{ matrix.mode }}
+          path: /tmp/staff-r07/
+          if-no-files-found: warn
