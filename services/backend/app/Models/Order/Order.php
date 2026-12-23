@@ -354,7 +354,7 @@ class Order extends Model implements Payable
         $this->status = $status->value;
         $this->save();
 
-        $this->statusHistory()->create([
+        $transition = $this->statusHistory()->create([
             'status' => $status->value,
             'comment' => $comment,
             'user_id' => $userId,
@@ -370,6 +370,22 @@ class Order extends Model implements Payable
 
         // Возврат остатков при отмене (слушатель HandleOrderCancelled)
         if ($status === OrderStatus::CANCELLED) {
+            $notifications = app(\App\Services\StaffNotifications\StaffNotifications::class);
+            $eventId = $notifications->register(
+                \App\Services\StaffNotifications\OrderCancelledEvent::CODE,
+                $this->id.'-'.$transition->id,
+                ['order_id' => (int) $this->id],
+            )->id;
+            \Illuminate\Support\Facades\DB::afterCommit(static function () use ($notifications, $eventId): void {
+                try {
+                    \App\Jobs\ProcessStaffNotificationEvent::dispatch($eventId);
+                } catch (\Throwable $failure) {
+                    $notifications->recordEventQueueFailure($eventId);
+                    logger()->warning('Не удалось поставить служебное событие в очередь', [
+                        'id' => $eventId, 'failure_type' => $failure::class,
+                    ]);
+                }
+            });
             event(new OrderCancelled($this));
             app(\App\Services\Order\OrderRefundTasks::class)->ensure($this);
         }

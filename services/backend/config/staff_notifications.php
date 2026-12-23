@@ -12,6 +12,7 @@ return [
 
     'events' => [
         \App\Services\StaffNotifications\NewOrderEvent::CODE => \App\Services\StaffNotifications\NewOrderEvent::class,
+        \App\Services\StaffNotifications\OrderCancelledEvent::CODE => \App\Services\StaffNotifications\OrderCancelledEvent::class,
     ],
     'channels' => [
         'mail' => \App\Services\StaffNotifications\MailDeliveryChannel::class,

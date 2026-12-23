@@ -1,7 +1,7 @@
 <x-filament-panels::page>
     <div
         data-testid="staff-preferences"
-        class="space-y-6"
+        class="space-y-3"
         x-data="{
             error: '',
             unhook: null,
@@ -48,13 +48,13 @@
             Сохранение…
         </div>
 
-        <fieldset wire:loading.attr="disabled" class="min-w-0 space-y-6" aria-label="Персональные подписки">
+        <fieldset wire:loading.attr="disabled" class="min-w-0 space-y-3" aria-label="Персональные подписки">
             @forelse ($categories as $category => $events)
                 <x-filament::section :heading="$category">
-                    <div class="space-y-6">
+                    <div class="grid gap-3 xl:grid-cols-2">
                         @foreach ($events as $code => $event)
                             <article wire:key="staff-preferences-event-{{ $code }}" data-testid="staff-preferences-card-{{ $code }}"
-                                     class="space-y-4 rounded-lg border border-gray-200 p-4 dark:border-white/10">
+                                     class="space-y-2 rounded-lg border border-gray-200 p-3 dark:border-white/10">
                                 <header>
                                     <h2 class="font-semibold">{{ $event['title'] }}</h2>
                                     @if (filled($event['description']))
@@ -62,7 +62,7 @@
                                     @endif
                                 </header>
 
-                                <div class="flex flex-wrap items-center justify-between gap-3">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
                                     <span class="text-sm font-medium">Подписка на событие</span>
                                     <x-filament::button type="button" size="sm"
                                         :color="$event['enabled'] ? 'primary' : 'gray'"
@@ -76,10 +76,10 @@
                                     </x-filament::button>
                                 </div>
 
-                                <div class="space-y-3 border-t border-gray-200 pt-4 dark:border-white/10">
+                                <div class="space-y-2 border-t border-gray-200 pt-2 dark:border-white/10">
                                     @foreach ($event['channels'] as $channel => $metadata)
                                         <div wire:key="staff-preferences-channel-{{ hash('sha256', $code.':'.$channel) }}" class="space-y-1">
-                                            <div class="flex flex-wrap items-center justify-between gap-3">
+                                            <div class="flex flex-wrap items-center justify-between gap-2">
                                                 <span class="text-sm font-medium">{{ $metadata['label'] }}</span>
                                                 <x-filament::button type="button" size="sm"
                                                     :color="$metadata['enabled'] ? 'primary' : 'gray'"
@@ -93,14 +93,12 @@
                                                     {{ $metadata['enabled'] ? 'Включено' : 'Выключено' }}
                                                 </x-filament::button>
                                             </div>
-                                            <p class="text-sm text-gray-600 dark:text-gray-400"
-                                               data-testid="staff-preferences-system-{{ $channel }}">
-                                                @if ($metadata['system_available'])
-                                                    Канал доступен системе.
-                                                @else
-                                                    Канал не активирован системой. Персональная настройка сохраняется.
-                                                @endif
-                                            </p>
+                                            @unless ($metadata['system_available'])
+                                                <p class="text-xs text-gray-600 dark:text-gray-400"
+                                                   data-testid="staff-preferences-system-{{ $channel }}">
+                                                    Канал выключен системой. Ваша настройка сохранится.
+                                                </p>
+                                            @endunless
                                         </div>
                                     @endforeach
                                     @if (! $event['enabled'])
