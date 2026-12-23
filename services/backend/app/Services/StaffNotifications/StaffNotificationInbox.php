@@ -164,8 +164,13 @@ final class StaffNotificationInbox
 
         do {
             $page = clone $query;
-            if ($mysqlCount) {
+            $joinedCount = $mysqlCount && $afterId !== null;
+            if ($joinedCount) {
                 $page = $this->seekMysqlUnreadCountBatch($recipient, $query, $afterId);
+            } elseif ($mysqlCount) {
+                // Первая порция остаётся двухэтапной, включая отсутствие
+                // чтения таблицы событий на обычной странице с пустым бейджем.
+                $page->reorder('id')->forceIndex('notifications_notifiable_type_notifiable_id_index');
             } elseif ($before !== null && $query->getConnection()->getDriverName() === 'mysql') {
                 $page = $this->seekMysqlBatch($recipient, $query, $before);
             } elseif ($before !== null) {
@@ -183,12 +188,15 @@ final class StaffNotificationInbox
             // Они не передаются в механизм авторизации и не возвращаются клиенту.
             if ($mysqlCount) {
                 $afterId = $batch->last()->id;
+            } else {
+                $before = $this->cursor($batch->last());
+            }
+            if ($joinedCount) {
                 // Те же модели с cast payload, но без второго SQL чтения событий.
                 $events = StaffNotificationEvent::hydrate($batch->filter(static fn ($row) => $row->event_id !== null)
                     ->map(static fn ($row) => ['id' => $row->event_id, 'type' => $row->event_type, 'payload' => $row->event_payload])
                     ->values()->all())->keyBy('id');
             } else {
-                $before = $this->cursor($batch->last());
                 $eventIds = $batch->pluck('staff_event_id')->reject(static fn ($id) => $id === null)->unique()->all();
                 $events = $eventIds === [] ? new Collection : StaffNotificationEvent::query()->whereKey($eventIds)
                     ->get(['id', 'type', 'payload'])->keyBy('id');
@@ -253,24 +261,18 @@ final class StaffNotificationInbox
      * двух диапазонов времени и второго SQL чтения события. Пакет остаётся
      * ограничен 200; разрешения вычисляет тот же механизм visibleBatches.
      */
-    private function seekMysqlUnreadCountBatch(User $recipient, Builder $candidates, ?string $afterId): Builder
+    private function seekMysqlUnreadCountBatch(User $recipient, Builder $candidates, string $afterId): Builder
     {
         $connection = $candidates->getConnection();
         $candidates = (clone $candidates)->reorder()->select(['id', 'staff_event_id', 'type']);
-        if ($afterId === null) {
-            // Редкие непрочитанные: прежние фильтры до LIMIT первой порции.
-            $seek = (clone $candidates)->forceIndex('notifications_notifiable_type_notifiable_id_index')
-                ->orderBy('id')->limit(self::BATCH_SIZE);
-        } else {
-            // Покрывающий range по владельцу и PK до чтения JSON.
-            // Сохраняем позицию и при пустом отборе кандидатов.
-            $ids = $recipient->notifications()->reorder('id')->select('id')->toBase()
-                ->forceIndex('notifications_notifiable_type_notifiable_id_index')
-                ->where('id', '>', $afterId)->limit(self::BATCH_SIZE);
-            $seek = $connection->query()->fromSub($ids, 'inbox_count_ids')
-                ->leftJoinSub($candidates, 'inbox_count_candidate', 'inbox_count_candidate.id', '=', 'inbox_count_ids.id')
-                ->select(['inbox_count_ids.id', 'inbox_count_candidate.staff_event_id', 'inbox_count_candidate.type']);
-        }
+        // Покрывающий range по владельцу и PK до чтения JSON.
+        // Сохраняем позицию и при пустом отборе кандидатов.
+        $ids = $recipient->notifications()->reorder('id')->select('id')->toBase()
+            ->forceIndex('notifications_notifiable_type_notifiable_id_index')
+            ->where('id', '>', $afterId)->limit(self::BATCH_SIZE);
+        $seek = $connection->query()->fromSub($ids, 'inbox_count_ids')
+            ->leftJoinSub($candidates, 'inbox_count_candidate', 'inbox_count_candidate.id', '=', 'inbox_count_ids.id')
+            ->select(['inbox_count_ids.id', 'inbox_count_candidate.staff_event_id', 'inbox_count_candidate.type']);
 
         // Только данные событий, без текста уведомлений; ACL общий.
         return $connection->query()->fromSub($seek, 'inbox_count_seek')

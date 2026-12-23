@@ -30,7 +30,7 @@ async function browserStaff(actor,index) {
     await context.addCookies([{name:actor.cookie.slice(0,equal),value:actor.cookie.slice(equal+1),url:origin,httpOnly:true,sameSite:'Lax'}]);
     const page=await context.newPage();
     const records=[],requests=new Map(),reads=[];
-    const result={index,nav:{},polls:records,diagnostics:{network:[],errors:[]}};
+    const result={index,purpose:index<4?'concurrent-poll':'explicit-close-probe',nav:{},polls:records,diagnostics:{network:[],errors:[]}};
     results.push(result);
     const safePath=url=>{
         const parsed=new URL(url);
@@ -107,8 +107,17 @@ async function browserStaff(actor,index) {
     result.nav.ready_ns=now();
     return {page,result,records,reads,activate:()=>{controlled=true;}};
 }
+async function waitForTrace(tags, phase, limitMs) {
+    const until=Date.now()+limitMs;
+    do {
+        const trace=readTrace();
+        if(tags.every(tag=>trace.some(t=>t.tag===tag&&t.phase===phase))) return true;
+        await pause(250);
+    } while(Date.now()<until);
+    return false;
+}
 try {
-    const active=await Promise.all(fixture.actors.slice(0,2).map(browserStaff));
+    const active=await Promise.all(fixture.actors.slice(0,4).map(browserStaff));
     // Invoke the exact component method called by its real 30s interval.
     // No fake clock, stub response or timeout manipulation.
     for(const entry of active) {
@@ -137,6 +146,32 @@ try {
         await Promise.all(entry.reads);
         assert(entry.records.some(row=>row.controlled),'Actual browser polling request absent.');
     }
+
+    // Separate actual disconnect probe: the normal application method
+    // starts a real HTTP fetch; close the browser tab while the PHP handler
+    // is executing. This is not a fabricated timeout or a natural 8s abort.
+    const controlledTags=active.flatMap(entry=>entry.records.map(row=>row.tag));
+    await Promise.all(browserInstances.map(instance=>instance.close()));
+    const drained=await waitForTrace(controlledTags,'shutdown',90000);
+    if (!drained) {
+        results.push({purpose:'concurrent-cleanup',shutdownBeforeProbe:false});
+        throw new Error('Concurrent PHP workers did not finish within the observation bound; explicit close probe not isolated.');
+    } else {
+        const probe=await browserStaff(fixture.actors[0],4);
+        probe.activate();
+        await probe.page.evaluate(()=>{
+            const root=document.querySelector('[data-unread-endpoint]');
+            void window.Alpine.$data(root).refreshBadge();
+        });
+        const deadline=Date.now()+15000;
+        while(!probe.records.some(row=>row.controlled)&&Date.now()<deadline) await pause(25);
+        const item=probe.records.find(row=>row.controlled);
+        assert(item,'Explicit disconnect probe did not dispatch an actual request.');
+        assert(await waitForTrace([item.tag],'start',15000),'Server never began explicit disconnect probe.');
+        const closeRequested=now();
+        await probe.page.close();
+        probe.result.explicitClose={tag:item.tag,requested_ns:closeRequested,completed_ns:now()};
+    }
 } catch(error) {
     failures.push({name:error.name,message:String(error.message).slice(0,250)});
 } finally {
@@ -144,7 +179,7 @@ try {
 }
 // A cancelled browser fetch can leave PHP executing after the browser stops
 // waiting. Correlate monotonic timestamps with the real PHP worker trace.
-const wanted=results.flatMap(x=>x.polls).map(x=>x.tag);
+const wanted=results.flatMap(x=>x.polls??[]).map(x=>x.tag);
 const until=Date.now()+90000;
 let trace=[];
 do {
@@ -152,12 +187,15 @@ do {
     if(wanted.every(tag=>trace.some(t=>t.tag===tag&&t.phase==='shutdown')))break;
     await pause(500);
 } while(Date.now()<until);
-const report={scope:'actual Chromium authenticated Filament; two independent foreground browser processes, real refreshBadge method and unchanged production 8s timeout',expected,results,failures,
+const report={scope:'actual Chromium authenticated Filament; four independent foreground browser processes, real refreshBadge method and unchanged production 8s timeout; separate explicit tab-close probe after PHP trace start',expected,results,failures,
     server:wanted.map(tag=>({tag,trace:trace.filter(t=>t.tag===tag)}))};
 for(const one of report.server) {
-    const client=results.flatMap(x=>x.polls).find(x=>x.tag===one.tag);
+    const client=results.flatMap(x=>x.polls??[]).find(x=>x.tag===one.tag);
+    const closed=results.find(x=>x.explicitClose?.tag===one.tag)?.explicitClose;
     const handled=one.trace.find(x=>x.phase==='handled');
     one.handler_after_client_finish_ms=handled&&client.finish_ns?Math.max(0,(handled.handle_finish_ns-client.finish_ns)/1e6):null;
+    one.explicit_close=closed??null;
+    one.handler_after_explicit_close_ms=handled&&closed?Math.max(0,(handled.handle_finish_ns-closed.requested_ns)/1e6):null;
     one.shutdown_observed=one.trace.some(t=>t.phase==='shutdown');
 }
 writeFileSync(output,JSON.stringify(report,null,2)+'\n');
