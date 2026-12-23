@@ -5,6 +5,7 @@ namespace App\Services\StaffNotifications;
 use App\Models\StaffNotificationEvent;
 use App\Models\User;
 use App\Services\Mail\MailEventService;
+use App\Support\UserName;
 
 final class MailDeliveryChannel implements ContextualDeliveryChannel, DescribesStaffNotificationChannel
 {
@@ -54,8 +55,14 @@ final class MailDeliveryChannel implements ContextualDeliveryChannel, DescribesS
             throw new SuppressedDelivery('Служебное письмо не относится к текущей активации канала.');
         }
 
+        $name = UserName::normalize($recipient->name);
+        $variables = array_replace($message['variables'], [
+            'staff_name' => $name ?? '',
+            'staff_greeting' => $name === null ? 'Здравствуйте!' : 'Здравствуйте, '.$name.'!',
+        ]);
+
         $this->mail->sendStaffNotification(
-            $message['template'], trim($recipient->email), $message['variables'], $message['url'], $deliveryKey,
+            $message['template'], trim($recipient->email), $variables, $message['url'], $deliveryKey,
         );
     }
 }
