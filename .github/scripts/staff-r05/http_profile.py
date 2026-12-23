@@ -40,7 +40,9 @@ def request(actor, method, path, tag, body=None, timeout=90):
             raw = response.read()
             value = None
             if path.endswith("/unread") and response.status == 200:
-                value = json.loads(raw)["count"]
+                payload = json.loads(raw)
+                require(set(payload)=={"count"}, "Unexpected polling API shape.")
+                value = payload["count"]
             elif path.endswith("/edit"):
                 value = b"data-testid=\"staff-notifications-trigger\"" in raw or b"staff-notifications-trigger" in raw
             return {"tag":tag,"start_ns":started,"finish_ns":time.monotonic_ns(),"ms":(time.monotonic_ns()-started)/1e6,
@@ -110,6 +112,20 @@ def main():
                   lambda:admin_page(f"http-four-{repeat}-admin")]
         samples["concurrent"].append(wave(tasks))
     after=db_status()
+    trace_path=Path(os.environ["STAFF_R05_TRACE"])
+    trace=[]
+    for line in trace_path.read_text().splitlines():
+        try:
+            trace.append(json.loads(line))
+        except json.JSONDecodeError:
+            pass  # raw trace remains an artifact; a timed-out request may still append
+
+    flat=samples["ordinary_idle"]+samples["single"]+[row for group in samples["concurrent"] for row in group]
+    for row in flat:
+        relevant=[event for event in trace if event["tag"]==row["tag"]]
+        handled=next((event for event in relevant if event["phase"]=="handled"),None)
+        row["server"]=relevant
+        row["handler_after_client_finish_ms"]=max(0,(handled["handle_finish_ns"]-row["finish_ns"])/1e6) if handled else None
     report={"scope":"actual authenticated loopback Laravel HTTP on disposable MySQL 8.4 with 4 independent staff, 100000 notifications each, 75% denied, 20% read; no browser deadline applies to these measurement clients","expected_unread":expected,
        "samples":samples,"global_status_delta":{k:int(after[k])-int(v) for k,v in before.items() if k in after and k!="Threads_running"}}
     output.write_text(json.dumps(report,indent=2)+"\n")
