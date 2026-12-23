@@ -23,8 +23,9 @@ jobs:
   inbox-live:
     if: github.head_ref == 'feature/n06-staff-notification-reliability' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    # Только лабораторный бюджет: браузерный timeout 8s неизменён.
-    timeout-minutes: 24
+    # Лабораторный бюджет расширенной матрицы (до 10 сотрудников, обе версии).
+    # Браузерный timeout 8s остаётся критерием каждого штатного запроса.
+    timeout-minutes: 40
     services:
       mysql:
         image: mysql:8.4
