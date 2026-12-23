@@ -7,13 +7,24 @@ prepare_http()
 path = ROOT / "StaffNotificationInboxR05Fixture.php"
 src = path.read_text()
 src = src.replace("PHP_SAPI === 'cli-server'", "in_array(PHP_SAPI, ['cli-server', 'fpm-fcgi'], true)")
-src = replace_once(src, "$app->booted(fn () => config(['staff_notifications.events' => [StaffInboxHttpProfileEvent::CODE => StaffInboxHttpProfileEvent::class]]));", "")
+src = replace_once(src, "$app->booted(fn () => config(['staff_notifications.events' => [StaffInboxHttpProfileEvent::CODE => StaffInboxHttpProfileEvent::class]]));", """$app->booted(static function () use ($app): void {
+    // Synthetic external directory point, as in WarehouseInventoryFixtures.
+    $app->bind(\\App\\Services\\Shipping\\WarehousePickup::class, static fn () => new class extends \\App\\Services\\Shipping\\WarehousePickup {
+        public function customerPoint(string $directoryExternalId): ?array {
+            return $directoryExternalId === 'region48' ? ['latitude'=>52.6,'longitude'=>39.6] : null;
+        }
+    });
+});""")
 src = src.replace("StaffInboxHttpProfileEvent::CODE", "\\App\\Services\\StaffNotifications\\NewOrderEvent::CODE")
+src = replace_once(src, "    $role = Role::findOrCreate('super_admin', 'web');\n    Permission::findOrCreate(StaffInboxHttpProfileEvent::PERMISSION, 'web');\n    $product =", "    $product =")
 src = replace_once(src, """'payload' => json_encode(['sensitive' => in_array($kind, ['large','r05'], true) && $number > $size / 4], JSON_THROW_ON_ERROR),""",
     """'payload' => json_encode(['order_id' => $number], JSON_THROW_ON_ERROR),""")
 src = replace_once(src, """    $product = \\App\\Models\\Product\\Product::factory()->create(['name'=>'R05: тестовая карточка','sku'=>'R05-SYNTHETIC']);""",
     """    $staff = Role::findOrCreate('manager', 'web');
     $staff->syncPermissions(['view orders','update orders','viewAny orders','view products','viewAny products','update products']);
+    // ProductCollectionPolicy calls hasPermissionTo directly for managers.
+    // The application seeder must register this definition even when it is not granted.
+    Permission::findByName('viewAny product_collections', 'web');
     $buyer = User::factory()->create(['email'=>'r05-buyer@example.test']);
     // Explicitly synthetic fixture; deleted/missing orders remain in historical events.
     $stamp = now()->subDay();
@@ -24,13 +35,38 @@ src = replace_once(src, """    $product = \\App\\Models\\Product\\Product::facto
             'created_at'=>$stamp,'updated_at'=>$stamp,
         ],$numbers));
     }
+    // Real checkout must never make a deliberately missing history target visible.
+    DB::statement('ALTER TABLE orders AUTO_INCREMENT = 100001');
     $probe = User::factory()->create()->assignRole($staff);
     if (! app(\\App\\Services\\StaffNotifications\\NewOrderEvent::class)->allows($probe, ['order_id'=>1])
         || app(\\App\\Services\\StaffNotifications\\NewOrderEvent::class)->allows($probe, ['order_id'=>25001])
         || $probe->hasRole('super_admin')) throw new RuntimeException('Неверная фикстура фактической ACL заказов.');
-    $product = \\App\\Models\\Product\\Product::factory()->create(['name'=>'R05: тестовая карточка','sku'=>'R05-SYNTHETIC']);""")
-src = replace_once(src, "'actors'=>profileSeed($role,'r05',100000,4)", "'actors'=>profileSeed($staff,'r05',100000,4)")
-src = replace_once(src, "} elseif ($action === 'r05-db-status') {", """} elseif (in_array($action, ['r05-revoke','r05-restore'], true)) {
+    $product = \\App\\Models\\Product\\Product::factory()->create(['name'=>'R05: тестовая карточка','sku'=>'R05-SYNTHETIC']);
+    $checkoutProduct = \\App\\Models\\Product\\Product::factory()->create(['state'=>'active','price'=>1000,'stock'=>100,'backorder'=>false]);
+    $warehouse = \\App\\Models\\Inventory\\Warehouse::create(['address_snapshot'=>['path'=>[['kind'=>'region','externalId'=>'region48']]],
+        'name'=>'Test inventory','address'=>'Test pickup address','latitude'=>52.6,'longitude'=>39.6,
+        'source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true,'pickup_enabled'=>true]);
+    $warehouse->productStocks()->create(['product_id'=>$checkoutProduct->id,'quantity'=>100]);
+    \\App\\Models\\Payment\\PaymentMethod::query()->firstOrCreate(['code'=>'card'],
+        ['name'=>'Test manual payment','is_active'=>true,'is_enabled'=>true,'gateway'=>'manual']);""")
+src = replace_once(src, "'actors'=>profileSeed($role,'r05',100000,4),\n        'ordinary'=>profileSeed($role,'ordinary',100,1)[0]", "'actors'=>profileSeed($staff,'r05',100000,10),\n        'profiles'=>['100'=>profileSeed($staff,'small',100,4),'10000'=>profileSeed($staff,'medium',10000,10)],\n        'ordinary'=>profileSeed($staff,'ordinary',100,1)[0]")
+src = replace_once(src, "'product'=>$product->getKey()]", "'product'=>$product->getKey(),'checkout_product'=>$checkoutProduct->id,'warehouse'=>$warehouse->id]")
+src = replace_once(src, "} elseif ($action === 'r05-db-status') {", """} elseif ($action === 'r05-verify-save') {
+    $name = trim((string) fgets(STDIN));
+    echo (int) \\App\\Models\\Product\\Product::where('sku','R05-SYNTHETIC')->where('name',$name)->exists().PHP_EOL;
+} elseif ($action === 'r05-verify-order') {
+    $id = (int) trim((string) fgets(STDIN));
+    $order = \\App\\Models\\Order\\Order::find($id);
+    $event = \\App\\Models\\StaffNotificationEvent::where('event_key','order.created:'.$id)->first();
+    $queued = $event !== null && DB::table('jobs')->get(['payload'])->contains(static function ($job) use ($event): bool {
+        $data = json_decode($job->payload, true);
+        if (($data['displayName'] ?? null) !== \\App\\Jobs\\ProcessStaffNotificationEvent::class) return false;
+        $command = unserialize($data['data']['command'], ['allowed_classes'=>[\\App\\Jobs\\ProcessStaffNotificationEvent::class]]);
+        return $command instanceof \\App\\Jobs\\ProcessStaffNotificationEvent && $command->eventId === $event->id;
+    });
+    echo json_encode(['order_created'=>$order !== null,'event_registered'=>$event !== null,
+        'event_unprocessed'=>$event !== null && $event->processed_at === null,'job_queued'=>$queued], JSON_THROW_ON_ERROR).PHP_EOL;
+} elseif (in_array($action, ['r05-revoke','r05-restore'], true)) {
     $staff = Role::findByName('manager','web');
     if ($action === 'r05-revoke') $staff->revokePermissionTo('update orders');
     else $staff->givePermissionTo('update orders');
@@ -92,58 +128,19 @@ order = Path("app/Services/StaffNotifications/NewOrderEvent.php")
 s = order.read_text()
 s = replace_once(s, "$ids = $events->map(", "$r05Start = hrtime(true);\n        $ids = $events->map(")
 s = replace_once(s, "        $orders = self::orderScope()", "        if (function_exists('r05Stage')) \\r05Stage('order_payload_ids', $r05Start, $ids->count());\n        $r05Start = hrtime(true);\n        $orders = self::orderScope()")
-s = replace_once(s, "        return $events->filter(function ($event) use ($orders, $user): bool {", "        if (function_exists('r05Stage')) \\r05Stage('order_query_hydration', $r05Start, $orders->count());\n        $r05Start = hrtime(true);\n        $result = $events->filter(function ($event) use ($orders, $user): bool {")
-s = replace_once(s, "        })->keys()->all();", "        })->keys()->all();\n        if (function_exists('r05Stage')) \\r05Stage('order_policy', $r05Start, count($result));\n        return $result;")
-if "--metadata-scope" in sys.argv:
-    # Metadata only, per batch on the fresh User instance. No final permission or gate decision cache.
-    s = replace_once(s, "$result = $events->filter(function ($event) use ($orders, $user): bool {",
-        "$result = $user->withR05PermissionDefinitions(fn () => $events->filter(function ($event) use ($orders, $user): bool {")
-    s = replace_once(s, "        })->keys()->all();", "        })->keys()->all());")
-    user = Path("app/Models/User.php")
-    u = user.read_text()
-    u = replace_once(u, "    use \\App\\Models\\Traits\\TransactionalActivityAudit;",
-        """    use \\App\\Models\\Traits\\TransactionalActivityAudit;
-
-    private ?array $r05PermissionDefinitions = null;
-
-    public function withR05PermissionDefinitions(callable $work): mixed
-    {
-        if ($this->r05PermissionDefinitions !== null) return $work();
-        $this->r05PermissionDefinitions = [];
-        try {
-            return $work();
-        } finally {
-            $this->r05PermissionDefinitions = null;
-        }
-    }
-
-    public function checkPermissionTo($permission, $guardName = null): bool
-    {
-        $start = hrtime(true);
-        try {
-            if ($this->r05PermissionDefinitions === null || ! is_string($permission) || $this->getWildcardClass()) {
-                return $this->hasPermissionTo($permission, $guardName);
-            }
-            $guard = $guardName ?? $this->getDefaultGuardName();
-            $key = json_encode([$guard, $permission], JSON_THROW_ON_ERROR);
-            if (! array_key_exists($key, $this->r05PermissionDefinitions)) {
-                try {
-                    $this->r05PermissionDefinitions[$key] = $this->filterPermission($permission, $guard);
-                } catch (\\Spatie\\Permission\\Exceptions\\PermissionDoesNotExist) {
-                    $this->r05PermissionDefinitions[$key] = null;
-                }
-            }
-            $definition = $this->r05PermissionDefinitions[$key];
-            // Retain original hasPermissionTo (direct grant and role check);
-            // no grant result memo and no per-order decision memo.
-            return $definition !== null && $this->hasPermissionTo($definition, $guard);
-        } catch (\\Spatie\\Permission\\Exceptions\\PermissionDoesNotExist) {
-            return false;
-        } finally {
-            if (function_exists('r05Stage')) \\r05Stage('check_permission', $start, 1);
-        }
-    }""")
-    user.write_text(u)
+# Compare the actual candidate with the same code with the scope disabled.
+# Both use the same validation, Gate and ORM path.
+if "--baseline" in sys.argv:
+    s = replace_once(s, "        return $user->withPermissionDefinitions(fn () => $events->filter(function ($event) use ($orders, $user): bool {",
+        "        return $events->filter(function ($event) use ($orders, $user): bool {")
+    s = replace_once(s, "        })->keys()->all());", "        })->keys()->all();")
+    start = "        return $events->filter(function ($event) use ($orders, $user): bool {"
+    end = "        })->keys()->all();"
+else:
+    start = "        return $user->withPermissionDefinitions(fn () => $events->filter(function ($event) use ($orders, $user): bool {"
+    end = "        })->keys()->all());"
+s = replace_once(s, start, "        if (function_exists('r05Stage')) \\r05Stage('order_query_hydration', $r05Start, $orders->count());\n        $r05Start = hrtime(true);\n" + start.replace("return ", "$result = ", 1))
+s = replace_once(s, end, end + "\n        if (function_exists('r05Stage')) \\r05Stage('order_policy', $r05Start, count($result));\n        return $result;")
 order.write_text(s)
 
 # Reuse real browser scenario, but create existing tabs before unread backlog
@@ -157,8 +154,26 @@ js = replace_once(js, "assert.equal(body.count,expected,'Changed exact ACL count
             else assert([expected,initialExpected].includes(body.count),'Unexpected exact count during fixture transition.');""")
 js = replace_once(js, "},expected,{timeout:90000,polling:50});", "},initialExpected,{timeout:90000,polling:50});")
 js = replace_once(js, "    const active=await Promise.all(fixture.actors.slice(0,4).map(browserStaff));", "    history('light');\n    const active=await Promise.all(fixture.actors.slice(0,4).map(browserStaff));")
+js = replace_once(js, "    // Invoke the exact component method called by its real 30s interval.", """    const admin=await browserStaff(fixture.ordinary,5);
+    admin.result.purpose='admin-save';
+    const savedName='R05 saved '+Date.now();
+    await admin.page.locator('input[id="data.name"]').fill(savedName);
+    await admin.page.locator('input[id="data.name"]').press('Tab');
+    // Invoke the exact component method called by its real 30s interval.""")
 js = replace_once(js, "        entry.activate();", "")
 js = replace_once(js, "    await Promise.all(active.map(async entry=>{", "    history('heavy');\n    for (const entry of active) {\n        await entry.page.waitForFunction(()=>window.Alpine.$data(document.querySelector('[data-unread-endpoint]')).request===null, undefined, {timeout:90000,polling:50});\n        entry.activate();\n    }\n    await Promise.all(active.map(async entry=>{")
+js = replace_once(js, "    await Promise.all(active.map(async entry=>{", """    const save=async()=>{
+        const started=now();
+        const response=admin.page.waitForResponse(r=>r.request().method()==='POST' && r.url().includes('/livewire/') && (r.request().postData()??'').includes('saveAndStay'),{timeout:90000});
+        await admin.page.getByRole('button',{name:'Сохранить и остаться',exact:true}).click();
+        const completed=await response;
+        const persisted=Number(execFileSync('php',['tests/Manual/StaffNotificationInboxR05Fixture.php','r05-verify-save'],{input:savedName+'\\n'}).toString().trim());
+        admin.result.save={ms:(now()-started)/1e6,status:completed.status(),persisted};
+        assert.equal(completed.status(),200);
+        assert.equal(persisted,1,'Actual product edit was not persisted.');
+    };
+    await Promise.all([save(),...active.map(async entry=>{""")
+js = replace_once(js, "    }));\n    for(const entry of active)", "    })]);\n    for(const entry of active)")
 js = replace_once(js, "        assert.equal(state.count,expected,'Badge must retain exact prior count on transport failure.');", """        assert([expected,initialExpected].includes(state.count),'Badge must retain last exact count on transport failure.');
         if (entry.records.some(row=>row.controlled && row.count===expected)) assert.equal(state.count,expected);""")
 js = replace_once(js, "        const probe=await browserStaff(fixture.actors[0],4);", "        history('light');\n        const probe=await browserStaff(fixture.actors[0],4);\n        history('heavy');")
@@ -270,4 +285,5 @@ s = profile.read_text()
 s = replace_once(s, '("client_error", 503, 429)', '("client_error", 503, 429, 500, 504)')
 s = replace_once(s, 'for i in range(3)', 'for i in range(2)')
 s = replace_once(s, 'for repeat in range(2):', 'for repeat in range(1):')
+s = replace_once(s, 'for i,a in enumerate(actors)]', 'for i,a in enumerate(actors[:4])]')
 profile.with_name("http_profile_fpm.py").write_text(s)

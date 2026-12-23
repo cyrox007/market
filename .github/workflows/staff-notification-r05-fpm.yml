@@ -6,6 +6,8 @@ on:
       - '.github/workflows/staff-notification-r05-fpm.yml'
       - '.github/scripts/staff-r05/prepare_fpm.py'
       - '.github/scripts/staff-r05/fpm.sh'
+      - '.github/scripts/staff-r05/http_profile.py'
+      - 'services/backend/app/Models/User.php'
       - 'services/backend/app/Services/StaffNotifications/StaffNotificationInbox.php'
       - 'services/backend/app/Services/StaffNotifications/NewOrderEvent.php'
   workflow_dispatch:
@@ -61,7 +63,7 @@ jobs:
       SESSION_DRIVER: database
       SESSION_BLOCK_STORE: database
       SESSION_SECURE_COOKIE: 'false'
-      QUEUE_CONNECTION: sync
+      QUEUE_CONNECTION: database
       MAIL_MAILER: array
       STAFF_NOTIFICATIONS_MAILER: array
       STAFF_INBOX_HTTP_PROFILE: '1'

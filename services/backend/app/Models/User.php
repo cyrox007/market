@@ -16,13 +16,57 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
+use Spatie\Permission\Exceptions\PermissionDoesNotExist;
 use Spatie\Permission\Traits\HasRoles;
 
 class User extends Authenticatable implements FilamentUser
 {
     /** @use HasFactory<\Database\Factories\UserFactory> */
-    use HasApiTokens, HasFactory, Notifiable, HasRoles;
+    use HasApiTokens, HasFactory, Notifiable;
+    use HasRoles {
+        checkPermissionTo as private checkPermissionToUncached;
+    }
     use \App\Models\Traits\TransactionalActivityAudit;
+
+    private ?array $permissionDefinitions = null;
+
+    /** Reuse permission definitions within a single read-only authorization batch.
+     * Gate callbacks, policies and individual/role grants are evaluated on every check.
+     */
+    public function withPermissionDefinitions(callable $authorize): mixed
+    {
+        if ($this->permissionDefinitions !== null) {
+            return $authorize();
+        }
+
+        $this->permissionDefinitions = [];
+        try {
+            return $authorize();
+        } finally {
+            $this->permissionDefinitions = null;
+        }
+    }
+
+    public function checkPermissionTo($permission, $guardName = null): bool
+    {
+        if ($this->permissionDefinitions === null || ! is_string($permission) || $this->getWildcardClass()) {
+            return $this->checkPermissionToUncached($permission, $guardName);
+        }
+
+        $guard = $guardName ?? $this->getDefaultGuardName();
+        $this->permissionDefinitions[$guard] ??= [];
+        if (! array_key_exists($permission, $this->permissionDefinitions[$guard])) {
+            try {
+                $this->permissionDefinitions[$guard][$permission] = $this->filterPermission($permission, $guard);
+            } catch (PermissionDoesNotExist) {
+                $this->permissionDefinitions[$guard][$permission] = null;
+            }
+        }
+
+        $definition = $this->permissionDefinitions[$guard][$permission];
+
+        return $definition !== null && $this->checkPermissionToUncached($definition, $guard);
+    }
 
     /**
      * The attributes that are mass assignable.
