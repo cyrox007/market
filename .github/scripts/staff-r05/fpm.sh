@@ -10,8 +10,8 @@ fixture=tests/Manual/StaffNotificationInboxR05Fixture.php
 cp "$inbox" "$root/inbox.php"
 cp "$order" "$root/order.php"
 fpm_pid= nginx_pid=
-fpm_name=staff-r05-fpm-$
-nginx_name=staff-r05-nginx-$
+fpm_name=staff-r05-fpm-ci
+nginx_name=staff-r05-nginx-ci
 cleanup() {
   docker rm -f "$nginx_name" "$fpm_name" >/dev/null 2>&1 || true
   for pid in "$nginx_pid" "$fpm_pid"; do
