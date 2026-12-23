@@ -89,7 +89,6 @@ for variant in baseline candidate; do
   php -l "$order"
   for file in "${profile_files[@]}"; do php -l "$file"; done
   node --check ../../.github/scripts/staff-r05/browser_fpm.generated.mjs
-  php "$fixture" r05-heavy
 export STAFF_R05_TRACE="$out/server.jsonl"
 cat > "$root/fpm.conf" <<EOF
 [global]

@@ -51,7 +51,9 @@ src = replace_once(src, """    $product = \\App\\Models\\Product\\Product::facto
         ['name'=>'Test manual payment','is_active'=>true,'is_enabled'=>true,'gateway'=>'manual']);""")
 src = replace_once(src, "'actors'=>profileSeed($role,'r05',100000,4),\n        'ordinary'=>profileSeed($role,'ordinary',100,1)[0]", "'actors'=>profileSeed($staff,'r05',100000,10),\n        'profiles'=>['100'=>profileSeed($staff,'small',100,4),'10000'=>profileSeed($staff,'medium',10000,10)],\n        'ordinary'=>profileSeed($staff,'ordinary',100,1)[0]")
 src = replace_once(src, "'product'=>$product->getKey()]", "'product'=>$product->getKey(),'checkout_product'=>$checkoutProduct->id,'warehouse'=>$warehouse->id]")
-src = replace_once(src, "} elseif ($action === 'r05-db-status') {", """} elseif ($action === 'r05-verify-save') {
+src = replace_once(src, "} elseif ($action === 'r05-db-status') {", """} elseif ($action === 'r05-product-name') {
+    echo \\App\\Models\\Product\\Product::where('sku','R05-SYNTHETIC')->sole()->name.PHP_EOL;
+} elseif ($action === 'r05-verify-save') {
     $name = trim((string) fgets(STDIN));
     echo (int) \\App\\Models\\Product\\Product::where('sku','R05-SYNTHETIC')->where('name',$name)->exists().PHP_EOL;
 } elseif ($action === 'r05-verify-order') {
@@ -74,9 +76,16 @@ src = replace_once(src, "} elseif ($action === 'r05-db-status') {", """} elseif 
 } elseif (in_array($action, ['r05-light','r05-heavy'], true)) {
     // Synthetic history only: let real authenticated tabs open before backlog becomes unread.
     $heavy = $action === 'r05-heavy';
+    $indices = ($argv[2] ?? '') === 'one' ? [1] : range(1,4);
+    $ids = User::whereIn('email', array_map(static fn ($i) => "staff-profile-r05-$i@example.test", $indices))->pluck('id')->all();
+    if (count($ids) !== count($indices)) throw new RuntimeException('Missing synthetic browser actors.');
     $number = "CAST(SUBSTRING_INDEX(e.event_key, ':', -1) AS UNSIGNED)";
     $condition = $heavy ? "MOD($number,5)=0" : "($number>125 OR MOD($number,5)=0)";
-    DB::update("UPDATE notifications n JOIN staff_notification_events e ON e.id=n.staff_event_id SET n.read_at=CASE WHEN $condition THEN NOW() ELSE NULL END WHERE e.event_key LIKE 'staff-http:r05:%'");
+    $placeholders = implode(',', array_fill(0, count($ids), '?'));
+    DB::update("UPDATE notifications n FORCE INDEX (notifications_notifiable_type_notifiable_id_index) JOIN staff_notification_events e ON e.id=n.staff_event_id
+        SET n.read_at=CASE WHEN $condition THEN NOW() ELSE NULL END
+        WHERE n.notifiable_type=? AND n.notifiable_id IN ($placeholders) AND e.event_key LIKE 'staff-http:r05:%'
+        AND ((n.read_at IS NULL AND ($condition)) OR (n.read_at IS NOT NULL AND NOT ($condition)))", [(new User)->getMorphClass(), ...$ids]);
     echo "OK".PHP_EOL;
 } elseif ($action === 'r05-db-status') {""")
 # Per-request totals only; no payload/bindings/credentials.
@@ -154,7 +163,7 @@ browser = Path("../../.github/scripts/staff-r05/browser.mjs")
 js = browser.read_text()
 js = replace_once(js, "const expected=fixture.expected;", """const expected=fixture.expected, initialExpected=100;
 const { execFileSync } = await import('node:child_process');
-const history = mode => execFileSync('php',['tests/Manual/StaffNotificationInboxR05Fixture.php','r05-'+mode],{stdio:'ignore'});""")
+const history = (mode, actors='four') => execFileSync('php',['tests/Manual/StaffNotificationInboxR05Fixture.php','r05-'+mode,actors],{stdio:'ignore'});""")
 js = replace_once(js, "assert.equal(body.count,expected,'Changed exact ACL count in browser response.');", """if (item.controlled) assert.equal(body.count,expected,'Changed exact ACL count in browser response.');
             else assert([expected,initialExpected].includes(body.count),'Unexpected exact count during fixture transition.');""")
 js = replace_once(js, "},expected,{timeout:90000,polling:50});", "},initialExpected,{timeout:90000,polling:50});")
@@ -162,17 +171,31 @@ js = replace_once(js, "    const active=await Promise.all(fixture.actors.slice(0
 js = replace_once(js, "    // Invoke the exact component method called by its real 30s interval.", """    const admin=await browserStaff(fixture.ordinary,5);
     admin.result.purpose='admin-save';
     const savedName='R05 saved '+Date.now();
-    await admin.page.locator('input[id="data.name"]').fill(savedName);
-    await admin.page.locator('input[id="data.name"]').press('Tab');
+    let nameField=admin.page.getByRole('textbox',{name:/^Название(?:\\s*\\*)?$/});
+    if (await nameField.count()!==1) {
+        const original=execFileSync('php',['tests/Manual/StaffNotificationInboxR05Fixture.php','r05-product-name']).toString().trim();
+        const inputs=admin.page.locator('input');
+        const matches=await inputs.evaluateAll((nodes,value)=>nodes.flatMap((node,index)=>node.value===value && node.getClientRects().length ? [index] : []),original);
+        assert.equal(matches.length,1,'Expected exactly one visible product name field.');
+        nameField=inputs.nth(matches[0]);
+    }
+    await nameField.fill(savedName);
+    await nameField.press('Tab');
     // Invoke the exact component method called by its real 30s interval.""")
 js = replace_once(js, "        entry.activate();", "")
-js = replace_once(js, "    await Promise.all(active.map(async entry=>{", "    history('heavy');\n    for (const entry of active) {\n        await entry.page.waitForFunction(()=>window.Alpine.$data(document.querySelector('[data-unread-endpoint]')).request===null, undefined, {timeout:90000,polling:50});\n        entry.activate();\n    }\n    await Promise.all(active.map(async entry=>{")
+js = replace_once(js, "    await Promise.all(active.map(async entry=>{", "    history('heavy');\n    await Promise.all(active.map(entry=>entry.page.waitForFunction(()=>window.Alpine.$data(document.querySelector('[data-unread-endpoint]')).request===null, undefined, {timeout:90000,polling:50})));\n    for (const entry of active) entry.activate();\n    await Promise.all(active.map(async entry=>{")
 js = replace_once(js, "    await Promise.all(active.map(async entry=>{", """    const save=async()=>{
         const started=now();
         const response=admin.page.waitForResponse(r=>r.request().method()==='POST' && r.url().includes('/livewire/') && (r.request().postData()??'').includes('saveAndStay'),{timeout:90000});
         await admin.page.getByRole('button',{name:'Сохранить и остаться',exact:true}).click();
         const completed=await response;
-        const persisted=Number(execFileSync('php',['tests/Manual/StaffNotificationInboxR05Fixture.php','r05-verify-save'],{input:savedName+'\\n'}).toString().trim());
+        let persisted=0;
+        const deadline=Date.now()+15000;
+        do {
+            persisted=Number(execFileSync('php',['tests/Manual/StaffNotificationInboxR05Fixture.php','r05-verify-save'],{input:savedName+'\\n'}).toString().trim());
+            if (persisted===1) break;
+            await pause(250);
+        } while (Date.now()<deadline);
         admin.result.save={ms:(now()-started)/1e6,status:completed.status(),persisted};
         assert.equal(completed.status(),200);
         assert.equal(persisted,1,'Actual product edit was not persisted.');
@@ -181,7 +204,7 @@ js = replace_once(js, "    await Promise.all(active.map(async entry=>{", """    
 js = replace_once(js, "    }));\n    for(const entry of active)", "    })]);\n    for(const entry of active)")
 js = replace_once(js, "        assert.equal(state.count,expected,'Badge must retain exact prior count on transport failure.');", """        assert([expected,initialExpected].includes(state.count),'Badge must retain last exact count on transport failure.');
         if (entry.records.some(row=>row.controlled && row.count===expected)) assert.equal(state.count,expected);""")
-js = replace_once(js, "        const probe=await browserStaff(fixture.actors[0],4);", "        history('light');\n        const probe=await browserStaff(fixture.actors[0],4);\n        history('heavy');")
+js = replace_once(js, "        const probe=await browserStaff(fixture.actors[0],4);", "        history('light','one');\n        const probe=await browserStaff(fixture.actors[0],4);\n        history('heavy','one');")
 js = replace_once(js, "        if(tags.every(tag=>trace.some(t=>t.tag===tag&&t.phase===phase))) return true;", """        // A browser abort can occur before nginx delivers the request to PHP.
         // Only requests with a recorded PHP start can have a PHP shutdown.
         const relevant=phase==='shutdown' ? tags.filter(tag=>trace.some(t=>t.tag===tag&&t.phase==='start')) : tags;
@@ -190,7 +213,6 @@ js = replace_once(js, "    if(wanted.every(tag=>trace.some(t=>t.tag===tag&&t.pha
     if(started.every(tag=>trace.some(t=>t.tag===tag&&t.phase==='shutdown')))break;""")
 js = replace_once(js, "    one.shutdown_observed=one.trace.some(t=>t.phase==='shutdown');", """    one.handler_started=one.trace.some(t=>t.phase==='start');
     one.shutdown_observed=one.trace.some(t=>t.phase==='shutdown');""")
-js = replace_once(js, "} finally {\n    await Promise.all(browserInstances.map(b=>b.close().catch(()=>{})));", "} finally {\n    await Promise.all(browserInstances.map(b=>b.close().catch(()=>{})));\n    history('heavy');")
 js = replace_once(js, "four independent foreground browser processes, real refreshBadge", "four real foreground browser tabs established before synthetic backlog becomes unread, real refreshBadge")
 browser.with_name("browser_fpm.generated.mjs").write_text(js)
 
