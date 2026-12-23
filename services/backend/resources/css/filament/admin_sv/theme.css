@@ -477,7 +477,7 @@ html {
 .staff-presence__count { display: inline-flex; align-items: center; justify-content: center; min-width: 1.75rem; height: 1.5rem; border-radius: 999px; padding: 0 .45rem; background: var(--theme-surface-inset); font-size: .75rem; font-weight: 600; color: var(--theme-slate-dim); }
 .staff-presence__grid { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: .625rem; }
 @media (min-width: 700px) { .staff-presence__grid { grid-template-columns: repeat(auto-fit, minmax(16rem, 20rem)); } }
-.staff-presence__card { min-width: 0; border: 1px solid var(--theme-border-mid); border-radius: 12px; background: var(--theme-surface); padding: .625rem .75rem; }
+.staff-presence__card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--theme-border-mid); border-radius: 12px; background: var(--theme-surface); padding: .625rem .75rem; }
 .staff-presence__card--editing { border-color: rgb(217 119 6 / .4); background: linear-gradient(135deg, rgb(217 119 6 / .06), transparent 75%), var(--theme-surface); }
 .staff-presence__person { gap: .5rem; }
 .staff-presence__avatar { position: relative; display: flex; align-items: center; justify-content: center; flex: 0 0 2rem; height: 2rem; border-radius: 50%; background: var(--theme-surface-inset); color: var(--theme-slate-dim); font-size: .875rem; font-weight: 700; text-transform: uppercase; }
@@ -491,7 +491,7 @@ html {
 .staff-presence__context { margin: .5rem 0; }
 .staff-presence__section { margin: 0 0 .25rem; color: var(--theme-slate-dim); font-size: .6875rem; }
 .staff-presence__subject { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; margin: 0; font-size: .875rem; line-height: 1.25rem; font-weight: 550; }
-.staff-presence__footer { justify-content: space-between; flex-wrap: wrap; gap: .5rem; padding-top: .375rem; border-top: 1px solid var(--theme-border); font-size: .6875rem; color: var(--theme-slate-dim); }
+.staff-presence__footer { margin-top: auto; justify-content: space-between; flex-wrap: wrap; gap: .5rem; padding-top: .375rem; border-top: 1px solid var(--theme-border); font-size: .6875rem; color: var(--theme-slate-dim); }
 .staff-presence__link { display: inline-flex; align-items: center; gap: .375rem; color: var(--theme-brass); font-size: .75rem; font-weight: 600; text-decoration: none; }
 .staff-presence__link:hover { text-decoration: underline; }
 .staff-presence__link:focus-visible { outline: 2px solid var(--theme-brass); outline-offset: 3px; border-radius: 2px; }
