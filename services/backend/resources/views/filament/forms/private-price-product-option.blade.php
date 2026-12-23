@@ -12,12 +12,10 @@
     @endif
     <span>
         {{ $product->name }}
-        @if (filled($product->sku) || filled($product->external_id))
-            <small style="display: block; opacity: .75">
-                @if (filled($product->sku)) SKU {{ $product->sku }} @endif
-                @if (filled($product->sku) && filled($product->external_id)) · @endif
-                @if (filled($product->external_id)) Код 1С {{ $product->external_id }} @endif
-            </small>
-        @endif
+        <small style="display: block; opacity: .75">
+            @if (filled($product->sku)) SKU {{ $product->sku }} · @endif
+            @if (filled($product->external_id)) Код 1С {{ $product->external_id }} · @endif
+            Базовая цена {{ number_format((float) $product->getRawOriginal('price'), 2, ',', ' ') }} ₽
+        </small>
     </span>
 </span>
