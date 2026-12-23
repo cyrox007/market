@@ -11,10 +11,12 @@ cp "$inbox" "$root/inbox.php"
 cp "$order" "$root/order.php"
 profile_files=(app/Models/User.php vendor/spatie/laravel-permission/src/PermissionRegistrar.php vendor/spatie/laravel-permission/src/Traits/HasPermissions.php vendor/spatie/laravel-permission/src/Traits/HasRoles.php vendor/laravel/framework/src/Illuminate/Auth/Access/Gate.php)
 for i in "${!profile_files[@]}"; do cp "${profile_files[$i]}" "$root/source-$i.php"; done
-fpm_pid= nginx_pid=
+fpm_pid= nginx_pid= status_pid=
 fpm_name=staff-r05-fpm-ci
 nginx_name=staff-r05-nginx-ci
 stop_server() {
+  if [[ -n "$status_pid" ]]; then kill "$status_pid" 2>/dev/null || true; wait "$status_pid" 2>/dev/null || true; fi
+  status_pid=
   docker rm -f "$nginx_name" "$fpm_name" >/dev/null 2>&1 || true
   for pid in "$nginx_pid" "$fpm_pid"; do
     if [[ -n "$pid" ]]; then kill -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
@@ -98,6 +100,8 @@ daemonize = no
 listen = 127.0.0.1:19848
 pm = static
 pm.max_children = 12
+pm.status_path = /fpm-status
+pm.status_listen = 127.0.0.1:19849
 clear_env = no
 catch_workers_output = yes
 php_admin_value[memory_limit] = 1024M
@@ -121,6 +125,11 @@ http {
     listen 127.0.0.1:19847;
     server_name localhost;
     root $(pwd)/public;
+    location = /fpm-status {
+      include /etc/nginx/fastcgi_params;
+      fastcgi_param SCRIPT_FILENAME /fpm-status;
+      fastcgi_pass 127.0.0.1:19849;
+    }
     location ~ \\.php$ { return 404; }
     location / { try_files \$uri @laravel; }
     location @laravel {
@@ -147,6 +156,26 @@ if ! curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-de
   head -c 2000 "$root/nginx-stdout.log"
   exit 1
 fi
+
+# The status listener has its own FPM process, so saturation in the application
+# pool remains observable without occupying one of the 12 application workers.
+python3 - "$out/fpm-status.jsonl" <<'PY' &
+import json,sys,time,urllib.request
+from pathlib import Path
+fields=('listen queue','max listen queue','idle processes','active processes',
+        'total processes','max active processes','max children reached','slow requests')
+with Path(sys.argv[1]).open('w') as out:
+    while True:
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:19847/fpm-status?json',timeout=2) as response:
+                status=json.load(response)
+            out.write(json.dumps({'ns':time.monotonic_ns(), **{key:status[key] for key in fields}})+'\n')
+        except (OSError, ValueError, KeyError):
+            out.write(json.dumps({'ns':time.monotonic_ns(),'unavailable':True})+'\n')
+        out.flush()
+        time.sleep(.5)
+PY
+status_pid=$!
 
 python3 ../../.github/scripts/staff-r05/http_profile_fpm.py "$root/fixture.json" "$out/http.json"
 drain
@@ -205,6 +234,8 @@ out=Path(sys.argv[1])
 bad=[]
 lookup_counts={}
 for phase in ('baseline','candidate'):
+    status=[json.loads(line) for line in (out/phase/'fpm-status.jsonl').read_text().splitlines()]
+    assert any('active processes' in row for row in status), 'FPM status listener returned no metrics'
     http=json.loads((out/phase/'http.json').read_text())['samples']
     rows=http['ordinary_idle']+http['single']+[r for wave in http['concurrent'] for r in wave]
     rows+=json.loads((out/phase/'heavy-nav.json').read_text())

@@ -178,6 +178,7 @@ def main():
         handled=next((event for event in relevant if event["phase"]=="handled"),None)
         row["server"]=relevant
         row["handler_after_client_finish_ms"]=max(0,(handled["handle_finish_ns"]-row["finish_ns"])/1e6) if handled else None
+        row["queue_and_transport_ms"]=max(0,row["ms"]-handled["handle_ms"]) if handled else None
     report={"scope":"actual authenticated loopback Laravel HTTP on disposable MySQL 8.4 with 4 independent staff, 100000 notifications each, 75% denied, 20% read; no browser deadline applies to these measurement clients","expected_unread":expected,
        "samples":samples,"matrix":matrix,"admin_controls":admin_controls,"global_status_delta":{k:int(after[k])-int(v) for k,v in before.items() if k in after and k!="Threads_running"}}
     output.write_text(json.dumps(report,indent=2)+"\n")
