@@ -144,6 +144,19 @@ foreach ($r02 ? [100, 10000, 100000] : [0, 100, 1000, 10000] as $size) {
         foreach ($variants as $variant=>$service) {
             [$metric,$log]=$sample($service);
             $first[$variant]=$metric;
+            // N06-R01 на 100k ранее дважды занимал 8–11 минут на один
+            // вызов; десять повторов не помещаются в лабораторный бюджет.
+            // Один точный замер baseline на тех же строках и runner,
+            // десять повторов кандидата; baseline percentile не выводим.
+            if ($size === 100000 && $variant === 'N06-R01') {
+                $samples[$variant] = [$metric];
+                $partial = json_encode(['size'=>$size, 'kind'=>$kind, 'variant'=>$variant,
+                    'repeat'=>'baseline_single', 'metric'=>$metric], JSON_THROW_ON_ERROR);
+                if (is_dir('/tmp/n06-r02')) {
+                    file_put_contents('/tmp/n06-r02/inbox-samples.ndjson', $partial.PHP_EOL, FILE_APPEND);
+                }
+                fwrite(STDERR, 'N06_R02_INBOX_SAMPLE '.$partial.PHP_EOL);
+            }
             $queries=array_values(array_filter($log,static function($q):bool{
                 $sql=strtolower($q['query']);
                 return str_contains($sql,'notifications') && str_contains($sql,'staff_event_id')
@@ -161,6 +174,9 @@ foreach ($r02 ? [100, 10000, 100000] : [0, 100, 1000, 10000] as $size) {
         for($repeat=0;$repeat<10;$repeat++){
             $order=$repeat%2===0?$variants:array_reverse($variants,true);
             foreach($order as $variant=>$service){
+                if ($size === 100000 && $variant === 'N06-R01') {
+                    continue;
+                }
                 [$metric]=$sample($service);$samples[$variant][]=$metric;
                 // Сохраняем завершённые измерения даже при исчерпании
                 // общего лабораторного бюджета. Не входит в замер времени.
@@ -170,13 +186,23 @@ foreach ($r02 ? [100, 10000, 100000] : [0, 100, 1000, 10000] as $size) {
                     file_put_contents('/tmp/n06-r02/inbox-samples.ndjson', $partial.PHP_EOL, FILE_APPEND);
                 }
                 fwrite(STDERR, 'N06_R02_INBOX_SAMPLE '.$partial.PHP_EOL);
+                if ($size === 100000 && $variant === 'N06-R02') {
+                    // Проверяем линейную верхнюю границу работы с индексом,
+                    // а не зависящий от runner абсолютный SLA. Допуск 8
+                    // проходов нужен для диапазонов, JOIN и чтения событий.
+                    $reads = $metric['handler_reads'];
+                    if (($reads['Handler_read_prev'] ?? 0) + ($reads['Handler_read_next'] ?? 0) > 8 * $size) {
+                        throw new RuntimeException('N06-R02: повторное сканирование истории не устранено.');
+                    }
+                }
             }
         }
         $metrics=[];
         foreach($samples as $variant=>$values){
             $times=array_column($values,'ms');sort($times,SORT_NUMERIC);$n=count($times);
-            $metrics[$variant]=['median_ms'=>($times[intdiv($n-1,2)]+$times[intdiv($n,2)])/2,
-                'p95_ms'=>$times[(int)ceil(.95*$n)-1], 'min_ms'=>min($times),'max_ms'=>max($times),'samples'=>$values];
+            $metrics[$variant]=['sample_count'=>$n,
+                'median_ms'=>$n === 1 ? null : ($times[intdiv($n-1,2)]+$times[intdiv($n,2)])/2,
+                'p95_ms'=>$n === 1 ? null : $times[(int)ceil(.95*$n)-1], 'min_ms'=>min($times),'max_ms'=>max($times),'samples'=>$values];
         }
         $results[$size]=['visible'=>$visible,'unread'=>$expectedUnread,'metrics'=>[$kind=>$metrics],'first_pass'=>$first];
         if(is_dir('/tmp/n06-r02')){
