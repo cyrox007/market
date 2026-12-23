@@ -12,21 +12,29 @@ cp "$order" "$root/order.php"
 fpm_pid= nginx_pid=
 fpm_name=staff-r05-fpm-ci
 nginx_name=staff-r05-nginx-ci
-cleanup() {
+stop_server() {
   docker rm -f "$nginx_name" "$fpm_name" >/dev/null 2>&1 || true
   for pid in "$nginx_pid" "$fpm_pid"; do
     if [[ -n "$pid" ]]; then kill -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
+  fpm_pid= nginx_pid=
+}
+restore_sources() {
   cp "$root/inbox.php" "$inbox"
   cp "$root/order.php" "$order"
+}
+cleanup() {
+  stop_server
+  restore_sources
   rm -rf "$root"
+  rm -f ../../.github/scripts/staff-r05/browser_fpm.generated.mjs
 }
 trap cleanup EXIT
 python3 ../../.github/scripts/staff-r05/prepare_fpm.py
 php -l "$fixture"
 php -l "$inbox"
 php -l "$order"
-node --check ../../.github/scripts/staff-r05/browser.mjs
+node --check ../../.github/scripts/staff-r05/browser_fpm.generated.mjs
 (umask 077; php "$fixture" seed-r05 > "$root/fixture.json")
 test -s "$root/fixture.json"
 git rev-parse HEAD > "$output/current.sha"
@@ -41,7 +49,20 @@ git rev-parse HEAD > "$output/current.sha"
 } > "$output/environment.txt"
 export PLAYWRIGHT_MODULE="$RUNNER_TEMP/staff-r05-browser/node_modules/playwright/index.mjs"
 export CHROME_BIN="$(command -v google-chrome)"
-export STAFF_R05_TRACE="$output/server.jsonl"
+failed=0
+for variant in baseline gate-reuse; do
+  out="$output/$variant"
+  mkdir -p "$out"
+  restore_sources
+  options=()
+  if [[ "$variant" = gate-reuse ]]; then options=(--gate-reuse); fi
+  python3 ../../.github/scripts/staff-r05/prepare_fpm.py "${options[@]}"
+  php -l "$fixture"
+  php -l "$inbox"
+  php -l "$order"
+  node --check ../../.github/scripts/staff-r05/browser_fpm.generated.mjs
+  php "$fixture" r05-heavy
+export STAFF_R05_TRACE="$out/server.jsonl"
 cat > "$root/fpm.conf" <<EOF
 [global]
 pid = $root/fpm.pid
@@ -69,7 +90,7 @@ http {
   uwsgi_temp_path $root/uwsgi;
   scgi_temp_path $root/scgi;
   log_format profile '\$http_x_staff_r05_request \$status \$request_time \$upstream_response_time \$upstream_status';
-  access_log $output/nginx-access.log profile;
+  access_log $out/nginx-access.log profile;
   server {
     listen 127.0.0.1:19847;
     server_name localhost;
@@ -100,10 +121,25 @@ if ! curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-de
   head -c 2000 "$root/nginx-stdout.log"
   exit 1
 fi
-python3 ../../.github/scripts/staff-r05/http_profile.py "$root/fixture.json" "$output/http.json"
-node ../../.github/scripts/staff-r05/browser.mjs "$root/fixture.json" "$output/browser.json"
-# Real authorization loss and restoration, not a bypass of the actual OrderPolicy.
-PYTHONPATH=../../.github/scripts/staff-r05 python3 - "$root/fixture.json" "$output/revocation.json" <<'PY'
+
+python3 ../../.github/scripts/staff-r05/http_profile.py "$root/fixture.json" "$out/http.json"
+# Heavy initial Filament route, four independent sessions, capture safe exception/fatal metadata.
+PYTHONPATH=../../.github/scripts/staff-r05 python3 - "$root/fixture.json" "$out/heavy-nav.json" <<'PY'
+import json,sys,os
+from pathlib import Path
+from http_profile import request,wave
+data=json.loads(Path(sys.argv[1]).read_text())
+route='/office/products/'+str(data['product'])+'/edit'
+rows=wave([lambda a=a,i=i:request(a,'GET',route,'heavy-nav-'+str(i)) for i,a in enumerate(data['actors'])])
+records=[json.loads(line) for line in Path(os.environ['STAFF_R05_TRACE']).read_text().splitlines()]
+for row in rows:
+    row['server']=[entry for entry in records if entry['tag']==row['tag']]
+Path(sys.argv[2]).write_text(json.dumps(rows,indent=2)+'\n')
+print(json.dumps(rows))
+PY
+if ! node ../../.github/scripts/staff-r05/browser_fpm.generated.mjs "$root/fixture.json" "$out/browser.json"; then failed=1; fi
+php "$fixture" r05-heavy
+PYTHONPATH=../../.github/scripts/staff-r05 python3 - "$root/fixture.json" "$out/revocation.json" <<'PY'
 import json,subprocess,sys
 from pathlib import Path
 from http_profile import request, validate_poll, FIXTURE
@@ -121,4 +157,11 @@ finally:
 Path(sys.argv[2]).write_text(json.dumps(rows,indent=2)+'\n')
 print(json.dumps(rows))
 PY
-echo R05_FPM_REAL_ORDER_ACL_PROFILE_PASS
+
+stop_server
+echo "R05_FPM_VARIANT_COMPLETE $variant"
+done
+restore_sources
+git diff --exit-code -- "$inbox" "$order"
+test "$failed" -eq 0
+echo R05_FPM_GATE_AB_COMPLETE
