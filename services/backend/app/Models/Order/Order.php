@@ -396,6 +396,8 @@ class Order extends Model implements Payable
             return;
         }
 
+        app(\App\Services\CustomerNotifications\OrderFacts::class)->transition($this, (int) $transition->id, $oldStatus);
+
         $this->load(['items.product']);
 
         event(new OrderStatusChanged($this, $oldStatus, $status->value, $origin));

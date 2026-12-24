@@ -563,6 +563,7 @@ class OrderController extends Controller
                 throw new \RuntimeException('payment_init_failed');
             }
 
+            app(\App\Services\CustomerNotifications\OrderFacts::class)->created($order);
             $orderIdForSession = (int) $order->id;
             $staffEvent = app(\App\Services\StaffNotifications\StaffNotifications::class)->register(
                 \App\Services\StaffNotifications\NewOrderEvent::CODE, (string) $orderIdForSession, ['order_id' => $orderIdForSession]

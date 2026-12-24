@@ -1,0 +1,71 @@
+<?php
+
+namespace App\Services\CustomerNotifications;
+
+use App\Models\CustomerNotificationEvent;
+use App\Models\Order\Order;
+use Illuminate\Support\Facades\DB;
+use LogicException;
+
+final class OrderFacts
+{
+    private const TITLES = [
+        'order.created' => 'Заказ оформлен',
+        'order.awaiting_payment' => 'Ожидается оплата',
+        'order.preparing' => 'Заказ готовится',
+        'order.assembled' => 'Заказ собран',
+        'order.shipped' => 'Заказ отправлен',
+        'order.in_transit' => 'Заказ в пути',
+        'order.delivered' => 'Заказ получен',
+        'order.cancelled' => 'Заказ отменён',
+    ];
+
+    public function created(Order $order): CustomerNotificationEvent
+    {
+        return $this->register($order, 'order.created', 'created', null, $order->status);
+    }
+
+    public function transition(Order $order, int $transition, string $previous): ?CustomerNotificationEvent
+    {
+        if ($previous === $order->status) {
+            return null;
+        }
+        $type = match ($order->status) {
+            'awaiting_payment' => 'order.awaiting_payment',
+            'accepted', 'assembling' => in_array($previous, ['accepted', 'assembling'], true) ? null : 'order.preparing',
+            'assembled' => 'order.assembled',
+            'shipped' => $order->delivery_type === 'delivery' ? 'order.shipped' : null,
+            'in_transit' => $order->delivery_type === 'delivery' ? 'order.in_transit' : null,
+            'delivered' => 'order.delivered',
+            'cancelled' => 'order.cancelled',
+            default => null,
+        };
+        return $type ? $this->register($order, $type, (string) $transition, $previous, $order->status) : null;
+    }
+
+    /** Вызывается исключительно внутри транзакции реального факта заказа. */
+    private function register(Order $order, string $type, string $source, ?string $before, ?string $after): CustomerNotificationEvent
+    {
+        if (DB::transactionLevel() === 0) {
+            throw new LogicException('Факт заказа должен записываться в транзакции заказа.');
+        }
+        $key = $type.':'.$order->getKey().':'.$source;
+        $title = self::TITLES[$type];
+        $now = now();
+        CustomerNotificationEvent::query()->upsert([[
+            'event_key' => $key,
+            'type' => $type,
+            'schema_version' => 1,
+            'owner_id' => $order->user_id,
+            'order_id' => $order->getKey(),
+            'title' => $title,
+            'body' => $title.'. Номер заказа: '.$order->number.'.',
+            'old_status' => $before,
+            'new_status' => $after,
+            'occurred_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]], ['event_key'], ['event_key']);
+        return CustomerNotificationEvent::query()->where('event_key', $key)->firstOrFail();
+    }
+}
