@@ -185,7 +185,34 @@ export interface StorefrontBootstrap extends StorefrontSummary {
   compare: { products: Product[]; count: number };
 }
 
+export interface CustomerNotification {
+  id: string;
+  type: string;
+  schema_version: number;
+  title: string;
+  body: string;
+  occurred_at: string;
+  created_at: string;
+  read_at: string | null;
+  target: { type: string; id: string; web_path: string } | null;
+}
+export interface CustomerNotificationPage {
+  data: CustomerNotification[];
+  meta: { next_cursor: string | null; has_more: boolean };
+}
+
 export const api = {
+  customerNotifications: {
+    list: (unread: boolean, cursor?: string | null) => {
+      const params = new URLSearchParams({ limit: '20', unread_only: unread ? '1' : '0' });
+      if (cursor) params.set('cursor', cursor);
+      return fetchAPI<CustomerNotificationPage>(`/notifications?${params}`);
+    },
+    summary: () => fetchAPI<{ unread_count: number }>('/notifications/summary'),
+    read: (id: string, read: boolean) => fetchAPI<{ id: string; read_at: string | null; unread_count: number }>(`/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PUT', body: JSON.stringify({ read }),
+    }),
+  },
   storefront: {
     bootstrap: (regionId?: number) =>
       fetchAPI<StorefrontBootstrap>(`/storefront/bootstrap${locationSearch({ region_id: regionId })}`),

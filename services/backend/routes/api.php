@@ -213,6 +213,11 @@ Route::prefix('v1')->group(function () {
     });
     // Используем api-session для поддержки сессий и auth:sanctum для проверки аутентификации
     Route::middleware(['api-session', 'auth:sanctum'])->group(function () {
+        Route::prefix('notifications')->middleware('throttle:60,1')->group(function () {
+            Route::get('/', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'index']);
+            Route::get('/summary', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'summary']);
+            Route::put('/{id}/read', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'read'])->where('id', '[1-9][0-9]{0,19}');
+        });
         // Auth
         Route::prefix('auth')->group(function () {
             Route::get('/email', [\App\Http\Controllers\Api\AccountEmailController::class, 'status']);

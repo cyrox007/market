@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-const sections = ['profile', 'orders', 'favorites', 'addresses', 'bonuses', 'settings'] as const;
+const sections = ['profile', 'orders', 'favorites', 'addresses', 'bonuses', 'settings', 'notifications'] as const;
 export type AccountSection = (typeof sections)[number];
 
 export function useAccountSection() {
