@@ -11,6 +11,7 @@ use App\Services\StaffNotifications\RetryableDeliveryFailure;
 use App\Services\StaffNotifications\PermanentDeliveryFailure;
 use App\Services\StaffNotifications\StaffMailActivation;
 use App\Services\StaffNotifications\SuppressedDelivery;
+use Symfony\Component\Mailer\Transport\SendmailTransport;
 use Symfony\Component\Mailer\Transport\Smtp\SmtpTransport;
 
 class MailEventService
@@ -255,8 +256,8 @@ class MailEventService
             $manager->forgetMailers();
             $mailer = $manager->mailer((string) config('staff_notifications.mailer', 'smtp'));
             $transport = $mailer->getSymfonyTransport();
-            if (! $transport instanceof SmtpTransport) {
-                throw new PermanentDeliveryFailure('Служебный канал требует прямой SMTP.');
+            if (! $transport instanceof SmtpTransport && ! $transport instanceof SendmailTransport) {
+                throw new PermanentDeliveryFailure('Служебный канал требует прямой SMTP или sendmail.');
             }
             $staffTransport = new StaffSmtpTransport($transport, $recipientEmail, $activationId);
             $mailer->setSymfonyTransport($staffTransport);
