@@ -376,16 +376,7 @@ class Order extends Model implements Payable
                 $this->id.'-'.$transition->id,
                 ['order_id' => (int) $this->id],
             )->id;
-            \Illuminate\Support\Facades\DB::afterCommit(static function () use ($notifications, $eventId): void {
-                try {
-                    \App\Jobs\ProcessStaffNotificationEvent::dispatch($eventId);
-                } catch (\Throwable $failure) {
-                    $notifications->recordEventQueueFailure($eventId);
-                    logger()->warning('Не удалось поставить служебное событие в очередь', [
-                        'id' => $eventId, 'failure_type' => $failure::class,
-                    ]);
-                }
-            });
+            $notifications->dispatchAfterCommit($eventId);
             event(new OrderCancelled($this));
             app(\App\Services\Order\OrderRefundTasks::class)->ensure($this);
         }

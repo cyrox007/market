@@ -3,6 +3,7 @@
 namespace App\Services\StaffNotifications;
 
 use App\Jobs\DeliverStaffNotification;
+use App\Jobs\ProcessStaffNotificationEvent;
 use App\Models\StaffNotificationDelivery;
 use App\Models\StaffNotificationEvent;
 use App\Models\User;
@@ -44,6 +45,20 @@ final class StaffNotifications
         ], ['event_key'], ['event_key']);
 
         return StaffNotificationEvent::query()->where('event_key', $key)->lockForUpdate()->firstOrFail();
+    }
+
+    public function dispatchAfterCommit(int $eventId): void
+    {
+        DB::afterCommit(function () use ($eventId): void {
+            try {
+                ProcessStaffNotificationEvent::dispatch($eventId);
+            } catch (Throwable $failure) {
+                $this->recordEventQueueFailure($eventId);
+                logger()->warning('Не удалось поставить служебное событие в очередь', [
+                    'id' => $eventId, 'failure_type' => $failure::class,
+                ]);
+            }
+        });
     }
 
     /** Только после неудачной постановки уже зафиксированного исходного факта. */
