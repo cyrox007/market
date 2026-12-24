@@ -7,7 +7,9 @@ use BackedEnum;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Livewire\Attributes\Locked;
 use UnitEnum;
 
@@ -36,6 +38,11 @@ class OneCOrdersAccessPage extends Page
     public string $allowedIps = '';
 
     public array $abilities = [OneCOrdersAccessTokens::READ_ABILITY];
+
+    #[Locked]
+    public ?int $editingTokenId = null;
+
+    public array $editingAbilities = [];
 
     public const ABILITY_LABELS = [
         OneCOrdersAccessTokens::READ_ABILITY => 'Чтение заказов',
@@ -68,7 +75,7 @@ class OneCOrdersAccessPage extends Page
         $this->validate([
             'name' => ['required', 'string', 'max:120'],
             'abilities' => ['required', 'array', 'list', 'min:1', 'max:3'],
-            'abilities.*' => ['string', 'distinct', \Illuminate\Validation\Rule::in(array_keys(self::ABILITY_LABELS))],
+            'abilities.*' => ['string', 'distinct', Rule::in(array_keys(self::ABILITY_LABELS))],
             'expiresOn' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:today'],
             'allowedIps' => ['nullable', 'string', 'max:1000'],
         ]);
@@ -100,10 +107,58 @@ class OneCOrdersAccessPage extends Page
         $this->issuedTokenId = null;
     }
 
+    public function editTokenAbilities(int $id): void
+    {
+        abort_unless(static::canAccess(), 403);
+        $token = DB::table('onec_orders_access_tokens')
+            ->whereNull('revoked_at')->find($id, ['expires_at', 'abilities']);
+        if ($token === null || ($token->expires_at !== null && Carbon::parse($token->expires_at, 'UTC')->isPast())) {
+            Notification::make()->title('Токен больше не активен')->warning()->send();
+
+            return;
+        }
+
+        $this->resetValidation();
+        $this->editingTokenId = $id;
+        $this->editingAbilities = json_decode($token->abilities, true) ?? [];
+    }
+
+    public function saveTokenAbilities(): void
+    {
+        abort_unless(static::canAccess(), 403);
+        if ($this->editingTokenId === null) {
+            return;
+        }
+
+        $this->validate([
+            'editingAbilities' => ['required', 'array', 'list', 'min:1', 'max:3'],
+            'editingAbilities.*' => ['string', 'distinct', Rule::in(array_keys(self::ABILITY_LABELS))],
+        ]);
+
+        $updated = app(OneCOrdersAccessTokens::class)->updateAbilities(
+            $this->editingTokenId, $this->editingAbilities, (int) auth()->id(), request()->ip(),
+        );
+        $this->cancelTokenAbilities();
+
+        Notification::make()
+            ->title($updated ? 'Права токена сохранены' : 'Токен больше не активен')
+            ->color($updated ? 'success' : 'warning')->send();
+    }
+
+    public function cancelTokenAbilities(): void
+    {
+        abort_unless(static::canAccess(), 403);
+        $this->reset('editingTokenId', 'editingAbilities');
+        $this->resetValidation();
+    }
+
     public function revokeToken(int $id): void
     {
         abort_unless(static::canAccess(), 403);
         $revoked = app(OneCOrdersAccessTokens::class)->revoke($id, (int) auth()->id(), request()->ip());
+        if ($this->editingTokenId === $id) {
+            $this->cancelTokenAbilities();
+        }
         if ($this->issuedTokenId === $id) {
             $this->issuedToken = null;
             $this->issuedTokenId = null;

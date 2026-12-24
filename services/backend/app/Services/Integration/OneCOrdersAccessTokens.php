@@ -25,6 +25,8 @@ class OneCOrdersAccessTokens
 
     public const ABILITIES = [self::READ_ABILITY, self::READ_PRODUCTS_ABILITY, self::WRITE_STATUS_ABILITY];
 
+    public const REVOKED_RETENTION_DAYS = 90;
+
     /** @return array{token: string, id: int} */
     public function issue(
         string $name,
@@ -56,16 +58,7 @@ class OneCOrdersAccessTokens
             }
         }
 
-        $seen = [];
-        if ($abilities === [] || ! array_is_list($abilities)) {
-            throw ValidationException::withMessages(['abilities' => 'Выберите права токена 1С.']);
-        }
-        foreach ($abilities as $ability) {
-            if (! is_string($ability) || ! in_array($ability, self::ABILITIES, true) || isset($seen[$ability])) {
-                throw ValidationException::withMessages(['abilities' => 'Недопустимые или повторяющиеся права токена 1С.']);
-            }
-            $seen[$ability] = true;
-        }
+        $this->validateAbilities($abilities);
 
         $plaintext = 'onec_'.bin2hex(random_bytes(32));
         $id = DB::transaction(function () use ($name, $expiresAt, $allowedIps, $actorId, $actorIp, $plaintext, $abilities): int {
@@ -94,6 +87,62 @@ class OneCOrdersAccessTokens
         });
 
         return ['token' => $plaintext, 'id' => $id];
+    }
+
+    public function updateAbilities(int $id, array $abilities, int $actorId, ?string $actorIp = null): bool
+    {
+        $this->validateAbilities($abilities);
+
+        return DB::transaction(function () use ($id, $abilities, $actorId, $actorIp): bool {
+            $token = DB::table('onec_orders_access_tokens')->where('id', $id)->lockForUpdate()->first();
+            if ($token === null || $token->revoked_at !== null
+                || ($token->expires_at !== null && Carbon::parse($token->expires_at, 'UTC')->lessThanOrEqualTo(now('UTC')))) {
+                return false;
+            }
+
+            $previous = json_decode($token->abilities, true) ?? [];
+            sort($previous);
+            sort($abilities);
+            if ($previous === $abilities) {
+                return true;
+            }
+
+            DB::table('onec_orders_access_tokens')->where('id', $id)->update([
+                'abilities' => json_encode($abilities, JSON_THROW_ON_ERROR),
+                'ability_version' => self::ABILITY_VERSION,
+                'updated_at' => now(),
+            ]);
+            DB::table('onec_orders_access_token_events')->insert([
+                'token_id' => $id,
+                'actor_id' => $actorId,
+                'event' => 'abilities_updated',
+                'ip' => $actorIp,
+                'created_at' => now(),
+            ]);
+
+            return true;
+        });
+    }
+
+    public function pruneRevoked(): int
+    {
+        return DB::table('onec_orders_access_tokens')
+            ->where('revoked_at', '<=', now()->subDays(self::REVOKED_RETENTION_DAYS))
+            ->delete();
+    }
+
+    private function validateAbilities(array $abilities): void
+    {
+        $seen = [];
+        if ($abilities === [] || ! array_is_list($abilities)) {
+            throw ValidationException::withMessages(['abilities' => 'Выберите права токена 1С.']);
+        }
+        foreach ($abilities as $ability) {
+            if (! is_string($ability) || ! in_array($ability, self::ABILITIES, true) || isset($seen[$ability])) {
+                throw ValidationException::withMessages(['abilities' => 'Недопустимые или повторяющиеся права токена 1С.']);
+            }
+            $seen[$ability] = true;
+        }
     }
 
     public function revoke(int $id, int $actorId, ?string $actorIp = null): bool

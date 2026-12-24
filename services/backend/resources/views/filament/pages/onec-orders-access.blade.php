@@ -7,7 +7,7 @@
                 Чтение товаров: GET <code>/api/v1/integration/1c/products</code> с правом <code>products:read</code>.
                 Обновление статуса: POST <code>/api/v1/integration/1c/orders/{orderId}/status</code>,
                 отдельное право <code>orders:status:write</code> и серверный флаг включения.
-                Токен чтения не разрешает запись, а токен записи не даёт доступа к спискам заказов и товаров.
+                Каждый токен может иметь несколько прав. Выбирайте чтение заказов, чтение товаров и обновление статуса независимо.
                 Оплата, отмена и произвольное изменение заказа через этот API недоступны.
             </p>
             <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">
@@ -111,13 +111,14 @@
             <h2 class="text-lg font-semibold">Выданные токены</h2>
             <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">
                 Отображаются последние 100 записей. Секреты здесь не показываются, только безопасная подсказка.
+                Отозванные токены хранятся {{ \App\Services\Integration\OneCOrdersAccessTokens::REVOKED_RETENTION_DAYS }} дней, затем удаляются вместе с записями об их действиях.
             </p>
             <div class="mt-4 overflow-x-auto">
                 <table class="w-full min-w-[780px] text-left text-sm">
                     <thead>
                         <tr class="border-b dark:border-gray-700">
                             <th class="p-2">Название</th>
-                            <th class="p-2">Право / подсказка</th>
+                            <th class="p-2">Права / подсказка</th>
                             <th class="p-2">Срок и IP-ограничение</th>
                             <th class="p-2">Последнее обращение</th>
                             <th class="p-2">Состояние</th>
@@ -142,6 +143,11 @@
                                 </td>
                                 <td class="p-2">{{ $revoked ? 'Отозван' : ($expired ? 'Истёк' : 'Активен') }}</td>
                                 <td class="p-2">
+                                    @if (! $revoked && ! $expired)
+                                        <x-filament::button color="gray" size="sm" wire:click="editTokenAbilities({{ $token->id }})">
+                                            Изменить права
+                                        </x-filament::button>
+                                    @endif
                                     @unless ($revoked)
                                         <x-filament::button color="danger" size="sm"
                                             wire:click="revokeToken({{ $token->id }})"
@@ -151,6 +157,27 @@
                                     @endunless
                                 </td>
                             </tr>
+                            @if ($editingTokenId === (int) $token->id && ! $revoked && ! $expired)
+                                <tr wire:key="onec-edit-abilities-{{ $token->id }}" class="border-b dark:border-gray-800">
+                                    <td colspan="6" class="p-3">
+                                        <form wire:submit="saveTokenAbilities" class="space-y-3">
+                                            <fieldset>
+                                                <legend class="font-medium">Права токена «{{ $token->name }}»</legend>
+                                                @foreach (\App\Filament\Pages\OneCOrdersAccessPage::ABILITY_LABELS as $ability => $label)
+                                                    <label class="mt-2 flex items-center gap-2">
+                                                        <input type="checkbox" wire:model="editingAbilities" value="{{ $ability }}">
+                                                        <span>{{ $label }}</span>
+                                                    </label>
+                                                @endforeach
+                                                @error('editingAbilities') <p role="alert" class="text-red-600">{{ $message }}</p> @enderror
+                                                @error('editingAbilities.*') <p role="alert" class="text-red-600">{{ $message }}</p> @enderror
+                                            </fieldset>
+                                            <x-filament::button type="submit" size="sm">Сохранить права</x-filament::button>
+                                            <x-filament::button type="button" color="gray" size="sm" wire:click="cancelTokenAbilities">Отмена</x-filament::button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            @endif
                         @empty
                             <tr><td class="p-3" colspan="6">Токены ещё не выпускались.</td></tr>
                         @endforelse
@@ -160,10 +187,10 @@
         </section>
 
         <section class="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
-            <h2 class="text-lg font-semibold">Журнал выдачи и отзыва</h2>
+            <h2 class="text-lg font-semibold">Журнал действий с токенами</h2>
             <div class="mt-3 space-y-2 text-sm">
                 @forelse ($events as $event)
-                    <p>Токен №{{ $event->token_id }} · {{ $event->event === 'issued' ? 'выпущен' : 'отозван' }}
+                    <p>Токен №{{ $event->token_id }} · {{ ['issued' => 'выпущен', 'revoked' => 'отозван', 'abilities_updated' => 'права изменены'][$event->event] ?? $event->event }}
                         · {{ $event->created_at }} · сотрудник №{{ $event->actor_id ?? '—' }}
                         · IP {{ $event->ip ?? '—' }}</p>
                 @empty

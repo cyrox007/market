@@ -199,6 +199,46 @@ describe('ProductCard: фотографии витрины', () => {
     expect(latest).not.toHaveClass('invisible');
   });
 
+  it('двигает два кадра за пальцем, доводит свайп и блокирует переход по ссылке', () => {
+    const { container } = render(<MemoryRouter><ProductCard product={withPhotos} /></MemoryRouter>);
+    const area = container.querySelector('[data-card-gallery-gesture]')!;
+    const cover = container.querySelector<HTMLImageElement>('img[src="/cover.jpg"]')!;
+    const touch = (type: string, x: number, y = 100) => fireEvent(area, Object.assign(
+      new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }),
+      { pointerType: 'touch', pointerId: 1, isPrimary: true },
+    ));
+
+    fireEvent.load(cover);
+    touch('pointerdown', 180);
+    touch('pointermove', 120);
+    const next = container.querySelector<HTMLImageElement>('img[src="/photo-2.jpg"]')!;
+    fireEvent.load(next);
+    expect(cover.style.translate).toBe('calc(0% - 60px) 0');
+    expect(next.style.translate).toBe('calc(100% - 60px) 0');
+    expect(next).not.toHaveClass('invisible');
+    expect(screen.getByText('Фото 1 из 3')).toBeInTheDocument();
+
+    touch('pointerup', 120);
+    expect(cover.style.translate).toBe('calc(-100% + 0px) 0');
+    expect(next.style.translate).toBe('calc(0% + 0px) 0');
+    expect(next).toHaveClass('transition-[translate]');
+    expect(screen.getByText('Фото 2 из 3')).toBeInTheDocument();
+    expect(fireEvent.click(area, { detail: 1 })).toBe(false);
+
+    touch('pointerdown', 120);
+    touch('pointermove', 135);
+    touch('pointerup', 135);
+    expect(next.style.translate).toBe('calc(0% + 0px) 0');
+    expect(cover.style.translate).toBe('calc(-100% + 0px) 0');
+    expect(screen.getByText('Фото 2 из 3')).toBeInTheDocument();
+
+    touch('pointerdown', 120);
+    touch('pointermove', 125, 160);
+    touch('pointerup', 125, 160);
+    expect(next.style.translate).toBe('');
+    expect(screen.getByText('Фото 2 из 3')).toBeInTheDocument();
+  });
+
   it('при быстром движении курсора запрашивает только зону, в которой он задержался', () => {
     vi.useFakeTimers();
     try {
