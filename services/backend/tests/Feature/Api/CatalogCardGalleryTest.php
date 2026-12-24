@@ -4,6 +4,7 @@ namespace Tests\Feature\Api;
 
 use App\Models\Product\Category;
 use App\Models\Product\Product;
+use App\Models\Product\ProductCollection;
 use Illuminate\Support\Facades\DB;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 use Tests\TestCase;
@@ -55,7 +56,30 @@ class CatalogCardGalleryTest extends TestCase
         }
     }
 
-    public function test_offers_use_gallery_only_from_the_owner_of_their_cover(): void
+    public function test_collection_cards_inherit_available_gallery_thumbnails_from_their_cover_owner(): void
+    {
+        $parent = Product::factory()->create(['state' => 'active', 'is_variable' => true]);
+        $variant = Product::factory()->create(['state' => 'active', 'parent_product_id' => $parent->id]);
+        $cover = $this->attachImage($parent, 'featured-cover', collection: 'images');
+        $photo = $this->attachImage($parent, 'featured-gallery');
+        $this->attachImage($parent, 'featured-pending', thumb: false);
+        foreach (['featured', 'new', 'sale', 'seasonal'] as $slug) {
+            $collection = ProductCollection::create([
+                'name' => $slug, 'slug' => $slug, 'is_auto' => false, 'is_active' => true, 'limit' => 12,
+            ]);
+            $collection->products()->attach($variant->id);
+        }
+
+        foreach (['featured', 'new', 'sale', 'collections/seasonal'] as $path) {
+            $this->getJson('/api/v1/products/'.$path)->assertOk()
+                ->assertJsonPath('data.0.id', $variant->id)
+                ->assertJsonPath('data.0.thumbnail', $cover->getUrl('thumb'))
+                ->assertJsonPath('data.0.image_hd', $cover->getAvailableUrl(['hd']))
+                ->assertJsonPath('data.0.card_gallery', [$photo->getUrl('thumb')]);
+        }
+    }
+
+    public function test_offers_use_gallery_only_from_the_owner_of_the_cover(): void
     {
         $category = Category::factory()->create();
         $parent = Product::factory()->create(['state' => 'active', 'is_variable' => true]);
