@@ -49,22 +49,10 @@ class EditOrder extends EditRecord
             && $sberRefunds->canManuallyRefundSberbank($order, $latestPayment);
 
         return [
-            Action::make('fiscal_handover')->label('Подтвердить передачу покупателю')
-                ->visible(fn () => OrderResource::canEdit($order)
-                    && $order->fiscalReceipts()->where('kind', 'prepayment')->exists()
-                    && ! \Illuminate\Support\Facades\DB::table('fiscal_handover_events')->where('order_id', $order->id)->exists())
-                ->requiresConfirmation()
-                ->modalDescription('Подтвердите фактическую передачу всех позиций покупателю и выполнение всех включённых в расчёт услуг.')
-                ->action(function () use ($order): void {
-                    abort_unless(OrderResource::canEdit($order), 403);
-                    try {
-                        app(\App\Services\Fiscalization\Fiscalization::class)->handover($order, (int) auth()->id());
-                    } catch (\Illuminate\Validation\ValidationException $failure) {
-                        Notification::make()->title($failure->getMessage())->danger()->send();
-                        return;
-                    }
-                    Notification::make()->title('Передача покупателю зафиксирована')->success()->send();
-                }),
+            $this->fiscalHandoverAction('delivery', 'Подтвердить передачу товара',
+                'Подтвердите передачу товаров покупателю и выполнение включённых в этот этап услуг, кроме сборки.'),
+            $this->fiscalHandoverAction('assembly', 'Подтвердить сборку',
+                'Подтвердите выполнение сборки, включённой в стоимость заказа.'),
             Action::make('activity_audit')->label('Журнал действий')
                 ->visible(fn () => \App\Services\Audit\ActivityAudit::canView(auth()->user()))
                 ->url(fn () => \App\Filament\Resources\ActivityAudit\ActivityAuditResource::getUrl('index', ['filters' => ['order' => ['id' => $order->id]]])),
@@ -241,6 +229,30 @@ class EditOrder extends EditRecord
                 ->button()
                 ->dropdownPlacement('bottom-end'),
         ];
+    }
+
+    private function fiscalHandoverAction(string $stage, string $label, string $description): Action
+    {
+        $order = $this->record;
+
+        return Action::make('fiscal_'.$stage)->label($label)
+            ->visible(fn () => OrderResource::canEdit($order) && ($stage !== 'assembly' || (float) $order->assembly_cost > 0)
+                && $order->fiscalReceipts()->where('kind', 'prepayment')->exists()
+                && ! \Illuminate\Support\Facades\DB::table('fiscal_handover_events')->where('order_id', $order->id)->exists()
+                && ! \Illuminate\Support\Facades\DB::table('fiscal_fulfillments')->where('order_id', $order->id)
+                    ->whereIn('stage', ['all', $stage])->exists())
+            ->requiresConfirmation()
+            ->modalDescription($description)
+            ->action(function () use ($order, $stage): void {
+                abort_unless(OrderResource::canEdit($order), 403);
+                try {
+                    app(\App\Services\Fiscalization\Fiscalization::class)->handover($order, (int) auth()->id(), $stage);
+                } catch (\Illuminate\Validation\ValidationException $failure) {
+                    Notification::make()->title($failure->getMessage())->danger()->send();
+                    return;
+                }
+                Notification::make()->title('Выполнение этапа зафиксировано')->success()->send();
+            });
     }
 
     protected function canCancelManualPayment($order, $payment): bool

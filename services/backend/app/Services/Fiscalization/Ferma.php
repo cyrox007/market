@@ -12,7 +12,7 @@ final class Ferma
 
     public function submit(array $request): string
     {
-        $response = $this->call('POST', '/api/kkt/cloud/receipt', $request);
+        $response = $this->call('POST', '/api/kkt/cloud/receipt', ['Request' => $request['Request']]);
         $id = data_get($response, 'Data.ReceiptId');
         if (! is_string($id) || $id === '' || strlen($id) > 255) {
             throw new RuntimeException('ferma_missing_receipt_id');
@@ -38,7 +38,7 @@ final class Ferma
     public function health(): array
     {
         return $this->call('GET', '/api/kkt/cloud/stats/cashboxes/extended', [
-            'deviceId' => (int) config('fiscalization.device_id'),
+            'deviceId' => (int) app(ConnectionSettings::class)->all()['device_id'],
         ]);
     }
 
@@ -47,9 +47,10 @@ final class Ferma
         try {
             $http = Http::baseUrl(self::URL)->acceptJson()->asJson()->withoutRedirecting()
                 ->connectTimeout(3)->timeout(8);
+            $settings = app(ConnectionSettings::class)->all();
             $tokenResponse = $http->post('/api/Authorization/CreateAuthToken', [
-                'Login' => config('fiscalization.login'),
-                'Password' => config('fiscalization.password'),
+                'Login' => $settings['login'],
+                'Password' => $settings['password'],
             ]);
             $token = $tokenResponse->json('Data.AuthToken');
             if (! $tokenResponse->successful() || ! is_string($token) || $token === '') {

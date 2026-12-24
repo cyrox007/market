@@ -21,8 +21,8 @@ class FiscalReceiptsRelationManager extends RelationManager
     {
         return [
             TextColumn::make('operation')->label('Операция')->searchable(),
-            TextColumn::make('kind')->label('Тип')->formatStateUsing(fn (string $state) => match ($state) {
-                'prepayment' => 'Предоплата',
+            TextColumn::make('kind')->label('Тип')->formatStateUsing(fn (string $state, FiscalReceipt $record) => match ($state) {
+                'prepayment' => in_array(7, $record->payload['methods'] ?? [], true) ? 'Оплата после передачи' : 'Предоплата',
                 'settlement' => 'Окончательный расчёт',
                 'refund' => 'Возврат',
             }),
@@ -34,6 +34,7 @@ class FiscalReceiptsRelationManager extends RelationManager
                 'issued' => 'Сформирован',
                 'review' => 'Требуется проверка',
                 'external' => 'В зоне ответственности банка',
+                'superseded' => 'Есть новая попытка',
             }),
             TextColumn::make('issued_at')->label('Дата формирования')->dateTime('d.m.Y H:i'),
             TextColumn::make('receipt_url')->label('Электронный чек')

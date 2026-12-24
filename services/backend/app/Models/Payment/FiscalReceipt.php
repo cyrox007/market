@@ -3,6 +3,7 @@
 namespace App\Models\Payment;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
@@ -23,11 +24,16 @@ class FiscalReceipt extends Model
         ];
     }
 
+    public function replacement(): HasOne
+    {
+        return $this->hasOne(self::class, 'supersedes_id');
+    }
+
     protected static function booted(): void
     {
         static::updating(function (self $receipt): void {
             if ($receipt->getRawOriginal('state') === 'issued' || $receipt->isDirty([
-                'order_id', 'payment_id', 'operation', 'provider', 'kind', 'amount_minor', 'payload',
+                'order_id', 'payment_id', 'operation', 'provider', 'kind', 'amount_minor', 'payload', 'supersedes_id', 'prepared_by',
             ])) {
                 throw new LogicException('Фискальный документ и его исходные данные неизменяемы.');
             }

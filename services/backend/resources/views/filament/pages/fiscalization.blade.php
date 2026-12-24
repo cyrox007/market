@@ -1,12 +1,14 @@
 <x-filament-panels::page>
+    @php($settings = $this->publicSettings())
     <x-filament::section heading="Настройки подключения">
         <dl class="grid gap-2">
-            <div><dt class="font-medium">Организация</dt><dd>ООО «Мебельный Рай» · ИНН {{ config('fiscalization.inn') }}</dd></div>
+            <div><dt class="font-medium">Организация</dt><dd>ООО «Мебельный Рай» · ИНН {{ $settings['inn'] }}</dd></div>
             <div><dt class="font-medium">Полка касс</dt><dd>25486</dd></div>
             <div><dt class="font-medium">Способ фискализации</dt><dd>{{ $this->effectiveMode() }}</dd></div>
-            <div><dt class="font-medium">Дата переключения</dt><dd>{{ config('fiscalization.cutover_at') ?: 'Не задана' }}</dd></div>
-            <div><dt class="font-medium">Идентификатор ККТ Ferma</dt><dd>{{ config('fiscalization.device_id') ?: 'Не задан' }}</dd></div>
-            <div><dt class="font-medium">СНО и НДС</dt><dd>{{ implode(' / ', array_filter([config('fiscalization.taxation'), config('fiscalization.goods_vat'), config('fiscalization.services_vat')])) ?: 'Не заданы' }}</dd></div>
+            <div><dt class="font-medium">Настроенный режим</dt><dd>{{ ['off' => 'Отключён', 'ferma' => 'Ferma', 'sberbank' => 'Сбербанк'][$settings['mode']] ?? 'Отключён' }}</dd></div>
+            <div><dt class="font-medium">Дата переключения</dt><dd>{{ $settings['cutover_at'] ?: 'Не задана' }}</dd></div>
+            <div><dt class="font-medium">Идентификатор ККТ Ferma</dt><dd>{{ $settings['device_id'] ?: 'Не задан' }}</dd></div>
+            <div><dt class="font-medium">СНО и НДС</dt><dd>{{ implode(' / ', array_filter([$settings['taxation'], $settings['goods_vat'], $settings['services_vat']])) ?: 'Не заданы' }}</dd></div>
         </dl>
     </x-filament::section>
     <x-filament::section heading="Состояние кассы">

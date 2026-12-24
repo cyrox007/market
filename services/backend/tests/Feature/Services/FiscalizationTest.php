@@ -2,16 +2,25 @@
 
 namespace Tests\Feature\Services;
 
+use App\Filament\Pages\FiscalizationPage;
 use App\Jobs\ProcessFiscalReceipt;
 use App\Models\Order\Order;
 use App\Models\Payment\FiscalReceipt;
+use App\Models\Payment\FiscalSettings;
 use App\Models\Payment\PaymentMethod;
 use App\Models\Payment\PaymentRefund;
 use App\Models\Product\Product;
+use App\Models\User;
 use App\Services\Fiscalization\Fiscalization;
+use App\Services\Fiscalization\ConnectionSettings;
+use App\Services\Fiscalization\Ferma;
+use Filament\Facades\Filament;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class FiscalizationTest extends TestCase
@@ -52,13 +61,15 @@ class FiscalizationTest extends TestCase
         Http::assertSentCount(4);
         Http::assertSent(fn (Request $request) => str_contains($request->url(), '/cloud/status?')
             && $request['Request'] === ['InvoiceId' => $operation]);
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), '/cloud/receipt?')
+            && array_keys($request->data()) === ['Request']);
 
         config(['fiscalization.mode' => 'sberbank']);
         $service = app(Fiscalization::class);
         $service->payment($payment->fresh());
         $service->handover($order, 42);
         $service->handover($order, 42);
-        $this->assertDatabaseCount('fiscal_handover_events', 1);
+        $this->assertDatabaseCount('fiscal_fulfillments', 1);
         $settlement = FiscalReceipt::query()->where('kind', 'settlement')->sole();
         $this->assertSame('ferma', $settlement->provider);
         $this->assertSame(2, $settlement->payload['Request']['CustomerReceipt']['PaymentItems'][0]['PaymentType']);
@@ -93,6 +104,180 @@ class FiscalizationTest extends TestCase
         $payment->update(['status' => 'paid', 'amount_paid' => 130]);
         $this->assertDatabaseCount('fiscal_receipts', 0);
         Http::assertNothingSent();
+    }
+
+    public function test_split_payment_fulfillment_and_partial_refund_use_the_frozen_lines(): void
+    {
+        $this->configureFerma();
+        [$order, $payment] = $this->prepareOrder();
+        $service = app(Fiscalization::class);
+        $position = 'item-'.$order->items()->sole()->id;
+        $payment->update(['status' => 'partially_paid', 'amount_paid' => 50]);
+        $draft = FiscalReceipt::query()->sole();
+        $this->assertSame('review', $draft->state);
+        $this->assertRejected(fn () => $service->prepare($draft, ['assembly' => 5000], 5));
+        $this->assertDatabaseCount('fiscal_receipts', 1);
+        $part = $service->prepare($draft, [$position => 5000], 5);
+        $this->assertSame('superseded', $draft->fresh()->state);
+        $this->assertSame(2, $part->payload['Request']['CustomerReceipt']['Items'][0]['PaymentMethod']);
+        $this->assertSame('CalculatedVat22122', $part->payload['Request']['CustomerReceipt']['Items'][0]['Vat']);
+        $this->assertRejected(fn () => $service->prepare($draft, [$position => 5000], 5));
+        $this->issue($part);
+
+        // Repriced catalogue and subsequent bank replays cannot alter the frozen allocation.
+        DB::table('order_items')->where('order_id', $order->id)->update(['name' => 'Другое название', 'total' => 200]);
+        $payment->update(['status' => 'paid', 'amount_paid' => 130]);
+        $rest = FiscalReceipt::query()->where('operation', 'market-prepayment-'.$payment->id.'-13000')->sole();
+        $this->assertSame(8000, $rest->amount_minor);
+        $this->assertSame(1666, $rest->payload['allocation'][$position]);
+        $this->assertNotSame('Другое название', $rest->payload['Request']['CustomerReceipt']['Items'][0]['Label']);
+        $service->payment($payment->fresh());
+        $this->assertDatabaseCount('fiscal_receipts', 3);
+        $this->issue($rest);
+
+        $service->handover($order, 5, 'delivery');
+        $service->handover($order, 5, 'delivery');
+        $delivery = FiscalReceipt::query()->where('kind', 'settlement')->sole();
+        $this->assertSame(12000, $delivery->amount_minor);
+        $this->assertArrayNotHasKey('assembly', $delivery->payload['allocation']);
+        $this->issue($delivery);
+        $this->travel(1)->day();
+        $service->handover($order, 5, 'assembly');
+        $this->assertDatabaseCount('fiscal_fulfillments', 2);
+        $assembly = FiscalReceipt::query()->where('kind', 'settlement')->where('amount_minor', 1000)->sole();
+        $this->assertSame(['assembly' => 1000], $assembly->payload['allocation']);
+
+        $refund = PaymentRefund::create([
+            'payment_id' => $payment->id, 'refund_id' => 'partial', 'amount' => 33.33,
+            'gateway' => 'sberbank_acquiring', 'status' => PaymentRefund::STATUS_PENDING,
+        ]);
+        $this->assertDatabaseMissing('fiscal_receipts', ['kind' => 'refund']);
+        $refund->update(['status' => PaymentRefund::STATUS_COMPLETED]);
+        $return = FiscalReceipt::query()->where('kind', 'refund')->sole();
+        $replacement = $service->prepare($return, [$position => 3333], 5);
+        $this->assertSame('IncomeReturn', $replacement->payload['Request']['Type']);
+        $this->assertSame(4, $replacement->payload['Request']['CustomerReceipt']['Items'][0]['PaymentMethod']);
+        $this->assertSame('Vat22', $replacement->payload['Request']['CustomerReceipt']['Items'][0]['Vat']);
+        $refund->update(['comment' => 'Повторная сверка']);
+        $this->assertDatabaseCount('payment_refunds', 1);
+        Http::preventStrayRequests()->fake([]);
+        Http::assertNothingSent();
+    }
+
+    public function test_transfer_can_settle_partial_advance_and_the_later_capture_pays_the_balance(): void
+    {
+        $this->configureFerma();
+        [$order, $payment] = $this->prepareOrder();
+        $service = app(Fiscalization::class);
+        $position = 'item-'.$order->items()->sole()->id;
+        $payment->update(['status' => 'partially_paid', 'amount_paid' => 50]);
+        $advance = $service->prepare(FiscalReceipt::query()->sole(), [$position => 5000], 5);
+        $this->issue($advance);
+
+        $service->handover($order, 5, 'delivery');
+        $handover = FiscalReceipt::query()->where('kind', 'settlement')->sole();
+        $this->assertSame([['PaymentType' => 2, 'Sum' => 50], ['PaymentType' => 3, 'Sum' => 70]],
+            $handover->payload['Request']['CustomerReceipt']['PaymentItems']);
+        $this->assertSame([5, 6, 6], array_values($handover->payload['methods']));
+        $this->issue($handover);
+        $payment->update(['status' => 'paid', 'amount_paid' => 130]);
+        $remaining = FiscalReceipt::query()->where('operation', 'market-prepayment-'.$payment->id.'-13000')->sole();
+        $this->assertSame(8000, $remaining->amount_minor);
+        $this->assertSame(7, $remaining->payload['methods'][$position]);
+        $this->assertSame(1, $remaining->payload['methods']['assembly']);
+    }
+
+    public function test_recovery_requires_verified_failure_and_preserves_the_original_attempt(): void
+    {
+        $this->configureFerma();
+        [$order, $payment] = $this->prepareOrder();
+        $payment->update(['status' => 'paid', 'amount_paid' => 130]);
+        $original = FiscalReceipt::query()->sole();
+        $original->update(['state' => 'review', 'reason' => 'ferma_kkt_error', 'provider_id' => 'rejected', 'checks' => 3]);
+        $originalPayload = $original->payload;
+        config(['fiscalization.settlement_address' => 'https://correct.example.com']);
+        $failure = ['ReceiptId' => 'rejected', 'StatusCode' => 3, 'StatusName' => 'KKT_ERROR'];
+        $auth = ['Status' => 'Success', 'Data' => ['AuthToken' => 'fake']];
+        Http::preventStrayRequests()->fake([
+            'ferma.ofd.ru/api/Authorization/CreateAuthToken' => Http::response($auth),
+            'ferma.ofd.ru/api/kkt/cloud/status*' => Http::sequence()
+                ->push(['Status' => 'Success', 'DataList' => [$failure, $failure]])
+                ->push(['Status' => 'Success', 'DataList' => [$failure + ['Device' => ['FDN' => '123']]]])
+                ->push(['Status' => 'Success', 'DataList' => [$failure]])
+                ->push(['Status' => 'Success', 'DataList' => [$failure]]),
+        ]);
+        $service = app(Fiscalization::class);
+        $this->assertRejected(fn () => $service->recoverRejected($original, 42));
+        $this->assertRejected(fn () => $service->recoverRejected($original, 42));
+        $this->assertDatabaseCount('fiscal_receipts', 1);
+        $replacement = $service->recoverRejected($original, 42);
+        $this->assertSame($original->id, $replacement->supersedes_id);
+        $this->assertSame(42, $replacement->prepared_by);
+        $this->assertNotSame($original->operation, $replacement->operation);
+        $this->assertSame('https://correct.example.com', $replacement->payload['Request']['CustomerReceipt']['BillAddress']);
+        $this->assertSame($originalPayload, $original->fresh()->payload);
+        $this->assertSame('superseded', $original->fresh()->state);
+        $this->assertRejected(fn () => $service->recoverRejected($original, 42));
+        $this->assertDatabaseCount('fiscal_receipts', 2);
+
+        config(['fiscalization.live' => false]);
+        $this->travel(1)->seconds();
+        $this->app->call([new ProcessFiscalReceipt($replacement->id), 'handle']);
+        $this->assertSame('queued', $replacement->fresh()->state);
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/cloud/receipt'));
+    }
+
+    public function test_admin_settings_are_encrypted_and_do_not_enable_live_receipts(): void
+    {
+        $settings = app(ConnectionSettings::class);
+        $admin = User::factory()->create();
+        $admin->assignRole(Role::findOrCreate('super_admin', 'web'));
+        $this->actingAs($admin);
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        Livewire::test(FiscalizationPage::class)->callAction('settings', [
+            'inn' => '4823025960', 'device_id' => 12, 'mode' => 'ferma', 'taxation' => 'Common',
+            'goods_vat' => 'Vat22', 'services_vat' => 'Vat22', 'settlement_address' => 'https://shop.example.com',
+            'cutover_at' => '2026-05-01T12:00:00+03:00', 'login' => 'new-login', 'password' => 'new-password',
+        ])->assertHasNoActionErrors();
+        Livewire::test(FiscalizationPage::class)->assertSuccessful()->assertDontSee('new-password')->assertDontSee('new-login');
+        $visible = (new FiscalizationPage)->publicSettings();
+        $this->assertArrayNotHasKey('login', $visible);
+        $this->assertArrayNotHasKey('password', $visible);
+        $this->assertStringNotContainsString('new-password', DB::table('fiscal_settings')->value('settings'));
+        $this->assertSame($admin->id, FiscalSettings::findOrFail(1)->updated_by);
+        $this->assertSame('off', Fiscalization::mode());
+        $this->assertSame('new-password', $settings->all()['password']);
+        $this->assertRejected(fn () => $settings->save(array_replace($visible, ['inn' => '123']), 7));
+
+        Http::preventStrayRequests()->fake([
+            'ferma.ofd.ru/api/Authorization/CreateAuthToken' => Http::response(['Status' => 'Success', 'Data' => ['AuthToken' => 'fake']]),
+            'ferma.ofd.ru/api/kkt/cloud/stats/cashboxes/extended*' => Http::response(['Status' => 'Success', 'Data' => [['kktState' => 'Готова']]]),
+        ]);
+        $this->assertSame('Готова', app(Ferma::class)->health()['Data'][0]['kktState']);
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request['Login'] === 'new-login');
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/cloud/receipt'));
+    }
+
+    public function test_settings_page_requires_cash_register_administrator_role(): void
+    {
+        $this->actingAs(User::factory()->create());
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        Livewire::test(FiscalizationPage::class)->assertForbidden();
+    }
+
+    private function issue(FiscalReceipt $receipt): void
+    {
+        $receipt->update(['state' => 'issued', 'issued_at' => now(), 'next_check_at' => null]);
+    }
+
+    private function assertRejected(callable $operation): void
+    {
+        try {
+            $operation();
+            $this->fail('The fiscal operation should have been rejected.');
+        } catch (ValidationException $failure) {
+            $this->assertNotEmpty($failure->errors());
+        }
     }
 
     private function configureFerma(): void
