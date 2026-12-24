@@ -106,8 +106,12 @@ final class SupportChatController extends Controller
         // StreamedResponse запускает callback уже после завершения middleware и сохранения сессии.
         // В ожидании нет ни транзакции, ни удерживаемого SQL-соединения.
         $sessionId = $request->session()->getId();
+        $lease = app(\App\Services\SupportChat\WaitAdmission::class)->acquire($sessionId, $wait);
+        if ($lease === null) { return $this->json($immediate + ['poll_after_ms' => 5000]); }
+        // Также освобождаем арендованные места, если поток не был вызван или процесс завершает запрос.
+        register_shutdown_function([$lease, 'release']);
         $handler = $request->session()->getHandler();
-        return response()->stream(function () use ($fetch, $wait, $state, $sessionId, $handler): void {
+        return response()->stream(function () use ($fetch, $wait, $state, $sessionId, $handler, $lease): void {
             $deadline = microtime(true) + $wait;
             $result = ['conversation' => null, 'data' => [], 'has_more' => false];
             try {
@@ -122,7 +126,7 @@ final class SupportChatController extends Controller
                 } while (microtime(true) < $deadline);
             } catch (\Throwable) {
                 $result = ['conversation' => null, 'data' => [], 'retry' => true, 'has_more' => false];
-            } finally { DB::disconnect(); }
+            } finally { $lease->release(); DB::disconnect(); }
             echo json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         }, 200, ['Content-Type' => 'application/json; charset=utf-8', 'Cache-Control' => 'private, no-store', 'Vary' => 'Cookie, Authorization', 'X-Accel-Buffering' => 'no']);
     }

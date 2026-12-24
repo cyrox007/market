@@ -52,6 +52,58 @@ final class StaffNotificationDiagnostics
         ];
     }
 
+    public const CUSTOMER_STATES = ['attention', 'all', 'pending', 'deferred', 'active_lease', 'expired_lease', 'failed', 'uncertain', 'skipped', 'sent'];
+
+    /** Покупательские доставки отображаются на той же странице и с тем же эксплуатационным доступом. */
+    private function customerDeliveryQuery(): \Illuminate\Database\Query\Builder
+    {
+        $now = now()->toDateTimeString();
+        $case = "CASE WHEN d.state IN ('pending', 'processing') AND (d.lease_until IS NULL OR d.lease_until <= ?) AND d.attempt_started_at IS NOT NULL THEN 'uncertain'
+            WHEN d.state = 'processing' AND d.lease_until > ? THEN 'active_lease'
+            WHEN d.state = 'processing' THEN 'expired_lease'
+            WHEN d.state = 'pending' AND d.available_at > ? THEN 'deferred' ELSE d.state END";
+        $base = \App\Models\CustomerNotificationDelivery::query()->from('customer_notification_deliveries as d')
+            ->join('customer_notification_events as e', 'e.id', '=', 'd.event_id')
+            ->select(['d.id', 'd.event_id', 'e.type', 'd.channel', 'd.attempts', 'd.reason', 'd.created_at', 'd.available_at', 'd.lease_until', 'd.sent_at'])
+            ->selectRaw("$case AS diagnostic_state", [$now, $now, $now])
+            ->selectRaw("CASE WHEN e.type IN ('order.created', 'order.cancelled') THEN 1 ELSE 0 END AS mandatory")
+            ->toBase();
+        return $base->getConnection()->query()->fromSub($base, 'customer_deliveries');
+    }
+
+    public function customerDeliverySummary(): array
+    {
+        $groups = $this->customerDeliveryQuery()->selectRaw('diagnostic_state, mandatory, COUNT(*) AS n, MIN(created_at) AS oldest')->groupBy('diagnostic_state', 'mandatory')->get();
+        $counts = array_fill_keys(array_slice(self::CUSTOMER_STATES, 2), 0);
+        $mandatoryAttention = 0;
+        $oldest = null;
+        foreach ($groups as $group) {
+            if (isset($counts[$group->diagnostic_state])) { $counts[$group->diagnostic_state] += (int) $group->n; }
+            if ($group->mandatory && $group->diagnostic_state !== 'sent') { $mandatoryAttention += (int) $group->n; }
+            if (in_array($group->diagnostic_state, ['pending', 'deferred', 'expired_lease'], true) && $group->oldest !== null) {
+                $age = $this->age($group->oldest); $oldest = max($oldest ?? 0, $age ?? 0);
+            }
+        }
+        return $counts + ['mandatory_attention' => $mandatoryAttention, 'oldest_pending_seconds' => $oldest];
+    }
+
+    public function customerDeliveries(string $state = 'attention', int $perPage = 25, int $page = 1, bool $includeQuarantine = false): LengthAwarePaginator
+    {
+        if (! in_array($state, self::CUSTOMER_STATES, true)) { throw new InvalidArgumentException('Неизвестный фильтр доставки.'); }
+        $query = $this->customerDeliveryQuery();
+        if (! $includeQuarantine) { $query->where('diagnostic_state', '!=', 'uncertain'); }
+        if ($state === 'attention') { $query->where('diagnostic_state', '!=', 'sent'); }
+        elseif ($state !== 'all') { $query->where('diagnostic_state', $state); }
+        return $query->orderByDesc('id')->paginate($this->pageSize($perPage), page: $this->page($page))->through(function ($row): array {
+            // Только закрытый перечень кодов причин; никогда тело, заголовок, адрес, токен, хэш получателя или ключ аренды.
+            $reason = in_array($row->reason, ['recipient_changed', 'not_applicable', 'prepare_database_error', 'prepare_error', 'transport_not_started', 'transport_outcome_unknown', 'expired_started_lease', 'attempt_limit'], true) ? $row->reason : null;
+            return ['id' => (int) $row->id, 'event_id' => (int) $row->event_id, 'type' => $this->safeCode($row->type),
+                'channel' => $this->safeCode($row->channel, 40), 'status' => $this->safeCode($row->diagnostic_state), 'attempts' => (int) $row->attempts,
+                'mandatory' => (bool) $row->mandatory, 'reason' => $reason, 'created_at' => $row->created_at, 'available_at' => $row->available_at,
+                'lease_until' => $row->lease_until, 'sent_at' => $row->sent_at];
+        });
+    }
+
     private function groupedCounts(\Illuminate\Database\Query\Builder $query, bool $deliveries = false): \Illuminate\Support\Collection
     {
         // Один GROUP BY по максимум восьми состояниям вместо повторного CASE

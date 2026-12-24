@@ -73,6 +73,42 @@
             @endif
         </x-filament::section>
 
+        <x-filament::section heading="Покупательские доставки — новый контур" data-testid="customer-delivery-diagnostics">
+            <p class="text-sm text-gray-600 dark:text-gray-400">Состояния доставки покупательских писем, включая обязательные подтверждения заказа и отмены. Прежние письма вне нового контура здесь не учитываются. Принятие транспортом не означает получение покупателем.</p>
+            <dl class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                @foreach (['mandatory_attention' => 'Обязательные письма не приняты транспортом', 'pending' => 'Ожидают обработки', 'deferred' => 'Ожидают повтора', 'active_lease' => 'Активные операции', 'expired_lease' => 'Просроченные операции', 'failed' => 'Окончательные ошибки', 'uncertain' => 'Неопределённый результат', 'skipped' => 'Пропущено', 'sent' => 'Принято транспортом', 'oldest_pending_seconds' => 'Возраст старейшей ожидающей операции, сек.'] as $key => $label)
+                    <div class="min-w-0 rounded-lg border border-gray-200 p-3 dark:border-white/10"><dt class="text-sm">{{ $label }}</dt><dd class="text-xl font-semibold" data-testid="customer-diagnostics-count-{{ $key }}">{{ $customerSummary[$key] ?? '—' }}</dd></div>
+                @endforeach
+            </dl>
+            <p class="mt-3 text-sm">Восстановление покупательской очереди: {{ config('customer_notifications.recovery_enabled') ? 'включено' : 'выключено' }}. Ожидающие операции восстанавливаются штатным планировщиком; неопределённые результаты автоматически не пересылаются. Проверяйте транспорт до любого эксплуатационного решения.</p>
+            @if (!$includeQuarantine)<p class="text-sm text-gray-600 dark:text-gray-400">Детали неопределённых покупательских доставок требуют дополнительного разрешения.</p>@endif
+            <div class="mt-3 flex flex-wrap gap-2" aria-label="Состояние покупательской доставки">
+                @foreach (['attention' => 'Требуют внимания', 'all' => 'Все', 'failed' => 'Ошибки', 'uncertain' => 'Неопределённые', 'pending' => 'Ожидают', 'sent' => 'Приняты'] as $value => $label)
+                    @if ($value !== 'uncertain' || $includeQuarantine)
+                        <x-filament::button size="sm" type="button" :color="$customerState === $value ? 'primary' : 'gray'" wire:click="setCustomerState('{{ $value }}')">{{ $label }}</x-filament::button>
+                    @endif
+                @endforeach
+            </div>
+            <div class="mt-3 space-y-3" data-testid="customer-diagnostics-deliveries">
+                @forelse ($customerDeliveries as $row)
+                    <article wire:key="customer-diagnostic-{{ $row['id'] }}" data-testid="customer-diagnostics-row-{{ $row['id'] }}" class="min-w-0 space-y-2 rounded-lg border border-gray-200 p-3 dark:border-white/10">
+                        <div class="flex flex-wrap justify-between gap-2"><h3 class="font-semibold">#{{ $row['id'] }} · {{ $row['type'] }}</h3><x-filament::badge color="gray">{{ $statuses[$row['status']] ?? 'Неизвестно' }}</x-filament::badge></div>
+                        @if ($row['mandatory'])<p class="text-sm font-medium">Обязательное подтверждение заказа/отмены</p>@endif
+                        <dl class="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
+                            @foreach (['event_id' => 'ID события', 'channel' => 'Канал', 'attempts' => 'Попыток', 'reason' => 'Код причины', 'created_at' => 'Создано', 'available_at' => 'Следующая попытка', 'lease_until' => 'Операция до', 'sent_at' => 'Принято транспортом'] as $field => $label)
+                                @if (isset($row[$field]))<div class="min-w-0 break-words"><dt class="text-gray-600 dark:text-gray-400">{{ $label }}</dt><dd>{{ $row[$field] }}</dd></div>@endif
+                            @endforeach
+                        </dl>
+                    </article>
+                @empty<p>Нет покупательских доставок по заданным условиям.</p>@endforelse
+                <div class="flex flex-wrap items-center gap-2" aria-label="Страницы покупательских доставок">
+                    <x-filament::button size="sm" color="gray" :disabled="$customerDeliveries->onFirstPage()" wire:click="paginateRows('customer', {{ max(1, $customerDeliveries->currentPage() - 1) }})">Назад</x-filament::button>
+                    <span class="text-sm">Страница {{ $customerDeliveries->currentPage() }} из {{ $customerDeliveries->lastPage() }} · Всего {{ $customerDeliveries->total() }}</span>
+                    <x-filament::button size="sm" color="gray" :disabled="!$customerDeliveries->hasMorePages() || $customerDeliveries->currentPage() >= 10000" wire:click="paginateRows('customer', {{ $customerDeliveries->currentPage() + 1 }})">Далее</x-filament::button>
+                </div>
+            </div>
+        </x-filament::section>
+
         <x-filament::section heading="Фильтры">
             <form wire:submit="applyFilters" class="space-y-4">
                 @error('draft')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror

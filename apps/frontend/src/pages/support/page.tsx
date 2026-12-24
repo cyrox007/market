@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, type SupportConversation, type SupportMessage, type SupportSession } from '../../lib/api';
+import { api, type SupportConversation, type SupportMessage, type SupportMessages, type SupportSession } from '../../lib/api';
 import { runSessionRead, runSessionTask } from '../../lib/session-queue';
 import { useAuth } from '../../hooks/useAuth';
 import { usePageSeo } from '../../hooks/usePageSeo';
@@ -21,126 +21,227 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
   const [before, setBefore] = useState<string | null>(null);
   const [ready, setReady] = useState<string | null>(null);
   const [text, setText] = useState(draft?.current.text ?? '');
+  const textRef = useRef(text);
+  const selectionReady = useRef(false);
   const [answer, setAnswer] = useState('');
   const [error, setError] = useState('');
   const [pollError, setPollError] = useState(false);
   const [pending, setPending] = useState(false);
+  const [opening, setOpening] = useState(true);
+  const [unavailable, setUnavailable] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [listBusy, setListBusy] = useState(false);
   const nonce = useRef<string | null>(draft?.current.nonce ?? null);
   const cursor = useRef('0');
   const state = useRef('new');
   const generation = useRef(0);
+  const selection = useRef(0);
+  const activeId = useRef<string | null | undefined>(undefined);
+  const listAbort = useRef<AbortController | null>(null);
+  const selectionAbort = useRef<AbortController | null>(null);
+  const pendingRef = useRef(false);
+  const historyRef = useRef(false);
+  const listRef = useRef(false);
   const [visible, setVisible] = useState(typeof document === 'undefined' || !document.hidden);
   const active = selected?.id;
+  const requested = popup ? draft?.current.conversation : params.get('conversation');
+  const lastRoute = useRef(requested);
+  const scope = (g: number, version: number, id: string | null) => generation.current === g && selection.current === version && activeId.current === id;
+  const cancelled = () => new DOMException('Запрос больше не актуален', 'AbortError');
+  const validId = (id: string) => /^[1-9][0-9]{0,18}$/.test(id) && (id.length < 19 || id <= '9223372036854775807');
+  const updateList = (row: SupportConversation) => setConversations(rows => rows.some(item => item.id === row.id) ? rows.map(item => item.id === row.id ? row : item) : [row, ...rows]);
+  const clearText = (id: string | null) => {
+    textRef.current = ''; setText(''); setAnswer(''); nonce.current = null;
+    if (draft) draft.current = { text: '', nonce: null, conversation: id };
+  };
+  function invalidateSelection(id: string | null) {
+    selection.current++;
+    selectionAbort.current?.abort();
+    const controller = new AbortController(); selectionAbort.current = controller;
+    activeId.current = id; selectionReady.current = false; cursor.current = '0'; state.current = 'new';
+    pendingRef.current = historyRef.current = false;
+    setPending(false); setHistoryBusy(false); setReady(null); setMessages([]); setBefore(null);
+    setError(''); setPollError(false); setUnavailable(false);
+    return { g: generation.current, version: selection.current, controller };
+  }
   useEffect(() => {
     const update = () => setVisible(!document.hidden);
     document.addEventListener('visibilitychange', update);
     return () => document.removeEventListener('visibilitychange', update);
   }, []);
-  async function load() {
-    const current = ++generation.current;
-    setError('');
-    try {
-      const s = await runSessionTask(() => api.support.session());
-      const list = await runSessionRead(() => api.support.list());
-      if (current !== generation.current) return;
-      setSession(s); setConversations(list.data); setListBefore(list.next_before);
-      const requested = popup ? draft?.current.conversation : params.get('conversation');
-      const target = popup && requested === null ? undefined : list.data.find(row => row.id === requested) ?? list.data[0];
-      if (draft) draft.current.conversation = target?.id ?? null;
-      setSelected(target);
-    } catch { if (current === generation.current) setError('Не удалось открыть чат. Повторите попытку.'); }
-  }
-  useEffect(() => { void load(); return () => { generation.current++; }; /* owner remount */ }, []);
-  const markRead = (id: string, csrf: string, acknowledged: string) => {
+  const markRead = (id: string, csrf: string, acknowledged: string, g: number, version: number, signal: AbortSignal) => {
     if (acknowledged === '0') return;
-    void runSessionTask(() => api.support.read(id, csrf, acknowledged)).then(() => {
-      if (cursor.current !== acknowledged) return;
+    void runSessionTask(() => {
+      if (!scope(g, version, id) || signal.aborted) throw cancelled();
+      return api.support.read(id, csrf, acknowledged, signal);
+    }).then(() => {
+      if (!scope(g, version, id) || cursor.current !== acknowledged) return;
       setConversations(rows => rows.map(row => row.id === id ? { ...row, unread: false } : row));
       setSelected(row => row?.id === id ? { ...row, unread: false } : row);
     }).catch(() => undefined);
   };
-  const choose = (row?: SupportConversation) => {
-    if (row && row.id === active) return;
-    setReady(null);
-    setSelected(row); setMessages([]); setBefore(null); cursor.current = '0'; setText(''); nonce.current = null;
-    if (popup) { if (draft) draft.current = { text: '', nonce: null, conversation: row?.id ?? null }; }
-    else setParams(row ? { conversation: row.id } : {}, { replace: true });
-  };
+  function applyHistory(result: SupportMessages, id: string, s: SupportSession, g: number, version: number, signal: AbortSignal) {
+    if (!scope(g, version, id)) return;
+    if (result.conversation?.id !== id) { setUnavailable(true); setOpening(false); setSelected(undefined); setError('Обращение недоступно.'); return; }
+    updateList(result.conversation); setSelected(result.conversation); state.current = result.conversation.state;
+    selectionReady.current = true; setMessages(result.data); cursor.current = result.data.at(-1)?.id ?? '0'; setBefore(result.next_before ?? null); setReady(id); setOpening(false);
+    markRead(id, s.csrf, cursor.current, g, version, signal);
+  }
+  function openConversation(id: string | null, row: SupportConversation | undefined, s: SupportSession, preserve = false) {
+    const { g, version, controller } = invalidateSelection(id);
+    if (!preserve) clearText(id);
+    if (draft) draft.current.conversation = id;
+    setSelected(row); setOpening(id !== null);
+    if (id === null) { selectionReady.current = true; return; }
+    if (!validId(id)) { setUnavailable(true); setOpening(false); setError('Обращение недоступно.'); return; }
+    void runSessionRead(() => {
+      if (!scope(g, version, id) || controller.signal.aborted) throw cancelled();
+      return api.support.messages(id, null, controller.signal);
+    }).then(result => applyHistory(result, id, s, g, version, controller.signal)).catch(() => {
+      if (scope(g, version, id)) { setSelected(undefined); setOpening(false); setUnavailable(true); setError('Не удалось открыть выбранное обращение.'); }
+    });
+  }
+  async function load() {
+    const desired = requested;
+    const priorId = activeId.current;
+    const current = ++generation.current;
+    listAbort.current?.abort(); const controller = new AbortController(); listAbort.current = controller;
+    invalidateSelection(null); setOpening(true); setSession(undefined); setSelected(undefined); setListBusy(false); listRef.current = false;
+    try {
+      const s = await runSessionTask(() => {
+        if (current !== generation.current || controller.signal.aborted) throw cancelled();
+        return api.support.session(controller.signal);
+      });
+      const list = await runSessionRead(() => {
+        if (current !== generation.current || controller.signal.aborted) throw cancelled();
+        return api.support.list(null, controller.signal);
+      });
+      if (current !== generation.current) return;
+      setSession(s); setConversations(list.data); setListBefore(list.next_before);
+      // Explicit links never fall back to another conversation, including beyond the first page.
+      const id = typeof desired === 'string' ? desired : popup && desired === null ? null : list.data[0]?.id ?? null;
+      const preserve = draft ? draft.current.conversation === id : priorId === id;
+      openConversation(id, list.data.find(row => row.id === id), s, preserve);
+    } catch { if (current === generation.current) { setOpening(false); setError('Не удалось открыть чат. Повторите попытку.'); } }
+  }
+  useEffect(() => { void load(); return () => { generation.current++; selection.current++; listAbort.current?.abort(); selectionAbort.current?.abort(); }; /* lifetime */ }, []);
   useEffect(() => {
-    if (!active || !session) return;
-    let alive = true;
-    setReady(null); setMessages([]); cursor.current = '0'; setBefore(null);
-    runSessionRead(() => api.support.messages(active)).then(result => {
-      if (!alive || !result.conversation) return;
-      setSelected(result.conversation); state.current = result.conversation.state;
-      setMessages(result.data); cursor.current = result.data.at(-1)?.id ?? '0'; setBefore(result.next_before ?? null); setReady(active);
-      markRead(active, session.csrf, cursor.current);
-    }).catch(() => { if (alive) setError('Не удалось загрузить переписку.'); });
-    return () => { alive = false; };
-  }, [active, session]);
+    if (popup || lastRoute.current === requested) return;
+    lastRoute.current = requested;
+    if (activeId.current === requested || generation.current === 0) return;
+    if (session) openConversation(typeof requested === 'string' ? requested : null, conversations.find(row => row.id === requested), session);
+    else void load();
+    // Route changes are a separate selection; local choose has already set activeId.
+  }, [popup, requested]);
+  const choose = (row?: SupportConversation) => {
+    if (!session || pendingRef.current || (row?.id ?? null) === activeId.current && !unavailable) return;
+    openConversation(row?.id ?? null, row, session);
+    if (!popup) setParams(row ? { conversation: row.id } : {}, { replace: true });
+  };
+  async function moreMessages() {
+    const id = activeId.current; const controller = selectionAbort.current; const version = selection.current; const g = generation.current;
+    if (!id || !before || !controller || historyRef.current || ready !== id) return;
+    historyRef.current = true; setHistoryBusy(true);
+    try {
+      const result = await runSessionRead(() => {
+        if (!scope(g, version, id) || controller.signal.aborted) throw cancelled();
+        return api.support.messages(id, before, controller.signal);
+      });
+      if (scope(g, version, id) && result.conversation?.id === id) { setMessages(rows => merge(result.data, rows)); setBefore(result.next_before ?? null); }
+    } catch { if (scope(g, version, id)) setError('Не удалось загрузить историю.'); }
+    finally { if (scope(g, version, id)) { historyRef.current = false; setHistoryBusy(false); } }
+  }
+  async function moreConversations() {
+    const g = generation.current; const controller = listAbort.current;
+    if (!listBefore || !controller || listRef.current) return;
+    listRef.current = true; setListBusy(true);
+    try {
+      const result = await runSessionRead(() => {
+        if (generation.current !== g || controller.signal.aborted) throw cancelled();
+        return api.support.list(listBefore, controller.signal);
+      });
+      if (generation.current === g) { setConversations(rows => [...rows, ...result.data.filter(row => !rows.some(prior => prior.id === row.id))]); setListBefore(result.next_before); }
+    } catch { if (generation.current === g) setError('Не удалось загрузить список.'); }
+    finally { if (generation.current === g) { listRef.current = false; setListBusy(false); } }
+  }
   useEffect(() => {
     if (!active || !session || !visible || ready !== active || state.current === 'closed') return;
+    const g = generation.current, version = selection.current, selectionSignal = selectionAbort.current!.signal;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     let controller: AbortController;
     let delay = 1000;
+    const current = () => !stopped && scope(g, version, active);
     const next = async () => {
-      if (stopped) return;
+      if (!current()) return;
       controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 19000);
+      const abort = () => controller.abort();
+      selectionSignal.addEventListener('abort', abort, { once: true });
+      const timeout = setTimeout(abort, 19000);
       try {
         const result = await api.support.poll(active, cursor.current, state.current, controller.signal);
-        if (stopped) return;
+        if (!current()) return;
         if (result.retry) throw new Error('retry');
-        if (!result.conversation) { setPollError(true); return; }
-        state.current = result.conversation.state; setSelected(result.conversation);
-        setConversations(rows => rows.map(row => row.id === active ? result.conversation! : row));
+        if (result.conversation?.id !== active) { selectionReady.current = false; setUnavailable(true); setSelected(undefined); setError('Обращение недоступно.'); return; }
+        state.current = result.conversation.state; setSelected(result.conversation); updateList(result.conversation);
         if (result.data.length) {
           setMessages(rows => merge(rows, result.data)); cursor.current = result.data.at(-1)!.id;
-          markRead(active, session.csrf, cursor.current);
+          markRead(active, session.csrf, cursor.current, g, version, selectionSignal);
         }
-        delay = 1000; setPollError(false);
+        delay = Math.min(30000, Math.max(1000, result.poll_after_ms ?? 1000)); setPollError(false);
         if (result.conversation.state !== 'closed') timer = setTimeout(next, result.has_more ? 0 : delay);
       } catch {
-        if (!stopped) { setPollError(true); delay = Math.min(30000, delay * 2); timer = setTimeout(next, delay); }
-      } finally { clearTimeout(timeout); }
+        if (current()) { setPollError(true); delay = Math.min(30000, delay * 2); timer = setTimeout(next, delay); }
+      } finally { clearTimeout(timeout); selectionSignal.removeEventListener('abort', abort); }
     };
     timer = setTimeout(next, 1000);
     return () => { stopped = true; clearTimeout(timer); controller?.abort(); };
   }, [active, session, visible, ready]);
   async function submit(event: React.FormEvent) {
-    event.preventDefault(); if (!session || !text.trim() || pending) return;
-    setPending(true); setError('');
-    const key = nonce.current ?? crypto.randomUUID(); nonce.current = key; if (draft) draft.current.nonce = key;
+    event.preventDefault();
+    const id = activeId.current; const g = generation.current; const version = selection.current; const controller = selectionAbort.current;
+    if (!session || id === undefined || !controller || !selectionReady.current || opening || unavailable || (id !== null && ready !== id) || !textRef.current.trim() || pendingRef.current) return;
+    pendingRef.current = true; setPending(true); setError('');
+    const key = nonce.current ?? crypto.randomUUID(); const body = textRef.current.trim(); nonce.current = key; if (draft) draft.current.nonce = key;
+    const current = () => scope(g, version, id) && !controller.signal.aborted;
     try {
-      if (selected) {
-        const result = await runSessionTask(() => api.support.send(selected.id, session.csrf, { body: text.trim(), nonce: key }));
-        setMessages(rows => merge(rows, [result.message]));
+      if (id !== null) {
+        const result = await runSessionTask(() => {
+          if (!current()) throw cancelled();
+          return api.support.send(id, session.csrf, { body, nonce: key }, controller.signal);
+        });
+        if (!current()) return;
+        setMessages(rows => merge(rows, [result.message])); clearText(id);
       } else {
-        const result = await runSessionTask(() => api.support.start(session.csrf, { body: text.trim(), nonce: key, ...(session.challenge ? { challenge_id: session.challenge.id, answer: Number(answer) } : {}) }));
-        setSession({ ...session, challenge: null }); setConversations(rows => [result.conversation, ...rows.filter(row => row.id !== result.conversation.id)]); choose(result.conversation);
+        const result = await runSessionTask(() => {
+          if (!current()) throw cancelled();
+          return api.support.start(session.csrf, { body, nonce: key, ...(session.challenge ? { challenge_id: session.challenge.id, answer: Number(answer) } : {}) }, controller.signal);
+        });
+        if (!current()) return;
+        const nextSession = { ...session, challenge: null }; setSession(nextSession); updateList(result.conversation);
+        openConversation(result.conversation.id, result.conversation, nextSession);
+        if (!popup) setParams({ conversation: result.conversation.id }, { replace: true });
       }
-      setText(''); nonce.current = null; if (draft) { draft.current.text = ''; draft.current.nonce = null; }
-    } catch { setError('Сообщение не подтверждено. Повторите отправку; при ограничении частоты подождите.'); }
-    finally { setPending(false); }
+    } catch { if (current()) setError('Сообщение не подтверждено. Повторите отправку; при ограничении частоты подождите.'); }
+    finally { if (current()) { pendingRef.current = false; setPending(false); } }
   }
   return <div className={popup ? "min-w-0 flex min-h-full flex-col gap-3" : `${PAGE_CONTAINER} py-6 pb-16 space-y-5`}>
     {!popup && <><nav aria-label="Хлебные крошки" className="flex items-center gap-2 text-14"><Link to="/">Главная</Link><ChevronRight aria-hidden="true" className="size-4" /><span className="text-ink-secondary">Чат с менеджером</span></nav>
     <h1 className="font-display text-36 font-bold text-ink max-vsm:text-28 flex items-center gap-3"><MessageCircle aria-hidden="true" className="size-7 text-brand-green" />Чат с менеджером</h1></>}
     <p className="text-14 text-ink-secondary">Задайте вопрос о товаре или заказе. Не передавайте пароли и банковские коды.</p>
-    {error && <div role="alert" className="text-brand-red">{error} <button type="button" className="underline" onClick={() => void load()}>Обновить чат</button></div>}
-    {pollError && <p role="status">Связь прервана, повторяем проверку. <button onClick={() => void load()} className="underline">Обновить</button></p>}
+    {error && <div role="alert" className="text-brand-red">{error} <button type="button" className="underline" disabled={pending} onClick={() => void load()}>Обновить чат</button></div>}
+    {pollError && <p role="status">Связь прервана, повторяем проверку. <button disabled={pending} onClick={() => void load()} className="underline">Обновить</button></p>}
     {!session ? <p role="status">Открываем чат…</p> : <div className={popup ? "min-w-0 flex flex-col gap-3" : "grid grid-cols-[260px_minmax(0,1fr)] max-md:grid-cols-1 gap-4"}>
       <aside className="space-y-3 min-w-0"><Button size={popup ? "xs" : "sm"} fullWidth onClick={() => choose()} disabled={pending}>Новое обращение</Button>
         {popup ? <details className="rounded-btn border border-surface-border p-2"><summary className="cursor-pointer text-14">Мои обращения ({conversations.length})</summary><div className="space-y-2 pt-2">{conversations.map(row => <button key={row.id} type="button" aria-pressed={active === row.id} disabled={pending} className={`w-full text-left rounded-popover border p-4 [overflow-wrap:anywhere] text-14 ${active === row.id ? 'border-brand-green bg-surface-grey' : 'border-surface-border bg-surface'}`} onClick={() => choose(row)}>Обращение №{row.id} · {labels[row.state]}{row.unread ? ' · Новый ответ' : ''}</button>)}
         </div></details> : <>{conversations.map(row => <button key={row.id} type="button" aria-pressed={active === row.id} disabled={pending} className={`w-full text-left rounded-popover border p-4 [overflow-wrap:anywhere] text-14 ${active === row.id ? 'border-brand-green bg-surface-grey' : 'border-surface-border bg-surface'}`} onClick={() => choose(row)}>Обращение №{row.id} · {labels[row.state]}{row.unread ? ' · Новый ответ' : ''}</button>)}</>}
-        {listBefore && <Button size="xs" variant="outline" onClick={() => void runSessionRead(() => api.support.list(listBefore)).then(page => { setConversations(rows => [...rows, ...page.data]); setListBefore(page.next_before); }).catch(() => setError('Не удалось загрузить список.'))}>Предыдущие обращения</Button>}
+        {listBefore && <Button size="xs" variant="outline" disabled={listBusy} onClick={() => void moreConversations()}>Предыдущие обращения</Button>}
       </aside>
       <section className={popup ? "min-w-0 space-y-3 rounded-popover border border-surface-border bg-surface p-3" : "min-w-0 space-y-4 rounded-popover border border-surface-border bg-surface p-6 max-vsm:p-4"} aria-label="Переписка">
-        <h2 className="font-semibold">{selected ? `Обращение №${selected.id} · ${labels[selected.state]}` : 'Новое обращение'}</h2>
-        {before && active && <Button size="xs" variant="outline" onClick={() => void runSessionRead(() => api.support.messages(active, before)).then(result => {setMessages(rows => merge(result.data, rows));setBefore(result.next_before ?? null);}).catch(() => setError('Не удалось загрузить историю.'))}>Предыдущие сообщения</Button>}
+        <h2 className="font-semibold">{selected ? `Обращение №${selected.id} · ${labels[selected.state]}` : unavailable ? 'Обращение недоступно' : opening ? 'Открываем обращение…' : 'Новое обращение'}</h2>
+        {before && active && <Button size="xs" variant="outline" disabled={historyBusy} onClick={() => void moreMessages()}>Предыдущие сообщения</Button>}
         <ul className={popup ? "space-y-2 max-h-[30dvh] overflow-y-auto overscroll-contain" : "space-y-3 max-h-[50vh] overflow-y-auto"} aria-live="polite">{messages.map(row => <li key={row.id} className={`rounded-btn p-3 min-w-0 ${row.author === 'manager' ? 'bg-surface-grey' : 'border'}`}><p className="font-semibold text-14">{row.author === 'manager' ? 'Менеджер' : 'Вы'}</p><p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{row.body}</p><time className="text-12 text-ink-secondary" dateTime={row.created_at}>{new Date(row.created_at).toLocaleString('ru-RU')}</time></li>)}</ul>
-        {selected?.state === 'closed' ? <p>Обращение закрыто. При необходимости начните новое.</p> : <form onSubmit={submit} className="space-y-3"><label className="block" htmlFor="support-message">Сообщение</label><textarea id="support-message" className="block w-full resize-y scroll-mb-28 rounded-btn border border-surface-border bg-surface px-5 py-3.5 text-14 outline-none focus:border-brand-green" maxLength={2000} rows={popup ? 3 : 4} value={text} onChange={e => { setText(e.target.value); nonce.current = null; if (draft) { draft.current.text = e.target.value; draft.current.nonce = null; } }} disabled={pending} required />
+        {opening ? <p role="status">Загружаем переписку…</p> : unavailable ? <p>Выберите другое обращение или начните новое.</p> : selected?.state === 'closed' ? <p>Обращение закрыто. При необходимости начните новое.</p> : <form onSubmit={submit} className="space-y-3"><label className="block" htmlFor="support-message">Сообщение</label><textarea id="support-message" className="block w-full resize-y scroll-mb-28 rounded-btn border border-surface-border bg-surface px-5 py-3.5 text-14 outline-none focus:border-brand-green" maxLength={2000} rows={popup ? 3 : 4} value={text} onChange={e => { textRef.current = e.target.value; setText(e.target.value); nonce.current = null; if (draft) { draft.current.text = e.target.value; draft.current.nonce = null; } }} disabled={pending} required />
           {!selected && session.challenge && <label className="block">{session.challenge.question}<input className="block w-full max-w-[180px] rounded-btn border border-surface-border bg-surface px-4 py-2 text-14" type="text" inputMode="numeric" pattern="[0-9]{1,2}" required value={answer} onChange={e => setAnswer(e.target.value)} /></label>}
           <Button type="submit" size="sm" className="scroll-mb-28" disabled={pending || !text.trim()} isLoading={pending}>Отправить</Button></form>}
       </section>

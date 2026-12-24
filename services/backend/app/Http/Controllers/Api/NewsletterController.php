@@ -34,7 +34,11 @@ class NewsletterController extends Controller
         }
 
         if ($user) {
+            if (! $user->email_verified_at) {
+                return response()->json(['message' => 'Сначала подтвердите адрес электронной почты.'], 422);
+            }
             $user->update(['email_promotions' => true]);
+            app(\App\Services\Newsletter\GuestConsent::class)->syncAccount($user);
         }
 
         // Проверяем, существует ли уже подписчик
@@ -88,8 +92,8 @@ class NewsletterController extends Controller
     {
         $email = strtolower(trim((string) $request->query('email')));
         \Illuminate\Support\Facades\DB::transaction(function () use ($email): void {
-            NewsletterSubscriber::where('email', $email)->update(['is_active' => false, 'confirmation_id' => null, 'confirmation_expires_at' => null]);
             \App\Models\User::where('email', $email)->update(['email_promotions' => false]);
+            NewsletterSubscriber::where('email', $email)->update(['is_active' => false, 'confirmation_id' => null, 'confirmation_expires_at' => null]);
         });
         return response()->json(['message' => 'Вы отписались от акций и скидок.']);
     }

@@ -31,6 +31,25 @@ final class GuestConsent
         });
     }
 
+    /** Аккаунт управляет отправкой отдельно от ранее полученного подтверждения гостя. */
+    public function syncAccount(User $user, bool $preserveGuestOnCreate = false): void
+    {
+        $email = mb_strtolower(trim($user->email));
+        DB::transaction(function () use ($user, $email, $preserveGuestOnCreate): void {
+            $subscriber = NewsletterSubscriber::where('email', $email)->lockForUpdate()->first();
+            $confirmedGuest = $subscriber && $subscriber->consent_confirmed_at !== null
+                && in_array($subscriber->consent_source, ['checkout', 'newsletter_form'], true);
+            // Создание без явного выбора или вход без доказательства почты не стирают согласие гостя.
+            // Это НЕ включает email_promotions аккаунта: политика отправки проверяет его отдельно.
+            if ($confirmedGuest && (! $user->email_verified_at || ($preserveGuestOnCreate && ! $user->email_promotions))) { return; }
+            // Запись аккаунта авторитетна, не запускаем обратный observer подписчика.
+            NewsletterSubscriber::query()->upsert([[
+                'email' => $email, 'is_active' => (bool) $user->email_promotions,
+                'confirmation_id' => null, 'confirmation_expires_at' => null, 'created_at' => now(), 'updated_at' => now(),
+            ]], ['email'], ['is_active', 'confirmation_id', 'confirmation_expires_at', 'updated_at']);
+        });
+    }
+
     /** Не храним бесконечно неподтверждённый новый контакт. */
     public function pruneExpired(): int
     {

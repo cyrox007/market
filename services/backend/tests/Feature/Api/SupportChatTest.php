@@ -75,6 +75,54 @@ class SupportChatTest extends TestCase
         $this->getJson('/api/v1/support/conversations/'.$id.'/messages')->assertNotFound();
         $this->getJson('/api/v1/notifications')->assertJsonCount(0, 'data');
     }
+    public function test_exact_owned_history_outside_first_page_and_foreign_history(): void
+    {
+        Http::preventStrayRequests(); Queue::fake();
+        $buyer = User::factory()->create(); $other = User::factory()->create();
+        $older = null;
+        for ($i=0; $i<32; $i++) {
+            $row = app(Conversations::class)->start($buyer->id, 'synthetic', 'Тестовое обращение '.$i, (string) Str::uuid());
+            $older ??= $row;
+        }
+        $hidden = app(Conversations::class)->start($other->id, 'synthetic', 'Другое обращение', (string) Str::uuid());
+        $this->withToken($buyer->createToken('test')->plainTextToken);
+        $this->postJson('/api/v1/support/session')->assertOk();
+        $list = $this->getJson('/api/v1/support/conversations')->assertOk()->assertJsonCount(30, 'data')->json('data');
+        $this->assertNotContains((string) $older->id, array_column($list, 'id'));
+        $this->getJson('/api/v1/support/conversations/'.$older->id.'/messages')->assertOk()->assertJsonPath('conversation.id', (string) $older->id)->assertJsonPath('data.0.body', 'Тестовое обращение 0');
+        $this->getJson('/api/v1/support/conversations/'.$hidden->id.'/messages')->assertNotFound();
+        $this->getJson('/api/v1/support/conversations/999999/messages')->assertNotFound();
+        config(['support_chat.long_poll_store' => 'array']);
+        $cursor = (string) $older->messages()->sole()->id;
+        $this->getJson('/api/v1/support/conversations/'.$older->id.'/messages?after='.$cursor.'&state=new&wait=5')->assertOk()->assertJsonPath('poll_after_ms', 5000)->assertJsonCount(0, 'data');
+    }
+
+    public function test_shared_wait_slots_are_bounded_released_and_expire_without_releasing_another_owner(): void
+    {
+        $service = app(\App\Services\SupportChat\WaitAdmission::class);
+        config(['support_chat.long_poll_store' => 'database', 'support_chat.long_poll_max_waiters' => 3, 'support_chat.long_poll_worker_budget' => 4]);
+        $first = $service->acquire('synthetic-a', 5);
+        $this->assertNotNull($first);
+        $this->assertNull($service->acquire('synthetic-a', 5)); // не второй wait той же сессии даже при свободном глобальном месте
+        $second = $service->acquire('synthetic-b', 5);
+        $this->assertNotNull($second);
+        $this->assertNull($service->acquire('synthetic-c', 5)); // бюджет четырёх workers оставляет два обычным запросам
+        $second->release();
+        $next = $service->acquire('synthetic-c', 5);
+        $this->assertNotNull($next);
+        $next->release();
+        $this->travel(16)->seconds();
+        $reused = $service->acquire('synthetic-a', 5);
+        $this->assertNotNull($reused);
+        $first->release(); // старая аренда не снимает новую
+        $this->assertNull($service->acquire('synthetic-a', 5));
+        $reused->release();
+        config(['support_chat.long_poll_store' => 'array']);
+        $this->assertNull($service->acquire('synthetic-a', 5));
+        config(['support_chat.long_poll_store' => 'database', 'support_chat.long_poll_worker_budget' => 2]);
+        $this->assertNull($service->acquire('synthetic-a', 5));
+    }
+
     public function test_guest_limit_and_second_manager_claim_are_bounded(): void
     {
         Http::preventStrayRequests(); Queue::fake();

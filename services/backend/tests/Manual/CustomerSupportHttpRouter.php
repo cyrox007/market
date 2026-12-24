@@ -14,4 +14,11 @@ $request = Illuminate\Http\Request::capture();
 $app->instance('request', $request);
 $app->make(Illuminate\Contracts\Http\Kernel::class)->bootstrap();
 Illuminate\Support\Facades\Http::preventStrayRequests();
+// Существующий сценарий самовывоза с локальной заглушкой единственного тестового адреса.
+Illuminate\Support\Facades\Http::fake(function ($request) {
+    if ($request->method() !== 'GET' || basename(parse_url($request->url(), PHP_URL_PATH)) !== 'support-probe-house') {
+        throw new RuntimeException('Неожиданный внешний запрос в изолированном checkout профиле.');
+    }
+    return Illuminate\Support\Facades\Http::response(['target'=>['kind'=>'building','source'=>'gar','externalId'=>'support-probe-house','name'=>'10','latitude'=>52.6,'longitude'=>39.6,'coordinatePrecision'=>'building'], 'path'=>[['kind'=>'region','externalId'=>'region48','name'=>'Липецкая область'],['kind'=>'locality','externalId'=>'city48','name'=>'Липецк']], 'label'=>'Липецк, тестовый дом 10']);
+});
 $app->handleRequest($request);

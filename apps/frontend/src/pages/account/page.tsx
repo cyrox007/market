@@ -220,7 +220,7 @@ export default function Account() {
               </section>
             )}
 
-            {activeSection === 'notifications' && <AccountNotificationInbox key={user.id} ownerId={user.id} onReadCount={unread_count => void notificationSummary.mutate({ unread_count }, { revalidate: false })} />}
+            {activeSection === 'notifications' && <AccountNotificationInbox key={user.id} ownerId={user.id} unreadCount={notificationSummary.data?.unread_count} onReadCount={unread_count => void notificationSummary.mutate({ unread_count }, { revalidate: false })} />}
             {activeSection === 'settings' && <AccountSettings key={user.id} user={user} onSaveProfile={data=>runSessionTask(()=>updateProfile(data))} notifications={notificationSettings} isLoadingNotifications={isLoadingNotifications} notificationsError={notificationsError} onRetryNotifications={reloadNotifications} onSaveNotifications={saveNotifications} />}
           </div>
         </div>

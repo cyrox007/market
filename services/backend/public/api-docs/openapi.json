@@ -4590,7 +4590,7 @@
       "post": {
         "operationId": "register",
         "summary": "Регистрация нового пользователя",
-        "description": "Создает нового пользователя и автоматически авторизует его через сессию",
+        "description": "Завершает подтверждённую регистрацию или совместимый legacy режим, если многошаговый поток отключён. В подтверждённом режиме email берётся только из проверенной попытки; email_promotions — отдельный необязательный явный выбор.",
         "tags": [
           "Auth"
         ],
@@ -4599,41 +4599,77 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "name",
-                  "email",
-                  "password",
-                  "password_confirmation"
-                ],
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "example": "Иван Иванов",
-                    "description": "Имя пользователя"
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "email",
+                      "password",
+                      "password_confirmation"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "example": "Иван Иванов",
+                        "description": "Имя пользователя"
+                      },
+                      "email": {
+                        "type": "string",
+                        "format": "email",
+                        "example": "user@example.com"
+                      },
+                      "password": {
+                        "type": "string",
+                        "format": "password",
+                        "example": "password123",
+                        "minLength": 8
+                      },
+                      "password_confirmation": {
+                        "type": "string",
+                        "format": "password",
+                        "example": "password123"
+                      },
+                      "phone": {
+                        "type": "string",
+                        "nullable": true,
+                        "example": "+7 (999) 123-45-67"
+                      }
+                    }
                   },
-                  "email": {
-                    "type": "string",
-                    "format": "email",
-                    "example": "user@example.com"
-                  },
-                  "password": {
-                    "type": "string",
-                    "format": "password",
-                    "example": "password123",
-                    "minLength": 8
-                  },
-                  "password_confirmation": {
-                    "type": "string",
-                    "format": "password",
-                    "example": "password123"
-                  },
-                  "phone": {
-                    "type": "string",
-                    "nullable": true,
-                    "example": "+7 (999) 123-45-67"
+                  {
+                    "type": "object",
+                    "required": [
+                      "registration_id",
+                      "first_name",
+                      "last_name",
+                      "phone"
+                    ],
+                    "properties": {
+                      "registration_id": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "first_name": {
+                        "type": "string"
+                      },
+                      "last_name": {
+                        "type": "string"
+                      },
+                      "patronymic": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "phone": {
+                        "type": "string"
+                      },
+                      "email_promotions": {
+                        "type": "boolean",
+                        "description": "Только после подтверждения почты: true — получать акции, false — явно отказаться, отсутствие — не менять прежнее доказательство гостя и не включать рекламу аккаунту."
+                      }
+                    }
                   }
-                }
+                ]
               }
             }
           }
@@ -4667,6 +4703,9 @@
                           "example": "+7 (999) 123-45-67"
                         }
                       }
+                    },
+                    "authenticated": {
+                      "type": "boolean"
                     }
                   }
                 }
@@ -12985,7 +13024,7 @@
         "tags": [
           "Support chat"
         ],
-        "description": "Без WebSocket. История до 50 сообщений, before — предыдущая страница; after — новые сообщения и ожидание до 20 секунд (штатно 15), без DB и session lock при ожидании.",
+        "description": "Без WebSocket. История точного доступного обращения до 50 сообщений, before — предыдущая страница; after — новые сообщения и ожидание до 20 секунд (штатно 15), без DB и session lock при ожидании. Общий ограниченный допуск, максимум одно ожидание на сеанс; при отсутствии места немедленный ответ с poll_after_ms.",
         "responses": {
           "200": {
             "description": "Успешно",
@@ -13014,6 +13053,11 @@
                     },
                     "retry": {
                       "type": "boolean"
+                    },
+                    "poll_after_ms": {
+                      "type": "integer",
+                      "example": 5000,
+                      "description": "Необязательная задержка до следующего короткого HTTP-опроса при занятом или недоступном общем допуске."
                     }
                   }
                 }
