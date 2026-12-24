@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'review_sla_minutes' => env('SUPPORT_CHAT_REVIEW_SLA_MINUTES', 20),
     'quarantine_days' => env('SUPPORT_CHAT_QUARANTINE_DAYS', 7),
     'long_poll_seconds' => env('SUPPORT_CHAT_LONG_POLL_SECONDS', 15),
     'long_poll_store' => env('SUPPORT_CHAT_LONG_POLL_STORE'),

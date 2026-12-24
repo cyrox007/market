@@ -13,6 +13,8 @@ return [
     'events' => [
         \App\Services\StaffNotifications\SupportNewEvent::CODE => \App\Services\StaffNotifications\SupportNewEvent::class,
         \App\Services\StaffNotifications\SupportMessageEvent::CODE => \App\Services\StaffNotifications\SupportMessageEvent::class,
+        \App\Services\StaffNotifications\SupportReviewEvent::CODE => \App\Services\StaffNotifications\SupportReviewEvent::class,
+        \App\Services\StaffNotifications\SupportReviewOverdueEvent::CODE => \App\Services\StaffNotifications\SupportReviewOverdueEvent::class,
         \App\Services\StaffNotifications\FiscalFailureEvent::CODE => \App\Services\StaffNotifications\FiscalFailureEvent::class,
         \App\Services\StaffNotifications\NewOrderEvent::CODE => \App\Services\StaffNotifications\NewOrderEvent::class,
         \App\Services\StaffNotifications\OrderCancelledEvent::CODE => \App\Services\StaffNotifications\OrderCancelledEvent::class,
