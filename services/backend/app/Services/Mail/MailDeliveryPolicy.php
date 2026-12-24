@@ -27,7 +27,7 @@ class MailDeliveryPolicy
             $limit = DB::table('mail_promotion_limits')->where('recipient_hash', $recipientHash)->lockForUpdate()->first();
             $subscriber = NewsletterSubscriber::where('email', $email)->firstOrFail();
             $user = User::where('email', $email)->first();
-            $optedIn = $user ? (bool) $user->email_promotions : $subscriber->is_active;
+            $optedIn = $user ? (bool) $user->email_promotions : ($subscriber->is_active && ($subscriber->consent_source === null || $subscriber->consent_confirmed_at !== null));
             if (! $optedIn || ($limit->last_sent_at && \Illuminate\Support\Carbon::parse($limit->last_sent_at)->gt(now()->subDays(7)))) {
                 return false;
             }

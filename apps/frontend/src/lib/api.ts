@@ -201,7 +201,21 @@ export interface CustomerNotificationPage {
   meta: { next_cursor: string | null; has_more: boolean };
 }
 
+export interface SupportConversation { id: string; state: 'new' | 'in_progress' | 'closed'; unread: boolean; updated_at: string }
+export interface SupportMessage { id: string; author: 'customer' | 'manager'; body: string; created_at: string }
+export interface SupportSession { csrf: string; authenticated: boolean; challenge: { id: string; question: string } | null }
+export interface SupportMessages { conversation: SupportConversation | null; data: SupportMessage[]; next_before?: string | null; has_more?: boolean; retry?: boolean }
+
 export const api = {
+  support: {
+    session: () => fetchAPI<SupportSession>('/support/session', { method: 'POST' }),
+    list: (before?: string | null) => fetchAPI<{ data: SupportConversation[]; next_before: string | null }>(`/support/conversations${before ? `?before=${encodeURIComponent(before)}` : ''}`),
+    start: (csrf: string, data: { body: string; nonce: string; challenge_id?: string; answer?: number }) => fetchAPI<{ conversation: SupportConversation }>('/support/conversations', { method: 'POST', headers: { 'X-Support-CSRF': csrf }, body: JSON.stringify(data) }),
+    messages: (id: string, before?: string | null) => fetchAPI<SupportMessages>(`/support/conversations/${encodeURIComponent(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`),
+    poll: (id: string, after: string, state: string, signal: AbortSignal) => fetchAPI<SupportMessages>(`/support/conversations/${encodeURIComponent(id)}/messages?${new URLSearchParams({ after, state, wait: '15' })}`, { signal }),
+    send: (id: string, csrf: string, data: { body: string; nonce: string }) => fetchAPI<{ message: SupportMessage }>(`/support/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', headers: { 'X-Support-CSRF': csrf }, body: JSON.stringify(data) }),
+    read: (id: string, csrf: string, cursor: string) => fetchAPI<{ ok: boolean }>(`/support/conversations/${encodeURIComponent(id)}/read`, { method: 'POST', headers: { 'X-Support-CSRF': csrf }, body: JSON.stringify({ cursor }) }),
+  },
   customerNotifications: {
     list: (unread: boolean, cursor?: string | null) => {
       const params = new URLSearchParams({ limit: '20', unread_only: unread ? '1' : '0' });

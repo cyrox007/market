@@ -12,30 +12,34 @@ let openDialogs = 0;
 export function useDialog(
   panelRef: RefObject<HTMLElement | null>,
   onCloseRef: MutableRefObject<() => unknown>,
+  { modal = true, enabled = true, restoreOutside = true }: { modal?: boolean; enabled?: boolean; restoreOutside?: boolean } = {},
 ) {
   useEffect(() => {
+    if (!enabled) return;
+    const panel = panelRef.current;
     const opener = document.activeElement as HTMLElement | null;
     panelRef.current?.focus({ preventScroll: true });
 
     // overflow на <html>, не position: fixed на body — тот увёл бы липкую шапку за экран
     const root = document.documentElement;
     const previousOverflow = root.style.overflow;
-    root.style.overflow = 'hidden';
+    if (modal) root.style.overflow = 'hidden';
 
     const handleKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') onCloseRef.current();
+      if (event.key === 'Escape' && (modal || (!document.querySelector('[aria-modal="true"]') && (panel?.contains(document.activeElement) || document.activeElement === opener || document.activeElement === document.body)))) onCloseRef.current();
     };
     document.addEventListener('keydown', handleKey);
 
     return () => {
       document.removeEventListener('keydown', handleKey);
-      root.style.overflow = previousOverflow;
-      opener?.focus({ preventScroll: true });
+      if (modal) root.style.overflow = previousOverflow;
+      if (restoreOutside || panel?.contains(document.activeElement) || document.activeElement === document.body) opener?.focus({ preventScroll: true });
     };
-  }, [panelRef, onCloseRef]);
+  }, [panelRef, onCloseRef, modal, enabled, restoreOutside]);
 
   // Своя запись в истории: «Назад» снимает её и закрывает окно, а не уводит со страницы
   useEffect(() => {
+    if (!modal || !enabled) return;
     openDialogs += 1;
     if (!isSheetHistoryEntry()) {
       window.history.pushState({ ...window.history.state, [HISTORY_KEY]: true }, '');
@@ -50,10 +54,10 @@ export function useDialog(
         if (openDialogs === 0 && isSheetHistoryEntry()) window.history.back();
       });
     };
-  }, [onCloseRef]);
+  }, [onCloseRef, modal, enabled]);
 
   return (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== 'Tab' || !panelRef.current) return;
+    if (!modal || !enabled || event.key !== 'Tab' || !panelRef.current) return;
     const items = focusableIn(panelRef.current);
     if (items.length === 0) {
       event.preventDefault();

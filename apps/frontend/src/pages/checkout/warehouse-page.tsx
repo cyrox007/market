@@ -60,6 +60,10 @@ export default function WarehouseCheckout() {
             showErrors={checkout.contactValidationAttempted}
             legacyName={checkout.legacyContactName}
           />
+          {!checkout.user && <label className="flex items-start gap-3 text-14 text-ink-secondary">
+            <input type="checkbox" checked={checkout.marketingOptIn} onChange={event => checkout.setMarketingOptIn(event.target.checked)} />
+            Хочу получать акции и предложения по электронной почте. Подписку нужно будет подтвердить в письме; заказ от неё не зависит.
+          </label>}
           <CheckoutDelivery checkout={checkout} />
           <section className="space-y-4">
             <h2 className="text-20 font-semibold max-vsm:text-16">

@@ -6,6 +6,7 @@ import { VkIcon, WhatsAppIcon } from '../../ui/icons/brands';
 import { organizationRequisites } from '../../../data/organizationRequisites';
 import { api } from '../../../lib/api';
 import { FOOTER_COLUMNS, FOOTER_CONTACTS } from './lib/links';
+import { SupportLauncher } from '../../support/SupportLauncher';
 
 /**
  * Свой контейнер, а не PAGE_CONTAINER: ниже 550 подвал держит 24, остальной сайт — 16.
@@ -118,6 +119,8 @@ function Contacts() {
         <Phone className={CONTACT_ICON} />
         {FOOTER_CONTACTS.phone}
       </a>
+
+      <SupportLauncher className="text-left text-18 font-medium text-ink-inverse underline">Написать менеджеру</SupportLauncher>
 
       <a
         href={`mailto:${FOOTER_CONTACTS.email}`}

@@ -1,0 +1,72 @@
+<?php
+
+namespace App\Filament\Resources\SupportConversations\Pages;
+
+use App\Filament\Resources\SupportConversations\SupportConversationResource;
+use App\Models\SupportConversation;
+use App\Services\SupportChat\Conversations;
+use App\Services\SupportChat\SpamClassifier;
+use Filament\Resources\Pages\ViewRecord;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
+
+final class ViewConversation extends ViewRecord
+{
+    protected static string $resource = SupportConversationResource::class;
+    protected string $view = 'filament.support.conversation';
+    public string $body = '';
+    #[Locked] public string $nonce = '';
+    #[Locked] public ?int $before = null;
+    public function mount(int|string $record): void
+    {
+        parent::mount($record);
+        $this->nonce = (string) Str::uuid();
+        $this->refreshMessages();
+    }
+    private function current(): SupportConversation
+    {
+        $row = SupportConversation::findOrFail($this->getRecord()->getKey());
+        Gate::authorize('view', $row);
+        return $row;
+    }
+    public function messages(): array
+    {
+        return $this->current()->messages()->when($this->before, fn ($q) => $q->where('id', '<', $this->before))->latest('id')->limit(50)->get()->reverse()->values()->all();
+    }
+    public function refreshMessages(): void
+    {
+        $row = $this->current();
+        $this->record = $row;
+        if (!$this->before) app(Conversations::class)->markManagerRead($row->id, auth()->user(), (int) $row->last_customer_id);
+    }
+    public function more(): void {
+        $current = $this->messages();
+        if (!$current) return;
+        $next = (int) $current[0]->id;
+        if ($this->current()->messages()->where('id', '<', $next)->exists()) $this->before = $next;
+    }
+    public function latest(): void { $this->before = null; $this->refreshMessages(); }
+    public function reply(): void
+    {
+        $this->validate(['body' => 'required|string|min:1|max:2000']);
+        $text = trim($this->body);
+        if (!$text) { $this->addError('body', 'Введите сообщение.'); return; }
+        app(Conversations::class)->managerMessage($this->current()->id, auth()->user(), $text, $this->nonce);
+        $this->body = ''; $this->nonce = (string) Str::uuid(); $this->latest();
+    }
+    public function take(): void { app(Conversations::class)->managerState($this->current()->id, auth()->user(), 'in_progress'); $this->refreshMessages(); }
+    public function close(): void { app(Conversations::class)->managerState($this->current()->id, auth()->user(), 'closed'); $this->refreshMessages(); }
+    public function spam(): void { app(SpamClassifier::class)->label($this->current()->id, auth()->user(), true); $this->refreshMessages(); }
+    public function notSpam(): void { app(SpamClassifier::class)->label($this->current()->id, auth()->user(), false); $this->refreshMessages(); }
+    public function canWork(): bool
+    {
+        $row = $this->current();
+        if (! Gate::allows('update', $row) || ! in_array($row->state, ['new','in_progress'], true)) { return false; }
+        if ($row->assigned_to === null || (int) $row->assigned_to === (int) auth()->id()) { return true; }
+        $assigned = \App\Models\User::find($row->assigned_to);
+        return ! $assigned || Gate::forUser($assigned)->denies('update', $row);
+    }
+    public function getTitle(): string { return 'Обращение №'.$this->getRecord()->getKey(); }
+    protected function getHeaderActions(): array { return []; }
+}

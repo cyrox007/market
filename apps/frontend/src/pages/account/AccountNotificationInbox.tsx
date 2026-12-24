@@ -46,12 +46,13 @@ export default function AccountNotificationInbox({ ownerId, onReadCount }: { own
     {!isLoading && !error && !items.length && <p className="text-ink-secondary">{unread ? 'Нет непрочитанных уведомлений.' : 'Уведомлений пока нет.'}</p>}
     <ul className="space-y-3">
       {items.map(item => {
-        const path = item.target?.type === 'order' && /^[1-9][0-9]*$/.test(item.target.id) && item.target.web_path === `/orders/${item.target.id}` ? item.target.web_path : null;
+        const target = item.target;
+        const path = target && /^[1-9][0-9]*$/.test(target.id) && ((target.type === 'order' && target.web_path === `/orders/${target.id}`) || (target.type === 'support_conversation' && target.web_path === `/support?conversation=${target.id}`)) ? target.web_path : null;
         return <li key={item.id} className={`min-w-0 space-y-3 rounded-btn border p-4 ${item.read_at ? 'border-surface-border' : 'border-brand-green bg-surface-grey'}`}>
           <div className="flex flex-wrap items-start justify-between gap-2"><h2 className="font-semibold [overflow-wrap:anywhere]">{item.title}</h2><time className="text-12 text-ink-secondary" dateTime={item.occurred_at}>{new Date(item.occurred_at).toLocaleString('ru-RU')}</time></div>
-          <p className="text-14 [overflow-wrap:anywhere]">{item.body}</p>
+          <p className="text-12 text-ink-secondary">{item.type.startsWith('promotion.') ? 'Акции и предложения' : item.type.startsWith('support.') ? 'Обращения покупателей' : 'Заказы'}</p><p className="text-14 [overflow-wrap:anywhere]">{item.body}</p>
           <div className="flex flex-wrap items-center gap-3">
-            {path && <Link className="text-brand-green underline" to={path}>Открыть заказ</Link>}
+            {path && <Link className="text-brand-green underline" to={path}>{target?.type === 'support_conversation' ? 'Открыть обращение' : 'Открыть заказ'}</Link>}
             <Button type="button" size="xs" variant="outline" disabled={pending !== null} onClick={() => void mark(item.id, item.read_at === null)}>{item.read_at ? 'Отметить непрочитанным' : 'Отметить прочитанным'}</Button>
           </div>
         </li>;

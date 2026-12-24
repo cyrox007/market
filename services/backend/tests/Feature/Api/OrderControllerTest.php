@@ -180,6 +180,7 @@ class OrderControllerTest extends TestCase
         ]);
 
         $this->assertDatabaseHas('customer_notification_events', ['order_id' => $response->json('order.id'), 'type' => 'order.created', 'owner_id' => null]);
+        $this->assertDatabaseMissing('newsletter_subscribers', ['email' => 'test@example.com']);
 
         // Корзина должна быть очищена после создания заказа
         $this->getJson('/api/v1/cart')->assertJsonPath('is_empty', true);
@@ -188,6 +189,23 @@ class OrderControllerTest extends TestCase
             'status' => 'manager_processing',
             'comment' => 'Заказ создан.',
         ]);
+    }
+
+    public function test_guest_order_marketing_checkbox_requests_confirmation_without_enabling_subscription(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        $product = Product::factory()->create(['state' => 'active', 'price' => 1000, 'stock' => 10, 'backorder' => false]);
+        $this->addProductToCart($product, 1);
+        $response = $this->postJson('/api/v1/orders', [
+            'contact_name' => 'Test User', 'contact_phone' => '+79991234567', 'contact_email' => 'guest-consent@example.test',
+            'payment_method' => 'card', 'delivery_type' => 'pickup', 'pickup_directory_external_id' => 'house',
+            'warehouse_id' => $this->warehouse->id, 'marketing_opt_in' => true,
+        ])->assertCreated();
+        $this->assertDatabaseHas('orders', ['id' => $response->json('order.id'), 'contact_email' => 'guest-consent@example.test']);
+        $subscriber = \App\Models\Newsletter\NewsletterSubscriber::where('email', 'guest-consent@example.test')->firstOrFail();
+        $this->assertFalse($subscriber->is_active);
+        $this->assertSame('checkout', $subscriber->consent_source);
+        $this->assertNotNull($subscriber->confirmation_id);
     }
 
     public function test_guest_can_create_delivery_order_and_delivery_cost_includes_handling_but_not_assembly(): void

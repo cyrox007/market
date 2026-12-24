@@ -53,7 +53,11 @@ final class CustomerNotificationController extends Controller
         $owner = (int) $request->user()->id;
         $result = DB::transaction(function () use ($owner, $id, $input): array {
             $snapshot = CustomerNotificationEvent::visibleTo($owner)->findOrFail($id);
-            Order::query()->whereKey($snapshot->order_id)->where('user_id', $owner)->lockForUpdate()->firstOrFail();
+            if ($snapshot->order_id) {
+                Order::query()->whereKey($snapshot->order_id)->where('user_id', $owner)->lockForUpdate()->firstOrFail();
+            } elseif ($snapshot->support_conversation_id) {
+                \App\Models\SupportConversation::query()->customer($owner, null)->where('state', '!=', 'spam')->whereKey($snapshot->support_conversation_id)->lockForUpdate()->firstOrFail();
+            }
             $row = CustomerNotificationEvent::visibleTo($owner)->lockForUpdate()->findOrFail($id);
             $next = $input['read'] ? ($row->read_at ?? now()) : null;
             $row->read_at = $next;
@@ -74,7 +78,8 @@ final class CustomerNotificationController extends Controller
             'title' => $row->title, 'body' => $row->body,
             'occurred_at' => $row->occurred_at->utc()->toIso8601ZuluString(), 'created_at' => $row->created_at->utc()->toIso8601ZuluString(),
             'read_at' => $row->read_at?->utc()->toIso8601ZuluString(),
-            'target' => $row->order_id ? ['type' => 'order', 'id' => (string) $row->order_id, 'web_path' => '/orders/'.$row->order_id] : null];
+            'target' => $row->order_id ? ['type' => 'order', 'id' => (string) $row->order_id, 'web_path' => '/orders/'.$row->order_id]
+                : ($row->support_conversation_id ? ['type' => 'support_conversation', 'id' => (string) $row->support_conversation_id, 'web_path' => '/support?conversation='.$row->support_conversation_id] : null)];
     }
 
     private function privateJson(array $data): JsonResponse

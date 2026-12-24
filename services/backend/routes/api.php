@@ -69,6 +69,16 @@ Route::prefix('v1')->group(function () {
         Route::post('/password/reset', [AuthController::class, 'resetPassword'])->middleware('throttle:auth-strict');
     });
 
+    Route::middleware(['api-session', 'throttle:60,1'])->prefix('support')->group(function () {
+        $chat = \App\Http\Controllers\Api\SupportChatController::class;
+        Route::post('/session', [$chat, 'session']);
+        Route::get('/conversations', [$chat, 'index']);
+        Route::post('/conversations', [$chat, 'store']);
+        Route::get('/conversations/{id}/messages', [$chat, 'messages'])->whereNumber('id');
+        Route::post('/conversations/{id}/messages', [$chat, 'message'])->whereNumber('id');
+        Route::post('/conversations/{id}/read', [$chat, 'read'])->whereNumber('id');
+    });
+
     // Categories (public)
     Route::prefix('categories')->group(function () {
         Route::get('/', [CategoryController::class, 'index']);
@@ -145,6 +155,8 @@ Route::prefix('v1')->group(function () {
     // Newsletter (public)
     Route::prefix('newsletter')->group(function () {
         Route::post('/subscribe', [NewsletterController::class, 'subscribe'])->middleware(['api-session', 'throttle:writes']);
+        Route::get('/confirm', [NewsletterController::class, 'confirmForm'])->middleware('signed')->name('newsletter.confirm');
+        Route::post('/confirm', [NewsletterController::class, 'confirm'])->middleware(['signed', 'throttle:writes']);
         Route::get('/unsubscribe', [NewsletterController::class, 'unsubscribeForm'])->middleware('signed')->name('newsletter.unsubscribe');
         Route::post('/unsubscribe', [NewsletterController::class, 'unsubscribe'])->middleware(['signed', 'throttle:writes']);
     });

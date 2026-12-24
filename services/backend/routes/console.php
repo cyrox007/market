@@ -36,6 +36,12 @@ Schedule::call(function (): void {
         ->each(fn ($id) => \App\Jobs\ProcessFiscalReceipt::dispatch($id)->onConnection(config('queue_workers.connection', 'database')));
 })->name('fiscalization:dispatch')->everyMinute()->withoutOverlapping(5);
 
+Schedule::call(fn () => app(\App\Services\SupportChat\SpamClassifier::class)->purge())
+    ->name('support-chat:purge-confirmed-spam')->daily()->withoutOverlapping(10);
+
+Schedule::call(fn () => app(\App\Services\Newsletter\GuestConsent::class)->pruneExpired())
+    ->name('newsletter:prune-unconfirmed')->daily()->withoutOverlapping(10);
+
 Schedule::command('audit:prune-activity')->hourly()->withoutOverlapping(10);
 Schedule::call(fn () => app(OneCOrdersAccessTokens::class)->pruneRevoked())
     ->name('onec:prune-revoked-access-tokens')->daily()->withoutOverlapping(10);

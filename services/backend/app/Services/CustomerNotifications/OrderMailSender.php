@@ -10,9 +10,6 @@ use App\Models\Mail\MailEvent;
 use App\Models\Order\Order;
 use App\Models\User;
 use App\Services\Mail\MailDeliveryPolicy;
-use Illuminate\Support\Facades\Mail;
-use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
-use Symfony\Component\Mailer\Transport\Smtp\SmtpTransport;
 
 final class OrderMailSender implements CustomerMailSender
 {
@@ -54,16 +51,16 @@ final class OrderMailSender implements CustomerMailSender
         $manager = clone app('mail.manager');
         $manager->forgetMailers();
         $mailer = $manager->mailer($prepared->mailer);
-        $transport = $mailer->getSymfonyTransport();
-        if ($transport instanceof SmtpTransport) {
-            // Сбой подключения до передачи сообщения достоверно повторим.
-            $transport->setRestartThreshold(PHP_INT_MAX);
-            try { $transport->start(); }
-            catch (TransportExceptionInterface) { throw new ConfirmedNotSent('SMTP недоступен до передачи.'); }
-        }
+        $transport = new CustomerMailTransport($mailer->getSymfonyTransport(), $prepared->recipient);
+        $mailer->setSymfonyTransport($transport);
         // Любое исключение после начала send считаем неопределённым. Не логируем тело/адрес/trace.
-        if ($mailer->to($prepared->recipient)->send($prepared->mailable) === null) {
-            throw new SuppressedMail('Отправка была отменена.');
+        try {
+            if ($mailer->to($prepared->recipient)->send($prepared->mailable) === null) {
+                throw new SuppressedMail('Отправка была отменена.');
+            }
+        } catch (\Throwable $failure) {
+            if (! $transport->accepted()) { throw $failure; }
+            // Сбой listener после принятия SMTP не является поводом повторить письмо.
         }
     }
 
