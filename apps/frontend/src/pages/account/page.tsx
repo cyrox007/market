@@ -2,9 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { useCounters } from '../../hooks/useCounters';
-import useSWR from 'swr';
-import { api } from '../../lib/api';
-import { runSessionRead, runSessionTask } from '../../lib/session-queue';
+import { runSessionTask } from '../../lib/session-queue';
 
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
@@ -18,10 +16,8 @@ import AccountNavigation from './AccountNavigation';
 import AccountLastOrder from './AccountLastOrder';
 import AccountSettings from './AccountSettings';
 import AccountAddresses from './AccountAddresses';
-import AccountNotificationInbox from './AccountNotificationInbox';
 import addressChevron from './assets/address-chevron.svg';
 import {
-  Bell,
   ChevronRight,
   Heart,
   LogOut,
@@ -37,7 +33,6 @@ const menuItems = [
   { id: 'favorites', label: 'Избранное', icon: Heart },
   { id: 'addresses', label: 'Адреса доставки', icon: MapPin },
   { id: 'settings', label: 'Настройки', icon: Settings },
-  { id: 'notifications', label: 'Уведомления', icon: Bell },
 ];
 
 
@@ -46,14 +41,12 @@ export default function Account() {
   const navigate = useNavigate();
   const { user, logout, updateProfile } = useAuth();
   const { wishlistCount, compareCount, isLoading: isLoadingCounters, error: countersError, hasLoaded: hasCounters, refreshAllCounts } = useCounters();
-  const { section: activeSection, selectSection: setActiveSection } = useAccountSection();
+  const { section: requestedSection, selectSection: setActiveSection } = useAccountSection();
+  const activeSection = requestedSection === 'notifications' ? 'profile' : requestedSection;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const authenticatedUserId = user?.id;
-  const notificationSummary = useSWR(user?.id ? ['customer-notifications-summary', user.id] : null,
-    () => runSessionRead(() => api.customerNotifications.summary()),
-    { keepPreviousData: false, shouldRetryOnError: false, dedupingInterval: 10000, focusThrottleInterval: 10000 });
   useEffect(() => {
-    if ((activeSection === 'settings' || activeSection === 'notifications') && authenticatedUserId) headingRef.current?.focus();
+    if ((activeSection === 'settings') && authenticatedUserId) headingRef.current?.focus();
   }, [activeSection, authenticatedUserId]);
   const {
     orderSummary, hasOrders, isLoadingOrders, ordersError, reloadOrders,
@@ -98,7 +91,7 @@ export default function Account() {
   if (activeSection === 'orders') return <Navigate to="/orders" replace />;
 
   const userInitial = user.name.charAt(0).toUpperCase();
-  const fullWidth = activeSection === 'profile' || activeSection === 'addresses' || activeSection === 'settings' || activeSection === 'notifications';
+  const fullWidth = activeSection === 'profile' || activeSection === 'addresses' || activeSection === 'settings';
 
   return (
     <div className="min-h-screen bg-white">
@@ -110,8 +103,8 @@ export default function Account() {
           <Link to="/" className={fullWidth ? 'hover:text-brand-green' : 'text-gray-600 hover:text-red-600'}>
             Главная
           </Link>
-          {activeSection === 'addresses' || activeSection === 'settings' || activeSection === 'notifications' ? <img src={addressChevron} alt="" width={16} height={16} /> : <ChevronRight className="size-[1em] text-gray-400" />}
-          {activeSection === 'addresses' || activeSection === 'settings' || activeSection === 'notifications' ? <><button type="button" onClick={()=>setActiveSection('profile')} className="hover:text-brand-green">Профиль</button><img src={addressChevron} alt="" width={16} height={16} /><span className="text-ink/50" aria-current="page">{activeSection === 'addresses' ? 'Адреса доставки' : activeSection === 'notifications' ? 'Уведомления' : 'Настройки профиля'}</span></> : activeSection === 'profile' ? <>
+          {activeSection === 'addresses' || activeSection === 'settings' ? <img src={addressChevron} alt="" width={16} height={16} /> : <ChevronRight className="size-[1em] text-gray-400" />}
+          {activeSection === 'addresses' || activeSection === 'settings' ? <><button type="button" onClick={()=>setActiveSection('profile')} className="hover:text-brand-green">Профиль</button><img src={addressChevron} alt="" width={16} height={16} /><span className="text-ink/50" aria-current="page">{activeSection === 'addresses' ? 'Адреса доставки' : 'Настройки профиля'}</span></> : activeSection === 'profile' ? <>
             <Link to="/account" className="hover:text-brand-green max-md:hidden">Личный кабинет</Link>
             <ChevronRight className="size-4 max-md:hidden" aria-hidden="true" />
             <span className="text-ink/50" aria-current="page">Профиль</span>
@@ -119,7 +112,7 @@ export default function Account() {
         </nav>
 
         {activeSection !== 'addresses' && <h1 ref={headingRef} tabIndex={-1} className={fullWidth ? 'mb-6 font-display text-36 font-bold tracking-[-0.02em] text-ink max-vsm:text-28' : 'text-4xl font-bold mb-8'}>
-          <span className={activeSection === 'profile' ? 'max-md:hidden' : undefined}>{activeSection === 'settings' ? 'Настройки профиля' : activeSection === 'notifications' ? 'Уведомления' : 'Личный кабинет'}</span>
+          <span className={activeSection === 'profile' ? 'max-md:hidden' : undefined}>{activeSection === 'settings' ? 'Настройки профиля' : 'Личный кабинет'}</span>
           {activeSection === 'profile' && <span className="md:hidden">Профиль</span>}
         </h1>}
 
@@ -143,7 +136,6 @@ export default function Account() {
             orders={{ total: orderSummary?.total ?? 0, active: orderSummary?.active ?? 0, hasData: hasOrders, isLoading: isLoadingOrders, error: ordersError }}
             addresses={{ count: addresses.length, hasData: hasAddresses, isLoading: isLoadingAddresses, error: addressesError }}
             counters={{ wishlistCount, compareCount, hasData: hasCounters, isLoading: isLoadingCounters, error: countersError }}
-            notifications={notificationSummary.data}
             />
           <AccountLastOrder order={orderSummary?.last_order} isLoading={isLoadingOrders} error={ordersError} onRetry={reloadOrders} />
         </>}
@@ -220,7 +212,6 @@ export default function Account() {
               </section>
             )}
 
-            {activeSection === 'notifications' && <AccountNotificationInbox key={user.id} ownerId={user.id} unreadCount={notificationSummary.data?.unread_count} onReadCount={unread_count => void notificationSummary.mutate({ unread_count }, { revalidate: false })} />}
             {activeSection === 'settings' && <AccountSettings key={user.id} user={user} onSaveProfile={data=>runSessionTask(()=>updateProfile(data))} notifications={notificationSettings} isLoadingNotifications={isLoadingNotifications} notificationsError={notificationsError} onRetryNotifications={reloadNotifications} onSaveNotifications={saveNotifications} />}
           </div>
         </div>

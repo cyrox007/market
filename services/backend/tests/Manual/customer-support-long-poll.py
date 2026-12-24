@@ -8,6 +8,7 @@ import re
 import subprocess
 import time
 import urllib.request
+import urllib.error
 import uuid
 
 assert os.environ.get('APP_ENV') == 'testing'
@@ -56,8 +57,13 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
     # Контроль обычных входов витрины/оформления и админки во время единственного ожидающего worker.
     for path in ['/api/v1/products?limit=1','/api/v1/cart','/api/v1/payment-methods','/office/login']:
         start=time.monotonic()
-        with opener.open(ROOT+path, timeout=4) as response:
-            assert response.status == 200 and time.monotonic()-start < 4, path
+        try:
+            with opener.open(ROOT+path, timeout=4) as response:
+                assert response.status == 200 and time.monotonic()-start < 4, path
+                print('PASS ordinary GET',path,'status',response.status,flush=True)
+        except urllib.error.HTTPError as error:
+            print('FAIL ordinary GET',path,'status',error.code,flush=True)
+            raise
     print('PASS bounded admission and ordinary catalog/cart/payment/admin reads')
     checkout_start=time.monotonic()
     checkout_request=urllib.request.Request(ROOT+'/api/v1/orders', data=json.dumps(fixture['checkout']).encode(),headers={'Content-Type':'application/json','Accept':'application/json','Idempotency-Key':'support-http-'+str(uuid.uuid4())})

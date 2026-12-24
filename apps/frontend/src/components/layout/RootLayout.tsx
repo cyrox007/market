@@ -1,6 +1,13 @@
 import { memo, Suspense, useEffect, useState } from 'react';
+import useSWR from 'swr';
+import { api } from '../../lib/api';
+import { runSessionRead } from '../../lib/session-queue';
 import { usePublicAuthSettings } from '../../hooks/usePublicAuthSettings';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../hooks/useAuth';
+import { useMediaMatch } from '../../hooks/useMediaQuery';
+import type { AccountMenuLevel } from './Header/menu/ProfileMenu';
+import { useCartPanel } from '../../contexts/cart-panel-context';
 import ErrorBoundary from '../ErrorBoundary';
 import PageContentFallback from './PageContentFallback';
 import { clearChunkReload } from '../../lib/chunk-reload';
@@ -41,7 +48,22 @@ const StorefrontContent = memo(function StorefrontContent({ pathname }: { pathna
  * Ниже 550 снизу запас под закреплённое нижнее меню — иначе оно накроет подвал.
  */
 export default function RootLayout() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const notificationSummary = useSWR(user?.id ? ['customer-notifications-summary', user.id] : null, () => runSessionRead(() => api.customerNotifications.summary()), { keepPreviousData: false, shouldRetryOnError: false, focusThrottleInterval: 10000, dedupingInterval: 10000 });
+  const cart = useCartPanel();
+  const isPhone = useMediaMatch('(max-width: 549.98px)');
+  const [accountLevel, setAccountLevel] = useState<AccountMenuLevel>(null);
+  useEffect(() => { setAccountLevel(null); }, [pathname, user?.id, isPhone]);
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    if (isPhone !== null && user?.id && pathname === '/account' && params.get('section') === 'notifications') {
+      params.delete('section');
+      navigate({ pathname, search: params.toString() }, { replace: true });
+      setAccountLevel('notifications');
+    }
+  }, [pathname, search, user?.id, navigate, isPhone]);
   const { loginEnabled, registrationEnabled } = usePublicAuthSettings();
   const [supportOpen, setSupportOpen] = useState(false);
   useEffect(() => { if (pathname === '/support') setSupportOpen(false); }, [pathname]);
@@ -52,20 +74,29 @@ export default function RootLayout() {
   const allowed = (requested: AuthMode) =>
     requested === 'login' ? loginEnabled : registrationEnabled;
   const openAuth = (requested: AuthMode) => {
-    if (allowed(requested)) { setSupportOpen(false); setAuth({ open: true, mode: requested }); }
+    if (allowed(requested)) { setAccountLevel(null); setSupportOpen(false); setAuth({ open: true, mode: requested }); }
   };
   const closeAuth = () => setAuth((current) => ({ ...current, open: false }));
+  useEffect(() => { if (cart.isOpen) setAccountLevel(null); }, [cart.isOpen]);
+  const changeAccountLevel = (level: AccountMenuLevel) => {
+    if (level) {
+      if (supportOpen) setSupportOpen(false);
+      if (auth.open) closeAuth();
+      if (cart.isOpen) cart.closeCart();
+    }
+    setAccountLevel(level);
+  };
   if (auth.open && !allowed(auth.mode)) closeAuth();
 
   return (
-    <SupportLauncherContext.Provider value={() => { if (pathname === '/support') { document.getElementById('support-message')?.focus(); return; } closeAuth(); setSupportOpen(true); }}>
+    <SupportLauncherContext.Provider value={() => { if (pathname === '/support') { document.getElementById('support-message')?.focus(); return; } closeAuth(); setAccountLevel(null); setSupportOpen(true); }}>
     <div className="min-h-screen bg-white flex flex-col max-vsm:pb-[calc(68px+env(safe-area-inset-bottom))]">
-      <Header onAuth={openAuth} />
+      <Header onAuth={openAuth} accountLevel={accountLevel} onAccountLevel={changeAccountLevel} unreadCount={notificationSummary.data?.unread_count} />
       <main className="flex-1">
         <StorefrontContent pathname={pathname} />
       </main>
       <Footer />
-      <BottomBar onAuth={openAuth} />
+      <BottomBar onAuth={openAuth} accountLevel={accountLevel} onAccountLevel={changeAccountLevel} unreadCount={notificationSummary.data?.unread_count} />
       <CookieConsentBanner />
       <CartPanel />
       <AuthSheet open={auth.open} mode={auth.mode} onMode={openAuth} onClose={closeAuth} />

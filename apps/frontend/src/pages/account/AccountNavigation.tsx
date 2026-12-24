@@ -1,6 +1,5 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import { Bell } from 'lucide-react';
 import { plural } from '../../lib/plural';
 import ordersIcon from './assets/account-orders.svg';
 import favoritesIcon from './assets/account-favorites.svg';
@@ -15,7 +14,6 @@ interface Props {
   orders: ResourceState & { total: number; active: number };
   addresses: ResourceState & { count: number };
   counters: ResourceState & { wishlistCount?: number; compareCount?: number };
-  notifications?: { unread_count: number };
 
 
 }
@@ -27,7 +25,7 @@ function Count({ state, children }: { state: ResourceState; children: ReactNode 
   return <span>{state.error && !state.hasData ? 'Не удалось загрузить' : children}</span>;
 }
 
-export default function AccountNavigation({ orders, addresses, counters, notifications }: Props) {
+export default function AccountNavigation({ orders, addresses, counters }: Props) {
   const [params] = useSearchParams();
   const sectionHref = (section: string) => {
     const next = new URLSearchParams(params);
@@ -43,18 +41,16 @@ export default function AccountNavigation({ orders, addresses, counters, notific
     { title: 'Сравнение', to: '/compare', icon: compareIcon, state: counters, description: countProducts(counters.compareCount) },
     { title: 'Адреса доставки', to: sectionHref('addresses'), icon: addressesIcon, state: addresses,
       description: `${addresses.count} ${plural(addresses.count, ['адрес', 'адреса', 'адресов'])}` },
-    { title: 'Уведомления', to: sectionHref('notifications'), icon: null, description: notifications ? `${notifications.unread_count} непрочитанных` : 'История уведомлений' },
     { title: 'Настройки профиля', to: sectionHref('settings'), icon: settingsIcon, description: 'Личные данные, пароль' },
   ];
 
   return (
     <nav aria-label="Разделы кабинета" className="mb-6">
-      <div className="grid grid-cols-6 gap-6 max-md:grid-cols-3 max-vsm:grid-cols-1 max-vsm:gap-3">
+      <div className="grid grid-cols-5 gap-6 max-md:grid-cols-3 max-vsm:grid-cols-1 max-vsm:gap-3">
         {tiles.map((tile, index) => (
           <Link key={tile.to} to={tile.to} aria-label={tile.title} aria-describedby={`account-tile-${index}`} className={tileClass}>
             <span className="flex w-full flex-wrap items-center justify-between gap-2 max-vsm:w-auto max-vsm:shrink-0">
-              <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-surface-grey">{tile.icon ? <img src={tile.icon} alt="" width={22} height={22} /> : <Bell aria-hidden="true" size={22} />}</span>
-              {!tile.icon && notifications && notifications.unread_count > 0 && <span className="rounded-pill bg-brand-yellow px-2 py-0.5 text-12 font-medium">{notifications.unread_count > 99 ? '99+' : notifications.unread_count}</span>}
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-surface-grey"><img src={tile.icon} alt="" width={22} height={22} /></span>
               {tile.to === '/orders' && (orders.hasData || (!orders.isLoading && !orders.error)) && active > 0 && (
                 <span aria-hidden="true" className="rounded-pill bg-brand-yellow px-2 py-0.5 text-12 font-medium max-vsm:hidden">{active} в работе</span>
               )}
@@ -64,7 +60,7 @@ export default function AccountNavigation({ orders, addresses, counters, notific
                 {tile.icon === settingsIcon ? <><span className="max-vsm:hidden">Настройки</span><span className="vsm:hidden">Настройки профиля</span></> : tile.title}
               </span>
               <span id={`account-tile-${index}`} className="text-14 text-ink-secondary [overflow-wrap:anywhere]">
-                {tile.state ? <Count state={tile.state}>{tile.description}</Count> : !tile.icon ? tile.description : <><span className="max-vsm:hidden">Личные данные, пароль</span><span className="vsm:hidden">Данные, пароль, уведомления</span></>}
+                {tile.state ? <Count state={tile.state}>{tile.description}</Count> : <><span className="max-vsm:hidden">Личные данные, пароль</span><span className="vsm:hidden">Данные, пароль, уведомления</span></>}
               </span>
             </span>
             <img src={arrowIcon} alt="" width={20} height={20} className="shrink-0 vsm:hidden" />

@@ -98,6 +98,15 @@ jobs:
           vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
           vendor/bin/phpunit tests/Feature/Api/OneCOrderStatusUpdateTest.php
           vendor/bin/phpunit tests/Feature/Api/OneCOrdersReadTest.php
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Собрать штатные ресурсы Filament для проверки карточки заказа
+        run: |
+          php artisan filament:assets
+          (cd ../.. && npm ci --no-audit --no-fund)
+          npm run build --workspaces=false
+          test -s public/build/manifest.json
       - name: Клиентские уведомления и обращения на MySQL
         run: |
           vendor/bin/phpunit tests/Feature/Services/CustomerOrderFactsTest.php
@@ -121,7 +130,10 @@ jobs:
             if curl -s -o /dev/null http://127.0.0.1:18766/api/v1/support/session; then break; fi
             sleep 0.1
           done
-          python3 tests/Manual/customer-support-long-poll.py | tee /tmp/customer-support-long-poll.log
+          if ! python3 -u tests/Manual/customer-support-long-poll.py | tee /tmp/customer-support-long-poll.log; then
+            grep -F 'SUPPORT_FIXTURE_EXCEPTION ' /tmp/customer-support-http.log || true
+            exit 1
+          fi
           grep -Fxq CUSTOMER_SUPPORT_LONG_POLL_PASS /tmp/customer-support-long-poll.log
       - name: Служебные уведомления на MySQL
         run: |

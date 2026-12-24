@@ -21,4 +21,9 @@ Illuminate\Support\Facades\Http::fake(function ($request) {
     }
     return Illuminate\Support\Facades\Http::response(['target'=>['kind'=>'building','source'=>'gar','externalId'=>'support-probe-house','name'=>'10','latitude'=>52.6,'longitude'=>39.6,'coordinatePrecision'=>'building'], 'path'=>[['kind'=>'region','externalId'=>'region48','name'=>'Липецкая область'],['kind'=>'locality','externalId'=>'city48','name'=>'Липецк']], 'label'=>'Липецк, тестовый дом 10']);
 });
+// Только тип ошибки и шаблон маршрута; никаких тел, токенов, параметров или traceback.
+$app->make(Illuminate\Contracts\Debug\ExceptionHandler::class)->reportable(function (Throwable $failure) use ($request): void {
+    $route = $request->route()?->uri() ?? 'unresolved';
+    error_log('SUPPORT_FIXTURE_EXCEPTION route='.$route.' class='.$failure::class);
+});
 $app->handleRequest($request);

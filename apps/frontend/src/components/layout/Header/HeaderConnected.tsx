@@ -8,7 +8,7 @@ import { toMenuSections } from './lib/menu-sections';
 import { useCategoryTree } from '../../../hooks/useCategoryTree';
 import { useRoomTree } from '../../../hooks/useRoomTree';
 import { useCounters } from '../../../hooks/useCounters';
-import ProfileMenu from './menu/ProfileMenu';
+import ProfileMenu, { type AccountMenuLevel } from './menu/ProfileMenu';
 import { useRegion } from '../../../hooks/useRegion';
 import type { Category } from '../../../lib/api';
 import type { AuthMode } from '../../auth/AuthSheet';
@@ -25,7 +25,7 @@ const toCategoryLink = (category: Category) => ({
   label: category.name,
 });
 
-export default function HeaderConnected({ onAuth }: { onAuth: (mode: AuthMode) => void }) {
+export default function HeaderConnected({ onAuth, accountLevel, onAccountLevel, unreadCount }: { onAuth: (mode: AuthMode) => void; accountLevel?: AccountMenuLevel; onAccountLevel?: (level: AccountMenuLevel) => void; unreadCount?: number }) {
   const navigate = useNavigate();
   const { categories } = useCategoryTree();
   const { rooms } = useRoomTree();
@@ -50,7 +50,7 @@ export default function HeaderConnected({ onAuth }: { onAuth: (mode: AuthMode) =
     <>
       <Header
         city={locality?.name ?? 'Выберите город'}
-        onCityClick={() => setCityModalOpen(true)}
+        onCityClick={() => { onAccountLevel?.(null); setCityModalOpen(true); }}
         categories={categoryBar}
         catalogSections={catalogSections}
         roomsSections={roomsSections}
@@ -61,7 +61,7 @@ export default function HeaderConnected({ onAuth }: { onAuth: (mode: AuthMode) =
         compareCount={compareCount}
         wishlistCount={wishlistCount}
         cartCount={cartCount}
-        profileAction={<ProfileMenu onAuth={onAuth} />}
+        profileAction={<ProfileMenu onAuth={onAuth} level={accountLevel} onLevel={onAccountLevel} unreadCount={unreadCount} />}
       />
 
       <LocationModal isOpen={isCityModalOpen} onClose={() => setCityModalOpen(false)} />

@@ -10,6 +10,9 @@ interface BottomBarProps {
   cartCount?: number;
   isAuthenticated?: boolean;
   onGuestProfileClick?: () => void;
+  onProfileClick?: () => void;
+  profileOpen?: boolean;
+  profileUnreadCount?: number;
   profileLoading?: boolean;
   showProfile?: boolean;
 }
@@ -30,6 +33,7 @@ export default function BottomBar({
   cartCount = 0,
   isAuthenticated = false,
   onGuestProfileClick,
+  onProfileClick, profileOpen, profileUnreadCount,
   profileLoading = false,
   showProfile = true,
 }: BottomBarProps) {
@@ -41,7 +45,7 @@ export default function BottomBar({
     { to: '/favorites', label: 'Избранное', icon: Heart, count: wishlistCount },
   ];
   if (showProfile)
-    tabs.push({ to: isAuthenticated ? '/account' : '/login', label: 'Профиль', icon: User });
+    tabs.push({ to: isAuthenticated ? '/account' : '/login', label: 'Профиль', icon: User, count: isAuthenticated ? profileUnreadCount : undefined });
 
   return (
     <nav
@@ -60,14 +64,17 @@ export default function BottomBar({
             <span className="whitespace-nowrap">{label}</span>
           </>
         );
-        if (to === '/login' && onGuestProfileClick) {
+        if ((to === '/login' && onGuestProfileClick) || (to === '/account' && onProfileClick)) {
           return (
             <button
               key={label}
               type="button"
               aria-haspopup="dialog"
               disabled={profileLoading}
-              onClick={onGuestProfileClick}
+              onClick={to === '/account' ? onProfileClick : onGuestProfileClick}
+              aria-expanded={to === '/account' ? Boolean(profileOpen) : undefined}
+              aria-label={label}
+              aria-description={to === '/account' && count !== undefined ? `Непрочитанных уведомлений: ${count}` : undefined}
               className={`${tabClass} text-ink-secondary`}
             >
               {content}

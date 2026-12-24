@@ -5,12 +5,11 @@ import AccountNavigation from './AccountNavigation';
 
 afterEach(cleanup);
 
-it('links to the six sections and counts orders, not ordered units, including future statuses in active by the server contract', () => {
+it('links to the five ordinary sections and counts orders, not ordered units, including future statuses in active by the server contract', () => {
   render(<MemoryRouter><AccountNavigation
     orders={{ total: 6, active: 4, isLoading: false }}
     addresses={{ count: 2, isLoading: false }}
     counters={{ wishlistCount: 4, compareCount: 21, isLoading: false }}
-    notifications={{ unread_count: 101 }}
   /></MemoryRouter>);
   const nav = screen.getByRole('navigation', { name: 'Разделы кабинета' });
   expect(within(nav).getByRole('link', { name: 'Мои заказы' })).toHaveAttribute('href', '/orders');
@@ -22,9 +21,7 @@ it('links to the six sections and counts orders, not ordered units, including fu
   expect(within(nav).getByText('21 товар')).toBeInTheDocument();
   expect(within(nav).getByRole('link', { name: 'Адреса доставки' })).toHaveAttribute('href', '/account?section=addresses');
   expect(within(nav).getByText('2 адреса')).toBeInTheDocument();
-  expect(within(nav).getByRole('link', { name: 'Уведомления' })).toHaveAttribute('href', '/account?section=notifications');
-  expect(within(nav).getByText('99+')).toBeInTheDocument();
-  expect(within(nav).getByText('101 непрочитанных')).toBeInTheDocument();
+  expect(within(nav).queryByRole('link', { name: 'Уведомления' })).not.toBeInTheDocument();
   expect(within(nav).getByRole('link', { name: 'Настройки профиля' })).toHaveAttribute('href', '/account?section=settings');
 });
 
