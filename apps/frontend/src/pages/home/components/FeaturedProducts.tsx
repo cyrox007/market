@@ -12,7 +12,7 @@ import EmptyState from '../../../components/catalog/EmptyState';
 import Button from '../../../components/ui/primitives/Button';
 import { isDirectoryUnavailable } from '../../../lib/product-list-search';
 
-const LIMIT = 8;
+const DEFAULT_PLACEHOLDER_COUNT = 8;
 const GRID = 'grid grid-cols-4 max-[1239.98px]:grid-cols-3 max-sm:grid-cols-2 max-vsm:grid-cols-1 gap-4';
 
 export default function FeaturedProducts() {
@@ -45,7 +45,7 @@ export default function FeaturedProducts() {
   const isLoading = !featuredProductsData && (!ready || isLoadingFeatured);
   // Пункт получения переупорядочивает ту же подборку. Пока цены и остатки
   // уточняются, используем из снимка только число карточек (включая пустой список).
-  const placeholderCount = Math.min(initialFeaturedProducts?.length ?? LIMIT, LIMIT);
+  const placeholderCount = initialFeaturedProducts?.length ?? DEFAULT_PLACEHOLDER_COUNT;
 
   if (error) {
     return <section className={cn(STOREFRONT_CONTAINER, 'py-8')} role="alert">
@@ -65,7 +65,7 @@ export default function FeaturedProducts() {
             <div className={GRID} data-product-shop={isLoading ? undefined : true}>
               {isLoading
                 ? Array.from({ length: placeholderCount }, (_, i) => <ProductCardSkeleton key={i} />)
-                : featuredProducts.slice(0, LIMIT).map((product) => (
+                : featuredProducts.map((product) => (
                     <fieldset key={product.id} disabled={!interactive} className="contents">
                       <ProductCardConnected product={product} />
                     </fieldset>

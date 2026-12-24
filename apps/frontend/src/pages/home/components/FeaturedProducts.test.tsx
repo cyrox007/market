@@ -29,7 +29,7 @@ const products = (count: number, version: string): Product[] =>
   );
 
 describe('FeaturedProducts reservation during destination refresh', () => {
-  it.each([0, 1, 3, 5, 8, 12])(
+  it.each([0, 1, 3, 5, 8, 13])(
     'reserves the known count (%i), not previous prices',
     async (count) => {
       const response = deferred<{ data: Product[] }>();
@@ -45,7 +45,7 @@ describe('FeaturedProducts reservation during destination refresh', () => {
       );
       const section = container.querySelector('section');
       expect(section).toHaveAttribute('aria-busy', 'true');
-      const cardCount = Math.min(count, 8);
+      const cardCount = count;
       expect(section?.querySelectorAll('.grid > [aria-hidden]')).toHaveLength(cardCount);
       expect(screen.queryByText('SSR: 100')).not.toBeInTheDocument();
       expect(fakes.featured).toHaveBeenCalledWith({
