@@ -5,12 +5,15 @@ import { cn } from '../../lib/cn';
 
 const MAX_EXTRA = 5;
 const SWIPE_THRESHOLD = 32;
+const DRAG_THRESHOLD = 8;
 const HOVER_DWELL = 90;
 // Ссылку и основное фото отдаем сразу; интерактивный слой не нужен
 // до гидратации и не должен увеличивать HTML каждой карточки.
 const subscribeToHydration = () => () => {};
 const clientSnapshot = () => true;
 const serverSnapshot = () => false;
+
+type Swipe = { from: number; to: number; direction: -1 | 1; offset: number | null };
 
 export function sameCardGallery(a?: string[], b?: string[]): boolean {
   return a === b || (a?.length === b?.length && (a?.every((url, i) => url === b?.[i]) ?? true));
@@ -107,6 +110,7 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
 
   const move = (delta: -1 | 1) => {
     clearHover();
+    setState((s) => s.swipe ? { ...s, swipe: null } : s);
     select(((state.pending ?? state.shown) + delta + sources.length) % sources.length, true);
   };
 
@@ -123,6 +127,7 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
   const eventHandlers: HTMLAttributes<HTMLDivElement> = !hydrated || sources.length < 2 ? {} : {
     onPointerMove: (e) => {
       if (e.pointerType !== 'mouse') return;
+      setState((s) => s.swipe ? { ...s, swipe: null } : s);
       const rect = photoBounds(e.clientX, e.clientY);
       if (!rect) {
         if (photoHovered || hover.current.zone !== -1) select(0);
@@ -154,18 +159,58 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
     onPointerDown: (e) => {
       if (e.pointerType !== 'touch') return;
       // Второй палец означает жест масштабирования, а не перелистывание.
-      drag.current = e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+      if (!e.isPrimary) {
+        drag.current = null;
+        setState((s) => s.swipe ? { ...s, swipe: { ...s.swipe, offset: null } } : s);
+        return;
+      }
+      clearHover();
+      drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      setState((s) => s.swipe || s.pending !== null ? { ...s, swipe: null, pending: null } : s);
     },
-    onPointerCancel: () => { drag.current = null; },
+    onPointerMove: (e) => {
+      const start = drag.current;
+      if (!start || start.id !== e.pointerId) return;
+      const dx = e.clientX - start.x;
+      const dy = e.clientY - start.y;
+      if (!suppressClick.current) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < DRAG_THRESHOLD) return;
+        if (Math.abs(dx) <= Math.abs(dy) * 1.25) {
+          drag.current = null;
+          return;
+        }
+        suppressClick.current = true;
+      }
+
+      const width = media.current?.clientWidth || e.currentTarget.clientWidth;
+      const offset = width ? Math.max(-width, Math.min(dx, width)) : dx;
+      const direction = dx <= 0 ? 1 : -1;
+      setState((s) => {
+        const to = (s.shown + direction + sources.length) % sources.length;
+        const preload = to !== 0 && !s.ready.includes(to) && !s.loading.includes(to) && !s.failed.includes(to);
+        return {
+          ...s,
+          swipe: { from: s.shown, to, direction, offset },
+          pending: null,
+          loading: preload ? [...s.loading, to] : s.loading,
+        };
+      });
+    },
+    onPointerCancel: () => {
+      drag.current = null;
+      setState((s) => s.swipe ? { ...s, swipe: { ...s.swipe, offset: null } } : s);
+    },
     onPointerUp: (e) => {
       const start = drag.current;
       if (!start || start.id !== e.pointerId) return;
       drag.current = null;
       const dx = e.clientX - start.x;
       const dy = e.clientY - start.y;
+      const direction = dx < 0 ? 1 : -1;
+      setState((s) => s.swipe ? { ...s, swipe: { ...s.swipe, offset: null } } : s);
       if (Math.abs(dx) < SWIPE_THRESHOLD || Math.abs(dx) <= Math.abs(dy) * 1.25) return;
       suppressClick.current = true;
-      move(dx < 0 ? 1 : -1);
+      select((state.shown + direction + sources.length) % sources.length, true);
     },
   };
 
@@ -187,10 +232,10 @@ export function useProductCardGallery(id: number, hero: string | null | undefine
 }
 
 function initialState(key: string) {
-  return { key, shown: 0, pending: null as number | null, ready: [] as number[], failed: [] as number[], loading: [] as number[], heroWaiting: false };
+  return { key, shown: 0, pending: null as number | null, ready: [] as number[], failed: [] as number[], loading: [] as number[], heroWaiting: false, swipe: null as Swipe | null };
 }
 
-const imageClass = 'absolute inset-0 size-full object-cover transition-transform duration-slow ease-out [@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:group-hover:scale-[1.02]';
+const imageClass = 'absolute inset-0 size-full object-cover ease-out [@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:group-hover:scale-[1.02]';
 
 interface Props {
   gallery: ReturnType<typeof useProductCardGallery>;
@@ -201,6 +246,27 @@ export function ProductCardGallery({ gallery, priority }: Props) {
   const [hero, ...extra] = gallery.sources;
   const { shown, loading, ready, failed, heroWaiting } = gallery.state;
   const count = gallery.sources.length;
+  const { swipe } = gallery.state;
+  const slideProps = (index: number) => {
+    if (!swipe || (index !== swipe.from && index !== swipe.to)) {
+      return {
+        className: cn(imageClass, 'transition-transform duration-slow', (index !== shown || (index === 0 && heroWaiting)) && 'invisible'),
+      };
+    }
+
+    const position = index === swipe.from ? 0 : swipe.direction;
+    const settled = shown === swipe.to ? swipe.direction : 0;
+    const offset = swipe.offset ?? 0;
+    const translate = `calc(${(position - settled) * 100}% ${offset < 0 ? '-' : '+'} ${Math.abs(offset)}px) 0`;
+    return {
+      className: cn(
+        imageClass,
+        ((index !== shown && !ready.includes(index)) || (index === 0 && heroWaiting)) && 'invisible',
+        swipe.offset === null ? 'transition-[translate] duration-300 motion-reduce:transition-none' : 'transition-none',
+      ),
+      style: { translate },
+    };
+  };
   return (
     <>
       {(!hero || failed.includes(0) || heroWaiting) && (
@@ -213,7 +279,7 @@ export function ProductCardGallery({ gallery, priority }: Props) {
           ref={gallery.heroElement}
           src={hero}
           alt=""
-          className={cn(imageClass, (shown !== 0 || heroWaiting) && 'invisible')}
+          {...slideProps(0)}
           loading={priority || heroWaiting ? 'eager' : 'lazy'}
           decoding="async"
           fetchPriority={priority ? 'high' : undefined}
@@ -230,7 +296,7 @@ export function ProductCardGallery({ gallery, priority }: Props) {
             key={url}
             src={url}
             alt=""
-            className={cn(imageClass, shown !== i && 'invisible')}
+            {...slideProps(i)}
             draggable={false}
             decoding="async"
             onLoad={() => gallery.finishImage(i, true)}
