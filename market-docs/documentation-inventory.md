@@ -56,6 +56,7 @@
 | [`market-docs/shipping-legacy-audit-20261021.md`](shipping-legacy-audit-20261021.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
 | [`market-docs/store-warehouse-sites.md`](store-warehouse-sites.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
 | [`market-docs/visual-price-rules-local.md`](visual-price-rules-local.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
+| [`market-docs/telegram-store-architecture.md`](telegram-store-architecture.md) | **ПРОЕКТНЫЙ КОНТРАКТ / ПРОВЕРИТЬ** | #289: аудит границ адаптера, проверенные точки переиспользования и приёмка MVP; бот ещё не реализован |
 | [`market-docs/warehouse-addresses.md`](warehouse-addresses.md) | **ПРОВЕРИТЬ** | Точечно сверить контракт с кодом и тестами |
 | [`market-docs/warehouse-coordinates-local.md`](warehouse-coordinates-local.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
 | [`market-docs/warehouse-delivery-quote.md`](warehouse-delivery-quote.md) | **НЕ ИСПОЛЬЗОВАТЬ** | Не применять команды/контракт без перепроверки |
