@@ -175,6 +175,8 @@ class AppServiceProvider extends ServiceProvider
 
         ProductWarehouseStock::observe(ProductWarehouseStockObserver::class);
         \Vanilo\Payment\Models\PaymentProxy::modelClass()::observe(\App\Observers\PaidPaymentIdentityObserver::class);
+        \Vanilo\Payment\Models\PaymentProxy::modelClass()::observe(\App\Observers\FiscalPaymentObserver::class);
+        \App\Models\Payment\PaymentRefund::observe(\App\Observers\FiscalRefundObserver::class);
         Media::observe(ColorSolutionIconObserver::class);
 
         // Р-4: лимиты частоты на чувствительных эндпоинтах (login — по IP и email).
