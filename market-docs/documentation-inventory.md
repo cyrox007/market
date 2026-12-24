@@ -38,7 +38,7 @@
 | [`market-docs/catalog-transfer-local.md`](catalog-transfer-local.md) | **ПРОВЕРИТЬ** | Точечно сверить контракт с кодом и тестами |
 | [`market-docs/collection-wide-recommendations.md`](collection-wide-recommendations.md) | **ПРОВЕРИТЬ** | Точечно сверить контракт с кодом и тестами |
 | [`market-docs/customer-locality.md`](customer-locality.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
-| [`market-docs/customer-order-notifications-contract.md`](customer-order-notifications-contract.md) | **КАРТА / MVP** | #276: сверенная карта источников и будущих сценариев, действующий MVP описан отдельно в customer-notifications-support-implementation.md |
+| [`market-docs/customer-order-notifications-contract.md`](customer-order-notifications-contract.md) | **КАРТА / MVP** | #276: сверенная карта источников и будущих сценариев, действующий MVP и расширение #278 описаны в customer-notifications-support-implementation.md |
 | [`market-docs/frontend-fulfillment-contract.md`](frontend-fulfillment-contract.md) | **ПРОВЕРИТЬ** | содержит следы старых региональных правил; актуальные цены/доставку брать из новых контрактов |
 | [`market-docs/gar-coverage-audit-20261009.md`](gar-coverage-audit-20261009.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
 | [`market-docs/gar-pilot.md`](gar-pilot.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |

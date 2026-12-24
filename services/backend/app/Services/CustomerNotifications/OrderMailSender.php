@@ -4,6 +4,7 @@ namespace App\Services\CustomerNotifications;
 
 use App\Mail\OrderCancelledMail;
 use App\Mail\OrderCreatedMail;
+use App\Mail\OrderFactMail;
 use App\Mail\OrderStatusChangedMail;
 use App\Models\CustomerNotificationEvent;
 use App\Models\Mail\MailEvent;
@@ -26,6 +27,10 @@ final class OrderMailSender implements CustomerMailSender
             'order.created' => [($order->guest_checkout || $order->user_id === null) ? 'order.created.guest' : 'order.created',
                 new OrderCreatedMail($order), OrderMailContent::created($order)],
             'order.cancelled' => ['order.cancelled', new OrderCancelledMail($order), OrderMailContent::cancelled($order)],
+            'order.paid', 'order.cancellation_requested', 'order.cancellation_reviewed', 'order.refund_confirmed' => [
+                $event->type, new OrderFactMail($order, $event->title, $event->body),
+                ['fact_title' => $event->title, 'fact_body' => $event->body, 'order_number' => $order->number],
+            ],
             default => ['order.status_changed', new OrderStatusChangedMail($order, $event->old_status, $event->new_status),
                 OrderMailContent::transition($order, $event->old_status, $event->new_status)],
         };
@@ -70,6 +75,14 @@ final class OrderMailSender implements CustomerMailSender
         if ($event->type === 'order.created') { return true; }
         if ($event->type === 'order.cancelled') { return $order->status === 'cancelled'; }
         if ($order->user_id && User::whereKey($order->user_id)->where('email_order_notifications', false)->exists()) { return false; }
+        if (in_array($event->type, ['order.paid', 'order.refund_confirmed'], true)) { return true; }
+        if ($event->type === 'order.cancellation_requested') {
+            return ! in_array($order->status, ['cancelled', 'delivered'], true)
+                && $order->cancellationRequest()->whereIn('status', ['new', 'review'])->exists();
+        }
+        if ($event->type === 'order.cancellation_reviewed') {
+            return $order->status !== 'cancelled' && $order->cancellationRequest()->where('status', 'resolved')->exists();
+        }
         if ($event->type === 'order.preparing') { return in_array($order->status, ['accepted', 'assembling'], true); }
         return $event->new_status === $order->status;
     }
