@@ -196,46 +196,48 @@ $refund = static function ($payment, int $amount): FiscalReceipt {
 };
 
 $workflow = app(Fiscalization::class);
-[$order, $payment] = $fixture(bundle: true);
-$dropNextResponse = true;
-$payment->update(['status' => 'paid', 'amount_paid' => 130]);
-$full = $order->fiscalReceipts()->sole();
-$before = $submissions;
-$product->update(['price' => 5000]);
-$items = $full->payload['Request']['CustomerReceipt']['Items'];
-verify(array_column($items, 'Amount') === [70, 30, 20, 10], 'The receipt must use the saved prices of the two bundle components and services.');
-confirm($full, 'Full bundle prepayment at frozen prices with lost response');
-verify(! $dropNextResponse && $submissions === $before + 1, 'Expected reconciliation without a second submission.');
-$workflow->payment($payment->fresh());
-verify($order->fiscalReceipts()->count() === 1, 'Repeated payment registration created a new fiscal operation.');
-$workflow->handover($order, 1, 'delivery');
-$workflow->handover($order, 1, 'delivery');
-confirm($order->fiscalReceipts()->where('kind', 'settlement')->sole(), 'Delivery settlement');
-Carbon::setTestNow(now()->addDay());
-try {
-    $workflow->handover($order, 1, 'assembly');
-} finally {
-    Carbon::setTestNow();
+if (! in_array('--rejection-only', $argv, true)) {
+    [$order, $payment] = $fixture(bundle: true);
+    $dropNextResponse = true;
+    $payment->update(['status' => 'paid', 'amount_paid' => 130]);
+    $full = $order->fiscalReceipts()->sole();
+    $before = $submissions;
+    $product->update(['price' => 5000]);
+    $items = $full->payload['Request']['CustomerReceipt']['Items'];
+    verify(array_column($items, 'Amount') === [70, 30, 20, 10], 'The receipt must use the saved prices of the two bundle components and services.');
+    confirm($full, 'Full bundle prepayment at frozen prices with lost response');
+    verify(! $dropNextResponse && $submissions === $before + 1, 'Expected reconciliation without a second submission.');
+    $workflow->payment($payment->fresh());
+    verify($order->fiscalReceipts()->count() === 1, 'Repeated payment registration created a new fiscal operation.');
+    $workflow->handover($order, 1, 'delivery');
+    $workflow->handover($order, 1, 'delivery');
+    confirm($order->fiscalReceipts()->where('kind', 'settlement')->sole(), 'Delivery settlement');
+    Carbon::setTestNow(now()->addDay());
+    try {
+        $workflow->handover($order, 1, 'assembly');
+    } finally {
+        Carbon::setTestNow();
+    }
+    $dates = DB::table('fiscal_fulfillments')->where('order_id', $order->id)->orderBy('id')->pluck('confirmed_at');
+    verify(count($dates) === 2 && substr($dates[0], 0, 10) !== substr($dates[1], 0, 10), 'Delivery and assembly should retain separate dates.');
+    confirm($order->fiscalReceipts()->where('kind', 'settlement')->where('amount_minor', 1000)->sole(), 'Assembly settlement');
+    confirm($refund($payment, 130), 'Full refund after handover');
+
+    [$order, $payment, $position] = $fixture();
+    $payment->update(['status' => 'partially_paid', 'amount_paid' => 50]);
+    $first = $workflow->prepare($order->fiscalReceipts()->sole(), [$position => 5000], 1);
+    confirm($first, 'Partial prepayment allocated to a product');
+    $return = $workflow->prepare($refund($payment, 25), [$position => 2500], 1);
+    confirm($return, 'Partial refund before handover');
+    $workflow->handover($order, 1, 'delivery');
+    confirm($order->fiscalReceipts()->where('kind', 'settlement')->sole(), 'Delivery with outstanding balance');
+    $payment->update(['status' => 'paid', 'amount_paid' => 130]);
+    $balance = $order->fiscalReceipts()->where('operation', 'market-prepayment-'.$payment->id.'-13000')->sole();
+    $balance = $workflow->prepare($balance, [$position => 4166, $position.'-rounding' => 3334, 'delivery' => 500], 1);
+    confirm($balance, 'Later payment against the outstanding balance');
+
+    printf("Validated functional sandbox run. Receipt submissions: %d\n", $submissions);
 }
-$dates = DB::table('fiscal_fulfillments')->where('order_id', $order->id)->orderBy('id')->pluck('confirmed_at');
-verify(count($dates) === 2 && substr($dates[0], 0, 10) !== substr($dates[1], 0, 10), 'Delivery and assembly should retain separate dates.');
-confirm($order->fiscalReceipts()->where('kind', 'settlement')->where('amount_minor', 1000)->sole(), 'Assembly settlement');
-confirm($refund($payment, 130), 'Full refund after handover');
-
-[$order, $payment, $position] = $fixture();
-$payment->update(['status' => 'partially_paid', 'amount_paid' => 50]);
-$first = $workflow->prepare($order->fiscalReceipts()->sole(), [$position => 5000], 1);
-confirm($first, 'Partial prepayment allocated to a product');
-$return = $workflow->prepare($refund($payment, 25), [$position => 2500], 1);
-confirm($return, 'Partial refund before handover');
-$workflow->handover($order, 1, 'delivery');
-confirm($order->fiscalReceipts()->where('kind', 'settlement')->sole(), 'Delivery with outstanding balance');
-$payment->update(['status' => 'paid', 'amount_paid' => 130]);
-$balance = $order->fiscalReceipts()->where('operation', 'market-prepayment-'.$payment->id.'-13000')->sole();
-$balance = $workflow->prepare($balance, [$position => 4166, $position.'-rounding' => 3334, 'delivery' => 500], 1);
-confirm($balance, 'Later payment against the outstanding balance');
-
-printf("Validated functional sandbox run. Receipt submissions: %d\n", $submissions);
 
 [$order, $payment] = $fixture();
 $snapshot = app(ReceiptPayload::class)->snapshot($order);
@@ -249,6 +251,7 @@ $invalid = FiscalReceipt::query()->create([
     'amount_minor' => array_sum($allocation), 'payload' => $payload, 'next_check_at' => now(),
 ]);
 $rejected = issue($invalid);
+printf("Invalid taxation: %s %s %s\n", $rejected->state, $rejected->reason ?? '', $rejected->operation);
 verify($rejected->state === 'review' && $rejected->reason === FermaValidationRejection::REASON, 'Expected a definitive sandbox rejection of invalid taxation.');
 $retry = $workflow->recoverRejected($rejected, 1);
 verify($retry->operation !== $rejected->operation && $rejected->fresh()->state === 'superseded', 'The failed operation must be retained.');
