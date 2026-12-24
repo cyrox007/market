@@ -86,14 +86,22 @@ class PilotLifecycleTest extends TestCase
 
     public function test_guest_cannot_read_other_order_and_late_cancel_creates_request(): void
     {
+        \Illuminate\Support\Facades\Queue::fake();
         $token = str_repeat('b', 64);
         $order = Order::factory()->create(['status' => 'manager_processing', 'cooling_until' => now()->addHour(), 'guest_token_hash' => hash('sha256', $token)]);
         $this->getJson('/api/v1/order-access/'.$order->id)->assertForbidden();
         $this->withHeader('X-Order-Token', $token)->getJson('/api/v1/order-access/'.$order->id)->assertOk();
         $this->travel(60)->minutes();
         $this->postJson('/api/v1/order-access/'.$order->id.'/cancel')->assertUnprocessable();
+        $this->postJson('/api/v1/order-access/'.$order->id.'/cancellation-request')->assertUnprocessable()->assertJsonValidationErrors('reason');
+        $this->assertDatabaseCount('staff_notification_events', 0);
         $this->postJson('/api/v1/order-access/'.$order->id.'/cancellation-request', ['reason' => 'Прошу отменить'])->assertStatus(202);
         $this->postJson('/api/v1/order-access/'.$order->id.'/cancellation-request', ['reason' => 'Повтор'])->assertStatus(202);
         $this->assertDatabaseCount('order_cancellation_requests', 1);
+        $this->assertDatabaseHas('order_cancellation_requests', ['order_id' => $order->id, 'reason' => 'Прошу отменить']);
+        $event = \App\Models\StaffNotificationEvent::sole();
+        $this->assertSame('order.cancellation_requested', $event->type);
+        $this->assertSame(['order_id' => (int) $order->id], $event->payload);
+        $this->assertSame('manager_processing', $order->fresh()->status);
     }
 }

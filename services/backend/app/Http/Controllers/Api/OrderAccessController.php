@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Http\Resources\OrderResource;
 use App\Models\Order\Order;
 use App\Models\Order\OrderStatus;
+use App\Services\StaffNotifications\OrderCancellationRequestedEvent;
+use App\Services\StaffNotifications\StaffNotifications;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
@@ -64,8 +66,15 @@ class OrderAccessController
             $locked = Order::lockForUpdate()->findOrFail($order->id);
             abort_if(! $locked->cooling_until || now()->lt($locked->cooling_until)
                 || in_array($locked->status, ['cancelled', 'delivered'], true), 422);
-            DB::table('order_cancellation_requests')->insertOrIgnore(['order_id' => $order->id, 'reason' => $data['reason'],
+            $created = DB::table('order_cancellation_requests')->insertOrIgnore(['order_id' => $order->id, 'reason' => $data['reason'],
                 'status' => 'new', 'created_at' => now(), 'updated_at' => now()]);
+            if ($created) {
+                $notifications = app(StaffNotifications::class);
+                $event = $notifications->register(OrderCancellationRequestedEvent::CODE, (string) $locked->id, [
+                    'order_id' => (int) $locked->id,
+                ]);
+                $notifications->dispatchAfterCommit($event->id);
+            }
         });
         return response()->json(['request' => DB::table('order_cancellation_requests')->where('order_id', $order->id)->first()], 202)
             ->header('Cache-Control', 'no-store, private');
