@@ -15,6 +15,7 @@ use Filament\Actions\Action;
 use Filament\Actions\DetachAction;
 use Filament\Actions\DetachBulkAction;
 use Filament\Actions\EditAction;
+use Illuminate\Database\Eloquent\Builder;
 
 class ProductCollectionProductsRelationManager extends RelationManager
 {
@@ -27,6 +28,14 @@ class ProductCollectionProductsRelationManager extends RelationManager
     public function isReadOnly(): bool
     {
         return (bool) $this->getOwnerRecord()->is_auto;
+    }
+
+    private function selectableProducts(): Builder
+    {
+        return Product::query()->active()
+            ->where(fn (Builder $query) => $query->whereNull('parent_product_id')
+                ->orWhere(fn (Builder $offer) => $offer->soldSeparately()
+                    ->whereHas('parentProduct', fn (Builder $parent) => $parent->active())));
     }
 
     public function table(Table $table): Table
@@ -106,14 +115,13 @@ class ProductCollectionProductsRelationManager extends RelationManager
                                 $collection = $this->getOwnerRecord();
                                 $existingIds = $collection->products()->pluck('products.id')->toArray();
                                 
-                                return Product::query()
-                                    ->whereNull('parent_product_id')
-                                    ->active()
+                                return $this->selectableProducts()
                                     ->when(!empty($existingIds), fn($q) => $q->whereNotIn('id', $existingIds))
                                     ->where(function ($query) use ($search) {
                                         $query->where('name', 'like', "%{$search}%")
                                             ->orWhere('sku', 'like', "%{$search}%");
                                     })
+                                    ->orderByRaw('CASE WHEN sku = ? THEN 0 ELSE 1 END', [$search])
                                     ->limit(50)
                                     ->get()
                                     ->mapWithKeys(fn ($product) => [
@@ -136,9 +144,10 @@ class ProductCollectionProductsRelationManager extends RelationManager
                     ])
                     ->action(function (array $data): void {
                         $collection = $this->getOwnerRecord();
-                        $collection->products()->attach($data['product_id'], [
+                        $product = $this->selectableProducts()->findOrFail($data['product_id']);
+                        $collection->products()->syncWithoutDetaching([$product->id => [
                             'sort_order' => $data['sort_order'] ?? 0
-                        ]);
+                        ]]);
                         $collection->flushHomeCaches();
                     })
                     ->successNotificationTitle('Товар добавлен'),
@@ -181,7 +190,6 @@ class ProductCollectionProductsRelationManager extends RelationManager
             ->defaultSort('product_product_collection.sort_order', 'asc')
             ->modifyQueryUsing(function ($query) {
                 return $query
-                    ->whereNull('parent_product_id')
                     ->with('media')
                     ->orderBy('product_product_collection.sort_order', 'asc');
             });
