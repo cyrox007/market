@@ -11,6 +11,7 @@ return [
     'mail_activation_id' => env('STAFF_NOTIFICATIONS_MAIL_ACTIVATION_ID') ?: null,
 
     'events' => [
+        \App\Services\StaffNotifications\FiscalFailureEvent::CODE => \App\Services\StaffNotifications\FiscalFailureEvent::class,
         \App\Services\StaffNotifications\NewOrderEvent::CODE => \App\Services\StaffNotifications\NewOrderEvent::class,
         \App\Services\StaffNotifications\OrderCancelledEvent::CODE => \App\Services\StaffNotifications\OrderCancelledEvent::class,
         \App\Services\StaffNotifications\OrderCancellationRequestedEvent::CODE => \App\Services\StaffNotifications\OrderCancellationRequestedEvent::class,

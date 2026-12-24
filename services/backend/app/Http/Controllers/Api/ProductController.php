@@ -1317,7 +1317,7 @@ class ProductController extends Controller
                 ->get();
         });
 
-        return ProductResource::collection($this->rankByRegion($request, $products));
+        return $this->collectionCards($request, $products);
     }
 
     /**
@@ -1360,7 +1360,7 @@ class ProductController extends Controller
                 ->get();
         });
 
-        return ProductResource::collection($this->rankByRegion($request, $products));
+        return $this->collectionCards($request, $products);
     }
 
     /**
@@ -1403,7 +1403,7 @@ class ProductController extends Controller
             return $roots->limit(12)->get();
         });
 
-        return ProductResource::collection($this->rankByRegion($request, $products));
+        return $this->collectionCards($request, $products);
     }
 
     /**
@@ -1457,12 +1457,22 @@ class ProductController extends Controller
             return $collection->getProductsForApi();
         }, $hotTtl);
 
-        return ProductResource::collection($this->rankByRegion($request, $products))->additional([
+        return $this->collectionCards($request, $products)->additional([
             'collection' => [
                 'slug' => $collection->slug,
                 'name' => $collection->name,
             ],
         ]);
+    }
+
+    private function collectionCards(Request $request, Collection $products): AnonymousResourceCollection
+    {
+        $request->attributes->set('include_catalog_card_gallery', true);
+        if ($products->isNotEmpty()) {
+            $products->loadMissing('parentProduct.media');
+        }
+
+        return ProductResource::collection($this->rankByRegion($request, $products));
     }
 
     private function rankByRegion(Request $request, Collection $products): Collection

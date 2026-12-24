@@ -64,6 +64,7 @@ class OrderResource extends Resource
         return [
             \App\Filament\Resources\Orders\RelationManagers\OrderStatusHistoryRelationManager::class,
             \App\Filament\Resources\Orders\RelationManagers\OrderPaymentsRelationManager::class,
+            \App\Filament\Resources\Orders\RelationManagers\FiscalReceiptsRelationManager::class,
             \App\Filament\Resources\Orders\RelationManagers\OrderGatewayLogsRelationManager::class,
         ];
     }

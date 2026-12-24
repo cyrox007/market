@@ -22,7 +22,7 @@ use Vanilo\Shipment\Models\ShippingMethod;
 
 class Order extends Model implements Payable
 {
-    protected $hidden = ['guest_token_hash'];
+    protected $hidden = ['guest_token_hash', 'exported_to_1c'];
     use HasFactory;
     use \App\Models\Traits\TransactionalActivityAudit;
 
@@ -34,6 +34,9 @@ class Order extends Model implements Payable
     {
         return \Database\Factories\OrderFactory::new();
     }
+
+    // Подтверждение выгрузки записывает только пакетный API 1С, не mass assignment.
+    protected $attributes = ['exported_to_1c' => false];
 
     protected $fillable = [
         'user_id',
@@ -70,12 +73,36 @@ class Order extends Model implements Payable
         'payable_remote_id',
     ];
 
+    /** Серверный барьер допуска к 1С для чтения и первого подтверждения выгрузки. */
+    public function scopeEligibleForOneCExport(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder
+    {
+        $statuses = ['accepted', 'assembling', 'assembled', 'shipped', 'in_transit', 'delivered'];
+
+        return $query->whereNotNull('cooling_until')
+            ->where('cooling_until', '<=', now())
+            ->where(function ($q) use ($statuses): void {
+                $q->whereIn('status', $statuses)
+                    ->orWhere(function ($cancelled) use ($statuses): void {
+                        $cancelled->where('status', 'cancelled')
+                            ->where(function ($released) use ($statuses): void {
+                                // Отмена видима только при доказанном прежнем допуске.
+                                $released->whereColumn('integration_sent_at', '>=', 'cooling_until')
+                                    ->orWhereHas('statusHistory', fn ($history) =>
+                                        $history->whereIn('status', $statuses)
+                                            ->whereColumn('order_status_history.created_at', '>=', 'orders.cooling_until')
+                                    );
+                            });
+                    });
+            });
+    }
+
     protected function casts(): array
     {
         return [
             'checkout_snapshot' => 'array',
             'bundle_snapshot' => 'array',
             'guest_checkout' => 'boolean',
+            'exported_to_1c' => 'boolean',
             'cooling_until' => 'datetime', 'integration_sent_at' => 'datetime',
             'fulfillment_snapshot' => 'array',
             'total' => 'decimal:2',
@@ -269,6 +296,11 @@ class Order extends Model implements Payable
     /**
      * Логи шлюзов (оплата, доставка и т.д.) по этому заказу.
      */
+    public function fiscalReceipts(): HasMany
+    {
+        return $this->hasMany(\App\Models\Payment\FiscalReceipt::class);
+    }
+
     public function gatewayLogs(): HasMany
     {
         return $this->hasMany(GatewayLog::class)->orderByDesc('created_at');

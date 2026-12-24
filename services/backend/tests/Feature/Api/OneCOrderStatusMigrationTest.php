@@ -11,6 +11,22 @@ use Tests\TestCase;
 
 class OneCOrderStatusMigrationTest extends TestCase
 {
+    public function test_export_flag_migration_preserves_historical_order_and_defaults_to_false(): void
+    {
+        $order = Order::factory()->create(['status' => 'assembling', 'integration_sent_at' => now()->subHour()]);
+        DB::table('orders')->where('id', $order->id)->update(['exported_to_1c' => true]);
+        $before = (array) DB::table('orders')->where('id', $order->id)->first();
+        $migration = require database_path('migrations/2026_12_24_140000_add_exported_to_1c_to_orders.php');
+        $migration->down();
+        $this->assertFalse(Schema::hasColumn('orders', 'exported_to_1c'));
+        $migration->up();
+        $after = (array) DB::table('orders')->where('id', $order->id)->first();
+        $this->assertFalse((bool) $after['exported_to_1c']);
+        unset($before['exported_to_1c'], $after['exported_to_1c']);
+        $this->assertSame($before, $after);
+        $this->assertFalse(Order::factory()->create()->fresh()->exported_to_1c);
+    }
+
     public function test_repairs_partial_table_without_losing_receipts_and_can_run_twice(): void
     {
         $name = 'onec_order_status_update_events';

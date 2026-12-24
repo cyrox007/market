@@ -46,10 +46,9 @@ Route::prefix('v1')->group(function () {
     Route::get('/integration/1c/products', [\App\Http\Controllers\Api\OneCProductsReadController::class, 'index'])
         ->middleware([\App\Http\Middleware\AuthorizeOneCOrdersRead::class.':'.\App\Services\Integration\OneCOrdersAccessTokens::READ_PRODUCTS_ABILITY]);
 
-    // Machine-only inbound 1C status update. Distinct from the GET/read permission.
-    Route::post('/integration/1c/orders/{orderId}/status',
+    // Подтверждение выгрузки 1С. Право записи отдельно от GET.
+    Route::post('/integration/1c/orders/status',
         [\App\Http\Controllers\Api\OneCOrderStatusController::class, 'update'])
-        ->whereNumber('orderId')
         ->middleware([\App\Http\Middleware\AuthorizeOneCOrderStatusWrite::class]);
 
     Route::post('/address-directory/detect', [\App\Http\Controllers\Api\AddressDirectoryController::class, 'detect'])->middleware('throttle:address-geo');

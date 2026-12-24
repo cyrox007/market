@@ -1,5 +1,6 @@
 <?php
 
+use App\Services\Integration\OneCOrdersAccessTokens;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -22,7 +23,17 @@ if (config('staff_notifications.recovery_enabled')) {
     Schedule::command('staff-notifications:recover', ['--scheduled'])->everyMinute()->withoutOverlapping(10)->runInBackground();
 }
 
+Schedule::call(function (): void {
+    \App\Models\Payment\FiscalReceipt::query()
+        ->where('provider', 'ferma')->whereIn('state', \App\Services\Fiscalization\Fiscalization::mode() === 'off'
+            ? ['checking'] : ['queued', 'checking'])
+        ->where('next_check_at', '<=', now())->orderBy('next_check_at')->limit(100)->pluck('id')
+        ->each(fn ($id) => \App\Jobs\ProcessFiscalReceipt::dispatch($id)->onConnection(config('queue_workers.connection', 'database')));
+})->name('fiscalization:dispatch')->everyMinute()->withoutOverlapping(5);
+
 Schedule::command('audit:prune-activity')->hourly()->withoutOverlapping(10);
+Schedule::call(fn () => app(OneCOrdersAccessTokens::class)->pruneRevoked())
+    ->name('onec:prune-revoked-access-tokens')->daily()->withoutOverlapping(10);
 if (config('activity_audit.enabled')) {
     Schedule::command('audit:check-activity')->everyFiveMinutes()->withoutOverlapping(5)->runInBackground();
     Schedule::command('queue:work', [config('queue_workers.connection', 'database'), '--queue=activity-audit', '--sleep=1', '--tries=3', '--max-time=25', '--timeout=30', '--memory=128'])

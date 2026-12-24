@@ -18,15 +18,12 @@ use Illuminate\Validation\ValidationException;
  */
 class OneCOrdersReadController extends Controller
 {
-    private const EXPORTED_STATUSES = [
-        'accepted', 'assembling', 'assembled', 'shipped', 'in_transit', 'delivered',
-    ];
-
     public function index(Request $request): JsonResponse
     {
         $filters = $request->validate([
             'order_id' => 'sometimes|integer|min:1',
             'number' => 'sometimes|string|max:100',
+            'exported_to_1c' => 'sometimes|in:true,false,1,0',
             'status' => 'sometimes|string|max:255',
             'created_from' => 'sometimes|date_format:Y-m-d',
             'created_to' => 'sometimes|date_format:Y-m-d',
@@ -61,26 +58,11 @@ class OneCOrdersReadController extends Controller
             }
         }
 
-        // Neither explicit order_id nor status filters can bypass cooling.
-        // Old orders without a reliable cooling_until are excluded by default.
-        $query = Order::query()
-            ->whereNotNull('cooling_until')
-            ->where('cooling_until', '<=', now())
-            ->where(function ($q): void {
-                $q->whereIn('status', self::EXPORTED_STATUSES)
-                    ->orWhere(function ($cancelled): void {
-                        $cancelled->where('status', 'cancelled')
-                            ->where(function ($released): void {
-                                // Cancellation is visible only if this order had
-                                // demonstrably crossed the release barrier earlier.
-                                $released->whereColumn('integration_sent_at', '>=', 'cooling_until')
-                                    ->orWhereHas('statusHistory', fn ($history) =>
-                                        $history->whereIn('status', self::EXPORTED_STATUSES)
-                                            ->whereColumn('order_status_history.created_at', '>=', 'orders.cooling_until')
-                                    );
-                            });
-                    });
-            });
+        // Допуск одинаков для чтения и подтверждения выгрузки.
+        $query = Order::query()->eligibleForOneCExport();
+        if (isset($filters['exported_to_1c'])) {
+            $query->where('exported_to_1c', $request->boolean('exported_to_1c'));
+        }
 
         if (isset($filters['order_id'])) {
             $query->whereKey((int) $filters['order_id']);

@@ -41,7 +41,7 @@
         "type": "apiKey",
         "in": "header",
         "name": "X-1C-Orders-Token",
-        "description": "Заголовок X-1C-Orders-Token. Токен выдаётся через Filament → Интеграции → Доступ 1С к заказам (роль super_admin), хранится только SHA-256; права orders:read для заказов, products:read для товаров и orders:status:write для статусов выбираются независимо; ранее выпущенные токены чтения сохраняют доступ к товарам после миграции, срок действия, возможный whitelist IP и отзыв. Отдельный резервный статический секрет в .env допустим при ONEC_ORDERS_READ_ENABLED=true. Не использовать административную сессию и ONEC_API_KEY."
+        "description": "Заголовок X-1C-Orders-Token. Токен выдаётся через Filament → Интеграции → Доступ 1С к заказам (роль super_admin), хранится только SHA-256; права orders:read для заказов, products:read для товаров и orders:status:write для подтверждения выгрузки выбираются независимо; ранее выпущенные токены чтения сохраняют доступ к товарам после миграции, срок действия, возможный whitelist IP и отзыв. Отдельный резервный статический секрет в .env допустим при ONEC_ORDERS_READ_ENABLED=true. Не использовать административную сессию и ONEC_API_KEY."
       }
     },
     "schemas": {
@@ -3406,6 +3406,11 @@
             "type": "string",
             "description": "Человекочитаемый номер заказа"
           },
+          "exported_to_1c": {
+            "type": "boolean",
+            "description": "Получено подтверждение сохранения заказа в 1С; отсутствие подтверждения не доказывает отсутствие заказа в 1С",
+            "example": false
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -3681,7 +3686,10 @@
             },
             "description": "История статусов, включая прошлые допуском ранее события"
           }
-        }
+        },
+        "required": [
+          "exported_to_1c"
+        ]
       },
       "OneCProductWarehouseStock": {
         "type": "object",
@@ -11677,7 +11685,7 @@
           "Integration 1C"
         ],
         "summary": "Защищённое прямое чтение заказов после периода охлаждения",
-        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Для этого маршрута нужно право orders:read. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включает только чтение заказов и товаров. GET не предоставляет запись статусов.\n\n### Пример пагинации\n\nПервая страница: `?status=accepted,assembling&limit=2`. Если пришли `snapshot_max_id=120`, `next_after_id=102` и `has_more=true`, следующий запрос: `?status=accepted,assembling&limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `has_more=false`.",
+        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Для этого маршрута нужно право orders:read. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включает только чтение заказов и товаров. GET не меняет данные. Для обычной выгрузки используйте exported_to_1c=false, сохраните заказы в 1С по number и подтвердите успешное сохранение отдельным POST. false означает отсутствие подтверждения, а не доказательство отсутствия заказа в 1С.\n\n### Пример пагинации\n\nПервая страница: `?status=accepted,assembling&limit=2`. Если пришли `snapshot_max_id=120`, `next_after_id=102` и `has_more=true`, следующий запрос: `?status=accepted,assembling&limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `has_more=false`.",
         "security": [
           {
             "oneCOrdersToken": []
@@ -11702,6 +11710,25 @@
             "schema": {
               "type": "string",
               "maxLength": 100
+            }
+          },
+          {
+            "name": "exported_to_1c",
+            "in": "query",
+            "required": false,
+            "description": "Подтверждённая выгрузка в 1С: true/1 — подтверждена, false/0 — не подтверждена. Без параметра оба состояния; допуск после охлаждения и бизнес-статусы неизменны.",
+            "schema": {
+              "type": "boolean"
+            },
+            "examples": {
+              "pending": {
+                "summary": "Ещё не подтверждённые",
+                "value": false
+              },
+              "confirmed": {
+                "summary": "Подтверждённые",
+                "value": true
+              }
             }
           },
           {
@@ -11857,29 +11884,17 @@
         }
       }
     },
-    "/api/v1/integration/1c/orders/{orderId}/status": {
+    "/api/v1/integration/1c/orders/status": {
       "post": {
         "operationId": "updateOrderStatusFromOneC",
         "tags": [
           "Integration 1C"
         ],
-        "summary": "Обновить статус заказа от имени 1С с защитой от повторов",
-        "description": "Входящая операция отключена по умолчанию. Только токен с правом orders:status:write из Filament (право можно сочетать с чтением), HTTPS на production, подтверждение ожидаемого статуса, последовательный шаг по бизнес-правилам, проверка оплаты и периода охлаждения. Идемпотентность по event_id; никакой отмены/изменения оплаты/резервов. Документация: market-docs/onec-order-status-update-api.md.",
+        "summary": "Подтвердить выгрузку массива заказов в 1С",
+        "description": "Входящая запись выключена по умолчанию; сохраняется существующее право orders:status:write и HTTPS на production. Принимает 1–100 уникальных публичных номеров ORD. После успешного сохранения заказов в 1С передайте номера; все впервые подтверждаемые записи должны быть допущены к GET. Атомарно и идемпотентно выставляет exported_to_1c=true, не меняет бизнес-статус, оплату, резервы, updated_at, историю или исходящую синхронизацию. Прежний маршрут с ID и поля статуса удалены. Документация: market-docs/onec-order-status-update-api.md.",
         "security": [
           {
             "oneCOrdersToken": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "orderId",
-            "in": "path",
-            "required": true,
-            "description": "Внутренний ID заказа сайта",
-            "schema": {
-              "type": "integer",
-              "minimum": 1
-            }
           }
         ],
         "requestBody": {
@@ -11888,101 +11903,102 @@
             "application/json": {
               "schema": {
                 "type": "object",
+                "additionalProperties": false,
                 "required": [
-                  "event_id",
-                  "expected_status",
-                  "status"
+                  "order_numbers"
                 ],
                 "properties": {
-                  "event_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "Стабильный идентификатор события 1С; неизменный при повторе"
-                  },
-                  "expected_status": {
-                    "type": "string",
-                    "enum": [
-                      "new",
-                      "manager_processing",
-                      "assembling",
-                      "awaiting_payment",
-                      "accepted",
-                      "assembled",
-                      "shipped",
-                      "in_transit",
-                      "delivered",
-                      "cancelled"
-                    ]
-                  },
-                  "status": {
-                    "type": "string",
-                    "enum": [
-                      "new",
-                      "manager_processing",
-                      "assembling",
-                      "awaiting_payment",
-                      "accepted",
-                      "assembled",
-                      "shipped",
-                      "in_transit",
-                      "delivered",
-                      "cancelled"
-                    ]
-                  },
-                  "comment": {
-                    "type": "string",
-                    "nullable": true,
-                    "maxLength": 500
+                  "order_numbers": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "uniqueItems": true,
+                    "description": "Публичные номера из GET data[].number",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 100,
+                      "pattern": "^ORD[0-9]{14,}$"
+                    }
                   }
                 }
+              },
+              "example": {
+                "order_numbers": [
+                  "ORD20261224000002",
+                  "ORD20261224000003"
+                ]
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Переход применён или ранее применён по этому event_id",
+            "description": "Все указанные заказы подтверждены (повтор безопасен)",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
+                  "required": [
+                    "data"
+                  ],
                   "properties": {
                     "data": {
                       "type": "object",
                       "required": [
-                        "event_id",
-                        "order_id",
-                        "number",
-                        "previous_status",
-                        "applied_status",
-                        "current_status",
-                        "duplicate"
+                        "orders",
+                        "marked_count",
+                        "already_exported_count"
                       ],
                       "properties": {
-                        "event_id": {
-                          "type": "string",
-                          "format": "uuid"
+                        "orders": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "number",
+                              "exported_to_1c"
+                            ],
+                            "properties": {
+                              "number": {
+                                "type": "string"
+                              },
+                              "exported_to_1c": {
+                                "type": "boolean",
+                                "enum": [
+                                  true
+                                ]
+                              }
+                            }
+                          }
                         },
-                        "order_id": {
-                          "type": "integer"
+                        "marked_count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Новые подтверждения"
                         },
-                        "number": {
-                          "type": "string"
-                        },
-                        "previous_status": {
-                          "type": "string"
-                        },
-                        "applied_status": {
-                          "type": "string"
-                        },
-                        "current_status": {
-                          "type": "string"
-                        },
-                        "duplicate": {
-                          "type": "boolean"
+                        "already_exported_count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Уже подтверждённые"
                         }
                       }
                     }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "orders": [
+                      {
+                        "number": "ORD20261224000002",
+                        "exported_to_1c": true
+                      },
+                      {
+                        "number": "ORD20261224000003",
+                        "exported_to_1c": true
+                      }
+                    ],
+                    "marked_count": 1,
+                    "already_exported_count": 1
                   }
                 }
               }
@@ -11995,13 +12011,23 @@
             "description": "Интеграция выключена либо требуется HTTPS"
           },
           "404": {
-            "description": "Заказ не найден"
+            "description": "Хотя бы один номер не найден; весь пакет отклонён"
           },
           "409": {
-            "description": "Конфликт состояния заказа, политики переходов или event_id"
+            "description": "Хотя бы один впервые подтверждаемый заказ не допущен к выгрузке; весь пакет отклонён"
           },
           "422": {
-            "description": "Неверные параметры запроса"
+            "description": "Неверное тело, номера, дубли или размер пакета",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Техническая ошибка; транзакция откатывается"
           }
         }
       }

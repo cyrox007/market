@@ -10,12 +10,13 @@ use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use Symfony\Component\Mailer\Envelope;
 use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
 use Symfony\Component\Mailer\SentMessage;
+use Symfony\Component\Mailer\Transport\SendmailTransport;
 use Symfony\Component\Mailer\Transport\Smtp\SmtpTransport;
 use Symfony\Component\Mailer\Transport\Smtp\Stream\SocketStream;
 use Symfony\Component\Mailer\Transport\TransportInterface;
 use Symfony\Component\Mime\RawMessage;
 
-/** Классификация только внутри прямого SMTP-вызова (не в callbacks Laravel). */
+/** Классификация результата внутри почтового транспорта. */
 final class StaffSmtpTransport implements TransportInterface
 {
     public const MAX_OPERATION_TIMEOUT = 10.0;
@@ -35,7 +36,7 @@ final class StaffSmtpTransport implements TransportInterface
     }
 
     public function __construct(
-        private SmtpTransport $smtp,
+        private SmtpTransport|SendmailTransport $smtp,
         #[\SensitiveParameter] private string $recipientEmail,
         private string $activationId,
     ) {}
@@ -53,6 +54,20 @@ final class StaffSmtpTransport implements TransportInterface
         if (count($recipients) !== 1 || $recipients[0]->getAddress() !== $this->recipientEmail) {
             // Включая глобальную переадресацию или добавление CC/BCC.
             throw new PermanentDeliveryFailure('Некорректный получатель служебного письма.');
+        }
+
+        if ($this->smtp instanceof SendmailTransport) {
+            $this->assertActive();
+            $this->confirmedNotSent = false;
+            try {
+                $sent = $this->smtp->send($message, $envelope);
+                $this->accepted = $sent !== null;
+                $this->confirmedNotSent = $sent === null;
+
+                return $sent;
+            } catch (\Throwable) {
+                throw new MailDeliveryException('Результат передачи в sendmail неизвестен.');
+            }
         }
 
         try {

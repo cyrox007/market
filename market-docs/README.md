@@ -19,7 +19,7 @@
 | Домен | Читайте в первую очередь | Источник для проверки |
 | --- | --- | --- |
 | Каталог, SKU и цветовые решения | [отдельные SKU и цвета](catalog-individual-sku-api.md), [комплекты](bundle-multi-warehouse-stock.md) | `ProductController`, `ProductColors`, `SellableBundle`, `BundlePricing` |
-| Интеграция 1С | [Чтение товаров, цен, кодов и остатков](onec-direct-products-read-api.md), [чтение заказов](onec-direct-orders-read-api.md), [обновление статусов](onec-order-status-update-api.md) | `OneCProductsReadController`, `OneCProductExport`, `AuthorizeOneCOrdersRead` |
+| Интеграция 1С | [Чтение товаров, цен, кодов и остатков](onec-direct-products-read-api.md), [чтение заказов](onec-direct-orders-read-api.md), [подтверждение выгрузки](onec-order-status-update-api.md) | `OneCProductsReadController`, `OneCProductExport`, `AuthorizeOneCOrdersRead` |
 | Цены и акции | [вывод старых правил](retired-product-region-rules.md), [скидки корзины](cart-discounts-and-delivery-estimates.md) | `PricingEngine`, `CartItemResource` |
 | Корзина, заказы и отмена | [API прямого чтения заказов для 1С](onec-direct-orders-read-api.md), [пилот checkout](pilot-checkout-implementation.md), [миниатюры и состав в списках заказов](order-list-items-preview-20261123.md), [основной адрес пользователя](default-address-behavior-20261123.md), [складской контракт](warehouse-only-fulfillment.md) | `CartController`, `OrderController`, `OrderListResource`, `AutomaticOrderRefunds` |
 | Клиентские уведомления, PWA и будущий мобильный клиент (проектный контракт #276, не действующие маршруты) | [Карта событий и API v1](customer-order-notifications-contract.md) | `CustomerOrderPresentation`, `Order`, `GuestOrderAccess`, `MailEventService` |

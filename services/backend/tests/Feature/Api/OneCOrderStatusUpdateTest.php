@@ -2,10 +2,13 @@
 
 namespace Tests\Feature\Api;
 
+use App\Events\OrderStatusChanged;
 use App\Jobs\Integration\SyncOrderTo1CJob;
 use App\Models\Order\Order;
 use App\Models\User;
 use App\Services\Integration\OneCOrdersAccessTokens;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -44,13 +47,11 @@ class OneCOrderStatusUpdateTest extends TestCase
         ], $fields));
     }
 
-    private function send(Order $order, array $fields = [], ?string $token = null)
+    private function send(array $numbers, array $fields = [], ?string $token = null)
     {
         return $this->withHeader('X-1C-Orders-Token', $token ?? $this->writeToken)
-            ->postJson('/api/v1/integration/1c/orders/'.$order->id.'/status', array_replace([
-                'event_id' => (string) Str::uuid(),
-                'expected_status' => 'assembling',
-                'status' => 'assembled',
+            ->postJson('/api/v1/integration/1c/orders/status', array_replace([
+                'order_numbers' => $numbers,
             ], $fields));
     }
 
@@ -58,19 +59,19 @@ class OneCOrderStatusUpdateTest extends TestCase
     {
         $order = $this->order();
         config(['onec_order_status_write.enabled' => false]);
-        $this->send($order)->assertForbidden();
+        $this->send([$order->number])->assertForbidden();
 
         config([
             'onec_order_status_write.enabled' => true,
             'onec_orders_read.enabled' => true,
             'onec_orders_read.token' => 'legacy-static-read-token-with-over-thirty-two-chars',
         ]);
-        $this->send($order, [], $this->readToken)->assertUnauthorized();
-        $this->send($order, [], 'legacy-static-read-token-with-over-thirty-two-chars')->assertUnauthorized();
-
+        $this->send([$order->number], [], $this->readToken)->assertUnauthorized();
+        $this->send([$order->number], [], 'legacy-static-read-token-with-over-thirty-two-chars')->assertUnauthorized();
         $this->withHeader('X-1C-Orders-Token', '')
-            ->postJson('/api/v1/integration/1c/orders/'.$order->id.'/status', [])->assertUnauthorized();
+            ->postJson('/api/v1/integration/1c/orders/status', [])->assertUnauthorized();
         $this->assertSame('assembling', $order->fresh()->status);
+        $this->assertFalse($order->fresh()->exported_to_1c);
     }
 
     public static function accessMatrix(): iterable
@@ -107,12 +108,11 @@ class OneCOrderStatusUpdateTest extends TestCase
                 ->assertStatus($allowed ? 200 : 401);
             $this->assertTrue($response->headers->hasCacheControlDirective('no-store'));
         }
-        $this->postJson('/api/v1/integration/1c/orders/'.$order->id.'/status', [
-            'event_id' => (string) Str::uuid(),
-            'expected_status' => 'assembling',
-            'status' => 'assembled',
+        $this->postJson('/api/v1/integration/1c/orders/status', [
+            'order_numbers' => [$order->number],
         ], $headers)->assertStatus($write ? 200 : 401);
-        $this->assertSame($write ? 'assembled' : 'assembling', $order->fresh()->status);
+        $this->assertSame($write, $order->fresh()->exported_to_1c);
+        $this->assertSame('assembling', $order->fresh()->status);
     }
 
     public function test_write_scope_cannot_read_orders(): void
@@ -122,148 +122,151 @@ class OneCOrderStatusUpdateTest extends TestCase
             ->getJson('/api/v1/integration/1c/orders')->assertUnauthorized();
     }
 
-    public function test_applies_once_and_records_history_without_echo_to_onec(): void
+    public function test_batch_marks_only_the_flag_and_replay_is_idempotent(): void
     {
-        config(['activity_audit.enabled' => true]);
-        $order = $this->order();
-        $eventId = (string) Str::uuid();
+        config(['activity_audit.enabled' => true, 'services.integration_1c.enabled' => true]);
+        $first = $this->order();
+        $second = $this->order(['status' => 'assembled']);
+        $before = DB::table('orders')->whereIn('id', [$first->id, $second->id])->orderBy('id')->get();
         Queue::fake();
-        config(['services.integration_1c.enabled' => true]);
-
-        $data = ['event_id' => $eventId, 'comment' => 'Сборка завершена'];
-        $this->send($order, $data)->assertOk()
-            ->assertJsonPath('data.applied_status', 'assembled')
-            ->assertJsonPath('data.duplicate', false);
-        $this->send($order, $data)->assertOk()
-            ->assertJsonPath('data.applied_status', 'assembled')
-            ->assertJsonPath('data.duplicate', true);
-
-        $this->assertSame('assembled', $order->fresh()->status);
-        $this->assertSame(1, $order->statusHistory()->where('status', 'assembled')->count());
-        $this->assertDatabaseCount('onec_order_status_update_events', 1);
-        $this->assertDatabaseHas('onec_order_status_update_events', [
-            'event_id' => $eventId,
-            'order_id' => $order->id,
-            'previous_status' => 'assembling',
-            'applied_status' => 'assembled',
-        ]);
+        Event::fake([OrderStatusChanged::class]);
+        $historyCount = DB::table('order_status_history')->count();
+        $auditCount = DB::table('activity_audit_events')->where('event_type', 'order.updated')->count();
+        $numbers = [$second->number, $first->number];
+        $this->send($numbers)->assertOk()
+            ->assertJsonPath('data.marked_count', 2)
+            ->assertJsonPath('data.already_exported_count', 0)
+            ->assertJsonPath('data.orders', [
+                ['number' => $second->number, 'exported_to_1c' => true],
+                ['number' => $first->number, 'exported_to_1c' => true],
+            ]);
+        $this->send($numbers)->assertOk()
+            ->assertJsonPath('data.marked_count', 0)
+            ->assertJsonPath('data.already_exported_count', 2);
+        $after = DB::table('orders')->whereIn('id', [$first->id, $second->id])->orderBy('id')->get();
+        foreach ($after as $index => $row) {
+            $this->assertTrue((bool) $row->exported_to_1c);
+            $prior = (array) $before[$index];
+            $current = (array) $row;
+            unset($prior['exported_to_1c'], $current['exported_to_1c']);
+            $this->assertSame($prior, $current);
+        }
+        $this->assertSame($historyCount, DB::table('order_status_history')->count());
+        $this->assertSame($auditCount, DB::table('activity_audit_events')->where('event_type', 'order.updated')->count());
+        $this->assertDatabaseCount('onec_order_status_update_events', 0);
         Queue::assertNotPushed(SyncOrderTo1CJob::class);
-        $event = \App\Models\ActivityAuditEvent::where('event_type','order.updated')->where('subject_id',$order->id)->get()->filter(fn($row)=>isset($row->details['new_status']))->sole();
-        $this->assertSame('integration',$event->source);
-        $this->assertSame('integration',$event->actor_type);
-        $this->assertNull($event->actor_id);
-        $this->assertSame('assembling',$event->details['previous_status']);
-        $this->assertSame('assembled',$event->details['new_status']);
-        $this->assertSame('success',$event->result);
-        $this->assertNotNull($event->request_id);
+        Event::assertNotDispatched(OrderStatusChanged::class);
+        Mail::assertNothingSent();
     }
 
-    public function test_rejects_stale_event_reuse_and_skipped_steps(): void
-    {
-        $order = $this->order();
-        $eventId = (string) Str::uuid();
-        $this->send($order, ['event_id' => $eventId])->assertOk();
-        $this->send($order, ['event_id' => $eventId, 'status' => 'delivered'])->assertStatus(409);
-        $this->send($order)->assertStatus(409);
-        $this->send($order, ['expected_status' => 'assembled', 'status' => 'delivered'])->assertStatus(409);
-        $this->send($order, ['expected_status' => 'assembled', 'status' => 'cancelled'])->assertStatus(409);
-        $this->send($order, ['expected_status' => 'assembled', 'status' => 'assembling'])->assertStatus(409);
-        $this->assertSame('assembled', $order->fresh()->status);
-    }
-
-    public function test_cooling_and_legacy_orders_are_not_exposed_to_writes(): void
-    {
-        $cooling = $this->order(['status' => 'manager_processing', 'cooling_until' => now()->addHour()]);
-        $this->send($cooling, ['expected_status' => 'manager_processing'])->assertStatus(409);
-
-        $legacy = $this->order(['cooling_until' => null]);
-        $this->send($legacy)->assertStatus(409);
-    }
-
-    public function test_validates_uuid_and_status_and_rejects_reuse_across_orders(): void
+    public function test_mixed_retry_marks_only_new_orders_and_read_filters_acknowledgement(): void
     {
         $first = $this->order();
         $second = $this->order();
-        $id = (string) Str::uuid();
-        $this->send($first, ['event_id' => $id])->assertOk();
+        $this->send([$first->number])->assertOk()->assertJsonPath('data.marked_count', 1);
+        $this->withHeader('X-1C-Orders-Token', $this->readToken)
+            ->getJson('/api/v1/integration/1c/orders?exported_to_1c=false')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.number', $second->number)
+            ->assertJsonPath('data.0.exported_to_1c', false);
+        $this->send([$first->number, $second->number])->assertOk()
+            ->assertJsonPath('data.marked_count', 1)->assertJsonPath('data.already_exported_count', 1);
+        $this->withHeader('X-1C-Orders-Token', $this->readToken)
+            ->getJson('/api/v1/integration/1c/orders?exported_to_1c=true')
+            ->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('data.0.exported_to_1c', true);
+    }
 
-        $this->send($second, ['event_id' => $id])->assertStatus(409);
-        $this->send($second, ['event_id' => 'invalid'])->assertUnprocessable()
-            ->assertJsonValidationErrors('event_id');
-        $this->send($second, ['status' => 'status_from_1c_not_mapped'])->assertUnprocessable()
-            ->assertJsonValidationErrors('status');
-        $this->assertSame('assembling', $second->fresh()->status);
+    public function test_invalid_missing_or_ineligible_number_rejects_the_whole_batch(): void
+    {
+        $released = $this->order();
+        $cooling = $this->order(['status' => 'manager_processing', 'cooling_until' => now()->addHour()]);
+        $manager = $this->order(['status' => 'manager_processing']);
+        $legacy = $this->order(['cooling_until' => null]);
+        $cancelledEarly = $this->order(['status' => 'cancelled']);
+        $cancelledEarly->statusHistory()->create(['status' => 'cancelled', 'created_at' => now()->subHours(3)]);
+        foreach ([$cooling, $manager, $legacy, $cancelledEarly] as $hidden) {
+            $this->send([$released->number, $hidden->number])->assertStatus(409);
+            $this->assertFalse($released->fresh()->exported_to_1c);
+            $this->assertFalse($hidden->fresh()->exported_to_1c);
+        }
+        $this->send([$released->number, 'ORD19000101000001'])->assertNotFound();
+        $this->assertFalse($released->fresh()->exported_to_1c);
+        $this->send([$released->number, 'invalid'])->assertUnprocessable()
+            ->assertJsonValidationErrors('order_numbers.1');
+        $this->assertFalse($released->fresh()->exported_to_1c);
+    }
+
+    public function test_cancellation_after_release_and_repeat_after_status_change(): void
+    {
+        $cancelled = $this->order(['status' => 'cancelled']);
+        $cancelled->statusHistory()->create(['status' => 'assembling', 'created_at' => now()->subHour()]);
+        $this->send([$cancelled->number])->assertOk()->assertJsonPath('data.marked_count', 1);
+        $this->assertSame('cancelled', $cancelled->fresh()->status);
+        $order = $this->order();
+        $this->send([$order->number])->assertOk();
+        // Повтор подтверждения не зависит от дальнейшего состояния заказа.
+        DB::table('orders')->where('id', $order->id)->update(['status' => 'cancelled']);
+        $this->send([$order->number])->assertOk()->assertJsonPath('data.already_exported_count', 1);
+        $this->assertSame('cancelled', $order->fresh()->status);
+    }
+
+    public function test_validates_list_codes_duplicates_limits_and_rejects_old_status_contract(): void
+    {
+        $order = $this->order();
+        $this->send([])->assertUnprocessable()->assertJsonValidationErrors('order_numbers');
+        $this->send([$order->number, $order->number])->assertUnprocessable();
+        $this->send([2])->assertUnprocessable();
+        $this->send(['first' => $order->number])->assertUnprocessable()->assertJsonValidationErrors('order_numbers');
+        $this->send(array_map(fn ($n) => 'ORD19000101'.str_pad((string) $n, 6, '0', STR_PAD_LEFT), range(1, 101)))
+            ->assertUnprocessable()->assertJsonValidationErrors('order_numbers');
+        $this->send([$order->number], ['status' => 'assembled'])->assertUnprocessable();
+        $this->send([$order->number], ['exported_to_1c' => false])->assertUnprocessable();
+        $this->withHeader('X-1C-Orders-Token', $this->writeToken)
+            ->postJson('/api/v1/integration/1c/orders/'.$order->id.'/status', [
+                'event_id' => (string) Str::uuid(), 'expected_status' => 'assembling', 'status' => 'assembled',
+            ])->assertNotFound();
+        $this->assertFalse($order->fresh()->exported_to_1c);
+        $this->assertSame('assembling', $order->fresh()->status);
+    }
+
+    public function test_batch_accepts_exactly_one_hundred_unique_order_numbers(): void
+    {
+        $orders = Order::factory()->count(100)->create([
+            'status' => 'assembling', 'cooling_until' => now()->subHours(2), 'payment_method' => null,
+        ]);
+        $numbers = $orders->pluck('number')->all();
+        $this->send($numbers)->assertOk()->assertJsonCount(100, 'data.orders')
+            ->assertJsonPath('data.marked_count', 100)->assertJsonPath('data.already_exported_count', 0);
+        $this->assertSame(100, Order::query()->whereIn('number', $numbers)->where('exported_to_1c', true)->count());
     }
 
     public function test_revoked_write_token_stops_working(): void
     {
         $order = $this->order();
-        $row = \Illuminate\Support\Facades\DB::table('onec_orders_access_tokens')
+        $row = DB::table('onec_orders_access_tokens')
             ->where('token_hash', hash('sha256', $this->writeToken))->first();
         app(OneCOrdersAccessTokens::class)->revoke((int) $row->id, User::factory()->create()->id);
-
-        $this->send($order)->assertUnauthorized();
-        $this->assertSame('assembling', $order->fresh()->status);
+        $this->send([$order->number])->assertUnauthorized();
+        $this->assertFalse($order->fresh()->exported_to_1c);
     }
 
-    public function test_uuid_case_is_canonical_and_replay_returns_current_status(): void
+    public function test_failure_after_update_rolls_back_the_entire_batch(): void
     {
-        $order = $this->order();
-        $id = '7b7cce9f-920b-42f7-9524-72a823b7f56c';
-        $this->send($order, ['event_id' => strtoupper($id)])->assertOk()
-            ->assertJsonPath('data.event_id', $id);
-        $this->send($order, ['expected_status' => 'assembled', 'status' => 'shipped'])->assertOk();
-        $this->send($order, ['event_id' => $id])->assertOk()
-            ->assertJsonPath('data.duplicate', true)
-            ->assertJsonPath('data.current_status', 'shipped');
-        $this->assertDatabaseCount('onec_order_status_update_events', 2);
-    }
-
-    public function test_unpaid_online_order_cannot_advance(): void
-    {
-        $method = \App\Models\Payment\PaymentMethod::create([
-            'name' => 'Sber', 'code' => 'onec-test-sber', 'gateway' => 'sberbank_acquiring', 'is_active' => true,
-        ]);
-        $order = $this->order(['status' => 'manager_processing', 'payment_method' => $method->code, 'total' => 1500]);
-        // Simulate an inconsistent imported/legacy record: normal model writes
-        // already forbid entering assembly without confirmed online payment.
-        \Illuminate\Support\Facades\DB::table('orders')->where('id', $order->id)->update(['status' => 'assembling']);
-        $order->refresh();
-        $this->send($order)->assertStatus(409)->assertJsonPath('message', 'Payment must be confirmed first');
-        $this->assertSame('assembling', $order->fresh()->status);
-        $this->assertDatabaseCount('onec_order_status_update_events', 0);
-    }
-
-    public function test_pickup_cannot_be_shipped_or_delivered_without_payment(): void
-    {
-        $order = $this->order(['status' => 'assembled', 'delivery_type' => 'pickup']);
-        $this->send($order, ['expected_status' => 'assembled', 'status' => 'shipped'])->assertStatus(409);
-        $this->send($order, ['expected_status' => 'assembled', 'status' => 'delivered'])->assertStatus(409);
-        $this->assertSame('assembled', $order->fresh()->status);
-        $this->assertDatabaseCount('onec_order_status_update_events', 0);
-    }
-
-    public function test_transition_failure_rolls_back_receipt_and_order_status(): void
-    {
-        config(['activity_audit.enabled' => true]);
-        $order = $this->order();
-        $id = (string) Str::uuid();
-        \Illuminate\Support\Facades\Event::listen(\App\Events\OrderStatusChanged::class, function ($event) use ($order): void {
-            if ($event->order->id === $order->id) {
-                throw new \RuntimeException('Injected lifecycle failure');
+        $first = $this->order();
+        $second = $this->order();
+        DB::listen(function ($query): void {
+            if (preg_match('/^update\s+[`"]?orders/i', $query->sql) && str_contains($query->sql, 'exported_to_1c')) {
+                throw new \RuntimeException('Injected batch write failure');
             }
         });
-        $this->send($order, ['event_id' => $id])->assertStatus(500);
-        $this->assertSame('assembling', $order->fresh()->status);
-        $this->assertDatabaseMissing('onec_order_status_update_events', ['event_id' => $id]);
-        $this->assertSame(0, $order->statusHistory()->where('status', 'assembled')->count());
-        $this->assertDatabaseMissing('activity_audit_events',['event_type'=>'order.updated','subject_id'=>$order->id]);
+        $this->send([$first->number, $second->number])->assertStatus(500);
+        $this->assertFalse($first->fresh()->exported_to_1c);
+        $this->assertFalse($second->fresh()->exported_to_1c);
     }
 
     public function test_machine_routes_have_no_request_throttle(): void
     {
         $order = $this->order();
-        $response = $this->send($order)->assertOk();
+        $response = $this->send([$order->number])->assertOk();
         $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
         foreach (app('router')->getRoutes() as $route) {
             if (str_starts_with($route->uri(), 'api/v1/integration/1c/')) {
