@@ -226,7 +226,7 @@ class ProductResource extends JsonResource
             }
         }
         $thumbnail = $imageMedia?->getAvailableUrl(['thumb']);
-        $cardGallery = $isListView && $imageMedia && $request->attributes->get('include_catalog_card_gallery')
+        $cardGallery = $imageMedia && $request->attributes->get('include_catalog_card_gallery')
             ? $this->catalogCardGallery($imageOwner, $thumbnail)
             : [];
 
@@ -300,7 +300,7 @@ class ProductResource extends JsonResource
     /** @return list<string> */
     private function catalogCardGallery(Product $imageOwner, ?string $thumbnail): array
     {
-        // Каталог уже загрузил media, включая media родителя. Галерея не запускает ленивых запросов.
+        // Галерея использует только заранее загруженные медиа владельца обложки.
         if (! $imageOwner->relationLoaded('media')) {
             return [];
         }
