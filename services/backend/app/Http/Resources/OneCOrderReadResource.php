@@ -58,6 +58,7 @@ class OneCOrderReadResource extends JsonResource
         return [
             'id' => (int) $order->id,
             'number' => (string) $order->number,
+            'exported_to_1c' => (bool) $order->exported_to_1c,
             'status' => (string) $order->status,
             'status_label' => OrderStatus::tryFrom((string) $order->status)?->label() ?? (string) $order->status,
             'created_at' => $order->created_at?->toISOString(),
