@@ -174,6 +174,31 @@ class OneCOrdersReadTest extends TestCase
             ->assertOk()->assertJsonCount(0, 'data');
     }
 
+    public function test_export_filter_is_boolean_and_cannot_bypass_release_or_pagination(): void
+    {
+        $first = $this->createReleased();
+        $second = $this->createReleased(['status' => 'assembled']);
+        $third = $this->createReleased();
+        $hidden = $this->createReleased(['cooling_until' => now()->addHour()]);
+        DB::table('orders')->whereIn('id', [$second->id, $hidden->id])->update(['exported_to_1c' => true]);
+        $this->requestList()->assertOk()->assertJsonCount(3, 'data')
+            ->assertJsonPath('data.0.exported_to_1c', false)->assertJsonPath('data.1.exported_to_1c', true);
+        foreach (['true', '1'] as $value) {
+            $this->requestList(['exported_to_1c' => $value])->assertOk()->assertJsonCount(1, 'data')
+                ->assertJsonPath('data.0.id', $second->id)->assertJsonPath('data.0.exported_to_1c', true);
+        }
+        foreach (['false', '0'] as $value) {
+            $page = $this->requestList(['exported_to_1c' => $value, 'limit' => 1])
+                ->assertOk()->assertJsonPath('data.0.id', $first->id)->assertJsonPath('meta.has_more', true);
+            $this->requestList(['exported_to_1c' => $value, 'limit' => 1,
+                'snapshot_max_id' => $page->json('meta.snapshot_max_id'), 'after_id' => $page->json('meta.next_after_id')])
+                ->assertOk()->assertJsonPath('data.0.id', $third->id)->assertJsonPath('meta.has_more', false);
+        }
+        $this->requestList(['exported_to_1c' => 'true', 'order_id' => $hidden->id])->assertOk()->assertJsonCount(0, 'data');
+        $this->requestList(['exported_to_1c' => 'invalid'])->assertUnprocessable()->assertJsonValidationErrors('exported_to_1c');
+        $this->requestList(['exported_to_1c' => ['true']])->assertUnprocessable()->assertJsonValidationErrors('exported_to_1c');
+    }
+
     public function test_rejects_invalid_status_dates_and_page_bounds(): void
     {
         $this->requestList(['status' => 'invalid'])
@@ -412,9 +437,13 @@ class OneCOrdersReadTest extends TestCase
             ->assertJsonPath('data.0.delivery.address.kladr_code', '480000010000013')
             ->assertJsonPath('data.0.delivery.address.building_kladr_code', '480000010000013')
             ->assertJsonPath('data.0.delivery.address.gar_guid', 'saved-gar-guid')
-            ->assertJsonPath('data.0.delivery.address.details', [
-                'apartment' => '5', 'entrance' => '2', 'floor' => 0, 'intercom' => '5К',
-            ]);
+            // MySQL JSON переупорядочивает ключи объектов. Проверяем точный
+            // состав, значения и типы, не требуя порядка полей JSON-объекта.
+            ->assertJsonCount(4, 'data.0.delivery.address.details')
+            ->assertJsonPath('data.0.delivery.address.details.apartment', '5')
+            ->assertJsonPath('data.0.delivery.address.details.entrance', '2')
+            ->assertJsonPath('data.0.delivery.address.details.floor', 0)
+            ->assertJsonPath('data.0.delivery.address.details.intercom', '5К');
     }
 
     public function test_fulfillment_address_remains_authoritative_over_checkout_fallback(): void

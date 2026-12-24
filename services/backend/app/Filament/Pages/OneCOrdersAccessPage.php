@@ -47,7 +47,7 @@ class OneCOrdersAccessPage extends Page
     public const ABILITY_LABELS = [
         OneCOrdersAccessTokens::READ_ABILITY => 'Чтение заказов',
         OneCOrdersAccessTokens::READ_PRODUCTS_ABILITY => 'Чтение товаров',
-        OneCOrdersAccessTokens::WRITE_STATUS_ABILITY => 'Обновление статусов заказов',
+        OneCOrdersAccessTokens::WRITE_STATUS_ABILITY => 'Подтверждение выгрузки заказов',
     ];
 
     /** Visible only until this page is refreshed or explicitly dismissed. */

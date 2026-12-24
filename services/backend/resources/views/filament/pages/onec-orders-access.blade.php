@@ -5,9 +5,9 @@
             <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">
                 Чтение заказов: GET <code>/api/v1/integration/1c/orders</code> с правом <code>orders:read</code>.<br>
                 Чтение товаров: GET <code>/api/v1/integration/1c/products</code> с правом <code>products:read</code>.
-                Обновление статуса: POST <code>/api/v1/integration/1c/orders/{orderId}/status</code>,
+                Подтверждение выгрузки: POST <code>/api/v1/integration/1c/orders/status</code>,
                 отдельное право <code>orders:status:write</code> и серверный флаг включения.
-                Каждый токен может иметь несколько прав. Выбирайте чтение заказов, чтение товаров и обновление статуса независимо.
+                Каждый токен может иметь несколько прав. Выбирайте чтение заказов, чтение товаров и подтверждение выгрузки независимо.
                 Оплата, отмена и произвольное изменение заказа через этот API недоступны.
             </p>
             <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">

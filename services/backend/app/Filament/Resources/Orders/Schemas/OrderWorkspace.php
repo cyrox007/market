@@ -196,8 +196,12 @@ class OrderWorkspace
     private static function integration(OperatorOrder $operator): Section
     {
         return Section::make('Передача в 1С')->schema([
-            TextEntry::make('integration_summary')->label('Состояние')->state(fn (Order $record) => $operator->integrationLabel($record)),
-            TextEntry::make('integration_sent_at')->label('Передан')->dateTime('d.m.Y H:i')->placeholder('Ещё не передавался'),
+            TextEntry::make('number')->label('Номер заказа для поиска в 1С')->copyable(),
+            TextEntry::make('onec_export_confirmation')->label('Выгрузка в 1С')->badge()
+                ->state(fn (Order $record) => $record->exported_to_1c ? 'Выгружен в 1С' : 'Выгрузка не подтверждена')
+                ->color(fn (string $state) => $state === 'Выгружен в 1С' ? 'success' : 'gray'),
+            TextEntry::make('integration_summary')->label('Исходящая синхронизация')->state(fn (Order $record) => $operator->integrationLabel($record)),
+            TextEntry::make('integration_sent_at')->label('Исходящая отправка')->dateTime('d.m.Y H:i')->placeholder('Ещё не передавался'),
         ])->inlineLabel();
     }
 }

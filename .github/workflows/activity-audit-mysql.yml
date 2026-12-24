@@ -93,8 +93,11 @@ jobs:
           name: product-aggregate-mysql
           path: /tmp/product-aggregate-mysql.log
           if-no-files-found: ignore
-      - name: 1C permissions migration on MySQL
-        run: vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
+      - name: 1C permissions migration and order acknowledgement on MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
+          vendor/bin/phpunit tests/Feature/Api/OneCOrderStatusUpdateTest.php
+          vendor/bin/phpunit tests/Feature/Api/OneCOrdersReadTest.php
       - name: Служебные уведомления на MySQL
         run: |
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php --exclude-group n06

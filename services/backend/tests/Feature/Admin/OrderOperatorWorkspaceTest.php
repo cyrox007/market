@@ -47,6 +47,20 @@ class OrderOperatorWorkspaceTest extends TestCase
             ->assertRedirect(\App\Filament\Resources\Orders\OrderResource::getUrl('edit', ['record' => $order]));
     }
 
+    public function test_order_card_displays_read_only_confirmation_and_order_number(): void
+    {
+        $this->operator();
+        $order = Order::factory()->create(['status' => 'assembling', 'integration_state' => 'sent', 'integration_sent_at' => now()]);
+        Livewire::test(EditOrder::class, ['record' => $order->id])->assertSuccessful()
+            ->assertSee($order->number)->assertSee('Выгрузка не подтверждена')
+            ->assertFormFieldDoesNotExist('exported_to_1c');
+        \Illuminate\Support\Facades\DB::table('orders')->where('id', $order->id)->update(['exported_to_1c' => true]);
+        Livewire::test(EditOrder::class, ['record' => $order->id])->assertSuccessful()
+            ->assertSee('Выгружен в 1С')->assertSee($order->number)
+            ->assertDontSee('Выгрузка не подтверждена')->assertFormFieldDoesNotExist('exported_to_1c');
+        $this->assertSame('assembling', $order->fresh()->status);
+    }
+
     public function test_order_list_and_attention_tabs_render(): void
     {
         $this->operator();
