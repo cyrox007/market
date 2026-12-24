@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Filament\Widgets\CatalogImportersWidget;
+use App\Filament\Widgets\OneCStockRefreshWidget;
 use \App\Filament\Widgets\ProductImageImportWidget;
 use BackedEnum;
 use Filament\Pages\Page;
@@ -19,7 +20,7 @@ class CatalogSyncPage extends Page
 
     protected static string|UnitEnum|null $navigationGroup = 'Интеграции';
 
-    protected static ?int $navigationSort = 1;
+    protected static ?int $navigationSort = 20;
 
     protected static ?string $slug = 'catalog-sync';
 
@@ -36,6 +37,7 @@ class CatalogSyncPage extends Page
     protected function getFooterWidgets(): array
     {
         return [
+            OneCStockRefreshWidget::class,
             CatalogImportersWidget::class,
             ProductImageImportWidget::class,
         ];

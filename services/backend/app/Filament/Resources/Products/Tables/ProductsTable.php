@@ -2,14 +2,18 @@
 
 namespace App\Filament\Resources\Products\Tables;
 
-use App\Actions\Inventory\Stock\ResolveWarehouseStockRowAction;
+use App\Actions\Product\BuildMergedProductDraftAction;
+use App\Actions\Product\Data\MergedProductDraft;
 use App\Actions\Product\Data\MergeProductsIntoVariableProductData;
 use App\Actions\Product\MergeProductsIntoVariableProductAction;
 use App\Filament\Resources\Products\ProductResource;
 use App\Models\Product\Attribute;
+use App\Models\Product\Color\ColorElement;
+use App\Models\Product\Color\ColorSolution;
 use App\Models\Product\Product;
 use App\Models\Settings\ProductStockSettings;
 use App\Services\Inventory\WarehouseStockResolver;
+use App\Services\Product\BulkRelatedProducts;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
@@ -19,15 +23,19 @@ use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Section;
 use Filament\Support\Enums\Width;
+use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Vanilo\Product\Models\ProductState;
 
 class ProductsTable
@@ -36,30 +44,78 @@ class ProductsTable
     {
         return $table
             ->recordUrl(fn($record) => ProductResource::getUrl('edit', ['record' => $record]))
-            ->modifyQueryUsing(function ($query) {
+            ->modifyQueryUsing(function ($query, $livewire) {
+                $search = trim((string) $livewire->getTableSearch());
                 $query
-                    ->whereNull('parent_product_id')
+                    ->where(function ($records) use ($search): void {
+                        $records->whereNull('parent_product_id');
+                        if ($search !== '') {
+                            $records->orWhere(fn ($codes) => $codes->whereNotNull('parent_product_id')
+                                ->where(fn ($code) => $code->where('sku', 'like', '%'.$search.'%')
+                                    ->orWhere('external_id', 'like', '%'.$search.'%')));
+                        }
+                    })
                     ->with([
+                        'parentProduct:id,name',
                         'taxons',
                         'media',
                         'manufacturer',
-                        'warehouseStocks',
+                        'manufacturerAttributes.values',
+                        'variantManufacturerAttributes.values',
+                        'warehouseStocks.warehouse',
                         'variants' => fn($q) => $q->where('state', ProductState::ACTIVE),
                         'variants.warehouseStocks',
+                        'variants.media',
                     ]);
             })
             ->columns([
+                ImageColumn::make('admin_image')
+                    ->label('Фото')
+                    ->state(function (Product $record): ?string {
+                        // Сразу используем оригинал: thumb-конверсии MediaLibrary могут ещё
+                        // стоять в очереди после массового Ozon-импорта.
+                        if ($record->main_image_url) {
+                            return $record->main_image_url;
+                        }
+
+                        // У вариативного товара реальные фотографии прежде всего принадлежат ТП.
+                        // Пока представительское фото родителя ещё не обработано, показываем
+                        // главное фото первого предложения, чтобы список не выглядел пустым.
+                        foreach ($record->variants as $variant) {
+                            if ($variant->main_image_url) {
+                                return $variant->main_image_url;
+                            }
+                        }
+
+                        return null;
+                    })
+                    ->square()
+                    ->size(52),
+
                 TextColumn::make('name')
                     ->label(__('filament/admin_sv/product_resource.name'))
+                    ->description(fn (Product $record): ?string => $record->parent_product_id
+                        ? ($record->parentProduct ? 'ТП товара «'.$record->parentProduct->name.'»' : 'Торговое предложение без родительской карточки')
+                        : null)
                     ->searchable()
                     ->sortable()
                     ->weight('bold')
-                    ->limit(50)
-                    ->tooltip(fn($record) => $record?->name),
+                    ->width('32rem')
+                    ->wrap()
+                    ->lineClamp(2)
+                    ->tooltip(fn (Product $record): string => $record->name),
 
                 TextColumn::make('sku')
                     ->label(__('filament/admin_sv/product_resource.sku'))
-                    ->searchable()
+                    ->searchable(query: fn ($query, string $search) => $query->where(fn ($codes) => $codes
+                        ->where('sku', 'like', '%' . $search . '%')
+                        ->orWhere('external_id', 'like', '%' . $search . '%')
+                        ->orWhereIn('products.id', Product::query()
+                            ->select('parent_product_id')
+                            ->whereNotNull('parent_product_id')
+                            ->where(fn ($variant) => $variant
+                                ->where('sku', 'like', '%' . $search . '%')
+                                ->orWhere('external_id', 'like', '%' . $search . '%')))))
                     ->sortable(),
 
                 TextColumn::make('taxons_list')
@@ -74,7 +130,8 @@ class ProductsTable
                     ->placeholder('—')
                     ->toggleable(),
 
-                TextColumn::make('manufacturer.name')
+                TextColumn::make('manufacturer_name')
+                    ->getStateUsing(fn (Product $record) => app(\App\Services\Product\ProductManufacturer::class)->value($record))
                     ->label('Производитель')
                     ->placeholder('—')
                     ->toggleable(),
@@ -115,7 +172,7 @@ class ProductsTable
                     ->tooltip(fn(Product $record): ?string => ProductStockSettings::getInstance()->warehouse_accounting_enabled
                         ? ($record->isVariable()
                             ? 'Сумма остатков активных вариаций по складам'
-                            : 'Остаток на привязанном складе (или первом из справочника)')
+                            : 'Сумма остатков действующих складов')
                         : ($record->isVariable()
                             ? 'Сумма остатков активных вариаций'
                             : null)),
@@ -277,20 +334,200 @@ class ProductsTable
                     ->searchable()
                     ->preload(),
 
-                SelectFilter::make('manufacturer_id')
+                SelectFilter::make('manufacturer_name')
                     ->label('Производитель')
-                    ->relationship('manufacturer', 'name')
+                    ->options(fn () => collect(app(\App\Services\Product\ProductManufacturer::class)->options())->pluck('name', 'name')->all())
+                    ->query(fn ($query, array $data) => filled($data['value'] ?? null) ? app(\App\Services\Product\ProductManufacturer::class)->filter($query, $data['value']) : $query)
                     ->searchable()
                     ->preload(),
 
+                SelectFilter::make('color_solution')
+                    ->label('Цветовое решение')
+                    ->options(fn () => ColorSolution::orderBy('name')->pluck('name', 'id')->all())
+                    ->query(fn ($query, array $data) => filled($data['value'] ?? null)
+                        ? $query->where(fn ($cards) => $cards
+                            ->whereHas('colorRows', fn ($rows) => $rows->where('color_solution_id', $data['value']))
+                            ->orWhereHas('variants.colorRows', fn ($rows) => $rows->where('color_solution_id', $data['value'])))
+                        : $query)
+                    ->searchable(),
+
+                SelectFilter::make('color_element')
+                    ->label('Цвет элемента')
+                    ->options(fn () => ColorElement::orderBy('sort_order')->orderBy('name')->pluck('name', 'id')->all())
+                    ->query(fn ($query, array $data) => filled($data['value'] ?? null)
+                        ? $query->where(fn ($cards) => $cards
+                            ->whereHas('colorRows', fn ($rows) => $rows->where('color_element_id', $data['value']))
+                            ->orWhereHas('variants.colorRows', fn ($rows) => $rows->where('color_element_id', $data['value'])))
+                        : $query),
+
                 ...self::attributeFilters(),
             ])
+            ->filtersFormSchema(function (array $filters, $livewire): array {
+                $baseFilters = array_values(array_filter([
+                    $filters['state'] ?? null,
+                    $filters['taxons'] ?? null,
+                    $filters['manufacturer_name'] ?? null,
+                ]));
+
+                $attributeFilters = array_filter(
+                    $filters,
+                    static fn ($filter, string $name): bool => str_starts_with($name, 'attribute_value_'),
+                    ARRAY_FILTER_USE_BOTH,
+                );
+
+                if ($attributeFilters === []) {
+                    return $baseFilters;
+                }
+
+                $attributeOptions = [];
+                foreach ($attributeFilters as $name => $filter) {
+                    $attributeOptions[$name] = $livewire->getTable()->getFilter($name)->getLabel();
+                    $filter->visible(static function ($livewire) use ($name): bool {
+                        $state = $livewire->tableDeferredFilters ?? $livewire->tableFilters ?? [];
+
+                        return ($state['attribute_picker'] ?? null) === $name
+                            || filled($state[$name]['value'] ?? null);
+                    });
+                }
+
+                return [
+                    ...$baseFilters,
+                    Section::make('Характеристики')
+                        ->schema([
+                            Select::make('attribute_picker')
+                                ->label('Добавить фильтр по характеристике')
+                                ->options($attributeOptions)
+                                ->searchable()
+                                ->live()
+                                ->columnSpanFull(),
+                            ...array_values($attributeFilters),
+                        ])
+                        ->columns([
+                            'sm' => 2,
+                            'lg' => 3,
+                            'xl' => 4,
+                        ])
+                        ->collapsible()
+                        ->collapsed()
+                        ->columnSpanFull(),
+                ];
+            })
+            ->filtersFormColumns([
+                'sm' => 2,
+                'lg' => 3,
+            ])
+            ->filtersFormWidth(Width::SevenExtraLarge)
+            ->filtersLayout(FiltersLayout::Modal)
             ->defaultSort('updated_at', 'desc')
             ->recordActions([
                 EditAction::make(),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
+                    BulkAction::make('link_selected_related')
+                        ->label('Связать выбранные товары между собой')
+                        ->icon('heroicon-o-link')
+                        ->modalHeading('Взаимные рекомендации выбранных товаров')
+                        ->modalDescription('Каждый отмеченный товар будет рекомендовать все остальные отмеченные товары. Существующие связи сохранятся. Выберите от 2 до 25 активных родительских карточек; цветовые предложения выбирать не нужно. Режимы «Выключено» и «Автоматическая подборка» не меняются.')
+                        ->requiresConfirmation()
+                        ->deselectRecordsAfterCompletion()
+                        ->action(function (Collection $records): void {
+                            foreach ($records as $record) {
+                                Gate::authorize('update', $record);
+                            }
+                            if ($records->count() < 2 || $records->count() > 25) {
+                                Notification::make()->title('Выберите от 2 до 25 товаров')
+                                    ->danger()->send();
+                                return;
+                            }
+                            try {
+                                $ids = $records->pluck('id')->all();
+                                $result = app(BulkRelatedProducts::class)->apply($ids, $ids, 'add');
+                                Notification::make()->title('Выбранные товары связаны между собой')
+                                    ->body("Товаров: {$result['sources']}; добавлено взаимных связей: {$result['added']}.")
+                                    ->success()->send();
+                            } catch (ValidationException $exception) {
+                                Notification::make()->title('Не удалось связать товары')
+                                    ->body(implode(' ', $exception->validator->errors()->all()))
+                                    ->danger()->persistent()->send();
+                            }
+                        }),
+                    BulkAction::make('bulk_related_products')
+                        ->label('Массово назначить сопутствующие')
+                        ->icon('heroicon-o-link')
+                        ->modalHeading('Рекомендуемые товары для выбранных карточек')
+                        ->modalDescription('Выберите, какие товары показывать рядом с отмеченными карточками. Связи двусторонние. Это не комплекты для продажи и не цветовые торговые предложения.')
+                        ->modalWidth(Width::FiveExtraLarge)
+                        ->requiresConfirmation()
+                        ->deselectRecordsAfterCompletion()
+                        ->form(fn (Collection $records): array => [
+                            Placeholder::make('selected_sources')
+                                ->label('Выбрано карточек')
+                                ->content((string) $records->count()),
+                            Select::make('operation')
+                                ->label('Действие')
+                                ->options([
+                                    'add' => 'Добавить к существующим',
+                                    'remove' => 'Удалить выбранные рекомендации',
+                                    'replace' => 'Заменить рекомендации выбранных карточек',
+                                ])
+                                ->default('add')
+                                ->required()
+                                ->helperText('Замена удалит прежние рекомендации у отмеченных карточек и их обратные связи, но не затронет остальные товары.'),
+                            Select::make('target_product_ids')
+                                ->label('Какие товары рекомендовать')
+                                ->multiple()
+                                ->searchable()
+                                ->getSearchResultsUsing(fn (string $search): array => Product::query()
+                                    ->whereNull('parent_product_id')
+                                    ->where(fn ($query) => $query
+                                        ->where('name', 'like', '%' . $search . '%')
+                                        ->orWhere('sku', 'like', '%' . $search . '%'))
+                                    ->orderBy('name')->limit(50)
+                                    ->get(['id', 'name', 'sku'])
+                                    ->mapWithKeys(fn (Product $product) => [
+                                        $product->getKey() => $product->name . ' (SKU: ' . $product->sku . ')',
+                                    ])->all())
+                                ->getOptionLabelsUsing(fn (array $values): array => Product::query()
+                                    ->whereIn('id', $values)
+                                    ->get(['id', 'name', 'sku'])
+                                    ->mapWithKeys(fn (Product $product) => [
+                                        $product->getKey() => $product->name . ' (SKU: ' . $product->sku . ')',
+                                    ])->all())
+                                ->required()
+                                ->helperText('Поиск по названию серии («Бруно») или артикулу. Выбираются родительские карточки, а не отдельные цвета.'),
+                        ])
+                        ->action(function (Collection $records, array $data): void {
+                            $targetIds = array_map('intval', $data['target_product_ids'] ?? []);
+                            $targetProducts = Product::query()->whereIn('id', $targetIds)->get();
+
+                            // Permissions apply to both sides because a symmetric
+                            // link updates each recommended product too.
+                            foreach ($records as $record) {
+                                Gate::authorize('update', $record);
+                            }
+                            foreach ($targetProducts as $target) {
+                                Gate::authorize('update', $target);
+                            }
+
+                            try {
+                                $result = app(BulkRelatedProducts::class)->apply(
+                                    $records->pluck('id')->all(),
+                                    $targetIds,
+                                    (string) ($data['operation'] ?? 'add')
+                                );
+                                Notification::make()
+                                    ->title('Массовые рекомендации обновлены')
+                                    ->body("Исходных карточек: {$result['sources']}; добавлено связей: {$result['added']}; удалено: {$result['removed']}.")
+                                    ->success()
+                                    ->send();
+                            } catch (ValidationException $exception) {
+                                Notification::make()
+                                    ->title('Не удалось обновить рекомендации')
+                                    ->body(implode(' ', $exception->validator->errors()->all()))
+                                    ->danger()->persistent()->send();
+                            }
+                        }),
                     BulkAction::make('merge_into_variable')
                         ->label('Объединить в вариативный товар')
                         ->icon('heroicon-o-squares-plus')
@@ -298,7 +535,7 @@ class ProductsTable
                         ->modalWidth(Width::FiveExtraLarge)
                         ->stickyModalHeader()
                         ->stickyModalFooter()
-                        ->modalDescription('Товары станут торговыми предложениями одного родителя. ID 1С, SKU и остатки по складам сохраняются.')
+                        ->modalDescription('Будет создана общая карточка, а все выбранные товары станут её торговыми предложениями.')
                         ->deselectRecordsAfterCompletion()
                         ->form(fn(Collection $records): array => self::mergeIntoVariableForm($records))
                         ->action(function (Collection $records, array $data) {
@@ -312,38 +549,38 @@ class ProductsTable
                             }
 
                             try {
-                                $parentId = (int) $data['parent_id'];
                                 $variantLabelOverrides = [];
 
                                 foreach ($data['variants'] ?? [] as $row) {
                                     $productId = (int) ($row['product_id'] ?? 0);
-                                    if ($productId <= 0 || $productId === $parentId) {
-                                        continue;
-                                    }
-
                                     $label = trim((string) ($row['variant_label'] ?? ''));
-                                    if ($label !== '') {
+                                    if ($productId > 0 && $label !== '') {
                                         $variantLabelOverrides[$productId] = $label;
                                     }
                                 }
 
-                                $parentName = trim((string) ($data['parent_name'] ?? ''));
+                                $draft = app(BuildMergedProductDraftAction::class)->execute($records);
 
                                 $parent = app(MergeProductsIntoVariableProductAction::class)->execute(
                                     new MergeProductsIntoVariableProductData(
-                                        parentId: $parentId,
                                         productIds: $records->pluck('id')->map(fn($id) => (int) $id)->all(),
                                         variantLabelOverrides: $variantLabelOverrides,
-                                        mergeCategories: (bool) ($data['merge_categories'] ?? false),
-                                        parentName: $parentName !== '' ? $parentName : null,
+                                        name: trim((string) ($data['parent_name'] ?? '')) ?: null,
                                     ),
                                 );
 
-                                Notification::make()
+                                $body = 'Создано торговых предложений: ' . $parent->variants()->count();
+                                if ($draft->warnings !== []) {
+                                    $body .= "\n\nВнимание: " . implode(' ', $draft->warnings);
+                                }
+
+                                $notification = Notification::make()
                                     ->title('Товары объединены в вариативный')
-                                    ->body('Создано торговых предложений: ' . $parent->variants()->count())
-                                    ->success()
-                                    ->send();
+                                    ->body($body);
+                                $draft->warnings !== []
+                                    ? $notification->warning()->persistent()
+                                    : $notification->success();
+                                $notification->send();
 
                                 redirect(ProductResource::getUrl('edit', ['record' => $parent]));
                             } catch (\InvalidArgumentException $e) {
@@ -354,8 +591,16 @@ class ProductsTable
                                     ->send();
                             }
                         }),
-                    DeleteBulkAction::make(),
-                ]),
+                    DeleteBulkAction::make()
+                        ->before(function (DeleteBulkAction $action): void {
+                            if ($action->getSelectedRecordsQuery()->whereHas('variants')->exists()) {
+                                \Filament\Notifications\Notification::make()->danger()
+                                    ->title('В выборке есть товары с торговыми предложениями')
+                                    ->body('Исключите эти товары или сначала перенесите либо удалите их предложения.')->send();
+                                $action->halt();
+                            }
+                        }),
+                ])->dropdownWidth(Width::Small),
             ]);
     }
 
@@ -370,27 +615,7 @@ class ProductsTable
      */
     protected static function resolveListStock(Product $record): int
     {
-        $settings = ProductStockSettings::getInstance();
-
-        if ($settings->warehouse_accounting_enabled) {
-            if ($record->isVariable()) {
-                return (int) round(app(WarehouseStockResolver::class)->resolveForProduct($record, null) ?? 0);
-            }
-
-            $row = app(ResolveWarehouseStockRowAction::class)->execute(
-                $record,
-                null,
-                (bool) $settings->fallback_to_first_warehouse,
-            );
-
-            if ($row !== null) {
-                return (int) round((float) $row->quantity);
-            }
-
-            return (int) ($record->getAttributes()['stock'] ?? 0);
-        }
-
-        return (int) ($record->stock ?? 0);
+        return (int) round(app(WarehouseStockResolver::class)->resolveForProduct($record, null) ?? 0);
     }
 
     /**
@@ -399,130 +624,129 @@ class ProductsTable
      */
     protected static function mergeIntoVariableForm(Collection $records): array
     {
-        $productOptions = $records->mapWithKeys(fn(Product $product) => [
-            $product->id => $product->name . ' (SKU: ' . $product->sku . ')',
-        ])->all();
-
-        $namesById = $records->mapWithKeys(fn(Product $product) => [
-            $product->id => $product->name,
-        ])->all();
-
-        $records->each(fn(Product $product) => $product->loadMissing(['attributes']));
+        $draft = app(BuildMergedProductDraftAction::class)->execute($records);
 
         $repeaterDefaults = $records->map(fn(Product $product) => [
             'product_id' => $product->id,
             'product_label' => $product->name . ' (SKU: ' . $product->sku . ')',
-            'variant_label' => $product->name,
+            'variant_label' => $draft->variantLabels[$product->id] ?? $product->name,
         ])->values()->all();
 
         return [
-            Select::make('parent_id')
-                ->label('Родительский товар (карточка на сайте)')
-                ->options($productOptions)
-                ->default($records->first()?->id)
-                ->required()
-                ->searchable()
-                ->live()
-                ->afterStateUpdated(function ($state, $set) use ($namesById): void {
-                    if ($state && isset($namesById[$state])) {
-                        $set('parent_name', $namesById[$state]);
-                    }
-                }),
-
             TextInput::make('parent_name')
-                ->label('Название вариативного товара')
-                ->default($records->first()?->name)
+                ->label('Название общей карточки')
+                ->helperText('Собрано из общей части названий без кода 1С. Карточка создаётся заново, ЧПУ формируется из названия.')
+                ->default($draft->name)
                 ->required()
                 ->maxLength(255),
 
-            Toggle::make('merge_categories')
-                ->label('Объединить категории на родителе')
-                ->default(true),
+            Placeholder::make('merge_warnings')
+                ->hiddenLabel()
+                ->visible($draft->warnings !== [])
+                ->content(new HtmlString(self::buildMergeWarningsHtml($draft))),
+
+            Placeholder::make('merge_categories')
+                ->label('Категории общей карточки')
+                ->content(new HtmlString(self::buildMergeCategoriesHtml($draft, $records))),
+
+            Placeholder::make('common_specs')
+                ->label('Общие характеристики')
+                ->content(self::buildMergeCommonSpecsText($draft)),
 
             Placeholder::make('differing_specs')
-                ->label('Отличающиеся характеристики')
-                ->content(new HtmlString(self::buildMergeDifferingSpecsHtml($records))),
+                ->label('Отличающиеся характеристики (остаются у вариантов)')
+                ->content(new HtmlString(self::buildMergeDifferingSpecsHtml($draft, $records))),
 
             Repeater::make('variants')
                 ->label('Торговые предложения')
-                ->helperText('Товары, которые станут ТП (кроме родителя). Название вариации — атрибут «Вариант».')
+                ->helperText('Каждый выбранный товар станет торговым предложением. Название вариации — атрибут «Вариант».')
                 ->schema([
                     Hidden::make('product_id'),
                     TextInput::make('product_label')
                         ->label('Товар')
                         ->disabled()
-                        ->dehydrated(false)
-                        ->visible(fn($get): bool => (int) ($get('product_id') ?? 0) !== (int) ($get('../../parent_id') ?? 0)),
+                        ->dehydrated(false),
                     TextInput::make('variant_label')
                         ->label('Название вариации')
                         ->required()
-                        ->maxLength(255)
-                        ->visible(fn($get): bool => (int) ($get('product_id') ?? 0) !== (int) ($get('../../parent_id') ?? 0)),
+                        ->maxLength(255),
                 ])
                 ->default($repeaterDefaults)
                 ->addable(false)
                 ->deletable(false)
                 ->reorderable(false)
-                ->columns(1),
+                ->columns(2),
         ];
+    }
+
+    protected static function buildMergeWarningsHtml(MergedProductDraft $draft): string
+    {
+        $items = collect($draft->warnings)->map(fn(string $warning) => '<li>' . e($warning) . '</li>')->implode('');
+
+        return '<div style="border:1px solid var(--warning-300);background:var(--warning-50);color:var(--warning-800);border-radius:.5rem;padding:.75rem;font-size:.875rem">'
+            . '<p style="font-weight:600">Проверьте перед объединением</p>'
+            . '<ul style="list-style:disc;padding-inline-start:1.25rem;margin-top:.25rem">' . $items . '</ul></div>';
     }
 
     /**
      * @param  Collection<int, Product>  $records
      */
-    protected static function buildMergeDifferingSpecsHtml(Collection $records): string
+    protected static function buildMergeCategoriesHtml(MergedProductDraft $draft, Collection $records): string
     {
-        $specsByProduct = $records->mapWithKeys(function (Product $product): array {
-            $bySlug = [];
-            foreach ($product->buildSpecificationsForApi() as $spec) {
-                $bySlug[$spec['slug']] = $spec;
-            }
-
-            return [$product->id => $bySlug];
-        });
-
-        $allSlugs = $specsByProduct
-            ->flatMap(fn(array $specs): array => array_keys($specs))
-            ->unique()
-            ->values();
-
-        $differingSlugs = $allSlugs->filter(function (string $slug) use ($specsByProduct, $records): bool {
-            $values = $records->map(function (Product $product) use ($specsByProduct, $slug): string {
-                return (string) ($specsByProduct[$product->id][$slug]['value'] ?? '—');
-            })->unique();
-
-            return $values->count() > 1;
-        })->values();
-
-        if ($differingSlugs->isEmpty()) {
-            return '<p class="text-sm text-gray-500">Характеристики совпадают — различаются только названия товаров.</p>';
+        if ($draft->categoryBreakdown === []) {
+            return '<p style="font-size:.875rem;color:var(--gray-500)">У выбранных товаров нет категорий.</p>';
         }
 
-        $headers = $records->map(fn(Product $product): string => '<th class="px-2 py-1 text-left font-medium">'
-            . e(Str::limit($product->name, 40))
-            . '</th>')->implode('');
-
-        $rows = $differingSlugs->map(function (string $slug) use ($records, $specsByProduct): string {
-            $name = $slug;
-            foreach ($specsByProduct as $specs) {
-                if (isset($specs[$slug]['name'])) {
-                    $name = $specs[$slug]['name'];
-                    break;
-                }
+        $total = $records->count();
+        $rows = collect($draft->categoryBreakdown)->map(function (array $category) use ($records, $total, $draft): string {
+            $count = count($category['product_ids']);
+            $details = '';
+            if ($draft->categoriesDiffer && $count < $total) {
+                $names = $records->whereIn('id', $category['product_ids'])
+                    ->map(fn(Product $product) => e(Str::limit($product->name, 60)))
+                    ->implode('; ');
+                $details = ' <span style="color:var(--warning-700)">(' . $names . ')</span>';
             }
 
-            $cells = $records->map(function (Product $product) use ($specsByProduct, $slug): string {
-                $value = $specsByProduct[$product->id][$slug]['value'] ?? '—';
-
-                return '<td class="px-2 py-1">' . e((string) $value) . '</td>';
-            })->implode('');
-
-            return '<tr><td class="px-2 py-1 font-medium text-gray-600">' . e($name) . '</td>' . $cells . '</tr>';
+            return '<li>' . e($category['name']) . ' — ' . $count . ' из ' . $total . $details . '</li>';
         })->implode('');
 
-        return '<div class="max-w-full max-h-64 overflow-auto rounded-lg border border-gray-200 text-sm">'
-            . '<table class="w-full min-w-max">'
-            . '<thead class="bg-gray-50 sticky top-0 z-10"><tr><th class="px-2 py-1 text-left">Характеристика</th>' . $headers . '</tr></thead>'
+        return '<ul style="list-style:disc;padding-inline-start:1.25rem;font-size:.875rem">' . $rows . '</ul>';
+    }
+
+    protected static function buildMergeCommonSpecsText(MergedProductDraft $draft): string
+    {
+        $count = count($draft->commonAttributes);
+
+        return $count > 0
+            ? "{$count} шт. — будут скопированы в общую карточку"
+            : 'Нет совпадающих характеристик';
+    }
+
+    /**
+     * @param  Collection<int, Product>  $records
+     */
+    protected static function buildMergeDifferingSpecsHtml(MergedProductDraft $draft, Collection $records): string
+    {
+        if ($draft->differingAttributes === []) {
+            return '<p style="font-size:.875rem;color:var(--gray-500)">Характеристики совпадают — различаются только названия товаров.</p>';
+        }
+
+        $headers = $records->map(fn(Product $product): string => '<th style="padding:.25rem .5rem;text-align:left;font-weight:600">'
+            . e($draft->variantLabels[$product->id] ?? Str::limit($product->name, 40))
+            . '</th>')->implode('');
+
+        $rows = collect($draft->differingAttributes)->map(function (array $attribute) use ($records): string {
+            $cells = $records->map(fn(Product $product): string => '<td style="padding:.25rem .5rem">'
+                . e($attribute['values'][$product->id] ?? '—')
+                . '</td>')->implode('');
+
+            return '<tr style="border-top:1px solid var(--gray-200)"><td style="padding:.25rem .5rem;color:var(--gray-500)">' . e($attribute['name']) . '</td>' . $cells . '</tr>';
+        })->implode('');
+
+        return '<div style="max-width:100%;max-height:16rem;overflow:auto;border:1px solid var(--gray-200);border-radius:.5rem;font-size:.875rem">'
+            . '<table style="width:100%;min-width:max-content">'
+            . '<thead><tr><th style="padding:.25rem .5rem;text-align:left;font-weight:600">Характеристика</th>' . $headers . '</tr></thead>'
             . '<tbody>' . $rows . '</tbody>'
             . '</table></div>';
     }
@@ -531,6 +755,11 @@ class ProductsTable
     {
         $attributes = Attribute::query()
             ->where('is_filterable', true)
+            ->where('slug', '!=', Attribute::SLUG_MANUFACTURER)
+            // SelectFilter работает только со справочными значениями AttributeValue.
+            // Текстовые характеристики с одним custom_value раньше создавали пустые
+            // выпадающие списки и раздували панель фильтров без пользы.
+            ->whereHas('values')
             ->orderBy('sort_order')
             ->orderBy('name')
             ->get();

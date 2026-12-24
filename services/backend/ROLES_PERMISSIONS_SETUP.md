@@ -1,5 +1,8 @@
 # Настройка системы ролей и прав доступа
 
+> **Редакционная пометка 03.11.2026.** ⚠️ **Историческая инструкция по первичной установке ролей.** Пакет `spatie/laravel-permission` уже указан в `composer.json`; повторять `composer require` или запускать сидеры на боевой базе нельзя. Сверяйте текущие команды и политики с кодом; [документация](../../market-docs/README.md).
+
+
 ## Установка
 
 1. Установите пакет Spatie Laravel Permission:
@@ -31,7 +34,7 @@ docker exec -it sv_app php artisan db:seed --class=RolesAndPermissionsSeeder
 
 Разрешения: `viewAny product_collections`, `view product_collections`, `create product_collections`, `update product_collections`, `delete product_collections`.
 
-В сидере они выданы ролям **super_admin** (все), **admin** (все, кроме управления ролями), **manager** (в т.ч. редактирование подборок в `/admin_sv/products/product-collections`).
+В сидере они выданы ролям **super_admin** (все), **admin** (все, кроме управления ролями), **manager** (в т.ч. редактирование подборок в `/office/products/product-collections`).
 
 Если на **продакшене** тогглы «Активна» / «Автоматическая» в списке подборок не кликаются — у роли пользователя нет `update product_collections`. Не перезапускайте полный сидер на проде: используйте команду, которая **добавляет** права, не снимая остальные:
 
@@ -119,9 +122,9 @@ $user->hasPermissionTo('create orders');
 
 В админке доступны следующие разделы:
 
-- **Роли** (`/admin_sv/roles`) - управление ролями
-- **Разрешения** (`/admin_sv/permissions`) - управление разрешениями
-- **Пользователи** (`/admin_sv/users`) - управление пользователями с назначением ролей
+- **Роли** (`/office/roles`) - управление ролями
+- **Разрешения** (`/office/permissions`) - управление разрешениями
+- **Пользователи** (`/office/users`) - управление пользователями с назначением ролей
 
 ## Важные замечания
 

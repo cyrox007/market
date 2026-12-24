@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Services\StaffNotifications\StaffNotificationOperationsAccess;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -34,8 +35,6 @@ class RolesAndPermissionsSeeder extends Seeder
             'delivery_handling_types',
             'interior_ideas',
             'newsletter_subscribers',
-            'product_feature_blocks',
-            'product_delivery_blocks',
             'roles',
             'permissions',
             'mail_events',
@@ -75,6 +74,13 @@ class RolesAndPermissionsSeeder extends Seeder
         // Super Admin - все разрешения (включая delete_all_catalog)
         $superAdmin->syncPermissions(Permission::all());
 
+        // Preserve deliberately delegated audit grants, never grant them by default.
+        $auditPermissions = ['viewAny activity_audit', 'export activity_audit'];
+        $operationsPermissions = StaffNotificationOperationsAccess::PERMISSIONS;
+        $existingAuditGrants = $admin->permissions()->whereIn('name', [...$auditPermissions, ...$operationsPermissions])->get();
+        $managerOperations = $manager->permissions()->whereIn('name', $operationsPermissions)->get();
+        $editorOperations = $editor->permissions()->whereIn('name', $operationsPermissions)->get();
+        $viewerOperations = $viewer->permissions()->whereIn('name', $operationsPermissions)->get();
         // Admin - все кроме управления ролями и разрешениями
         $adminPermissions = Permission::whereNotIn('name', [
             'viewAny roles',
@@ -87,8 +93,11 @@ class RolesAndPermissionsSeeder extends Seeder
             'create permissions',
             'update permissions',
             'delete permissions',
+            'update private_price_links',
+            ...$auditPermissions,
+            ...$operationsPermissions,
         ])->get();
-        $admin->syncPermissions($adminPermissions);
+        $admin->syncPermissions($adminPermissions->merge($existingAuditGrants));
 
         // Manager - управление заказами, товарами, категориями, характеристиками, блоками, почтовыми событиями
         $managerPermissions = Permission::whereIn('name', [
@@ -113,16 +122,6 @@ class RolesAndPermissionsSeeder extends Seeder
             'view reviews',
             'update reviews',
             'delete reviews',
-            'viewAny product_feature_blocks',
-            'view product_feature_blocks',
-            'create product_feature_blocks',
-            'update product_feature_blocks',
-            'delete product_feature_blocks',
-            'viewAny product_delivery_blocks',
-            'view product_delivery_blocks',
-            'create product_delivery_blocks',
-            'update product_delivery_blocks',
-            'delete product_delivery_blocks',
             'viewAny mail_events',
             'view mail_events',
             'create mail_events',
@@ -134,7 +133,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'update product_collections',
             'delete product_collections',
         ])->get();
-        $manager->syncPermissions($managerPermissions);
+        $manager->syncPermissions($managerPermissions->merge($managerOperations));
 
         // Editor - управление контентом
         $editorPermissions = Permission::whereIn('name', [
@@ -161,13 +160,15 @@ class RolesAndPermissionsSeeder extends Seeder
             'viewAny newsletter_subscribers',
             'view newsletter_subscribers',
         ])->get();
-        $editor->syncPermissions($editorPermissions);
+        $editor->syncPermissions($editorPermissions->merge($editorOperations));
 
         // Viewer - только просмотр
-        $viewerPermissions = Permission::where('name', 'like', 'viewAny%')
-            ->orWhere('name', 'like', 'view %')
+        $viewerPermissions = Permission::where(fn ($q) => $q->where('name', 'like', 'viewAny%')->orWhere('name', 'like', 'view %'))
+            ->whereNotIn('name', [...$auditPermissions, ...$operationsPermissions])
             ->get();
-        $viewer->syncPermissions($viewerPermissions);
+        $viewer->syncPermissions($viewerPermissions->merge($viewerOperations));
+
+        \App\Support\ProductRolePermissions::apply();
 
         $this->command->info('Роли и разрешения успешно созданы!');
         $this->command->info('Создано ролей: ' . Role::count());

@@ -1,544 +1,271 @@
-'use client';
-
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { LoaderCircle, Search, X } from 'lucide-react';
 import { useRegion } from '../hooks/useRegion';
-import { api } from '../lib/api';
-import type { ShippingLocationTree, ShippingLocation } from '../lib/api';
+import { api, type CustomerLocality, type DirectoryRegion } from '../lib/api';
 
-interface LocationModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  isFirstVisit?: boolean;
+interface LocationModalProps { isOpen: boolean; onClose: () => void; isFirstVisit?: boolean }
+
+const LOCALITY_LIMIT = 50;
+const SPINNER = 'size-4 shrink-0 motion-safe:animate-spin';
+function normalizeSearch(value: string) {
+  const query = value.trim();
+  if (!/^[a-z[\];',.`\s-]+$/i.test(query)) return query;
+  const latin = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
+  const cyrillic = 'йцукенгшщзхъфывапролджэячсмитьбюё';
+  return Array.from(query.toLowerCase(), (char) => cyrillic[latin.indexOf(char)] ?? char).join('');
 }
 
 export default function LocationModal({ isOpen, onClose, isFirstVisit = false }: LocationModalProps) {
-  const { region, selectRegion } = useRegion();
-  const [tree, setTree] = useState<ShippingLocationTree[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [isGeoDetecting, setIsGeoDetecting] = useState(false);
-  const [expandedDistricts, setExpandedDistricts] = useState<Set<number>>(new Set());
-  const [expandedRegions, setExpandedRegions] = useState<Set<number>>(new Set());
-
-  // Загружаем дерево локаций только при открытии модалки
+  const { locality, selectLocality } = useRegion();
+  const [regions, setRegions] = useState<DirectoryRegion[]>([]);
+  const [regionsFailed, setRegionsFailed] = useState(false);
+  const [regionsAttempt, setRegionsAttempt] = useState(0);
+  const [region, setRegion] = useState<DirectoryRegion | null>(null);
+  const [regionFilter, setRegionFilter] = useState('');
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<CustomerLocality[]>([]);
+  const [candidates, setCandidates] = useState<CustomerLocality[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [detecting, setDetecting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [geoMessage, setGeoMessage] = useState('');
+  const [geoWait, setGeoWait] = useState(0);
+  const [searchWait, setSearchWait] = useState(0);
+  const searchPaused = searchWait > 0;
   useEffect(() => {
-    if (isOpen && tree.length === 0 && !loading) {
-      loadTree();
+    if (!geoWait && !searchWait) return;
+    const timer = setInterval(() => {
+      setGeoWait((value) => Math.max(0, value - 1));
+      setSearchWait((value) => Math.max(0, value - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [geoWait, searchWait]);
+  const geoRequest = useRef<AbortController | null>(null);
+  const autoAttempted = useRef(false);
+  const active = useRef(false);
+  const closeHandler = useRef(onClose);
+  useEffect(() => { closeHandler.current = onClose; }, [onClose]);
+
+  function detect() {
+    if (geoWait || detecting) return;
+    if (window.isSecureContext === false) {
+      setGeoMessage('Для геолокации откройте сайт по HTTPS или выберите город вручную.');
+      return;
     }
+    const geolocation = navigator.geolocation;
+    if (!geolocation) {
+      setGeoMessage('Браузер не поддерживает геолокацию. Используйте поиск.');
+      return;
+    }
+    geoRequest.current?.abort();
+    const controller = new AbortController();
+    geoRequest.current = controller;
+    setDetecting(true);
+    setCandidates([]);
+    setGeoMessage('Получаем координаты браузера…');
+    async function onPosition({ coords }: GeolocationPosition) {
+      if (controller.signal.aborted) return;
+      setGeoMessage('Координаты получены. Ищем ближайшие населённые пункты…');
+      try {
+        const response = await api.localities.detect(coords.latitude, coords.longitude, controller.signal);
+        if (controller.signal.aborted) return;
+        setCandidates(response.data);
+        setGeoMessage(response.data.length ? 'Ближайшие населённые пункты. Подтвердите ваш:' : 'Координаты получены, но населённый пункт не найден. Используйте поиск.');
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        const problem = failure as { status?: number; retryAfter?: number };
+        if (problem.status === 429) {
+          setGeoWait(problem.retryAfter || 60);
+          setGeoMessage('Координаты получены. Слишком частые попытки определения — подождите или используйте поиск.');
+        } else setGeoMessage('Координаты получены, но справочник недоступен. Попробуйте позже или используйте поиск.');
+      } finally {
+        if (!controller.signal.aborted) setDetecting(false);
+      }
+    }
+
+    function requestPosition(retry = false) {
+      geolocation.getCurrentPosition(onPosition, (failure) => {
+        if (controller.signal.aborted) return;
+        if (!retry && (failure.code === 2 || failure.code === 3)) {
+          setGeoMessage('Координаты пока недоступны. Пробуем ещё раз…');
+          requestPosition(true);
+          return;
+        }
+
+        setDetecting(false);
+        if (failure.code === 1) {
+          setGeoMessage('Доступ к геолокации запрещён. Разрешите его в браузере или выберите город вручную.');
+        } else if (failure.code === 3) {
+          setGeoMessage('Браузер не успел определить местоположение. Повторите попытку или выберите город вручную.');
+        } else {
+          setGeoMessage('Браузер не смог определить местоположение. Проверьте службы геолокации устройства или выберите город вручную.');
+        }
+      }, { enableHighAccuracy: retry, timeout: retry ? 15000 : 10000, maximumAge: 300000 });
+    }
+
+    requestPosition();
+  }
+
+  useEffect(() => {
+    active.current = isOpen;
+    if (!isOpen) return;
+    setDetecting(false);
+    setGeoMessage('');
+    setCandidates([]);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') closeHandler.current(); };
+    window.addEventListener('keydown', escape);
+    return () => {
+      active.current = false;
+      document.body.style.overflow = previous;
+      window.removeEventListener('keydown', escape);
+      geoRequest.current?.abort();
+    };
   }, [isOpen]);
 
-  const loadTree = async () => {
+  useEffect(() => {
+    if (!isOpen || regions.length) return;
+    const controller = new AbortController();
+    setRegionsFailed(false);
+    api.addressDirectory.regions(controller.signal).then((response) => {
+      if (controller.signal.aborted) return;
+      const list = [...response.data].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+      setRegions(list);
+    }).catch(() => { if (!controller.signal.aborted) setRegionsFailed(true); });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, regionsAttempt]);
+
+  useEffect(() => {
+    if (!isOpen || !isFirstVisit || locality || autoAttempted.current) return;
+    const timer = setTimeout(() => { autoAttempted.current = true; void detect(); }, 0);
+    return () => clearTimeout(timer);
+    // One automatic attempt; explicit button allows retries.
+  }, [isOpen, isFirstVisit, locality]);
+
+  const searchQuery = normalizeSearch(query);
+  const hasSearch = searchQuery.length >= 2;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setResults([]);
+    setError('');
+    if (!hasSearch || searchPaused) { setSearching(false); return; }
+    const controller = new AbortController();
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const response = await api.addressDirectory.localities(
+          { parentExternalId: region?.externalId, q: searchQuery, limit: LOCALITY_LIMIT },
+          controller.signal,
+        );
+        if (!controller.signal.aborted) setResults(response.data.filter((item) => /^(?:\d{13}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(item.externalId)));
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        const problem = failure as { status?: number; retryAfter?: number };
+        if (problem.status === 429) setSearchWait(problem.retryAfter || 60);
+        else setError('Не удалось загрузить населённые пункты. Измените запрос или попробуйте позже.');
+      } finally {
+        if (!controller.signal.aborted) setSearching(false);
+      }
+    }, 400);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [isOpen, region, searchQuery, hasSearch, searchPaused]);
+
+  async function choose(item: CustomerLocality) {
+    if (saving || searchPaused) return;
+    setSaving(true);
+    setError('');
     try {
-      setLoading(true);
-      setError(null);
-      const response = await api.regions.tree();
-      
-      if (!response || !response.data) {
-        throw new Error('Неверный формат ответа от сервера');
-      }
-      
-      const locations = Array.isArray(response.data) ? response.data : [];
-      setTree(locations);
-      
-      // Автоматически раскрываем выбранный регион
-      if (region) {
-        locations.forEach((district) => {
-          district.children?.forEach((reg) => {
-            if (reg.id === region.id || reg.children?.some(c => c.id === region.id)) {
-              setExpandedDistricts(prev => new Set(prev).add(district.id));
-              setExpandedRegions(prev => new Set(prev).add(reg.id));
-            }
-          });
-        });
-      }
-    } catch (err: any) {
-      console.error('Failed to load locations tree:', err);
-      let errorMessage = 'Не удалось загрузить список локаций';
-      if (err?.status === 404) {
-        errorMessage = 'Маршрут API не найден. Проверьте настройки сервера.';
-      } else if (err?.message) {
-        errorMessage = err.message;
-      }
-      setError(errorMessage);
-      setTree([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Определение города пользователя по координатам браузера
-  const reverseGeocodeCity = useCallback(async (lat: number, lon: number): Promise<string | null> => {
-    try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=ru`;
-      const response = await fetch(url, {
-        headers: {
-          // Помогаем сервису понять источник запросов
-          'Accept': 'application/json',
-        },
-      });
-
-      if (!response.ok) {
-        return null;
-      }
-
-      const data: any = await response.json();
-      if (!data?.address) return null;
-
-      const address = data.address;
-      // Пытаемся взять наиболее релевантное поле
-      return (
-        address.city ||
-        address.town ||
-        address.village ||
-        address.hamlet ||
-        address.municipality ||
-        address.county ||
-        null
-      );
-    } catch {
-      return null;
-    }
-  }, []);
-
-  // Преобразуем ShippingLocationTree в ShippingLocation для сохранения
-  const convertToShippingLocation = (treeItem: ShippingLocationTree): ShippingLocation => {
-    return {
-      id: treeItem.id,
-      name: treeItem.name,
-      slug: treeItem.slug || '',
-      type: treeItem.type,
-      parent_id: treeItem.parent_id || null,
-      is_active: true,
-    } as ShippingLocation;
-  };
-
-  const handleSelectLocation = useCallback((location: ShippingLocationTree) => {
-    try {
-      const shippingLocation = convertToShippingLocation(location);
-      // Выбираем регион
-      selectRegion(shippingLocation);
-      
-      // Закрываем модалку, данные обновятся через region-changed и SWR-ключи.
+      const response = await api.localities.get(item.externalId);
+      if (!active.current) return;
+      selectLocality(response.data, response.shippingLocation);
       onClose();
-      setSearchQuery('');
-    } catch {
-      alert('Ошибка при выборе локации. Пожалуйста, попробуйте снова.');
-    }
-  }, [selectRegion, onClose]);
-
-  const toggleDistrict = useCallback((districtId: number) => {
-    setExpandedDistricts(prev => {
-      const newSet = new Set(prev);
-      if (newSet.has(districtId)) {
-        newSet.delete(districtId);
-      } else {
-        newSet.add(districtId);
-      }
-      return newSet;
-    });
-  }, []);
-
-  const toggleRegion = useCallback((regionId: number) => {
-    setExpandedRegions(prev => {
-      const newSet = new Set(prev);
-      if (newSet.has(regionId)) {
-        newSet.delete(regionId);
-      } else {
-        newSet.add(regionId);
-      }
-      return newSet;
-    });
-  }, []);
-
-  // Фильтрация по поисковому запросу
-  const filteredTree = useMemo(() => {
-    if (!searchQuery.trim()) {
-      return tree;
-    }
-
-    const query = searchQuery.toLowerCase();
-    const filtered: ShippingLocationTree[] = [];
-
-    tree.forEach((district) => {
-      const matchingRegions: ShippingLocationTree[] = [];
-
-      district.children?.forEach((reg) => {
-        const matchingLocalities: ShippingLocationTree[] = [];
-        let regionMatches = reg.name.toLowerCase().includes(query);
-
-        reg.children?.forEach((locality) => {
-          if (locality.name.toLowerCase().includes(query)) {
-            matchingLocalities.push(locality);
-            regionMatches = true;
-          }
-        });
-
-        if (regionMatches || matchingLocalities.length > 0) {
-          matchingRegions.push({
-            ...reg,
-            children: matchingLocalities.length > 0 ? matchingLocalities : reg.children,
-          });
-        }
-      });
-
-      if (district.name.toLowerCase().includes(query) || matchingRegions.length > 0) {
-        filtered.push({
-          ...district,
-          children: matchingRegions,
-        });
-      }
-    });
-
-    return filtered;
-  }, [tree, searchQuery]);
-
-  // Автоопределение региона при первом визите по геолокации браузера
-  useEffect(() => {
-    // Работает только при первом визите и открытой модалке,
-    // если регион еще не выбран пользователем
-    if (!isOpen || !isFirstVisit || region || isGeoDetecting) {
-      return;
-    }
-
-    if (typeof window === 'undefined' || !('geolocation' in navigator)) {
-      return;
-    }
-
-    setIsGeoDetecting(true);
-
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        try {
-          const { latitude, longitude } = position.coords;
-          const city = await reverseGeocodeCity(latitude, longitude);
-
-          if (!city) {
-            return;
-          }
-
-          // Заполняем поиск автоматически, чтобы пользователь сразу видел свой город/регион
-          setSearchQuery((prev) => prev || city);
-
-          // Дополнительно пробуем автоматически подобрать регион через бэкенд,
-          // используя название города. Это улучшает точность по сравнению с IP.
-          try {
-            const detected = await api.regions.detect({ city });
-            if (detected?.region) {
-              selectRegion(detected.region as ShippingLocation);
-              // Помечаем регион как автоматически определенный
-              try {
-                localStorage.setItem('region_auto_detected', 'true');
-              } catch {
-                // Игнорируем проблемы с localStorage
-              }
-            }
-          } catch {
-            // ignore
-          }
-        } finally {
-          setIsGeoDetecting(false);
-        }
-      },
-      () => {
-        setIsGeoDetecting(false);
-      },
-      {
-        enableHighAccuracy: false,
-        timeout: 8000,
-        maximumAge: 5 * 60 * 1000,
-      },
-    );
-  }, [isOpen, isFirstVisit, region, reverseGeocodeCity, selectRegion, isGeoDetecting]);
-
-  // Автоматически раскрываем аккордеон при поиске
-  useEffect(() => {
-    if (!searchQuery.trim() || filteredTree.length === 0) {
-      return;
-    }
-
-    const districtsToExpand = new Set<number>();
-    const regionsToExpand = new Set<number>();
-
-    // Находим все округа и регионы, которые содержат найденные элементы
-    filteredTree.forEach((district) => {
-      if (district.children && district.children.length > 0) {
-        districtsToExpand.add(district.id);
-
-        district.children.forEach((reg) => {
-          // Если регион сам соответствует поиску или содержит найденные населенные пункты
-          if (reg.children && reg.children.length > 0) {
-            regionsToExpand.add(reg.id);
-          }
-        });
-      }
-    });
-
-    // Раскрываем найденные элементы
-    setExpandedDistricts(prev => {
-      const newSet = new Set(prev);
-      districtsToExpand.forEach(id => newSet.add(id));
-      return newSet;
-    });
-
-    setExpandedRegions(prev => {
-      const newSet = new Set(prev);
-      regionsToExpand.forEach(id => newSet.add(id));
-      return newSet;
-    });
-
-    // Прокручиваем до первого найденного элемента после небольшой задержки
-    // (чтобы дать время аккордеону раскрыться)
-    const scrollTimer = setTimeout(() => {
-      const modalContent = document.querySelector('[role="dialog"] .bg-white.rounded-2xl');
-      if (modalContent) {
-        // Находим первый найденный элемент (подсвеченный желтым или красным)
-        const firstMatch = modalContent.querySelector('[data-location-id].bg-yellow-50, [data-location-id].bg-red-50') as HTMLElement;
-        if (firstMatch) {
-          firstMatch.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
-      }
-    }, 150);
-
-    return () => clearTimeout(scrollTimer);
-  }, [searchQuery, filteredTree]);
-
-  // Обработка закрытия по Escape (только если не первый визит)
-  useEffect(() => {
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen && !isFirstVisit) {
-        onClose();
-      }
-    };
-    
-    if (isOpen) {
-      document.addEventListener('keydown', handleEscape);
-      document.body.style.overflow = 'hidden';
-    }
-    
-    return () => {
-      document.removeEventListener('keydown', handleEscape);
-      document.body.style.overflow = '';
-    };
-  }, [isOpen, onClose, isFirstVisit]);
+    } catch (failure) {
+      if (!active.current) return;
+      const problem = failure as { status?: number; retryAfter?: number };
+      if (problem.status === 429) {
+        setSearchWait(problem.retryAfter || 60);
+        setError('Слишком частые запросы. Дождитесь окончания паузы и подтвердите выбор ещё раз.');
+      } else setError('Не удалось подтвердить населённый пункт в справочнике. Выбор не изменён.');
+    } finally { setSaving(false); }
+  }
 
   if (!isOpen) return null;
-
-  const displayTree = searchQuery.trim() ? filteredTree : tree;
-  const isFederalDistricts = displayTree.length > 0 && displayTree[0]?.type === 'federal_district';
-
+  const rows = hasSearch ? results : candidates;
+  const filter = normalizeSearch(regionFilter).toLocaleLowerCase('ru');
+  const shownRegions = filter
+    ? regions.filter((r) => r.label.toLocaleLowerCase('ru').includes(filter))
+    : regions;
+  const chooseRegion = (next: DirectoryRegion | null) => {
+    setRegion(next);
+    setRegionFilter('');
+  };
+  const detectLabel = locality ? 'Определить заново' : 'Определить моё местоположение';
+  const detectStateLabel = geoWait ? `Повторить через ${geoWait} с` : detecting ? 'Определяем…' : detectLabel;
   return (
-    <div 
-      className="fixed inset-0 z-50 overflow-y-auto" 
-      aria-labelledby="modal-title" 
-      role="dialog" 
-      aria-modal="true"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !isFirstVisit) {
-          onClose();
-        }
-      }}
-    >
-      {/* Backdrop */}
-      <div className="fixed inset-0 bg-black/50 transition-opacity"></div>
-
-      {/* Modal */}
-      <div className="flex min-h-full items-center justify-center p-4">
-        <div 
-          className="bg-white rounded-2xl p-8 max-w-2xl w-full max-h-[90vh] overflow-y-auto relative"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between mb-6">
-            <div>
-              <h3 className="text-2xl font-bold">Выберите город доставки</h3>
-              {isFirstVisit && (
-                <p className="text-sm text-gray-600 mt-1">
-                  Выберите ваш город для корректного отображения цен и сроков доставки
-                </p>
-              )}
-            </div>
-            {!isFirstVisit && (
-              <button
-                onClick={onClose}
-                className="text-gray-400 hover:text-gray-600 transition-colors"
-                aria-label="Закрыть"
-              >
-                <i className="ri-close-line text-2xl"></i>
-              </button>
-            )}
-          </div>
-
-          {/* Search */}
-          <div className="mb-6">
-            <div className="relative">
-              <input
-                type="text"
-                placeholder="Поиск по городу или региону..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full px-4 py-3 pl-10 border border-gray-300 rounded-lg text-sm focus:border-red-600 focus:outline-none focus:ring-2 focus:ring-red-100"
-                autoFocus
-              />
-              <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-lg"></i>
-            </div>
-          </div>
-
-          {/* Content */}
-          <div className="mb-6">
-            {loading ? (
-              <div className="flex items-center justify-center py-12">
-                <div className="w-8 h-8 border-2 border-gray-300 border-t-red-600 rounded-full animate-spin"></div>
-                <span className="ml-3 text-gray-600">Загрузка локаций...</span>
-              </div>
-            ) : error ? (
-              <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg flex items-start gap-3">
-                <i className="ri-error-warning-line text-xl text-red-600 mt-0.5"></i>
-                <div className="flex-1">
-                  <p className="text-red-600 text-sm mb-4">{error}</p>
-                  <button
-                    onClick={loadTree}
-                    className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors"
-                  >
-                    Попробовать снова
-                  </button>
-                </div>
-              </div>
-            ) : displayTree.length === 0 ? (
-              <div className="text-center py-12">
-                <div className="text-gray-500 mb-4">
-                  {searchQuery.trim() 
-                    ? `По запросу "${searchQuery}" ничего не найдено`
-                    : 'Локации не найдены. Проверьте, что в системе есть активные локации доставки.'}
-                </div>
-                {searchQuery.trim() ? (
-                  <button
-                    onClick={() => setSearchQuery('')}
-                    className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
-                  >
-                    Очистить поиск
-                  </button>
-                ) : (
-                  <button
-                    onClick={loadTree}
-                    className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors"
-                  >
-                    Попробовать снова
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {displayTree.map((district) => {
-                  const isDistrictExpanded = expandedDistricts.has(district.id);
-                  const hasRegions = district.children && district.children.length > 0;
-
-                  return (
-                    <div key={district.id} className="border border-gray-200 rounded-lg overflow-hidden">
-                      {/* Федеральный округ */}
-                      {isFederalDistricts ? (
-                        <button
-                          onClick={() => toggleDistrict(district.id)}
-                          className="w-full text-left px-4 py-3 bg-gray-50 hover:bg-gray-100 transition-colors flex items-center justify-between"
-                        >
-                          <span className="font-semibold text-gray-900">{district.name}</span>
-                          <i className={`ri-arrow-down-s-line text-gray-500 text-lg transition-transform ${isDistrictExpanded ? 'transform rotate-180' : ''}`}></i>
-                        </button>
-                      ) : null}
-
-                      {/* Регионы */}
-                      {(isDistrictExpanded || !isFederalDistricts) && hasRegions && (
-                        <div className="bg-white">
-                          {district.children!.map((reg) => {
-                            const isRegionExpanded = expandedRegions.has(reg.id);
-                            const hasLocalities = reg.children && reg.children.length > 0;
-                            const isRegionSelected = region?.id === reg.id;
-                            const matchesSearch = searchQuery.trim() && 
-                              reg.name.toLowerCase().includes(searchQuery.toLowerCase());
-
-                            return (
-                              <div key={reg.id} className="border-t border-gray-200 first:border-t-0">
-                                {/* Регион */}
-                                <div className="flex items-center">
-                                  {hasLocalities ? (
-                                    <button
-                                      onClick={() => toggleRegion(reg.id)}
-                                      className={`flex-1 text-left px-4 py-3 hover:bg-gray-50 transition-colors flex items-center justify-between ${
-                                        matchesSearch ? 'bg-yellow-50' : ''
-                                      }`}
-                                      data-location-id={reg.id}
-                                    >
-                                      <span className={`text-sm ${isRegionSelected ? 'font-medium text-red-600' : matchesSearch ? 'font-medium text-gray-900' : 'text-gray-700'}`}>
-                                        {reg.name}
-                                      </span>
-                                      <i className={`ri-arrow-down-s-line text-gray-400 text-base transition-transform ${isRegionExpanded ? 'transform rotate-180' : ''}`}></i>
-                                    </button>
-                                  ) : (
-                                    <button
-                                      onClick={() => handleSelectLocation(reg)}
-                                      className={`flex-1 text-left px-4 py-3 hover:bg-gray-50 transition-colors flex items-center justify-between ${
-                                        isRegionSelected ? 'bg-red-50' : matchesSearch ? 'bg-yellow-50' : ''
-                                      }`}
-                                      data-location-id={reg.id}
-                                    >
-                                      <span className={`text-sm ${isRegionSelected ? 'font-medium text-red-600' : matchesSearch ? 'font-medium text-gray-900' : 'text-gray-700'}`}>
-                                        {reg.name}
-                                      </span>
-                                      {isRegionSelected && (
-                                        <i className="ri-check-line text-red-600 text-lg"></i>
-                                      )}
-                                    </button>
-                                  )}
-                                </div>
-
-                                {/* Города */}
-                                {isRegionExpanded && hasLocalities && (
-                                  <div className="bg-gray-50 pl-8">
-                                    {reg.children!.map((locality) => {
-                                      const isLocalitySelected = region?.id === locality.id;
-                                      const matchesSearch = searchQuery.trim() && 
-                                        locality.name.toLowerCase().includes(searchQuery.toLowerCase());
-                                      return (
-                                        <button
-                                          key={locality.id}
-                                          onClick={() => handleSelectLocation(locality)}
-                                          className={`w-full text-left px-4 py-2.5 hover:bg-gray-100 transition-colors flex items-center justify-between ${
-                                            isLocalitySelected ? 'bg-red-50' : matchesSearch ? 'bg-yellow-50' : ''
-                                          }`}
-                                          data-location-id={locality.id}
-                                        >
-                                          <span className={`text-sm ${isLocalitySelected ? 'font-medium text-red-600' : matchesSearch ? 'font-medium text-gray-900' : 'text-gray-700'}`}>
-                                            {locality.name}
-                                          </span>
-                                          {isLocalitySelected && (
-                                            <i className="ri-check-line text-red-600 text-lg"></i>
-                                          )}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Footer */}
-          {region && (
-            <div className="mt-6 pt-6 border-t border-gray-200">
-              <div className="text-sm text-gray-600">
-                Текущий выбор: <span className="font-medium text-gray-900">{region.name}</span>
-              </div>
-            </div>
-          )}
+    <div className="fixed inset-0 z-[100] flex items-start justify-center bg-black/50 px-4 pb-4 pt-[clamp(0.5rem,5dvh,3rem)]" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-labelledby="locality-title" className="relative max-h-[calc(100dvh-clamp(0.5rem,5dvh,3rem)-1rem)] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-2xl bg-white p-4 scroll-thin sm:p-8" onClick={(event) => event.stopPropagation()}>
+        <button type="button" aria-label="Закрыть" onClick={onClose} className="absolute right-4 top-4 text-gray-400 sm:right-6 sm:top-6"><X /></button>
+        <h2 id="locality-title" className="mb-2 pr-8 text-2xl font-bold">Выберите город доставки</h2>
+        <p className="mb-4 text-sm text-gray-600">Введите название населённого пункта. Регион можно выбрать для уточнения.</p>
+        <div className="relative mb-3">
+          <Search className="absolute left-3 top-3 text-gray-400" size={20} />
+          <input aria-label="Населённый пункт" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Город, посёлок или село…" className="w-full rounded-lg border border-gray-300 py-3 pl-10 pr-4 text-sm" autoFocus />
         </div>
+        <div className="mb-3 grid grid-cols-1 items-start gap-2 min-[375px]:grid-cols-[minmax(0,1fr)_auto] sm:gap-3">
+          <button type="button" disabled={detecting || saving || geoWait > 0} onClick={() => void detect()} className="grid min-w-0 max-w-full items-start justify-self-start rounded-lg border border-gray-300 px-2 py-2 text-sm disabled:opacity-50 sm:px-4">
+            <span aria-hidden="true" className="invisible min-w-0 break-words [grid-area:1/1]">{detectLabel}</span>
+            <span className="flex min-w-0 items-center gap-1 break-words text-left [grid-area:1/1]">
+              {detecting && <LoaderCircle aria-hidden="true" className={SPINNER} />}
+              {detectStateLabel}
+            </span>
+          </button>
+          <button type="button" onClick={onClose} className="justify-self-start px-1 py-2 text-sm text-gray-500">Выбрать позже</button>
+        </div>
+        {locality && <p className="mb-3 break-words border-t pt-3 text-sm text-gray-600 [overflow-wrap:anywhere]">Текущий выбор: {locality.label || locality.name}</p>}
+        <p role="status" className={`break-words text-sm text-gray-600 ${isFirstVisit || geoMessage ? 'mb-3 min-h-[3lh] sm:min-h-[2lh]' : ''}`}>{geoMessage}</p>
+        {regionsFailed ? (
+          <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
+            Не удалось загрузить регионы.{' '}
+            <button type="button" onClick={() => setRegionsAttempt((n) => n + 1)} className="font-medium underline">Повторить</button>
+          </p>
+        ) : region ? (
+          <div className="flex items-start justify-between gap-3 rounded-lg bg-gray-50 px-4 py-3 text-sm">
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]"><span className="text-gray-500">Регион: </span><span className="font-medium">{region.label}</span></span>
+            <button type="button" aria-label="Изменить регион" onClick={() => chooseRegion(null)} className="shrink-0 text-gray-600 underline">Изменить</button>
+          </div>
+        ) : regions.length ? (
+          <div>
+            <div className="relative mb-2">
+              <Search className="absolute left-3 top-3 text-gray-400" size={20} />
+              <input aria-label="Регион" value={regionFilter} onChange={(event) => setRegionFilter(event.target.value)} placeholder="Фильтр по региону" className="w-full rounded-lg border border-gray-300 py-3 pl-10 pr-4 text-sm" />
+            </div>
+            {(!hasSearch || filter) && <div className="max-h-56 space-y-1 overflow-y-auto overscroll-contain">
+              {shownRegions.map((item) => <button key={item.externalId} type="button" onClick={() => chooseRegion(item)} className="w-full break-words rounded-lg px-4 py-2 text-left text-sm [overflow-wrap:anywhere] hover:bg-gray-50">{item.label}</button>)}
+              {!shownRegions.length && <p className="px-4 py-2 text-sm text-gray-500">Регион не найден.</p>}
+            </div>}
+          </div>
+        ) : (
+          <p role="status" className="flex items-center gap-2 text-sm text-gray-600">
+            <LoaderCircle aria-hidden="true" className={SPINNER} /> Загружаем регионы…
+          </p>
+        )}
+        {searchWait > 0 && <p role="status" className="mt-3 text-sm text-gray-600">Поиск можно повторить через {searchWait} с. Запрос сохранён.</p>}
+        {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</p>}
+        {searching ? <p role="status" className="mt-3 flex items-center gap-2 text-sm text-gray-600">
+          <LoaderCircle aria-hidden="true" className={SPINNER} /> Ищем населённые пункты…
+        </p> : (rows.length > 0 || (hasSearch && !error && !searchWait)) && (
+          <div className="mt-3 space-y-2">
+            {rows.map((item) => <button key={item.externalId} type="button" disabled={saving} onClick={() => void choose(item)} className="w-full break-words rounded-lg border border-gray-200 px-4 py-3 text-left [overflow-wrap:anywhere] hover:bg-gray-50 disabled:opacity-50"><span className="block font-medium">{item.name}</span><span className="text-sm text-gray-500">{item.label}</span></button>)}
+            {hasSearch && !rows.length && !error && !searchWait && <p className="text-sm text-gray-500">Ничего не найдено. Уточните название.</p>}
+          </div>
+        )}
+        {saving && <p role="status" className="mt-3 flex items-center gap-2 text-sm">
+          <LoaderCircle aria-hidden="true" className={SPINNER} /> Сохраняем выбор…
+        </p>}
       </div>
     </div>
   );

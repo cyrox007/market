@@ -2,44 +2,47 @@
 
 namespace App\Providers;
 
-use App\Actions\Inventory\Stock\AdjustWarehouseStockAction;
-use App\Models\Shipping\ShippingLocation;
+use App\Contracts\Gateway\GatewayLoggerInterface;
 use App\Models\Inventory\ProductWarehouseStock;
+use App\Models\Order\Order;
+use App\Models\Payment\PaymentMethod;
+use App\Models\Payment\PaymentMethod as AppPaymentMethod;
+use App\Models\Product\Color\BaseColor;
+use App\Models\Product\Color\ColorElement;
+use App\Models\Product\Color\ColorSolution;
+use App\Models\Shipping\AdditionalService;
+use App\Models\Shipping\Carrier;
+use App\Models\Shipping\ShippingLocation;
+use App\Models\User;
+use App\Observers\ColorSolutionIconObserver;
 use App\Observers\ProductWarehouseStockObserver;
+use App\Payment\Gateways\RaiffeisenAcquiringGateway;
+use App\Payment\Gateways\RaiffeisenEcomGateway;
+use App\Payment\Gateways\SberbankAcquiringGateway;
+use App\Policies\ColorDictionaryPolicy;
+use App\Services\Diagnostics\HttpRequestTrace;
+use App\Services\Gateway\DatabaseGatewayLogger;
 use App\Services\Inventory\Contracts\InventorySyncInterface;
 use App\Services\Inventory\Integrations\Integration1CApiService;
 use App\Services\Inventory\StockAvailabilityService;
 use App\Services\Inventory\StockService;
-use App\Services\Shipping\Contracts\ShippingCostCalculatorInterface;
-use App\Services\Shipping\Contracts\ShippingMethodProviderInterface;
 use App\Services\Payment\Contracts\PaymentMethodAvailabilityInterface;
-use App\Services\Shipping\ShippingCostCalculator;
-use App\Services\Shipping\ShippingMethodProvider;
-use App\Services\Shipping\DeliveryHandlingProvider;
-use App\Services\Shipping\CarrierService;
-use App\Services\Shipping\ShippingCalculationService;
-use App\Services\Shipping\Contracts\DeliveryHandlingProviderInterface;
 use App\Services\Payment\PaymentMethodAvailabilityService;
-use App\Models\User;
-use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\ServiceProvider;
-use App\Models\Order\Order;
-use App\Models\Payment\PaymentMethod as AppPaymentMethod;
-use App\Models\Shipping\Carrier;
-use App\Models\Shipping\AdditionalService;
-use App\Models\Payment\PaymentMethod;
-use Illuminate\Database\Eloquent\Relations\Relation;
-use Illuminate\Support\Facades\Route;
-use Vanilo\Payment\PaymentGateways;
-use Vanilo\Payment\Gateways\NullGateway;
-use App\Contracts\Gateway\GatewayLoggerInterface;
-use App\Payment\Gateways\RaiffeisenAcquiringGateway;
-use App\Payment\Gateways\RaiffeisenEcomGateway;
-use App\Payment\Gateways\SberbankAcquiringGateway;
-use App\Services\Gateway\DatabaseGatewayLogger;
 use App\Services\Payment\RaiffeisenEcomClientFactory;
 use App\Services\Payment\RaiffeisenEcomRefundService;
+use App\Session\OperatorCacheSessionHandler;
 use Filament\Forms\Components\BaseFileUpload;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Session;
+use Illuminate\Support\ServiceProvider;
+use Spatie\MediaLibrary\MediaCollections\Models\Media;
+use Vanilo\Payment\Gateways\NullGateway;
+use Vanilo\Payment\PaymentGateways;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -49,7 +52,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         // Регистрируем сервис синхронизации с 1С, если включен
-        if (config('services.integration_1c.enabled', false) || config('services.onec.enabled', false)) {
+        if (config('services.integration_1c.enabled', false)) {
             $this->app->singleton(InventorySyncInterface::class, function ($app) {
                 return new Integration1CApiService();
             });
@@ -58,26 +61,16 @@ class AppServiceProvider extends ServiceProvider
         // Регистрируем StockService с опциональной синхронизацией
         $this->app->singleton(StockService::class, function ($app) {
             $sync = null;
-            if (config('services.integration_1c.enabled', false) || config('services.onec.enabled', false)) {
+            if (config('services.integration_1c.enabled', false)) {
                 $sync = $app->make(InventorySyncInterface::class);
             }
             return new StockService(
                 $sync,
-                $app->make(AdjustWarehouseStockAction::class),
                 $app->make(StockAvailabilityService::class),
             );
         });
 
         // Регистрируем интерфейсы для расчета стоимости доставки и оплаты
-        $this->app->singleton(DeliveryHandlingProviderInterface::class, DeliveryHandlingProvider::class);
-        $this->app->singleton(ShippingCostCalculatorInterface::class, function ($app) {
-            return new ShippingCostCalculator(
-                $app->make(CarrierService::class),
-                $app->make(ShippingCalculationService::class),
-                $app->make(DeliveryHandlingProviderInterface::class)
-            );
-        });
-        $this->app->singleton(ShippingMethodProviderInterface::class, ShippingMethodProvider::class);
         $this->app->singleton(PaymentMethodAvailabilityInterface::class, PaymentMethodAvailabilityService::class);
         $this->app->singleton(GatewayLoggerInterface::class, DatabaseGatewayLogger::class);
         $this->app->singleton(RaiffeisenEcomClientFactory::class);
@@ -89,15 +82,123 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Эти слушатели работают только в запросе, для которого создана диагностика.
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Routing\Events\RouteMatched::class, function ($event): void {
+            HttpRequestTrace::current()?->routeMatched($event->route->uri(), $event->route->getName(), $event->route->parameters());
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\ConnectionEstablished::class, function ($event): void {
+            $event->connection->beforeExecuting(function (string $sql): void {
+                HttpRequestTrace::current()?->queryStarted($sql);
+            });
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\QueryExecuted::class, function ($event): void {
+            HttpRequestTrace::current()?->queryFinished($event);
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Http\Client\Events\RequestSending::class, function ($event): void {
+            HttpRequestTrace::current()?->outgoingStarted($event->request, $event->request->url(), $event->request->method());
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Http\Client\Events\ResponseReceived::class, function ($event): void {
+            HttpRequestTrace::current()?->outgoingFinished($event->request, $event->response->status());
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Http\Client\Events\ConnectionFailed::class, function ($event): void {
+            HttpRequestTrace::current()?->outgoingFinished($event->request, null);
+        });
+
+        \Filament\Support\Facades\FilamentTimezone::set(config('app.admin_timezone', 'Europe/Moscow'));
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Auth\Events\Login::class, function ($event): void {
+            if (request()->hasSession()) {
+                request()->session()->put('auth_email_version', (int) $event->user->auth_email_version);
+            }
+        });
+        \Illuminate\Support\Facades\Session::extend('database', fn ($app) => new \App\Session\OperatorDatabaseSessionHandler(
+            $app['db']->connection(config('session.connection')),
+            config('session.table'),
+            (int) config('session.lifetime'),
+            $app,
+        ));
+        Session::extend('redis', function ($app) {
+            $handler = new OperatorCacheSessionHandler(
+                clone $app['cache']->store(config('session.store') ?: 'redis'),
+                (int) config('session.lifetime'),
+            );
+            $handler->getCache()->getStore()->setConnection(config('session.connection'));
+
+            return $handler;
+        });
+
+        // Delivered only in a successful Livewire response, never on validation failure.
+        \Illuminate\Support\Facades\Event::listen(\Filament\Resources\Events\RecordSaved::class, function (\Illuminate\Database\Eloquent\Model $record, array $data, \Filament\Resources\Pages\Page $page): void {
+            $page->dispatch('admin-form-saved', componentId: $page->getId());
+        });
+
+        foreach ([\App\Models\Pricing\PricingRule::class, \App\Models\Pricing\PricingProductGroup::class, \App\Models\Pricing\PricingCustomerGroup::class] as $pricingModel) {
+            \Illuminate\Support\Facades\Gate::policy($pricingModel, \App\Policies\PricingRulePolicy::class);
+        }
+        Gate::policy(Order::class, \App\Policies\OrderPolicy::class);
+        Gate::policy(\App\Models\Order\OneClickLead::class, \App\Policies\OneClickLeadPolicy::class);
+        foreach ([BaseColor::class, ColorSolution::class, ColorElement::class] as $colorModel) {
+            Gate::policy($colorModel, ColorDictionaryPolicy::class);
+        }
+        foreach ([
+            \App\Models\Page\DocumentsPage::class,
+            \App\Models\Page\DocumentCategory::class,
+            \App\Models\Page\SiteDocument::class,
+        ] as $documentModel) {
+            Gate::policy($documentModel, \App\Policies\DocumentContentPolicy::class);
+        }
         Gate::before(function ($user, string $ability): ?bool {
-            if ($user instanceof User && $user->hasRole('super_admin')) {
+            if ($user instanceof User && $user->hasSuperAdminRole()) {
                 return true;
             }
 
             return null;
         });
 
+        foreach ([Order::class, User::class, \App\Models\Product\Product::class,
+            PaymentMethod::class, \App\Models\Inventory\Warehouse::class,
+            \App\Models\Pricing\PricingRule::class, \App\Models\Payment\PaymentRefund::class, \App\Models\Product\ProductCollection::class,
+            \App\Models\Product\Category::class, \App\Models\Shipping\WarehouseDeliveryProfile::class, \Vanilo\Payment\Models\PaymentProxy::modelClass()] as $auditedModel) {
+            $auditedModel::observe(\App\Observers\ActivityAuditObserver::class);
+        }
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Auth\Events\Login::class, function ($event): void {
+            $audit = app(\App\Services\Audit\ActivityAudit::class);
+            if ($audit->enabled() && $event->user instanceof User && request()->is('office/*', 'livewire/*')) {
+                $audit->bestEffort('security', 'admin.login', context: $audit->context($event->user));
+            }
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Auth\Events\Logout::class, function ($event): void {
+            $audit = app(\App\Services\Audit\ActivityAudit::class);
+            if ($audit->enabled() && $event->user instanceof User) {
+                $audit->bestEffort('security', 'auth.session_ended', context: $audit->context($event->user));
+            }
+        });
+
         ProductWarehouseStock::observe(ProductWarehouseStockObserver::class);
+        \Vanilo\Payment\Models\PaymentProxy::modelClass()::observe(\App\Observers\PaidPaymentIdentityObserver::class);
+        \Vanilo\Payment\Models\PaymentProxy::modelClass()::observe(\App\Observers\FiscalPaymentObserver::class);
+        \App\Models\Payment\PaymentRefund::observe(\App\Observers\FiscalRefundObserver::class);
+        Media::observe(ColorSolutionIconObserver::class);
+
+        // Р-4: лимиты частоты на чувствительных эндпоинтах (login — по IP и email).
+        RateLimiter::for('auth-strict', fn (Request $r) => Limit::perMinute(10)->by($r->ip() . '|' . mb_strtolower(trim((string) $r->input('email')))));
+        RateLimiter::for('auth', fn (Request $r) => Limit::perMinute(20)->by($r->ip()));
+        RateLimiter::for('auth-settings', fn (Request $r) => Limit::perMinute(120)->by($r->ip()));
+        RateLimiter::for('orders', fn (Request $r) => Limit::perMinute(20)->by($r->ip()));
+        RateLimiter::for('sberbank-callback', fn (Request $r) => [
+            Limit::perMinute(max(1, min(5000, (int) config('payment.sberbank_acquiring.callback_per_ip', 120))))->by('ip:'.$r->ip()),
+            Limit::perMinute(max(1, min(10000, (int) config('payment.sberbank_acquiring.callback_global', 600))))->by('global'),
+        ]);
+        RateLimiter::for('writes', fn (Request $r) => Limit::perMinute(20)->by($r->ip()));
+
+        foreach (['address-read' => 'read_requests_per_minute', 'address-geo' => 'geo_requests_per_minute'] as $name => $setting) {
+            RateLimiter::for($name, fn (Request $request) => Limit::perMinute(
+                max(1, (int) config('address_directory.'.$setting))
+            )->by($request->user() ? 'user:'.$request->user()->getAuthIdentifier() : 'ip:'.$request->ip())
+                ->response(fn (Request $request, array $headers) => response()->json([
+                    'message' => 'Слишком много запросов. Повторите после указанного времени ожидания.',
+                    'retry_after' => (int) ($headers['Retry-After'] ?? 60),
+                ], 429, $headers)));
+        }
 
         // Morph map для Vanilo Payment (payable_type = 'order' → Order::class)
         Relation::morphMap([

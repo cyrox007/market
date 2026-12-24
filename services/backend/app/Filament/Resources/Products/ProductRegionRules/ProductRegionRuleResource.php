@@ -17,9 +17,10 @@ use UnitEnum;
 
 class ProductRegionRuleResource extends Resource
 {
+    protected static bool $shouldRegisterNavigation = false;
     protected static ?string $model = ProductRegionRule::class;
 
-    protected static ?string $navigationLabel = 'Правила работы с корзиной';
+    protected static ?string $navigationLabel = 'Региональные настройки (прежние)';
 
     protected static ?string $modelLabel = 'Правило работы с корзиной';
 
@@ -32,6 +33,23 @@ class ProductRegionRuleResource extends Resource
     protected static string|UnitEnum|null $navigationGroup = 'Товары';
 
     protected static ?int $navigationSort = 5;
+
+    // Historical rows stay readable for audit, but must not be recreated
+    // or edited now that pricing policies and warehouse rules are authoritative.
+    public static function canCreate(): bool
+    {
+        return false;
+    }
+
+    public static function canEdit(\Illuminate\Database\Eloquent\Model $record): bool
+    {
+        return false;
+    }
+
+    public static function canDelete(\Illuminate\Database\Eloquent\Model $record): bool
+    {
+        return false;
+    }
 
     public static function form(Schema $schema): Schema
     {

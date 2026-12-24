@@ -3,15 +3,18 @@ import { describe, expect, it, vi } from 'vitest';
 import { useCart } from './useCart';
 
 const mutateMock = vi.fn();
-const useSWRMock = vi.fn(() => ({
+const useSWRMock = vi.fn((..._args: unknown[]) => ({
   data: null,
   error: null,
   isLoading: false,
   mutate: mutateMock,
 }));
 
+const swrCache = new Map();
+
 vi.mock('swr', () => ({
   default: (...args: any[]) => useSWRMock(...args),
+  useSWRConfig: () => ({ cache: swrCache, mutate: vi.fn() }),
 }));
 
 vi.mock('./useCounters', () => ({

@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Shipping\Warehouses;
 use App\Filament\Resources\Shipping\Warehouses\Pages\CreateWarehouse;
 use App\Filament\Resources\Shipping\Warehouses\Pages\EditWarehouse;
 use App\Filament\Resources\Shipping\Warehouses\Pages\ListWarehouses;
+use App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager;
 use App\Filament\Resources\Shipping\Warehouses\Schemas\WarehouseForm;
 use App\Filament\Resources\Shipping\Warehouses\Tables\WarehousesTable;
 use App\Models\Inventory\Warehouse;
@@ -29,7 +30,12 @@ class WarehouseResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = 'Доставка';
 
-    protected static ?int $navigationSort = 35;
+    protected static ?int $navigationSort = 40;
+
+    public static function getEloquentQuery(): \Illuminate\Database\Eloquent\Builder
+    {
+        return parent::getEloquentQuery()->with(['physicalSite', 'stores']);
+    }
 
     public static function form(Schema $schema): Schema
     {
@@ -43,7 +49,9 @@ class WarehouseResource extends Resource
 
     public static function getRelations(): array
     {
-        return [];
+        return [
+            DeliveryProfilesRelationManager::class,
+        ];
     }
 
     public static function getPages(): array

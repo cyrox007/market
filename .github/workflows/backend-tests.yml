@@ -1,0 +1,226 @@
+name: Backend tests
+
+on:
+  pull_request:
+    paths:
+      - 'services/backend/**'
+      - '.github/workflows/backend-tests.yml'
+  push:
+    branches:
+      - develop
+    paths:
+      - 'services/backend/**'
+      - '.github/workflows/backend-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  phpunit:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: services/backend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        id: setup_php
+        continue-on-error: true
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+
+      - name: Cache Composer downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/composer/files
+          key: ${{ runner.os }}-composer-${{ hashFiles('services/backend/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-composer-
+
+      - name: Install dependencies
+        id: composer_install
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          composer install --no-interaction --prefer-dist --no-progress 2>&1 | tee /tmp/composer-install.log
+
+      - name: Upload Composer diagnostics
+        if: steps.composer_install.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: composer-install-log
+          path: /tmp/composer-install.log
+          retention-days: 1
+
+      - name: Prepare application
+        id: prepare_app
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          cp .env.example .env
+          php artisan key:generate 2>&1 | tee /tmp/prepare-app.log
+
+      - name: Run backend test suite
+        id: backend_tests
+        continue-on-error: true
+        env:
+          RUN_CATALOG_REDIS_TESTS: '1'
+          REDIS_CLIENT: predis
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: '6379'
+        run: |
+          set -o pipefail
+          composer test 2>&1 | tee /tmp/backend-tests.log
+
+      - name: Реальная блокировка сессии Filament в Chromium
+        if: steps.prepare_app.outcome == 'success'
+        timeout-minutes: 8
+        env:
+          ADMIN_SESSION_BROWSER_SMOKE: '1'
+          STAFF_PREFERENCES_SMOKE: '1'
+          APP_ENV: local
+          APP_LOCALE: ru
+          APP_URL: http://127.0.0.1:19845
+          DB_CONNECTION: sqlite
+          SESSION_DRIVER: database
+          CACHE_STORE: database
+          QUEUE_CONNECTION: sync
+          MAIL_MAILER: array
+          STAFF_NOTIFICATIONS_MAILER: array
+          ACTIVITY_AUDIT_ENABLED: 'true'
+          OPERATOR_DIAGNOSTICS_ENABLED: 'true'
+        run: |
+          set -euo pipefail
+          export DB_DATABASE="$RUNNER_TEMP/market-admin-session-smoke.sqlite"
+          export OPERATOR_DIAGNOSTICS_UNTIL="$(date -u -d '+30 minutes' +%FT%TZ)"
+          touch "$DB_DATABASE"
+          php artisan migrate --force
+          php artisan filament:assets
+          (cd ../.. && npm ci --no-audit --no-fund)
+          npm run build --workspaces=false
+          npm install --prefix "$RUNNER_TEMP/admin-browser" --no-audit --no-fund --save-exact playwright@1.58.2
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/admin-browser/node_modules/playwright/index.mjs"
+          export CHROME_BIN="$(command -v google-chrome)"
+          export STAFF_SMOKE_OVERLAP_DIR="$RUNNER_TEMP/market-staff-overlap"
+          mkdir "$STAFF_SMOKE_OVERLAP_DIR"
+          setsid env PHP_CLI_SERVER_WORKERS=2 php -S 127.0.0.1:19845 -t public tests/Manual/StaffNotificationCenterBrowserFixture.php >/tmp/market-admin-browser-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill -- "-$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 -D /tmp/staff-smoke-health-headers http://127.0.0.1:19845/up >/dev/null
+          grep -iE '^X-Staff-Smoke-SQLite-Mode: IMMEDIATE' /tmp/staff-smoke-health-headers
+          grep -iE '^X-Staff-Smoke-SQLite-Busy-Timeout: 5000' /tmp/staff-smoke-health-headers
+          if ! node tests/Manual/admin-session-browser.mjs; then
+            tail -80 /tmp/market-admin-browser-server.log
+            exit 1
+          fi
+
+          # Separate login rate-limit budgets on the isolated CI stand.
+          reset_browser_budget() {
+            php artisan cache:clear
+            docker exec "${{ job.services.redis.id }}" sh -c 'for db in 0 1; do redis-cli -n "$db" --scan --pattern "*market-staff-browser-limiter:*" | while IFS= read -r key; do redis-cli -n "$db" del "$key" >/dev/null; done; done'
+          }
+          reset_browser_budget
+          browser_failed=0
+          if ! node tests/Manual/p01-presence-browser.mjs; then
+            tail -80 /tmp/market-admin-browser-server.log
+            browser_failed=1
+          else
+            reset_browser_budget
+            if ! node tests/Manual/staff-notification-center-browser.mjs; then
+              tail -80 /tmp/market-admin-browser-server.log
+              browser_failed=1
+            fi
+          fi
+          reset_browser_budget
+          export STAFF_MAIL_SMOKE=1
+          export STAFF_MAIL_SMOKE_CAPTURE="$(mktemp "$RUNNER_TEMP/n04-mail-capture.XXXXXX")"
+          ready="$STAFF_MAIL_SMOKE_CAPTURE.ready"
+          python3 tests/Manual/staff-mail-smtp-sink.py "$STAFF_MAIL_SMOKE_CAPTURE" "$ready" &
+          smtp_pid=$!
+          trap 'kill "$smtp_pid" 2>/dev/null || true; rm -f "$STAFF_MAIL_SMOKE_CAPTURE" "$ready"; kill -- "-$server_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..100}; do
+            [[ -s "$ready" ]] && break
+            kill -0 "$smtp_pid"
+            sleep 0.1
+          done
+          test -s "$ready"
+          if ! node tests/Manual/staff-mail-browser.mjs; then
+            tail -80 /tmp/market-admin-browser-server.log
+            browser_failed=1
+          fi
+          reset_browser_budget
+          if ! node tests/Manual/staff-preferences-browser.mjs; then
+            tail -80 /tmp/market-admin-browser-server.log
+            browser_failed=1
+          fi
+          reset_browser_budget
+          export STAFF_DIAGNOSTICS_SMOKE=1
+          if ! node tests/Manual/staff-diagnostics-browser.mjs; then
+            tail -80 /tmp/market-admin-browser-server.log
+            browser_failed=1
+          fi
+          test "$browser_failed" -eq 0
+
+      - name: Upload staff center browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-notification-center-browser
+          path: /tmp/staff-notifications-browser
+          if-no-files-found: ignore
+
+      - name: Upload backend test diagnostics
+        if: steps.backend_tests.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-log
+          path: /tmp/backend-tests.log
+          retention-days: 1
+
+      - name: Upload prepare diagnostics
+        if: steps.prepare_app.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: prepare-app-log
+          path: /tmp/prepare-app.log
+          retention-days: 1
+
+      - name: Write diagnostic summary
+        if: always()
+        run: |
+          {
+            echo "setup=${{ steps.setup_php.outcome }}"
+            echo "composer=${{ steps.composer_install.outcome }}"
+            echo "prepare=${{ steps.prepare_app.outcome }}"
+            echo "tests=${{ steps.backend_tests.outcome }}"
+            php -v || true
+            composer --version || true
+          } > /tmp/ci-summary.txt
+
+      - name: Upload diagnostic summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-summary
+          path: /tmp/ci-summary.txt
+          retention-days: 1
+
+      - name: Stop on backend failure
+        if: steps.setup_php.outcome == 'failure' || steps.composer_install.outcome == 'failure' || steps.prepare_app.outcome == 'failure' || steps.backend_tests.outcome == 'failure'
+        run: exit 1

@@ -52,6 +52,82 @@ class MailEventsSeeder extends Seeder
             ]
         );
 
+        // Отдельное событие для заказа без владельца учётной записи.
+        $guestOrderCreated = MailEvent::firstOrCreate(
+            ['code' => 'order.created.guest'],
+            [
+                'name' => 'Заказ без регистрации',
+                'description' => 'Подтверждение заказа с защищённой ссылкой для неавторизованного покупателя',
+                'is_active' => true,
+            ]
+        );
+
+        if (! $guestOrderCreated->templates()->exists()) {
+            $guestOrderCreated->templates()->create([
+                'name' => 'Подтверждение гостевого заказа',
+                'subject' => 'Ваш заказ №{{order_number}} создан',
+                'body' => <<<'HTML'
+<p>Здравствуйте, {{contact_name}}!</p>
+<p>Ваш заказ <strong>№{{order_number}}</strong> успешно создан в магазине «Светофор мебели».</p>
+<p>Сумма заказа: <strong>{{order_total}}</strong><br>Статус: {{order_status}}<br>Оплата: {{payment_method}}<br>Получение: {{delivery_type}}<br>Дата: {{order_date}}</p>
+<p>Ссылка для открытия заказа с другого устройства добавляется ниже автоматически.</p>
+<p>Благодарим за покупку!</p>
+HTML,
+                'variables' => [
+                    'contact_name', 'order_number', 'order_total', 'order_subtotal',
+                    'order_delivery_cost', 'order_assembly_cost', 'order_status',
+                    'payment_method', 'delivery_type', 'order_date',
+                ],
+                'is_active' => true,
+                'is_default' => true,
+            ]);
+        }
+
+        // Confidential pre-account message: code is appended by MailEventService,
+        // not an editable placeholder, and must never enter mail_event_logs.
+        $registrationCode = MailEvent::firstOrCreate(
+            ['code' => 'user.registration_code'],
+            [
+                'name' => 'Код подтверждения регистрации',
+                'description' => 'Код добавляется автоматически; письмо не записывается в журнал содержимого.',
+                'category' => 'transactional',
+                'is_active' => true,
+            ]
+        );
+
+        if (! $registrationCode->templates()->exists()) {
+            $registrationCode->templates()->create([
+                'name' => 'Код регистрации',
+                'subject' => 'Код регистрации',
+                'body' => '<p>Здравствуйте!</p><p>Введите код ниже в форме регистрации. Никому его не сообщайте.</p><p>Если вы не начинали регистрацию, проигнорируйте это письмо.</p>',
+                'variables' => [],
+                'is_active' => true,
+                'is_default' => true,
+            ]);
+        }
+
+
+        // Код сохранён для совместимости; получатели определяются ACL N03.
+        $staffOrderCreated = MailEvent::firstOrCreate(
+            ['code' => 'order.created.manager'],
+            [
+                'name' => 'Служебное уведомление о новом заказе',
+                'description' => 'Ссылка на заказ добавляется сервером после проверки прав.',
+                'category' => 'transactional',
+                'is_active' => true,
+            ]
+        );
+        if (! $staffOrderCreated->templates()->exists()) {
+            $staffOrderCreated->templates()->create([
+                'name' => 'Новый заказ для сотрудника',
+                'subject' => 'Поступил новый заказ №{{order_number}}',
+                'body' => '<p>Интернет-магазин «Светофор мебели»</p><p>Поступил новый заказ <strong>№{{order_number}}</strong>.</p><p>Дата оформления: {{order_date}}</p>',
+                'variables' => ['order_number', 'order_date'],
+                'is_active' => true,
+                'is_default' => true,
+            ]);
+        }
+
         // Событие регистрации пользователя
         $userRegistered = MailEvent::firstOrCreate(
             ['code' => 'user.registered'],

@@ -1,0 +1,33 @@
+/* Metric-compatible local fallbacks for Inter and Onest (Cyrillic and Latin).
+ * Size ratios from representative storefront text; vertical metrics from the
+ * web faces' hhea tables, divided by size-adjust. No new font is downloaded.
+ */
+@font-face {
+  font-family: 'Storefront Inter Fallback';
+  src: local('Arial'), local('Liberation Sans');
+  font-weight: 400 500;
+  size-adjust: 106.18%;
+  ascent-override: 91.24%;
+  descent-override: 22.72%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Storefront Inter Fallback';
+  src: local('Arial Bold'), local('Liberation Sans Bold');
+  font-weight: 600 700;
+  size-adjust: 102.18%;
+  ascent-override: 94.81%;
+  descent-override: 23.61%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Storefront Onest Fallback';
+  src: local('Arial Bold'), local('Liberation Sans Bold');
+  font-weight: 700;
+  size-adjust: 99.74%;
+  ascent-override: 97.25%;
+  descent-override: 30.58%;
+  line-gap-override: 0%;
+}

@@ -11,6 +11,7 @@ class ContactSettings extends Model
 
     protected $fillable = [
         'company_name',
+        'home_meta_title',
         'address',
         'phones',
         'emails',

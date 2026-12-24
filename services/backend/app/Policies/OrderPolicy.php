@@ -20,7 +20,7 @@ class OrderPolicy
      */
     public function view(User $user, Order $order): bool
     {
-        return $user->can('view orders');
+        return $this->canViewOrders($user);
     }
 
     /**
@@ -35,6 +35,24 @@ class OrderPolicy
      * Determine whether the user can update the model.
      */
     public function update(User $user, Order $order): bool
+    {
+        return $this->canUpdateOrders($user);
+    }
+
+    /** Доступность типа служебного события без создания/выбора заказа.
+     * Фактическая доставка всегда проверяет view/update конкретной записи.
+     */
+    public function receiveStaffNotifications(User $user): bool
+    {
+        return $this->canViewOrders($user) && $this->canUpdateOrders($user);
+    }
+
+    private function canViewOrders(User $user): bool
+    {
+        return $user->can('view orders');
+    }
+
+    private function canUpdateOrders(User $user): bool
     {
         return $user->can('update orders');
     }

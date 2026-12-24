@@ -1,10 +1,10 @@
-import { StrictMode } from 'react'
-import { createRoot, hydrateRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router-dom'
-import './i18n'
-import './index.css'
-import App from './App.tsx'
-import type { SSRContext } from './types/ssr'
+import { StrictMode } from 'react';
+import { createRoot, hydrateRoot } from 'react-dom/client';
+import { BrowserRouter } from 'react-router-dom';
+import './index.css';
+import App from './App.tsx';
+import { isChunkLoadError, reloadAfterChunkError } from './lib/chunk-reload';
+import type { SSRContext } from './types/ssr';
 
 declare global {
   interface Window {
@@ -12,44 +12,35 @@ declare global {
   }
 }
 
-const rootElement = document.getElementById('root')!
-const initialState = window.__INITIAL_STATE__
+const rootElement = document.getElementById('root')!;
+const initialState = window.__INITIAL_STATE__;
 
 // После деплоя старые вкладки могут ссылаться на удалённые чанки — один авто-reload.
-window.addEventListener('error', (event) => {
-  const target = event.target as HTMLElement | null
-  const isScriptChunk =
-    target?.tagName === 'SCRIPT' &&
-    (target as HTMLScriptElement).src?.includes('/assets/')
-  const message = event.message || ''
-  if (
-    isScriptChunk ||
-    message.includes('Failed to fetch dynamically imported module') ||
-    message.includes('Loading chunk')
-  ) {
-    if (!sessionStorage.getItem('chunk_reload')) {
-      sessionStorage.setItem('chunk_reload', '1')
-      window.location.reload()
-    }
-  }
-}, true)
+window.addEventListener(
+  'error',
+  (event) => {
+    const target = event.target as HTMLElement | null;
+    const isScriptChunk =
+      target?.tagName === 'SCRIPT' && (target as HTMLScriptElement).src?.includes('/assets/');
+    if (isScriptChunk || isChunkLoadError(event.message)) reloadAfterChunkError();
+  },
+  true,
+);
 
-// Если есть отрендеренный SSR-контент — гидратируем, иначе рендерим с нуля (избегаем hydration mismatch и слёта стилей)
-const hasRenderedContent = rootElement.hasChildNodes()
+// Считаем только элементы: заглушка <!--ssr-outlet--> в index.html — тоже узел,
+// и hasChildNodes() принимал её за серверную разметку. Разбор — market-docs/16.
+const hasRenderedContent = rootElement.children.length > 0;
+
+const app = (
+  <StrictMode>
+    <App ssrContext={initialState} Router={BrowserRouter} />
+  </StrictMode>
+);
 
 if (hasRenderedContent) {
-  hydrateRoot(
-    rootElement,
-    <StrictMode>
-      <App ssrContext={initialState} Router={BrowserRouter} />
-    </StrictMode>
-  )
+  // The route owns its SSR Suspense boundary; its chunk must not delay shell hydration.
+  performance.mark('storefront-hydration-start');
+  hydrateRoot(rootElement, app);
 } else {
-  createRoot(rootElement).render(
-    <StrictMode>
-      <App ssrContext={initialState} Router={BrowserRouter} />
-    </StrictMode>
-  )
+  createRoot(rootElement).render(app);
 }
-
-sessionStorage.removeItem('chunk_reload')

@@ -10,6 +10,12 @@ class ViewProduct extends ViewRecord
 {
     protected static string $resource = ProductResource::class;
 
+    public function mount(int|string $record): void
+    {
+        parent::mount($record);
+        app(\App\Services\Audit\ActivityAudit::class)->staffRecordOpened($this->getRecord());
+    }
+
     protected function getHeaderActions(): array
     {
         return [

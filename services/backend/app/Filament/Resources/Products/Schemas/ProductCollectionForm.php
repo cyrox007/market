@@ -7,6 +7,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Illuminate\Support\Str;
 
 class ProductCollectionForm
 {
@@ -21,25 +22,31 @@ class ProductCollectionForm
                             ->label('Название подборки')
                             ->required()
                             ->maxLength(255)
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(function ($state, callable $set, callable $get): void {
+                                if (filled($state) && blank($get('slug'))) {
+                                    $set('slug', Str::slug($state));
+                                }
+                            })
                             ->helperText('Например: "Популярное", "Новинки", "Акции"')
                             ->columnSpanFull(),
 
                         TextInput::make('slug')
-                            ->label('Slug')
+                            ->label('Системный адрес (slug)')
                             ->required()
                             ->maxLength(255)
                             ->unique(ignoreRecord: true)
-                            ->helperText('Уникальный идентификатор для API (featured, new, sale)')
+                            ->helperText('Заполняется из названия автоматически. Для блока «Хит продаж» на главной укажите featured.')
                             ->columnSpanFull(),
 
                         Select::make('scope_type')
-                            ->label('Тип скоупа')
+                            ->label('Правило автоматического отбора')
                             ->options([
-                                'featured' => 'Популярное (units_sold > 0)',
+                                'featured' => 'По продажам — только товары с продажами',
                                 'new' => 'Новинки (за последние 30 дней)',
                                 'sale' => 'Акции (original_price > price)',
                             ])
-                            ->helperText('Обязателен для автоматической подборки. После сохранения товары подтянутся по правилам скоупа.')
+                            ->helperText('Используется только при включённом автоматическом отборе. Для ручной подборки выключите его и добавьте товары в список ниже.')
                             ->live()
                             ->required(fn ($get) => (bool) $get('is_auto'))
                             ->afterStateUpdated(function ($state, callable $set, callable $get): void {
@@ -50,7 +57,7 @@ class ProductCollectionForm
 
                         Toggle::make('is_auto')
                             ->label('Автоматическая подборка')
-                            ->helperText('При сохранении товары заполнятся автоматически по типу скоупа (нужен scope_type).')
+                            ->helperText('Выключено — товары и их порядок задаются вручную в списке ниже. Включено — отбор по правилу; без статистики продаж автоматическое «Популярное» будет пустым.')
                             ->default(false)
                             ->live(),
 

@@ -15,6 +15,7 @@ class ContactResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
+            'home_meta_title' => $this->home_meta_title,
             'company_name' => $this->company_name,
             'address' => $this->address,
             'phones' => $this->phones ?? [],

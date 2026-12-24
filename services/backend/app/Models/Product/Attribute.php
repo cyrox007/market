@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 class Attribute extends Model
 {
@@ -14,8 +15,28 @@ class Attribute extends Model
     /** Slug атрибута «Производитель» (импорт из 1С, фильтры, карточка товара) */
     public const SLUG_MANUFACTURER = 'proizvoditel';
 
+    /** Slug коммерческого атрибута «Размер». Не связан с физическими length/width/height. */
+    public const SLUG_SIZE = 'size';
+
+    /** Старая характеристика «Цвет»: заменена цветовыми решениями, записи остаются в базе до очистки данных. */
+    public const SLUG_LEGACY_COLOR = 'color';
+
+    public const SCOPE_WITHOUT_LEGACY_COLOR = 'without_legacy_color';
+
     /** Slug атрибута «Вариант» — используется в вариациях, значение вручную или из импорта (опции) */
     public const SLUG_VARIANT = 'variant';
+
+    /**
+     * Нормализовать имена системных характеристик из внешних источников.
+     * Узкие точные соответствия не затрагивают «Размер упаковки», «Цвет каркаса» и т.п.
+     */
+    public static function canonicalSlugForName(string $name): string
+    {
+        return match (mb_strtolower(trim($name))) {
+            'размер', 'size' => self::SLUG_SIZE,
+            default => Str::slug($name),
+        };
+    }
 
     protected $table = 'product_attributes';
 
@@ -54,6 +75,8 @@ class Attribute extends Model
     {
         parent::boot();
 
+        static::addGlobalScope(self::SCOPE_WITHOUT_LEGACY_COLOR, fn ($query) => $query->where('product_attributes.slug', '!=', self::SLUG_LEGACY_COLOR));
+
         // Сбрасываем кэш товаров при изменении атрибута
         static::saved(function ($attribute) {
             \App\Models\Product\Product::flushAllProductCaches();
@@ -64,11 +87,19 @@ class Attribute extends Model
         });
     }
 
+    /** @return int[] id характеристик, скрытых от форм, фильтров и API */
+    public static function hiddenIds(): array
+    {
+        return static::withoutGlobalScope(self::SCOPE_WITHOUT_LEGACY_COLOR)
+            ->where('slug', self::SLUG_LEGACY_COLOR)->pluck('id')->all();
+    }
+
     protected $fillable = [
         'name',
         'slug',
         'type',
         'is_filterable',
+        'filter_by_search',
         'is_required',
         'is_use_in_variations',
         'allow_custom_value',
@@ -79,6 +110,7 @@ class Attribute extends Model
     protected $casts = [
         'is_multiple' => 'boolean',
         'is_filterable' => 'boolean',
+        'filter_by_search' => 'boolean',
         'is_required' => 'boolean',
         'is_use_in_variations' => 'boolean',
         'allow_custom_value' => 'boolean',
@@ -91,6 +123,17 @@ class Attribute extends Model
     public function scopeVariationAttributes($query)
     {
         return $query->where('is_use_in_variations', true)->orderBy('sort_order');
+    }
+
+    /**
+     * Scope: характеристики, которые задаются в секции «Характеристики товара».
+     * Производитель — своим полем. Общие значения доступны и у вариативного товара;
+     * собственное значение предложения имеет приоритет при наследовании.
+     */
+    public function scopeAssignableToProduct($query, ?Product $product)
+    {
+        return $query
+            ->where('slug', '!=', self::SLUG_MANUFACTURER);
     }
 
     /**
@@ -136,4 +179,3 @@ class Attribute extends Model
     }
 
 }
-

@@ -5,6 +5,7 @@ namespace App\Services\Gateway;
 use App\Contracts\Gateway\GatewayLoggerInterface;
 use App\Models\Gateway\GatewayLog;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Log;
 
 class DatabaseGatewayLogger implements GatewayLoggerInterface
 {
@@ -18,6 +19,9 @@ class DatabaseGatewayLogger implements GatewayLoggerInterface
         string $level = 'info'
     ): void {
         $orderId = $meta['order_id'] ?? null;
+        // Файл переживает откат транзакции, в которой может идти запись в базу.
+        Log::channel('payments')->log($level, $gateway.'.'.$action.': '.$message, [...$meta, 'channel' => $channel,
+            'loggable' => $loggable ? $loggable->getMorphClass().'#'.$loggable->getKey() : null]);
         GatewayLog::create([
             'gateway' => $gateway,
             'channel' => $channel,

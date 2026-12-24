@@ -9,6 +9,7 @@ return [
     */
 
     'enabled' => env('API_METRICS_ENABLED', true),
+    'reference_max_age' => (int) env('API_REFERENCE_MAX_AGE', 300),
 
     'header_response_time' => env('API_METRICS_HEADER_RESPONSE_TIME', true),
 
@@ -25,5 +26,8 @@ return [
     'metrics_route' => env('API_METRICS_ROUTE', 'api-docs/metrics'),
 
     'metrics_route_enabled' => env('API_METRICS_ROUTE_ENABLED', true),
+
+    // Р-5: доступ к публичному роуту метрик только по токену. Пусто = роут закрыт (fail-closed).
+    'token' => env('API_METRICS_TOKEN', ''),
 
 ];

@@ -2,15 +2,19 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Cart\AddToCartAction;
+use App\Actions\Cart\Exceptions\CartItemNotFoundException;
+use App\Actions\Cart\Exceptions\CartProductUnavailableException;
+use App\Actions\Cart\UpdateCartItemQuantityAction;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\CartItemResource;
 use App\Models\Product\Product;
 use App\Models\Shipping\ShippingLocation;
-use App\Services\Inventory\StockAvailabilityService;
 use App\Services\Product\ProductRegionRuleService;
+use App\Services\Product\ProductVariantSelector;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Vanilo\Cart\Facades\Cart;
 
@@ -24,7 +28,9 @@ class CartController extends Controller
 {
     public function __construct(
         protected ProductRegionRuleService $regionRuleService,
-        protected StockAvailabilityService $stockAvailabilityService,
+        protected AddToCartAction $addToCart,
+        protected UpdateCartItemQuantityAction $updateCartItemQuantity,
+        protected ProductVariantSelector $variantSelector,
     ) {
     }
 
@@ -33,6 +39,7 @@ class CartController extends Controller
      */
     protected function getRegionFromRequest(Request $request): ?ShippingLocation
     {
+        $request->attributes->set('warehouse_destination', app(\App\Services\Shipping\CatalogDestination::class)->resolve($request, null));
         $shippingLocationId = $request->input('shipping_location_id');
         $legacyRegionId = $request->input('region_id');
         $locationId = $shippingLocationId ?? $legacyRegionId;
@@ -110,7 +117,7 @@ class CartController extends Controller
             // Это необходимо для правильного применения правил корзины в CartItemResource
             $items->load([
                 'product' => function ($query) {
-                    $query->with('parentProduct');
+                    $query->with(['parentProduct', ...\App\Services\Product\ProductColors::EAGER]);
                 }
             ]);
         }
@@ -133,15 +140,18 @@ class CartController extends Controller
         }
 
         $itemsPayload = CartItemResource::collection($sortedItems)->toArray($request);
-        $subtotal = collect($itemsPayload)->sum(function ($item) {
-            return $item['total'] ?? 0;
-        });
+        $subtotal = round((float) collect($itemsPayload)->sum(fn ($item) => $item['total'] ?? 0), 2);
+        // Comparison-only savings: never subtract this again from subtotal.
+        $discountTotal = round((float) collect($itemsPayload)->sum(fn ($item) => $item['discount_amount'] ?? 0), 2);
+        $oldSubtotal = round($subtotal + $discountTotal, 2);
 
         $itemCount = Cart::itemCount();
 
         return response()->json([
             'items' => $itemsPayload,
             'subtotal' => (float) $subtotal,
+            'old_subtotal' => $oldSubtotal,
+            'discount_total' => $discountTotal,
             'item_count' => $itemCount,
             'is_empty' => Cart::isEmpty(),
         ]);
@@ -161,8 +171,8 @@ class CartController extends Controller
      *             required={"product_id"},
      *             @OA\Property(property="product_id", type="integer", example=1, description="ID товара"),
      *             @OA\Property(property="quantity", type="integer", example=1, minimum=1, description="Количество (по умолчанию 1)"),
-     *             @OA\Property(property="color_slug", type="string", nullable=true, example="red", description="Slug цвета (для вариативных товаров)"),
-     *             @OA\Property(property="size_slug", type="string", nullable=true, example="large", description="Slug размера (для вариативных товаров)")
+     *             @OA\Property(property="size_slug", type="string", nullable=true, example="large", description="Slug размера (для вариативных товаров)"),
+     *             @OA\Property(property="color_options", type="object", description="Выбор вариации по цвету: ключ группы → ключ варианта из ProductDetail.color_options")
      *         )
      *     ),
      *     @OA\Response(
@@ -187,17 +197,21 @@ class CartController extends Controller
             'variation_attributes' => 'sometimes|array',
             'variation_attributes.*.attribute_slug' => 'required_with:variation_attributes|string',
             'variation_attributes.*.value_slug' => 'required_with:variation_attributes|string',
+            'color_options' => 'sometimes|array',
+            'color_options.*' => 'string',
         ]);
 
         $product = Product::findOrFail($validated['product_id']);
+
 
         if ($product->isVariant()) {
             // Уже вариация — используем как есть
         } elseif ($product->isVariable()) {
             $variationAttributes = $validated['variation_attributes'] ?? [];
-            if (empty($variationAttributes)) {
+            $colorOptions = ProductVariantSelector::colorSelection($validated['color_options'] ?? []);
+            if (empty($variationAttributes) && $colorOptions === []) {
                 return response()->json([
-                    'message' => 'Для вариативного товара необходимо указать variation_attributes',
+                    'message' => 'Для вариативного товара необходимо указать variation_attributes или color_options',
                     'product_name' => $product->name,
                 ], 422);
             }
@@ -205,7 +219,7 @@ class CartController extends Controller
             foreach ($variationAttributes as $va) {
                 $attrs[$va['attribute_slug']] = $va['value_slug'];
             }
-            $variant = $product->getVariantByVariationAttributes($attrs);
+            $variant = $this->variantSelector->variant($product, $attrs, $colorOptions);
             if (!$variant) {
                 return response()->json([
                     'message' => 'Вариация товара не найдена. Проверьте выбранные параметры.',
@@ -216,108 +230,28 @@ class CartController extends Controller
             $product = $variant;
         }
 
-        $requestedQuantity = $validated['quantity'] ?? 1;
-
-        // Получаем текущее количество этого товара в корзине
-        $existingItem = Cart::getItems()->first(function ($item) use ($product) {
-            return ($item->product_id ?? $item->buyable->id) === $product->id;
-        });
-        $currentQuantityInCart = $existingItem ? $existingItem->quantity : 0;
-
-        // Вычисляем доступное количество
-        $shippingLocationId = $this->resolveShippingLocationId($request);
-        $resolvedStock = $this->stockAvailabilityService->resolveAvailableStock($product, $shippingLocationId);
-        $availableQuantity = $this->calculateAvailableQuantity(
-            $product,
-            $requestedQuantity,
-            $currentQuantityInCart,
-            $resolvedStock
-        );
-
-        // Если доступное количество = 0, возвращаем ошибку
-        if ($availableQuantity <= 0) {
-            return response()->json([
-                'message' => 'Товар недоступен для заказа',
-                'product_name' => $product->name,
-                'stock' => $resolvedStock,
-                'backorder' => $product->backorder ?? false,
-            ], 422);
+        try {
+            $result = $this->addToCart->execute(
+                $product,
+                $validated['quantity'] ?? 1,
+                $this->resolveShippingLocationId($request),
+            );
+        } catch (CartProductUnavailableException $e) {
+            return $this->unavailableResponse($product, $e);
         }
 
-        // Если запрошено больше доступного, корректируем
-        $finalQuantity = min($availableQuantity, $requestedQuantity);
-
-        // Если товар уже есть в корзине, удаляем его перед добавлением с новым количеством
-        if ($existingItem) {
-            Cart::removeItem($existingItem);
-            // Добавляем с общим количеством (текущее + новое)
-            $newQuantity = $currentQuantityInCart + $finalQuantity;
-            $cartItem = Cart::addItem($product, $newQuantity);
-            $message = "Количество обновлено. Добавлено {$finalQuantity} шт. (всего {$newQuantity} шт.)";
-        } else {
-            $cartItem = Cart::addItem($product, $finalQuantity);
-            $message = 'Товар добавлен в корзину';
-        }
-
-        // Если количество было скорректировано, сообщаем об этом
-        if ($finalQuantity < $requestedQuantity) {
-            $reason = $finalQuantity >= 100
-                ? 'максимальное количество в одном заказе - 100 шт.'
-                : ($resolvedStock !== null && $resolvedStock < $requestedQuantity
-                    ? "доступно только {$resolvedStock} шт. на складе"
-                    : '');
-
-            $message .= $reason ? " (запрошено {$requestedQuantity}, {$reason})" : '';
-        }
+        $message = $result->previous > 0
+            ? "Количество обновлено. Добавлено {$result->applied} шт. (всего {$result->item->quantity} шт.)"
+            : 'Товар добавлен в корзину';
 
         return response()->json([
-            'item' => new CartItemResource($cartItem),
-            'message' => $message,
-            'requested_quantity' => $requestedQuantity,
-            'added_quantity' => $finalQuantity,
-            'was_adjusted' => $finalQuantity < $requestedQuantity,
+            'item' => new CartItemResource($result->item),
+            'message' => $message . $result->reasonMessage(),
+            'requested_quantity' => $result->requested,
+            'added_quantity' => $result->applied,
+            'was_adjusted' => $result->wasAdjusted(),
+            'limit_reason' => $result->reason?->value,
         ], 201);
-    }
-
-    /**
-     * Вычислить доступное количество товара с учетом остатков и лимитов
-     */
-    protected function calculateAvailableQuantity(
-        Product $product,
-        int $requestedQuantity,
-        int $currentQuantityInCart = 0,
-        ?int $resolvedStock = null
-    ): int {
-        // Максимальное количество в одном заказе
-        $maxPerOrder = 100;
-
-        // Максимум, который можно добавить с учетом лимита
-        $maxCanAdd = $maxPerOrder - $currentQuantityInCart;
-
-        // Если уже достигнут лимит в корзине
-        if ($maxCanAdd <= 0) {
-            return 0;
-        }
-
-        // Если товар не имеет учета остатков (stock = null), ограничиваем только лимитом
-        if ($resolvedStock === null) {
-            return min($requestedQuantity, $maxCanAdd);
-        }
-
-        // Если товар позволяет backorder, ограничиваем только лимитом
-        if ($product->backorder) {
-            return min($requestedQuantity, $maxCanAdd);
-        }
-
-        // Если товар имеет учет остатков и не позволяет backorder
-        // учитываем уже добавленное в корзину количество
-        $availableStock = max(0, $resolvedStock - $currentQuantityInCart);
-
-        // Доступное количество = минимум из:
-        // - запрошенного количества
-        // - остатка на складе
-        // - лимита на заказ (100 - уже в корзине)
-        return min($requestedQuantity, $availableStock, $maxCanAdd);
     }
 
     /**
@@ -356,6 +290,8 @@ class CartController extends Controller
             'variation_attributes' => 'sometimes|array',
             'variation_attributes.*.attribute_slug' => 'required_with:variation_attributes|string',
             'variation_attributes.*.value_slug' => 'required_with:variation_attributes|string',
+            'color_options' => 'sometimes|array',
+            'color_options.*' => 'string',
         ]);
         $itemId = (int) $itemId;
 
@@ -376,12 +312,13 @@ class CartController extends Controller
         }
 
         $variationAttributes = $validated['variation_attributes'] ?? [];
-        if ($parentProduct->isVariable() && !empty($variationAttributes)) {
+        $colorOptions = ProductVariantSelector::colorSelection($validated['color_options'] ?? []);
+        if ($parentProduct->isVariable() && (!empty($variationAttributes) || $colorOptions !== [])) {
             $attrs = [];
             foreach ($variationAttributes as $va) {
                 $attrs[$va['attribute_slug']] = $va['value_slug'];
             }
-            $variant = $parentProduct->getVariantByVariationAttributes($attrs);
+            $variant = $this->variantSelector->variant($parentProduct, $attrs, $colorOptions);
             if (!$variant) {
                 return response()->json([
                     'message' => 'Вариация товара не найдена. Проверьте выбранные параметры.',
@@ -392,52 +329,37 @@ class CartController extends Controller
             $product = $variant;
         }
 
-        $requestedQuantity = $validated['quantity'];
-        $shippingLocationId = $this->resolveShippingLocationId($request);
-        $resolvedStock = $this->stockAvailabilityService->resolveAvailableStock($product, $shippingLocationId);
-
-        // Вычисляем доступное количество (текущее количество в корзине = 0, так как мы его удалим)
-        $availableQuantity = $this->calculateAvailableQuantity($product, $requestedQuantity, 0, $resolvedStock);
-
-        // Если доступное количество = 0, возвращаем ошибку
-        if ($availableQuantity <= 0) {
-            return response()->json([
-                'message' => 'Товар недоступен для заказа',
-                'product_name' => $product->name,
-                'stock' => $resolvedStock,
-                'backorder' => $product->backorder ?? false,
-            ], 422);
-        }
-
-        // Корректируем количество
-        $finalQuantity = min($availableQuantity, $requestedQuantity);
-
-        // Удаляем старый элемент
-        Cart::removeItem($item);
-
-        // Добавляем с новым количеством (и новой вариацией, если изменилась)
-        $updatedItem = Cart::addItem($product, $finalQuantity);
-
-        $message = 'Товар обновлен';
-
-        // Если количество было скорректировано, сообщаем об этом
-        if ($finalQuantity < $requestedQuantity) {
-            $reason = $finalQuantity >= 100
-                ? 'максимальное количество в одном заказе - 100 шт.'
-                : ($resolvedStock !== null && $resolvedStock < $requestedQuantity
-                    ? "доступно только {$resolvedStock} шт. на складе"
-                    : '');
-
-            $message .= $reason ? " (запрошено {$requestedQuantity}, {$reason})" : '';
+        try {
+            $result = $this->updateCartItemQuantity->execute(
+                $item,
+                $product,
+                $validated['quantity'],
+                $this->resolveShippingLocationId($request),
+            );
+        } catch (CartItemNotFoundException $e) {
+            return response()->json(['message' => $e->getMessage()], 404);
+        } catch (CartProductUnavailableException $e) {
+            return $this->unavailableResponse($product, $e);
         }
 
         return response()->json([
-            'item' => new CartItemResource($updatedItem),
-            'message' => $message,
-            'requested_quantity' => $requestedQuantity,
-            'updated_quantity' => $finalQuantity,
-            'was_adjusted' => $finalQuantity < $requestedQuantity,
+            'item' => new CartItemResource($result->item),
+            'message' => 'Товар обновлен' . $result->reasonMessage(),
+            'requested_quantity' => $result->requested,
+            'updated_quantity' => $result->applied,
+            'was_adjusted' => $result->wasAdjusted(),
+            'limit_reason' => $result->reason?->value,
         ]);
+    }
+
+    protected function unavailableResponse(Product $product, CartProductUnavailableException $e): JsonResponse
+    {
+        return response()->json([
+            'message' => $e->getMessage(),
+            'product_name' => $product->name,
+            'stock' => $e->stock,
+            'backorder' => $product->backorder ?? false,
+        ], 422);
     }
 
     /**
@@ -457,7 +379,10 @@ class CartController extends Controller
             return response()->json(['message' => 'Товар не найден в корзине'], 404);
         }
 
-        Cart::removeItem($item);
+        DB::transaction(function () use ($item): void {
+            Cart::removeItem($item);
+            app(\App\Services\Product\CartFulfillment::class)->reserveCart();
+        }, 3);
 
         return response()->json([
             'message' => 'Товар удален из корзины',
@@ -470,6 +395,7 @@ class CartController extends Controller
     public function clear(Request $request): JsonResponse
     {
         Cart::clear();
+        app(\App\Services\Inventory\CartStockReservations::class)->release();
 
         return response()->json([
             'message' => 'Корзина очищена',

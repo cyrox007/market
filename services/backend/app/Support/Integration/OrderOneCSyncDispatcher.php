@@ -14,8 +14,7 @@ final class OrderOneCSyncDispatcher
 {
     public static function isEnabled(): bool
     {
-        return (bool) (config('services.integration_1c.enabled', false)
-            || config('services.onec.enabled', false));
+        return (bool) config('services.integration_1c.enabled', false);
     }
 
     public static function dispatch(Order|int $order): void
@@ -25,10 +24,26 @@ final class OrderOneCSyncDispatcher
         }
 
         $orderId = $order instanceof Order ? (int) $order->id : $order;
+        $record = $order instanceof Order ? $order : Order::find($orderId);
+        if ($record?->cooling_until && ($record->status === 'manager_processing'
+            || now()->lt($record->cooling_until) || ($record->status === 'cancelled' && ! $record->integration_sent_at))) {
+            return;
+        }
         if ($orderId <= 0) {
             return;
         }
 
-        SyncOrderTo1CJob::dispatch($orderId);
+        $record?->update(['integration_state' => 'queued']);
+        $auditContext = \App\Services\Audit\AuditExecutionContext::capture('integration');
+        \Illuminate\Support\Facades\DB::afterCommit(function () use ($orderId, $auditContext): void {
+            try {
+                $pending = SyncOrderTo1CJob::dispatch($orderId, $auditContext);
+                unset($pending); // Execute PendingDispatch inside this catch, including unique-job locking.
+            }
+            catch (\Throwable $error) {
+                Order::whereKey($orderId)->update(['integration_state' => 'failed']);
+                report($error);
+            }
+        });
     }
 }

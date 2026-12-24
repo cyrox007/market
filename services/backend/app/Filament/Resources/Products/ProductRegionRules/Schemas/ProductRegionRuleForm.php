@@ -24,8 +24,8 @@ class ProductRegionRuleForm
                             ->searchable()
                             ->preload()
                             ->getOptionLabelFromRecordUsing(fn (Product $record): string => $record->name . ' (SKU: ' . $record->sku . ')')
-                            ->nullable()
-                            ->helperText('Выберите товар. Если не указан, правило применяется ко всем товарам.')
+                            ->required()
+                            ->helperText('Региональная настройка конкретного товара. Для всех товаров, категорий и покупателей используйте раздел «Цены и акции».')
                             ->reactive()
                             ->afterStateUpdated(fn ($set) => $set('variant_id', null)),
 
@@ -133,13 +133,6 @@ class ProductRegionRuleForm
                             ->default(false)
                             ->helperText('Если включено, товар будет скрыт в выбранной локации и всех её дочерних локациях. По умолчанию все товары показываются.')
                             ->columnSpanFull(),
-
-                        TextInput::make('delivery_days_override')
-                            ->label('Срок доставки (дни)')
-                            ->numeric()
-                            ->minValue(1)
-                            ->helperText('Переопределение срока доставки для выбранной локации (в днях)')
-                            ->nullable(),
                     ])
                     ->columns(2)
                     ->collapsible(),

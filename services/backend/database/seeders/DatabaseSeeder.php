@@ -59,7 +59,7 @@ class DatabaseSeeder extends Seeder
         // Заполняем каталог мебельными категориями и товарами
         $this->call(FurnitureCatalogSeeder::class);
 
-        // Атрибуты (Цвет, Размер, Комплект) с is_use_in_variations — до сидера вариаций
+        // Атрибуты (Размер, Комплект) с is_use_in_variations — до сидера вариаций
         $this->call(ProductAttributesSeeder::class);
 
         // Добавляем атрибуты вариаций категориям (для демо)
@@ -77,14 +77,14 @@ class DatabaseSeeder extends Seeder
         // Заполняем подборки товаров
         $this->call(ProductCollectionSeeder::class);
 
-        // Заполняем блоки фич и доставки
-        $this->call(ProductBlocksSeeder::class);
-
         // Заполняем магазины демо данными
         $this->call(StoresSeeder::class);
 
-        // Заполняем идеи для интерьера с точками
-        $this->call(InteriorIdeasSeeder::class);
+        // Демо-контент двух слайдеров главной нужен фронтенду в local/testing.
+        // На production/staging его можно добавить вручную из админки или отдельным seeder.
+        if (app()->environment(['local', 'testing'])) {
+            $this->call(SliderDemoSeeder::class);
+        }
 
         // Создаем роли и разрешения
         $this->call(RolesAndPermissionsSeeder::class);

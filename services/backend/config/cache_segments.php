@@ -25,4 +25,9 @@ return [
 
     /** Включить предпрогрев по расписанию (если есть scheduler) */
     'warm_schedule' => env('CACHE_WARM_SCHEDULE', true),
+
+    // Ограничиваем прогрев первой страницы и фасетов популярными категориями.
+    'warm_category_limit' => (int) env('CACHE_WARM_CATEGORY_LIMIT', 3),
+    // Без города прогреваем всегда; дополнительные контексты задаются JSON-массивом.
+    'warm_location_contexts' => env('CACHE_WARM_LOCATION_CONTEXTS', '[]'),
 ];

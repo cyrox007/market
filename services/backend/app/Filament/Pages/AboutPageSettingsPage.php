@@ -32,7 +32,16 @@ class AboutPageSettingsPage extends Page implements HasForms
 
     protected static string|UnitEnum|null $navigationGroup = 'Контент';
 
-    protected static ?int $navigationSort = 3;
+    protected static ?int $navigationSort = 40;
+
+    /**
+     * Legacy duplicate of AboutPageResource, which edits the same singleton.
+     * Keep the existing route for bookmarks, but show only one editor in the menu.
+     */
+    public static function shouldRegisterNavigation(): bool
+    {
+        return false;
+    }
 
     public ?array $data = [];
 

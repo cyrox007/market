@@ -29,7 +29,14 @@
     <script>
         window.onload = function() {
             const ui = SwaggerUIBundle({
-                url: "/api-docs/openapi.json",
+                url: "/api-docs/openapi.json?v=20261217",
+                requestInterceptor: function(request) {
+                    const url = new URL(request.url, window.location.href);
+                    if (url.origin === window.location.origin && url.pathname === '/api-docs/openapi.json') {
+                        request.cache = 'no-store';
+                    }
+                    return request;
+                },
                 dom_id: '#swagger-ui',
                 deepLinking: true,
                 presets: [

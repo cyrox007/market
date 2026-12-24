@@ -1,0 +1,825 @@
+name: Activity audit MySQL
+
+on:
+  pull_request:
+    paths:
+      - 'services/backend/**'
+      - '.github/workflows/activity-audit-mysql.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'services/backend/**'
+      - '.github/workflows/activity-audit-mysql.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit-mysql:
+    runs-on: ubuntu-latest
+    # Полный профиль включает новый N04 SMTP/worker и прежние HTTP-замеры N02.
+    # Бюджет задания, не тайм-ауты проверяемых запросов.
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Verify isolated database
+        run: php -r '$pdo=new PDO("mysql:host=127.0.0.1;dbname=activity_audit_ci","audit_test","audit_test"); echo $pdo->query("SELECT VERSION()")->fetchColumn(), PHP_EOL;'
+      - name: Audit feature tests on MySQL
+        run: vendor/bin/phpunit tests/Feature/Admin/ActivityAuditTest.php
+      - name: Цены каталога и оформления заказа на MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Pricing/VisualPricingTest.php
+          vendor/bin/phpunit tests/Feature/Api/ProductProgressiveLoadingTest.php
+      - name: Версии составных форм ТП и комплектов на MySQL
+        run: |
+          php artisan migrate:fresh --force
+          set -o pipefail
+          php tests/Manual/ProductAggregateMysqlRace.php | tee /tmp/product-aggregate-mysql.log
+          grep -Fxq P257_MYSQL_RACE_PASS /tmp/product-aggregate-mysql.log
+          vendor/bin/phpunit tests/Feature/Admin/ProductVariantGroupAdminActionsTest.php
+          vendor/bin/phpunit tests/Feature/Admin/BundleCompositionFormTest.php
+          vendor/bin/phpunit tests/Feature/Shipping/SellableBundleCheckoutTest.php
+          vendor/bin/phpunit tests/Feature/Shipping/BundlePricingTest.php
+      - name: Upload aggregate MySQL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: product-aggregate-mysql
+          path: /tmp/product-aggregate-mysql.log
+          if-no-files-found: ignore
+      - name: 1C permissions migration and order acknowledgement on MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
+          vendor/bin/phpunit tests/Feature/Api/OneCOrderStatusUpdateTest.php
+          vendor/bin/phpunit tests/Feature/Api/OneCOrdersReadTest.php
+      - name: Служебные уведомления на MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php --exclude-group n06
+          vendor/bin/phpunit tests/Feature/Services/StaffMailDeliveryTest.php
+          vendor/bin/phpunit tests/Feature/Admin/StaffNotificationPreferencesTest.php
+          vendor/bin/phpunit tests/Feature/Services/StaffNotificationInboxTest.php
+          vendor/bin/phpunit tests/Feature/Services/NewOrderStaffNotificationTest.php
+          vendor/bin/phpunit tests/Feature/Shipping/PilotCheckoutLifecycleTest.php
+          if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then
+            echo "Expected isolated MySQL CI services" >&2
+            exit 1
+          fi
+          php artisan migrate:fresh --force
+          set -o pipefail
+          export STAFF_MAIL_SMOKE=1
+          export STAFF_MAIL_SMOKE_CAPTURE="$(mktemp "$RUNNER_TEMP/n04-mail-capture.XXXXXX")"
+          export STAFF_SUBSCRIPTION_SMTP_BARRIER="$RUNNER_TEMP/n05r01-smtp"
+          ready="$STAFF_MAIL_SMOKE_CAPTURE.ready"
+          python3 tests/Manual/staff-mail-smtp-sink.py "$STAFF_MAIL_SMOKE_CAPTURE" "$ready" &
+          smtp_pid=$!
+          trap 'kill "$smtp_pid" 2>/dev/null || true; rm -f "$STAFF_MAIL_SMOKE_CAPTURE" "$ready"' EXIT
+          for attempt in {1..100}; do
+            [[ -s "$ready" ]] && break
+            kill -0 "$smtp_pid"
+            sleep 0.1
+          done
+          test -s "$ready"
+          race_log=$(mktemp)
+          php tests/Manual/StaffNotificationsMysqlRace.php | tee "$race_log"
+          grep -Fxq N01_MYSQL_RACE_PASS "$race_log"
+          grep -Fxq N04_SMTP_MYSQL_RACE_PASS "$race_log"
+          grep -Fxq N05_MYSQL_PREFERENCES_PASS "$race_log"
+          php artisan migrate:fresh --force
+          : > "$STAFF_MAIL_SMOKE_CAPTURE"
+          php tests/Manual/StaffSubscriptionBoundariesMysql.php | tee /tmp/n05-subscription-boundaries.log
+          grep -Fxq N05_R01_MYSQL_BOUNDARIES_PASS /tmp/n05-subscription-boundaries.log
+          php artisan migrate:fresh --force
+          php tests/Manual/StaffSubscriptionClockMysqlRace.php | tee /tmp/n05-subscription-clock.log
+          grep -Fxq N05_SUBSCRIPTION_CLOCK_MYSQL_PASS /tmp/n05-subscription-clock.log
+
+      - name: Upload N05 subscription race evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-subscription-boundaries
+          path: |
+            /tmp/n05-subscription-boundaries.log
+            /tmp/n05-subscription-clock.log
+          if-no-files-found: ignore
+
+      - name: Профиль истории и счётчика уведомлений на MySQL
+        run: |
+          set -euo pipefail
+          if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then
+            echo "Expected isolated MySQL CI services" >&2
+            exit 1
+          fi
+          php artisan migrate:fresh --force
+          rm -f /tmp/staff-notification-inbox-mysql.json
+          php tests/Manual/StaffNotificationInboxMysqlProfile.php
+          test -s /tmp/staff-notification-inbox-mysql.json
+          php -r '$e=json_decode(file_get_contents("/tmp/staff-notification-inbox-mysql.json"), true, 512, JSON_THROW_ON_ERROR); if (array_keys($e["sizes"]) !== [0, 100, 1000, 10000] || count($e["plans"][10000]["unread"]) < 1) { fwrite(STDERR, "Incomplete inbox profile\n"); exit(1); }'
+
+      - name: Upload staff inbox MySQL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-notification-inbox-mysql
+          path: /tmp/staff-notification-inbox-mysql.json
+          if-no-files-found: ignore
+      - name: Регрессия тайм-аутов админки
+        run: |
+          vendor/bin/phpunit tests/Feature/Admin/CatalogCardAttentionTest.php
+          vendor/bin/phpunit tests/Feature/Admin/AdminSessionRecoveryTest.php
+          vendor/bin/phpunit tests/Feature/Admin/EditingPresenceTest.php
+          vendor/bin/phpunit tests/Feature/Api/OneCOrderStatusUpdateTest.php --filter 'test_applies_once_and_records_history_without_echo_to_onec|test_transition_failure_rolls_back_receipt_and_order_status'
+          vendor/bin/phpunit tests/Feature/Api/SberbankReconciliationTest.php --filter 'test_confirmed_bank_kopecks_are_recorded_as_rubles_exactly_once|test_refund_completion_rolls_back_all_writes_on_payment_save_failure'
+      - name: Bounded synthetic audit workload
+        run: php artisan migrate --force && php tests/Manual/ActivityAuditMysqlSmoke.php
+
+      - name: BE-01 isolated catalog HTTP benchmark
+        env:
+          CACHE_STORE: redis
+          REDIS_CLIENT: predis
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: '6379'
+          API_METRICS_ENABLED: 'true'
+          API_METRICS_HEADER_RESPONSE_TIME: 'true'
+          API_METRICS_STORE_ENABLED: 'true'
+          APP_DEBUG: 'false'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/catalog-benchmark
+          # Never run against a deployed database or remote API.
+          php artisan tinker --execute='
+            throw_unless(app()->environment("testing") && config("database.default") === "mysql" && config("database.connections.mysql.host") === "127.0.0.1" && config("database.connections.mysql.database") === "activity_audit_ci" && config("cache.default") === "redis" && config("database.redis.cache.host") === "127.0.0.1", new RuntimeException("Expected isolated CI services"));
+            $category = \App\Models\Product\Category::factory()->create(["name"=>"CI benchmark", "slug"=>"ci-catalog-benchmark"]);
+            for ($i=1; $i<=60; $i++) {
+                $p = \App\Models\Product\Product::factory()->create(["name"=>"CI product ".$i, "slug"=>"ci-product-".$i, "sku"=>"CI-P-".$i, "price"=>1000+$i, "parent_product_id"=>null, "is_variable"=>false]);
+                $p->taxons()->attach($category);
+            }
+            for ($i=1; $i<=10; $i++) {
+                $p = \App\Models\Product\Product::factory()->create(["name"=>"CI group ".$i, "slug"=>"ci-group-".$i, "sku"=>"CI-G-".$i, "is_variable"=>true, "parent_product_id"=>null]);
+                $p->taxons()->attach($category);
+                for ($v=1; $v<=2; $v++) {
+                    \App\Models\Product\Product::factory()->create(["name"=>"CI variant ".$i."-".$v, "slug"=>"ci-variant-".$i."-".$v, "sku"=>"CI-V-".$i."-".$v, "price"=>2000+$i*10+$v, "parent_product_id"=>$p->id, "is_variable"=>false]);
+                }
+            }
+            $regions = [];
+            foreach ([1,2] as $n) {
+                $regions[] = \App\Models\Shipping\ShippingLocation::factory()->create(["name"=>"CI region ".$n, "slug"=>"ci-bench-region-".$n, "type"=>"region", "code"=>(string)(90+$n), "is_active"=>true])->id;
+            }
+            file_put_contents("/tmp/catalog-benchmark/fixture.json", json_encode(["regions"=>$regions,"category"=>$category->slug,"expected_skus"=>80], JSON_THROW_ON_ERROR));
+          '
+          test -s /tmp/catalog-benchmark/fixture.json
+          php artisan serve --host=127.0.0.1 --port=8000 --no-reload >/tmp/catalog-benchmark/server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8000/up >/dev/null
+          python3 - <<'PY'
+          import json, math, pathlib, re, statistics, subprocess, urllib.parse
+          root = pathlib.Path("/tmp/catalog-benchmark")
+          fixture = json.loads((root / "fixture.json").read_text())
+          samples = []
+          expected_ids = None
+
+          def require(condition, message):
+              if not condition:
+                  raise RuntimeError(message)
+
+          def sample(region, phase, cycle):
+              global expected_ids
+              query = urllib.parse.urlencode(dict(category_slug=fixture["category"],
+                  shipping_location_id=region, sort_by="price", sort_order="asc", per_page=20, page=1))
+              body, headers = root / "body.tmp", root / "headers.tmp"
+              output = subprocess.check_output(["curl", "--fail", "--silent", "--show-error",
+                  "--max-time", "30", "-H", "Accept: application/json", "-D", str(headers),
+                  "-o", str(body), "-w", "%{http_code} %{time_starttransfer} %{size_download}",
+                  "http://127.0.0.1:8000/api/v1/products?" + query], text=True)
+              code, ttfb, size = output.split()
+              payload = json.loads(body.read_text())
+              ids = [row["id"] for row in payload["data"]]
+              require(code == "200" and len(ids) == 20 and len(set(ids)) == 20
+                      and payload["meta"]["total"] == fixture["expected_skus"], "Unexpected catalog response")
+              if expected_ids is None:
+                  expected_ids = ids
+              require(ids == expected_ids, "SKU page differs across requests or regions")
+              timing = next((line.split(":", 1)[1].strip() for line in headers.read_text().splitlines()
+                             if line.lower().startswith("server-timing:")), "")
+              stages = dict((name, float(value)) for name, value in
+                            re.findall(r"([a-z_]+);dur=([0-9.]+)", timing))
+              required = {"cold": ("catalog_page_miss", "catalog_cards_miss"),
+                          "cross_region": ("catalog_page_miss", "catalog_cards_hit_or_empty"),
+                          "warm": ("catalog_page_hit", "catalog_cards_hit_or_empty")}[phase]
+              require(all(key in stages for key in required), f"{phase}: unexpected Server-Timing {timing}")
+              require(all(key in stages for key in ("catalog_context", "catalog_query",
+                      "catalog_availability_pricing", "catalog_response")), "Missing stage timings")
+              samples.append(dict(region=region, phase=phase, cycle=cycle, ttfb_ms=float(ttfb)*1000,
+                                  response_bytes=int(size), stages_ms=stages, ids=ids))
+              (root / "samples.json").write_text(json.dumps(samples, indent=2))
+
+          # Alternate the cold region; clear only the disposable CI Redis cache.
+          for cycle in range(40):
+              first, other = fixture["regions"][::1 if cycle % 2 == 0 else -1]
+              subprocess.run(["php", "artisan", "cache:clear"], check=True, stdout=subprocess.DEVNULL)
+              sample(first, "cold", cycle)
+              sample(first, "warm", cycle)
+              sample(other, "cross_region", cycle)
+              sample(other, "warm", cycle)
+
+          def stats(values):
+              ordered = sorted(values)
+              return dict(n=len(ordered), p50=round(statistics.median(ordered), 3),
+                          p95=round(ordered[math.ceil(.95*len(ordered))-1], 3))
+
+          summary = []
+          for region in fixture["regions"]:
+              for phase in ("cold", "cross_region", "warm"):
+                  group = [s for s in samples if s["region"] == region and s["phase"] == phase]
+                  stages = sorted({key for s in group for key in s["stages_ms"]})
+                  summary.append(dict(region=region, phase=phase, ttfb_ms=stats([s["ttfb_ms"] for s in group]),
+                      response_bytes=stats([s["response_bytes"] for s in group]),
+                      stages_ms={key: stats([s["stages_ms"][key] for s in group if key in s["stages_ms"]])
+                                 for key in stages}))
+          report = dict(scope="synthetic CI, loopback HTTP, MySQL 8.4 / Redis 7, not production",
+                        fixture=fixture, summary=summary)
+          (root / "report.json").write_text(json.dumps(report, indent=2))
+          print(json.dumps(report, indent=2))
+          PY
+      - name: Upload BE-01 benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-http-benchmark
+          path: |
+            /tmp/catalog-benchmark/fixture.json
+            /tmp/catalog-benchmark/report.json
+            /tmp/catalog-benchmark/samples.json
+            /tmp/catalog-benchmark/server.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Install PHP-FPM and nginx
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends nginx
+          if ! test -x /usr/sbin/php-fpm8.4; then
+            sudo add-apt-repository --yes ppa:ondrej/php
+            sudo apt-get install -y --no-install-recommends php8.4-fpm php8.4-mysql php8.4-mbstring php8.4-xml php8.4-curl php8.4-intl php8.4-bcmath
+          fi
+          /usr/sbin/php-fpm8.4 -v
+
+      - name: Split catalog acceptance with four PHP-FPM workers
+        env:
+          CACHE_STORE: redis
+          REDIS_CLIENT: predis
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: '6379'
+          API_METRICS_ENABLED: 'true'
+          API_METRICS_HEADER_RESPONSE_TIME: 'true'
+          API_METRICS_STORE_ENABLED: 'true'
+          APP_DEBUG: 'false'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/catalog-split-benchmark
+          php artisan tinker --execute='
+            throw_unless(app()->environment("testing") && config("database.default") === "mysql" && config("database.connections.mysql.host") === "127.0.0.1" && config("database.connections.mysql.database") === "activity_audit_ci" && config("cache.default") === "redis" && config("database.redis.cache.host") === "127.0.0.1", new RuntimeException("Expected isolated CI services"));
+          '
+          root=/tmp/catalog-split-benchmark
+          cat >"$root/fpm.conf" <<EOF
+          [global]
+          pid = $root/fpm.pid
+          error_log = $root/fpm-error.log
+          daemonize = no
+
+          [catalog]
+          listen = $root/php.sock
+          pm = static
+          pm.max_children = 4
+          clear_env = no
+          catch_workers_output = yes
+          php_admin_flag[log_errors] = on
+          php_admin_value[error_log] = $root/php-runtime.log
+          access.log = $root/fpm-access.log
+          access.format = "%p %m %r %s"
+          EOF
+
+          cat >"$root/nginx.conf" <<EOF
+          pid $root/nginx.pid;
+          error_log $root/nginx-error.log;
+          events {}
+          http {
+              access_log off;
+              client_body_temp_path $root/client-body;
+              proxy_temp_path $root/proxy;
+              fastcgi_temp_path $root/fastcgi;
+              uwsgi_temp_path $root/uwsgi;
+              scgi_temp_path $root/scgi;
+              server {
+                  listen 127.0.0.1:8001;
+                  root "$PWD/public";
+                  location / {
+                      include /etc/nginx/fastcgi_params;
+                      fastcgi_param SCRIPT_FILENAME "$PWD/public/index.php";
+                      fastcgi_pass unix:$root/php.sock;
+                  }
+              }
+          }
+          EOF
+
+          /usr/sbin/php-fpm8.4 -y "$root/fpm.conf" -F >"$root/server.log" 2>&1 &
+          fpm_pid=$!
+          trap 'kill "$fpm_pid" 2>/dev/null || true; if test -f "$root/nginx.pid"; then kill "$(cat "$root/nginx.pid")" 2>/dev/null || true; fi' EXIT
+          for attempt in {1..20}; do
+            if test -S "$root/php.sock"; then break; fi
+            sleep 1
+          done
+          test -S "$root/php.sock" || { cat "$root/server.log"; exit 1; }
+          /usr/sbin/nginx -c "$root/nginx.conf" -p "$root"
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8001/up >/dev/null
+          curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8001/api/v1/products/count >/dev/null
+          python3 -m py_compile ../../tools/benchmark/catalog-split-http.py
+          python3 ../../tools/benchmark/catalog-split-http.py \
+            --base-url http://127.0.0.1:8001 \
+            --fixture /tmp/catalog-benchmark/fixture.json \
+            --clear-cache --cycles 10 --vus 10 --iterations 5 \
+            --output-dir /tmp/catalog-split-benchmark
+          python3 - <<'PY'
+          import json
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          from urllib.parse import urlencode
+          from urllib.request import urlopen
+
+          fixture = json.loads(Path("/tmp/catalog-benchmark/fixture.json").read_text())
+
+          def check_count(region):
+              query = urlencode({"category_slug": fixture["category"], "shipping_location_id": region})
+              with urlopen(f"http://127.0.0.1:8001/api/v1/products/count?{query}", timeout=15) as response:
+                  result = json.load(response)
+                  assert response.status == 200 and int(result["total"]) == int(fixture["expected_skus"]), result
+
+          with ThreadPoolExecutor(max_workers=8) as pool:
+              list(pool.map(check_count, fixture["regions"] * 8))
+          PY
+
+          awk '$2 == "GET" && $3 ~ /^\/api\/v1\/products(\/filters|\/count)?(\?|$)/ && $4 == 200 {print $1}' \
+            "$root/fpm-access.log" | sort | uniq -c | tee "$root/fpm-workers.txt"
+          test "$(wc -l < "$root/fpm-workers.txt")" -eq 4
+          # FPM wraps PHP stderr in WARNING, including vendor deprecation notices.
+          # Keep the complete logs, but gate on runtime failures.
+          if grep -E 'ERROR:|ALERT:|WARNING:|\[error\]|\[crit\]|\[alert\]|\[emerg\]' \
+              "$root/fpm-error.log" "$root/nginx-error.log" |
+              grep -vE 'WARNING: \[pool catalog\] child [0-9]+ said into stderr: "NOTICE: PHP message: PHP Deprecated:'; then
+            exit 1
+          fi
+          if test -f "$root/php-runtime.log" && grep -E 'PHP (Fatal error|Parse error|Warning):' "$root/php-runtime.log"; then
+            exit 1
+          fi
+          if awk '$4 >= 500 { print; failed=1 } END { exit !failed }' "$root/fpm-access.log"; then
+            exit 1
+          fi
+      - name: Upload split catalog benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-split-http-benchmark
+          path: |
+            /tmp/catalog-split-benchmark/report.json
+            /tmp/catalog-split-benchmark/samples.json
+            /tmp/catalog-split-benchmark/server.log
+            /tmp/catalog-split-benchmark/fpm-*.log
+            /tmp/catalog-split-benchmark/nginx-error.log
+            /tmp/catalog-split-benchmark/php-runtime.log
+            /tmp/catalog-split-benchmark/fpm-workers.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  staff-inbox-http-profile:
+    # Не смешиваем исторический N02 HTTP before/after с длинным общим
+    # MySQL job: дважды достигнут его общий дедлайн при работающем стенде.
+    # Тот же сравнительный сценарий, всё ещё обязателен на PR и develop.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - run: php artisan migrate:fresh --force
+
+      - name: Сравнение HTTP-счётчика N02 до и после
+        env:
+          STAFF_INBOX_HTTP_PROFILE: '1'
+          APP_URL: http://127.0.0.1:19847
+          CACHE_STORE: database
+          SESSION_DRIVER: database
+          SESSION_BLOCK_STORE: database
+          SESSION_SECURE_COOKIE: 'false'
+          APP_DEBUG: 'false'
+        run: |
+          set -euo pipefail
+          if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then
+            echo "Expected isolated MySQL CI services" >&2
+            exit 1
+          fi
+          base=ed4a9b0cfed28cc579e8f4454cfdf9fb0b3b3abf
+          git fetch --no-tags --depth=1 origin "$base"
+          test "$(git rev-parse FETCH_HEAD)" = "$base"
+          root=$(mktemp -d)
+          output=/tmp/staff-inbox-http-profile
+          mkdir -p "$output"
+          chmod 700 "$root"
+          controller=app/Http/Controllers/Admin/StaffNotificationCountController.php
+          inbox=app/Services/StaffNotifications/StaffNotificationInbox.php
+          cp "$controller" "$root/controller.after"
+          cp "$inbox" "$root/inbox.after"
+          server_pid=
+          server_phase=
+          server_state() {
+            local phase=$1 event=$2 pid=$3 log="$root/server-$1.log" owner_pids=unavailable
+            if command -v ss >/dev/null 2>&1; then
+              owner_pids=$(ss -H -ltnp 'sport = :19847' | { grep -oE 'pid=[0-9]+' || true; } | sort -u | paste -sd, -) || owner_pids=unavailable
+            fi
+            printf 'N02 HTTP fixture phase=%s event=%s pid=%s listener_owners=%s\n' \
+              "$phase" "$event" "$pid" "${owner_pids:-none-visible}"
+            ps -eo pid=,pgid=,stat= | awk -v group="$pid" '$2 == group { printf "  process pid=%s state=%s\n", $1, $3 }' || true
+            if [[ -f "$log" ]]; then
+              awk '
+                /Development Server .* started/ { started++ }
+                /Failed to listen/ { bind_failure++ }
+                /Address already in use/ { address_in_use++ }
+                /Fatal error/ { fatal++ }
+                END { printf "  started=%d bind_failure=%d address_in_use=%d fatal=%d\n", started, bind_failure, address_in_use, fatal }
+              ' "$log" || true
+            fi
+          }
+          stop_server() {
+            if [[ -n "$server_pid" ]]; then
+              kill -- "-$server_pid" 2>/dev/null || true
+              wait "$server_pid" 2>/dev/null || true
+              server_state "$server_phase" stopped "$server_pid"
+              server_pid=
+            fi
+          }
+          clean() {
+            stop_server
+            cp "$root/controller.after" "$controller"
+            cp "$root/inbox.after" "$inbox"
+            rm -rf "$root"
+          }
+          trap clean EXIT
+          fixture=tests/Manual/StaffNotificationInboxHttpFixture.php
+          (umask 077; php "$fixture" seed > "$root/fixture.json")
+          test -s "$root/fixture.json"
+          step() {
+            local phase=$1
+            setsid env PHP_CLI_SERVER_WORKERS=12 php -d opcache.enable_cli=0 \
+              -S 127.0.0.1:19847 "$fixture" > "$root/server-$phase.log" 2>&1 &
+            server_pid=$!
+            server_phase=$phase
+            printf 'N02 HTTP fixture phase=%s event=readiness_start pid=%s\n' "$phase" "$server_pid"
+            local status
+            if curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:19847/up >/dev/null; then
+              server_state "$phase" ready "$server_pid"
+            else
+              status=$?
+              server_state "$phase" "readiness_failed_$status" "$server_pid"
+              return "$status"
+            fi
+            python3 tests/Manual/staff-notification-inbox-http-profile.py "$root/fixture.json" "$output/$phase.json"
+            printf 'N02 HTTP fixture phase=%s event=measurements_complete\n' "$phase"
+            stop_server
+          }
+          git show "$base:services/backend/$controller" > "$controller"
+          git show "$base:services/backend/$inbox" > "$inbox"
+          step before
+          cp "$root/controller.after" "$controller"
+          cp "$root/inbox.after" "$inbox"
+          step after
+          git diff --exit-code -- "$controller" "$inbox"
+          python3 - "$output" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          for filename in ("before.json", "after.json"):
+              print(filename)
+              print(json.dumps(json.loads((root / filename).read_text()), ensure_ascii=False))
+          PY
+
+      - name: Upload staff inbox HTTP evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-notification-inbox-http
+          path: /tmp/staff-inbox-http-profile/*.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  n03-checkout-profile:
+    # Тяжёлый сравнительный профиль конкретного среза; функциональные тесты выше
+    # остаются обязательными и для следующих веток, и после интеграции.
+    if: github.event_name == 'pull_request' && (github.head_ref == 'feature/n03-new-order-staff-notifications' || github.head_ref == 'feature/n05-staff-notification-preferences')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref == 'feature/n05-staff-notification-preferences' && '1cd84aed19b5f9aefc782f691a60dbf554831a88' || 'c40b9d3178849be98ccc504d4c443f1d49ad3fa8' }}
+          path: .n03-baseline
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - name: Один сценарий checkout на двух точных SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/n03-checkout
+          git rev-parse HEAD > /tmp/n03-checkout/after.sha
+          git -C .n03-baseline rev-parse HEAD > /tmp/n03-checkout/before.sha
+          if [[ "${GITHUB_HEAD_REF:-}" == feature/n05-staff-notification-preferences ]]; then
+            export N05_PROFILE=1
+            for file in tests/Manual/StaffSubscriptionBoundariesMysql.php tests/Manual/StaffSubscriptionClockMysqlRace.php; do
+              cp "services/backend/$file" ".n03-baseline/services/backend/$file"
+            done
+          fi
+          for file in tests/Feature/Shipping/PilotCheckoutLifecycleTest.php tests/Manual/N03CheckoutProfileTest.php; do
+            cp "services/backend/$file" ".n03-baseline/services/backend/$file"
+          done
+          for variant in before after; do
+            dir=services/backend
+            if [[ "$variant" = before ]]; then dir=".n03-baseline/$dir"; fi
+            (
+              cd "$dir"
+              composer install --no-interaction --prefer-dist --no-progress
+              cp .env.example .env
+              php artisan key:generate
+              if [[ "${N05_PROFILE:-}" == 1 && "$variant" == before ]]; then
+                php artisan migrate:fresh --force
+                STAFF_MAIL_SMOKE=1 php tests/Manual/StaffSubscriptionBoundariesMysql.php --baseline | tee /tmp/n03-checkout/n05-r01-baseline.log
+                grep -Fxq N05_R01_BASELINE_REPRODUCED /tmp/n03-checkout/n05-r01-baseline.log
+                php artisan migrate:fresh --force
+                php tests/Manual/StaffSubscriptionClockMysqlRace.php --baseline | tee /tmp/n03-checkout/n05-r02-baseline.log
+                grep -Fxq N05_R02_LEGACY_BASELINE_REPRODUCED /tmp/n03-checkout/n05-r02-baseline.log
+              fi
+              export N03_PROFILE_VARIANT="$variant"
+              export N03_PROFILE_OUTPUT="/tmp/n03-checkout/$variant.ndjson"
+              vendor/bin/phpunit tests/Manual/N03CheckoutProfileTest.php --filter test_profile_checkout
+              test -s "$N03_PROFILE_OUTPUT"
+            )
+          done
+          python3 - <<'PY'
+          import json, pathlib, statistics
+          root = pathlib.Path('/tmp/n03-checkout')
+          result = {}
+          for variant in ['before', 'after']:
+              rows = [json.loads(x) for x in (root / f'{variant}.ndjson').read_text().splitlines()]
+              assert len(rows) == 12
+              result[variant] = {'sha': (root / f'{variant}.sha').read_text().strip(), 'sizes': {}}
+              for size in [0,1,4,10]:
+                  group = [x for x in rows if x['recipients'] == size]
+                  assert len(group) == 3
+                  keys = ['checkout_ms','checkout_sql','transaction_ms','processing_ms','processing_sql','recipient_sql','processing_transaction_ms','checkout_preference_sql','checkout_shared_user_locks','preference_sql','shared_user_locks']
+                  result[variant]['sizes'][size] = {
+                      key: None if group[0][key] is None else {
+                          'median': statistics.median(x[key] for x in group),
+                          'min': min(x[key] for x in group), 'max': max(x[key] for x in group),
+                      } for key in keys
+                  }
+          (root / 'summary.json').write_text(json.dumps(result, indent=2))
+          print(json.dumps(result, indent=2))
+          PY
+      - name: Upload N03 checkout evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: n03-checkout-profile
+          path: /tmp/n03-checkout/
+          if-no-files-found: ignore
+
+
+  staff-notification-reliability:
+    # Независимый стенд N06: реальные worker/broker/SMTP, без удлинения
+    # старого общего MySQL job или тайм-аутов прикладных запросов.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: database
+      CACHE_PREFIX: 'n06-recovery:'
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: database
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo, redis
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Реальные N06 worker, broker, lease и SMTP
+        run: |
+          set -euo pipefail
+          if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then
+            echo "Expected isolated MySQL CI services" >&2
+            exit 1
+          fi
+          php artisan migrate:fresh --force
+          export STAFF_MAIL_SMOKE=1
+          export STAFF_N06_RECOVERY_SMOKE=1
+          export STAFF_N06_BACKLOG_LOG=/tmp/n06-backlog.log
+          export STAFF_MAIL_SMOKE_CAPTURE="$(mktemp "$RUNNER_TEMP/n06-mail-capture.XXXXXX")"
+          export STAFF_SUBSCRIPTION_SMTP_BARRIER="$RUNNER_TEMP/n06-smtp-barrier"
+          export STAFF_N06_SMTP_MODE="$RUNNER_TEMP/n06-smtp-mode"
+          ready="$STAFF_MAIL_SMOKE_CAPTURE.ready"
+          python3 tests/Manual/staff-mail-smtp-sink.py "$STAFF_MAIL_SMOKE_CAPTURE" "$ready" &
+          smtp_pid=$!
+          trap 'kill "$smtp_pid" 2>/dev/null || true; rm -f "$STAFF_MAIL_SMOKE_CAPTURE" "$ready" "$STAFF_N06_SMTP_MODE"' EXIT
+          for attempt in {1..100}; do
+            [[ -s "$ready" ]] && break
+            kill -0 "$smtp_pid"
+            sleep 0.1
+          done
+          test -s "$ready"
+          # Исходный дефект воспроизводится тем же тестом на принятых файлах,
+          # только в изолированном CI checkout. Затем возвращаем текущие файлы.
+          if [[ "${GITHUB_HEAD_REF:-}" == feature/n06-staff-notification-reliability || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+            baseline=8ec87bf9a01a4891b0bedc1b7f6d6190731a42b0
+            git fetch --no-tags --depth=1 origin "$baseline"
+            (
+              paths=(app/Services/StaffNotifications/StaffNotifications.php app/Console/Commands/RecoverStaffNotifications.php app/Services/StaffNotifications/StaffNotificationRecoveryStatus.php)
+              trap 'git restore --source=HEAD -- "${paths[@]}"' EXIT
+              for path in "${paths[@]}"; do git show "$baseline:services/backend/$path" > "$path"; done
+              php tests/Manual/StaffNotificationRecoveryMysql.php --baseline | tee /tmp/n06-r01-baseline.log
+              grep -Fxq N06_R01_BASELINE_FALSE_SUCCESS /tmp/n06-r01-baseline.log
+            )
+            php artisan migrate:fresh --force
+          fi
+          php tests/Manual/StaffNotificationRecoveryMysql.php | tee /tmp/n06-recovery.log
+          grep -Fxq N06_MYSQL_RECOVERY_PASS /tmp/n06-recovery.log
+          grep -Fxq N06_R01_MYSQL_REDIS_PASS /tmp/n06-recovery.log
+          grep -Fxq N06_R01_REDIS_CACHE_PASS /tmp/n06-recovery.log
+          grep -Fxq N06_R02_CONCURRENT_DB_PASS /tmp/n06-recovery.log
+      - name: N06 профиль 100/10000/100000 записей диагностики
+        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feature/n06-staff-notification-reliability'
+        run: |
+          set -euo pipefail
+          php artisan migrate:fresh --force
+          php tests/Manual/StaffNotificationDiagnosticsMysqlProfile.php | tee /tmp/n06-diagnostic-profile.ndjson
+          grep -Fxq N06_DIAGNOSTICS_PROFILE_PASS /tmp/n06-diagnostic-profile.ndjson
+      - name: Проверки N06 CLI и админки на MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php --group n06
+          vendor/bin/phpunit tests/Feature/Admin/StaffNotificationDiagnosticsTest.php
+          vendor/bin/phpunit tests/Feature/Services/StaffRecoveryStatusTest.php
+      - name: Upload N06 isolation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-notification-reliability
+          path: |
+            /tmp/n06-recovery.log
+            /tmp/n06-r01-baseline.log
+            /tmp/n06-backlog.log
+            /tmp/n06-diagnostic-profile.ndjson
+          if-no-files-found: ignore

@@ -37,48 +37,39 @@ class Category extends VaniloTaxon implements PageableContract, HasMedia
         parent::boot();
 
         static::bootCacheable();
+        static::saving(function (self $category): void {
+            if ($category->isDirty('regional_text_template') && filled($category->regional_text_template)) {
+                preg_match_all('/\{([a-z_]+)\}/', $category->regional_text_template, $tokens);
+                if (mb_strlen($category->regional_text_template) > 2000 || array_diff($tokens[1], ['category_name', 'city', 'delivery_cities_count'])) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['regional_text_template' => 'Допустимы только {category_name}, {city}, {delivery_cities_count}, не более 2000 символов.']);
+                }
+            }
+        });
+
+        // Ограничиваем модель своей таксономией (Category → продуктовая, Room → комнаты),
+        // иначе вторая таксономия «протекает» в запросы каталога.
+        static::addGlobalScope('taxonomy', function (Builder $query) {
+            $query->where($query->getModel()->getTable() . '.taxonomy_id', static::taxonomyIdForCurrentClass());
+        });
 
         // Автоматически устанавливаем taxonomy_id при создании категории
         static::creating(function ($category) {
             if (empty($category->taxonomy_id)) {
-                $category->taxonomy_id = static::getDefaultTaxonomyId();
+                $category->taxonomy_id = static::taxonomyIdForCurrentClass();
             }
         });
 
         // Также устанавливаем при обновлении, если taxonomy_id был удален
         static::updating(function ($category) {
             if (empty($category->taxonomy_id)) {
-                $category->taxonomy_id = static::getDefaultTaxonomyId();
+                $category->taxonomy_id = static::taxonomyIdForCurrentClass();
             }
         });
         
-        // Очищаем кеш блоков при изменении связей
-        static::saved(function ($category) {
-            static::clearCategoryBlocksCache($category->id);
-            // Сбрасываем кэш товаров при изменении категории
-            // flushCache() уже вызывается автоматически через трейт Cacheable
-        });
-
         // Сбрасываем кэш при удалении категории
         // flushCache() уже вызывается автоматически через трейт Cacheable
     }
     
-    /**
-     * Очистить кеш блоков для категории
-     */
-    protected static function clearCategoryBlocksCache(int $categoryId): void
-    {
-        \Cache::forget("category_with_feature_blocks_{$categoryId}");
-        \Cache::forget("category_with_delivery_blocks_{$categoryId}");
-        
-        // Очищаем кеш всех товаров этой категории
-        $products = static::find($categoryId)?->products ?? collect();
-        foreach ($products as $product) {
-            \Cache::forget("feature_blocks_product_{$product->id}");
-            \Cache::forget("delivery_blocks_product_{$product->id}");
-        }
-    }
-
     /**
      * Get or create default taxonomy for product categories.
      */
@@ -102,6 +93,43 @@ class Category extends VaniloTaxon implements PageableContract, HasMedia
         }
 
         return $taxonomyId;
+    }
+
+    /**
+     * Slug таксономии этой модели (Room переопределяет на 'rooms').
+     */
+    protected static function taxonomySlug(): string
+    {
+        return 'product-categories';
+    }
+
+    protected static function taxonomyName(): string
+    {
+        return 'Product Categories';
+    }
+
+    /** @var array<string, int> */
+    protected static array $taxonomyIdCache = [];
+
+    /**
+     * ID таксономии текущего класса (late static binding), создаётся при отсутствии.
+     */
+    protected static function taxonomyIdForCurrentClass(): int
+    {
+        $slug = static::taxonomySlug();
+
+        // Сбрасываем кэш, если таксономия исчезла (напр. RefreshDatabase между тестами).
+        if (isset(static::$taxonomyIdCache[$slug])
+            && ! Taxonomy::where('id', static::$taxonomyIdCache[$slug])->exists()) {
+            unset(static::$taxonomyIdCache[$slug]);
+        }
+
+        if (! isset(static::$taxonomyIdCache[$slug])) {
+            $taxonomy = Taxonomy::firstOrCreate(['slug' => $slug], ['name' => static::taxonomyName()]);
+            static::$taxonomyIdCache[$slug] = $taxonomy->id;
+        }
+
+        return static::$taxonomyIdCache[$slug];
     }
 
     /**
@@ -143,32 +171,6 @@ class Category extends VaniloTaxon implements PageableContract, HasMedia
     }
 
     /**
-     * Get feature blocks for this category.
-     */
-    public function featureBlocks(): BelongsToMany
-    {
-        return $this->belongsToMany(
-            ProductFeatureBlock::class,
-            'category_feature_blocks',
-            'category_id',
-            'feature_block_id'
-        )->withPivot('sort_order')->withTimestamps();
-    }
-
-    /**
-     * Get delivery blocks for this category.
-     */
-    public function deliveryBlocks(): BelongsToMany
-    {
-        return $this->belongsToMany(
-            ProductDeliveryBlock::class,
-            'category_delivery_blocks',
-            'category_id',
-            'delivery_block_id'
-        )->withPivot('sort_order')->withTimestamps();
-    }
-
-    /**
      * Get variation attributes for this category (default attributes for products in this category).
      */
     public function variationAttributes(): BelongsToMany
@@ -194,7 +196,7 @@ class Category extends VaniloTaxon implements PageableContract, HasMedia
      */
     public static function getRootPath(): string
     {
-        return self::ROOT_PATH;
+        return static::ROOT_PATH;
     }
 
     /**
@@ -310,7 +312,7 @@ class Category extends VaniloTaxon implements PageableContract, HasMedia
             return null;
         }
 
-        return self::ROOT_PATH . '/' . implode('/', $path);
+        return static::ROOT_PATH . '/' . implode('/', $path);
     }
 
     /**

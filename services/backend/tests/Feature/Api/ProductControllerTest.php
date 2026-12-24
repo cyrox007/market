@@ -4,11 +4,41 @@ namespace Tests\Feature\Api;
 
 use App\Models\Product\Product;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\ProductColorFixtures;
 use Tests\TestCase;
 
 class ProductControllerTest extends TestCase
 {
+    use ProductColorFixtures;
     use RefreshDatabase;
+
+    public function test_product_detail_exposes_external_ids_without_changing_skus(): void
+    {
+        $parent = Product::factory()->create([
+            'state' => 'active',
+            'is_variable' => true,
+            'parent_product_id' => null,
+            'external_id' => '000001',
+            'sku' => 'PARENT-SKU',
+        ]);
+        $variant = Product::factory()->create([
+            'state' => 'active',
+            'parent_product_id' => $parent->id,
+            'external_id' => '000002',
+            'sku' => 'VARIANT-SKU',
+        ]);
+
+        $this->getJson('/api/v1/products/'.$parent->slug)
+            ->assertOk()
+            ->assertJsonPath('product.external_id', '000001')
+            ->assertJsonPath('product.variants.0.external_id', '000002')
+            ->assertJsonPath('product.variants.0.sku', 'VARIANT-SKU');
+
+        $this->getJson('/api/v1/products/'.$variant->slug)
+            ->assertOk()
+            ->assertJsonPath('product.external_id', '000002')
+            ->assertJsonPath('product.sku', 'VARIANT-SKU');
+    }
 
     public function test_can_list_products(): void
     {
@@ -50,26 +80,14 @@ class ProductControllerTest extends TestCase
         ]);
 
         // Создаем вариации с разными цветами
-        Product::factory()->create([
-            'parent_product_id' => $parentProduct->id,
-            'color' => 'Серый',
-            'color_code' => '#808080',
-            'state' => 'active',
-        ]);
+        $gray = Product::factory()->create(['parent_product_id' => $parentProduct->id, 'state' => 'active']);
+        $this->colorRow($gray, 'seryi');
+        $blue = Product::factory()->create(['parent_product_id' => $parentProduct->id, 'state' => 'active']);
+        $this->colorRow($blue, 'sinii');
 
-        Product::factory()->create([
-            'parent_product_id' => $parentProduct->id,
-            'color' => 'Синий',
-            'color_code' => '#0000FF',
-            'state' => 'active',
-        ]);
+        $response = $this->getJson('/api/v1/products?colors=seryi');
 
-        $response = $this->getJson('/api/v1/products?colors=Серый');
-
-        $response->assertStatus(200)
-            ->assertJsonStructure([
-                'data',
-            ]);
+        $response->assertStatus(200)->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $gray->id);
     }
 
     public function test_can_filter_products_by_sizes(): void
@@ -110,14 +128,14 @@ class ProductControllerTest extends TestCase
         // Создаем вариацию
         $variant = Product::factory()->create([
             'parent_product_id' => $parentProduct->id,
-            'color' => 'Серый',
-            'color_code' => '#808080',
             'length' => 280,
             'width' => 180,
             'state' => 'active',
         ]);
 
-        $response = $this->getJson("/api/v1/products/{$parentProduct->slug}?color=Серый&size=280x180");
+        $this->colorRow($variant, 'seryi');
+
+        $response = $this->getJson("/api/v1/products/{$parentProduct->slug}?color_options[main]=seryi&size=280x180");
 
         $response->assertStatus(200)
             ->assertJsonStructure([
@@ -213,83 +231,10 @@ class ProductControllerTest extends TestCase
                     'price',
                     'description',
                     'images',
-                    'feature_blocks',
-                    'delivery_blocks',
                 ],
-            ]);
-    }
-
-    public function test_product_details_includes_feature_blocks_from_category(): void
-    {
-        $category = \App\Models\Product\Category::factory()->create();
-        $product = Product::factory()->create([
-            'state' => 'active',
-            'slug' => 'test-product',
-            'parent_product_id' => null,
-        ]);
-        $product->taxons()->attach($category->id);
-
-        $featureBlock = \App\Models\Product\ProductFeatureBlock::factory()->create([
-            'is_active' => true,
-        ]);
-        $category->featureBlocks()->attach($featureBlock->id);
-
-        $response = $this->getJson("/api/v1/products/{$product->slug}");
-
-        $response->assertStatus(200)
-            ->assertJsonPath('product.feature_blocks.0.id', $featureBlock->id)
-            ->assertJsonPath('product.feature_blocks.0.title', $featureBlock->title);
-    }
-
-    public function test_product_details_includes_delivery_blocks_from_category(): void
-    {
-        $category = \App\Models\Product\Category::factory()->create();
-        $product = Product::factory()->create([
-            'state' => 'active',
-            'slug' => 'test-product',
-            'parent_product_id' => null,
-        ]);
-        $product->taxons()->attach($category->id);
-
-        $deliveryBlock = \App\Models\Product\ProductDeliveryBlock::factory()->create([
-            'is_active' => true,
-        ]);
-        $category->deliveryBlocks()->attach($deliveryBlock->id);
-
-        $response = $this->getJson("/api/v1/products/{$product->slug}");
-
-        $response->assertStatus(200)
-            ->assertJsonPath('product.delivery_blocks.0.id', $deliveryBlock->id)
-            ->assertJsonPath('product.delivery_blocks.0.title', $deliveryBlock->title);
-    }
-
-    public function test_product_details_prioritizes_product_blocks_over_category_blocks(): void
-    {
-        $category = \App\Models\Product\Category::factory()->create();
-        $product = Product::factory()->create([
-            'state' => 'active',
-            'slug' => 'test-product',
-            'parent_product_id' => null,
-        ]);
-        $product->taxons()->attach($category->id);
-
-        $productBlock = \App\Models\Product\ProductFeatureBlock::factory()->create([
-            'title' => 'Product Block',
-            'is_active' => true,
-        ]);
-        $categoryBlock = \App\Models\Product\ProductFeatureBlock::factory()->create([
-            'title' => 'Category Block',
-            'is_active' => true,
-        ]);
-
-        $product->featureBlocks()->attach($productBlock->id);
-        $category->featureBlocks()->attach($categoryBlock->id);
-
-        $response = $this->getJson("/api/v1/products/{$product->slug}");
-
-        $response->assertStatus(200)
-            ->assertJsonPath('product.feature_blocks.0.id', $productBlock->id)
-            ->assertJsonPath('product.feature_blocks.0.title', 'Product Block');
+            ])
+            ->assertJsonMissingPath('product.feature_blocks')
+            ->assertJsonMissingPath('product.delivery_blocks');
     }
 
     public function test_can_get_related_products(): void

@@ -1,28 +1,21 @@
-import { createContext, useContext, useMemo, ReactNode } from 'react'
-import type { SSRContext } from '../types/ssr'
-
-interface SSRContextType {
-  data: SSRContext
-}
-
-const SSRContext = createContext<SSRContextType | undefined>(undefined)
+import { useMemo, useState, type ReactNode } from 'react';
+import { api } from '../lib/api';
+import { createStorefrontReader } from '../lib/storefront-bootstrap';
+import type { SSRContext as SSRData } from '../types/ssr';
+import { SSRContext } from './ssr-context';
 
 interface SSRProviderProps {
-  children: ReactNode
-  data: SSRContext
+  children: ReactNode;
+  data: SSRData;
 }
 
 /** Стабильная ссылка value, чтобы не вызывать лишние ре-рендеры и циклы в потребителях (useEffect с initialProducts). */
 export function SSRProvider({ children, data }: SSRProviderProps) {
-  const value = useMemo(() => ({ data }), [data])
-  return (
-    <SSRContext.Provider value={value}>
-      {children}
-    </SSRContext.Provider>
-  )
-}
-
-export function useSSR() {
-  const context = useContext(SSRContext)
-  return context?.data
+  const [storefrontRead] = useState(() => createStorefrontReader((regionId) => api.storefront.bootstrap(regionId)));
+  const [receivedAt] = useState(() => Date.now());
+  const value = useMemo(() => ({
+    data: data.product || data.productNotFoundSlug ? { ...data, productSnapshotReceivedAt: receivedAt } : data,
+    storefrontRead,
+  }), [data, receivedAt, storefrontRead]);
+  return <SSRContext.Provider value={value}>{children}</SSRContext.Provider>;
 }

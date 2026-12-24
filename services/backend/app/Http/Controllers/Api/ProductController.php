@@ -8,19 +8,20 @@ use App\Http\Resources\ProductResource;
 use App\Models\Product\Category;
 use App\Models\Product\Product;
 use App\Models\Product\ProductCollection;
-use App\Models\Product\Attribute;
-use App\Models\Product\AttributeValue;
-use App\Models\Product\Manufacturer;
+use App\Models\Product\Room;
 use App\Models\Shipping\ShippingLocation;
+use App\Services\Inventory\RegionalAvailability;
 use App\Services\Product\ProductRegionRuleService;
-use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
+use App\Services\Product\ProductVariantSelector;
+use App\Services\Product\CatalogFilterMetaCache;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * @OA\Tag(
@@ -31,7 +32,8 @@ use Illuminate\Pagination\LengthAwarePaginator;
 class ProductController extends Controller
 {
     public function __construct(
-        protected ProductRegionRuleService $regionRuleService
+        protected ProductRegionRuleService $regionRuleService,
+        protected ProductVariantSelector $variantSelector,
     ) {
     }
 
@@ -48,6 +50,8 @@ class ProductController extends Controller
         $locationId = $shippingLocationId ?? $legacyRegionId;
 
         if (!$locationId) {
+            $request->attributes->set('warehouse_destination', app(\App\Services\Shipping\CatalogDestination::class)->resolve($request, null));
+            $request->merge(['_region' => null, '_region_id' => null]);
             return null;
         }
 
@@ -78,9 +82,10 @@ class ProductController extends Controller
                 'region_id' => $legacyRegionId,
                 'path' => $request->path(),
             ]);
-            return null;
+            throw \Illuminate\Validation\ValidationException::withMessages(['shipping_location_id' => 'Локация не найдена или отключена.']);
         }
 
+        $request->attributes->set('warehouse_destination', app(\App\Services\Shipping\CatalogDestination::class)->resolve($request, $location));
         return $location;
     }
 
@@ -99,6 +104,9 @@ class ProductController extends Controller
         if ($request->filled('category_id') || $request->filled('category_slug')) {
             return false;
         }
+        if ($request->filled('room_slug') || $request->filled('room_id')) {
+            return false;
+        }
         if ($request->filled('search') || $request->filled('price_min') || $request->filled('price_max')) {
             return false;
         }
@@ -107,7 +115,7 @@ class ProductController extends Controller
         }
         $colors = $request->input('colors', []);
         $sizes = $request->input('sizes', []);
-        if (!empty($colors) || !empty($sizes)) {
+        if (!empty($colors) || !empty($sizes) || !empty($request->input('element_colors'))) {
             return false;
         }
         if ($request->filled('manufacturer_id') || $request->filled('manufacturer_slug')) {
@@ -115,6 +123,28 @@ class ProductController extends Controller
         }
         $attrs = $this->parseAttributesFromRequest($request);
         return empty($attrs);
+    }
+
+    /**
+     * @OA\Get(
+     *     path="/api/v1/products/count",
+     *     operationId="countProducts",
+     *     summary="Количество товаров по фильтрам каталога",
+     *     tags={"Products"},
+     *     @OA\Response(response=200, description="Количество уникальных карточек",
+     *         @OA\JsonContent(type="object", @OA\Property(property="total", type="integer")))
+     * )
+     * Full parameter contract is maintained in public/api-docs/openapi.json.
+     */
+    public function count(Request $request): JsonResponse
+    {
+        return $this->index($request, countOnly: true);
+    }
+
+    /** Filter facets are independent from the paginated product-card response. */
+    public function filters(Request $request): JsonResponse
+    {
+        return $this->index($request, filtersOnly: true);
     }
 
     /**
@@ -183,7 +213,7 @@ class ProductController extends Controller
      *     @OA\Parameter(
      *         name="sort_by",
      *         in="query",
-     *         description="Поле для сортировки (created_at, price, name)",
+     *         description="Поле для сортировки (created_at, price, name, units_sold, rating)",
      *         required=false,
      *         @OA\Schema(type="string", example="created_at")
      *     ),
@@ -206,10 +236,73 @@ class ProductController extends Controller
      *     )
      * )
      */
-    public function index(Request $request): AnonymousResourceCollection|JsonResponse
+    public function index(Request $request, bool $countOnly = false, bool $filtersOnly = false): AnonymousResourceCollection|JsonResponse
     {
+        $stageStarted = hrtime(true);
+        $request->attributes->set('catalog_timing', []);
+        $request->attributes->remove('catalog_serialization_start_ns');
+        if (is_string($request->input('include_filters'))) {
+            $includeFiltersInput = strtolower(trim($request->input('include_filters')));
+            if (in_array($includeFiltersInput, ['true', 'false'], true)) {
+                $request->merge(['include_filters' => $includeFiltersInput === 'true']);
+            }
+        }
+
+        $request->validate([
+            'on_sale' => 'sometimes|boolean',
+            'include_filters' => 'sometimes|boolean',
+            'price_min' => 'sometimes|numeric|min:0|max:100000000000',
+            'price_max' => 'sometimes|numeric|min:0|max:100000000000',
+            'sort_by' => 'sometimes|in:created_at,price,name,units_sold,rating,distance',
+            'sort_order' => 'sometimes|in:asc,desc',
+        ]);
+        $dimensionRules = [];
+        foreach (\App\Services\Product\CatalogFilterService::DIMENSIONS as $dimension => $slug) {
+            $dimensionRules[$dimension.'_min'] = ['sometimes', 'numeric', 'min:0', 'max:1000000'];
+            $dimensionRules[$dimension.'_max'] = ['sometimes', 'numeric', 'min:0', 'max:1000000'];
+            if ($request->has($dimension.'_min') && $request->has($dimension.'_max')) {
+                $dimensionRules[$dimension.'_max'][] = 'gte:'.$dimension.'_min';
+            }
+        }
+        $request->validate($dimensionRules);
+        $includeFilters = $request->boolean('include_filters', true);
+        $categorySlugs = $request->input('category_slugs', []);
+        if (is_string($categorySlugs)) {
+            $categorySlugs = explode(',', $categorySlugs);
+        }
+        validator(['category_slugs' => $categorySlugs], [
+            'category_slugs' => 'array|max:100', 'category_slugs.*' => 'string|max:255',
+        ])->validate();
+        $categorySlugs = array_values(array_unique(array_filter(array_map('trim', $categorySlugs))));
+        sort($categorySlugs);
+        // Комната (вторая таксономия): сводим к продуктовым категориям + базовый фильтр из комнаты.
+        $roomSlug = $request->get('room_slug') ?? $request->get('room_id');
+        $roomRevisionId = null;
+        $roomCategoryIds = null;
+        $roomEffectiveFilters = null;
+        if ($roomSlug) {
+            $room = Room::where('slug', $roomSlug)->orWhere('id', $roomSlug)->first();
+            if ($room) {
+                $roomRevisionId = (int) $room->id;
+                // Ограничения комнаты (с наследованием) применим ниже — сузив ими фильтр пользователя.
+                $roomEffectiveFilters = $room->effectiveFilters();
+                // productCategories самой комнаты И всех подкомнат (родитель = товары подкомнат).
+                $roomIds = Room::getAllDescendantIdsFor($room->id);
+                $rooms = Room::whereIn('id', $roomIds)->with('productCategories')->get();
+                $ids = [];
+                foreach ($rooms as $r) {
+                    foreach ($r->productCategories as $cat) {
+                        $ids = array_merge($ids, Category::getAllDescendantIdsFor($cat->id));
+                    }
+                }
+                $roomCategoryIds = array_values(array_unique($ids));
+            } else {
+                $roomCategoryIds = []; // комната не найдена — пустой список
+            }
+        }
+
         // Создаем детальный ключ кэша с учетом всех параметров запроса
-        $perPage = min($request->get('per_page', 20), 100);
+        $perPage = max(1, min((int) $request->get('per_page', 20), 100));
         $page = max(1, (int) $request->input('page', 1));
         $sortBy = $request->get('sort_by', 'created_at');
         $sortOrder = $request->get('sort_order', 'desc');
@@ -240,8 +333,19 @@ class ProductController extends Controller
         $colors = array_values(array_filter(array_map('trim', $colors)));
         $sizes = array_values(array_filter(array_map('trim', $sizes)));
 
-        // Ключ кэша без region_id: состав списка (какие товары на странице) не зависит от региона,
-        // цены и is_visible_in_region подставляются в ProductResource при отдаче — один кэш на все регионы.
+        $elementColors = $request->input('element_colors', []);
+        $catalogInput = ['price_min' => $priceMin, 'price_max' => $priceMax,
+            'colors' => $colors, 'element_colors' => is_array($elementColors) ? $elementColors : [],
+            'sizes' => $sizes, 'attributes' => $attributes,
+            'attribute_search' => is_array($request->input('attribute_search')) ? $request->input('attribute_search') : [],
+            'on_sale' => $request->boolean('on_sale')];
+        foreach (\App\Services\Product\CatalogFilterService::DIMENSIONS as $dimension => $slug) {
+            foreach (['min', 'max'] as $bound) {
+                $catalogInput[$dimension.'_'.$bound] = $request->input($dimension.'_'.$bound);
+            }
+        }
+
+        // Visibility can change the result set: include location and all new filters in the cache key.
         $cacheKeyPayload = sprintf(
             'index:page:%d:per_page:%d:sort_by:%s:sort_order:%s:category_id:%s:category_slug:%s:price_min:%s:price_max:%s:search:%s:colors:%s:sizes:%s:attributes:%s:manufacturer:%s',
             $page,
@@ -258,21 +362,53 @@ class ProductController extends Controller
             json_encode($attributes),
             $manufacturerId ?: $manufacturerSlug ?: 'null'
         );
-        $cacheKey = 'idx:' . md5($cacheKeyPayload);
+        $revisionCategoryIds = array_map('intval', $roomCategoryIds ?? []);
+        if ($categoryId) {
+            $revisionCategoryIds = array_merge($revisionCategoryIds, Category::getAllDescendantIdsFor((int) $categoryId));
+        }
+        if ($categorySlug) {
+            $resolvedCategoryId = Category::where('slug', $categorySlug)->value('id');
+            if ($resolvedCategoryId) {
+                $revisionCategoryIds = array_merge($revisionCategoryIds, Category::getAllDescendantIdsFor((int) $resolvedCategoryId));
+            }
+        }
+        if ($categorySlugs !== []) {
+            foreach (Category::whereIn('slug', $categorySlugs)->pluck('id') as $resolvedCategoryId) {
+                $revisionCategoryIds = array_merge($revisionCategoryIds, Category::getAllDescendantIdsFor((int) $resolvedCategoryId));
+            }
+        }
+        $revisionCategoryIds = array_values(array_unique(array_map('intval', $revisionCategoryIds)));
+        sort($revisionCategoryIds);
+        $catalogRevision = $this->catalogRevisionForScope($revisionCategoryIds, filled($search), $roomRevisionId);
+        $ratingRevision = $sortBy === 'rating' && $revisionCategoryIds === []
+            ? Cache::get('catalog_rating_revision:all', '0')
+            : 'not-applicable';
+        $cacheKey = 'idx:v3:' . md5($cacheKeyPayload . '|rating_revision:'.$ratingRevision.'|room:' . ($roomSlug ?: 'null')
+            .'|room_constraints:'.json_encode([$roomEffectiveFilters, $roomCategoryIds])
+            .'|dimension_filters:'.json_encode($catalogInput).'|categories:'.json_encode($categorySlugs).'|sale:'.(int) $request->boolean('on_sale')
+            .'|revision:'.$catalogRevision
+            .'|location:'.($request->input('shipping_location_id') ?? $request->input('region_id') ?? 'none'));
 
         // ВАЖНО: Получаем регион из запроса ДО построения запроса
         // Передаём объект в request, чтобы ProductResource не вызывал find() на каждый товар (N+1)
         $location = $this->getRegionFromRequest($request);
+        $destination = app(\App\Services\Shipping\CatalogDestination::class)->resolve($request, $location);
+        $request->attributes->set('warehouse_destination', $destination);
+        $regionalWarehouseIds = (! $countOnly && ! $filtersOnly)
+            ? app(RegionalAvailability::class)->warehouses($destination)->modelKeys()
+            : [];
+        $fulfillmentRevision = $this->fulfillmentRevisionForWarehouses($regionalWarehouseIds);
+        $cacheKey = 'idx:sku-page-v3:'.sha1($cacheKey.json_encode($destination).$fulfillmentRevision.app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
         if ($location) {
             $request->merge(['_region_id' => $location->id, '_region' => $location]);
-            $this->regionRuleService->preloadRulesForLocation($location);
+            if (! $countOnly) {
+                $this->regionRuleService->preloadRulesForLocation($location);
+            }
         }
 
-        $query = Product::query()->active()->with(['taxons', 'variants', 'manufacturer']);
-        if ($location) {
-            $query = $this->applyRegionVisibilityFilter($query, $location);
-        }
+        $stageStarted = $this->catalogTiming($request, 'catalog_context', $stageStarted);
 
+        $query = Product::query()->catalogItems()->soldSeparately()->with(['taxons', 'manufacturer', 'manufacturerAttributes.values', 'variantManufacturerAttributes.values', 'parentProduct.manufacturerAttributes.values']);
         $categoryResolved = null;
         if ($categoryId) {
             $query->inCategory($categoryId);
@@ -289,38 +425,24 @@ class ProductController extends Controller
             }
         }
 
-        // Фильтрация по цене
-        if ($priceMin || $priceMax) {
+        if ($categorySlugs) {
+            $categories = Category::whereIn('slug', $categorySlugs)->get();
+            if ($categories->count() !== count($categorySlugs)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['category_slugs' => 'Одна из выбранных категорий не найдена.']);
+            }
+            $ids = $categories->flatMap(fn ($category) => Category::getAllDescendantIdsFor($category->id))->unique()->values()->all();
+            $query->where(fn ($scope) => $scope->whereHas('taxons', fn ($taxons) => $taxons->whereIn('taxons.id', $ids))
+                ->orWhereHas('parentProduct.taxons', fn ($taxons) => $taxons->whereIn('taxons.id', $ids)));
+        }
 
-            $query->where(function ($q) use ($priceMin, $priceMax) {
-                // Для невариативных товаров проверяем цену напрямую
-                $q->where(function ($qq) use ($priceMin, $priceMax) {
-                    $qq->where(function ($qqq) {
-                        $qqq->whereNull('is_variable')
-                            ->orWhere('is_variable', false);
-                    });
-
-                    if ($priceMin !== null && $priceMin !== '') {
-                        $qq->where('price', '>=', (float) $priceMin);
-                    }
-                    if ($priceMax !== null && $priceMax !== '') {
-                        $qq->where('price', '<=', (float) $priceMax);
-                    }
-                })
-                    // Для вариативных товаров проверяем, что есть вариации с подходящей ценой
-                    ->orWhere(function ($qq) use ($priceMin, $priceMax) {
-                        $qq->where('is_variable', true)
-                            ->whereHas('variants', function ($v) use ($priceMin, $priceMax) {
-                                if ($priceMin !== null && $priceMin !== '' && $priceMax !== null && $priceMax !== '') {
-                                    $v->whereBetween('price', [(float) $priceMin, (float) $priceMax]);
-                                } elseif ($priceMin !== null && $priceMin !== '') {
-                                    $v->where('price', '>=', (float) $priceMin);
-                                } elseif ($priceMax !== null && $priceMax !== '') {
-                                    $v->where('price', '<=', (float) $priceMax);
-                                }
-                            });
-                    });
-            });
+        // Товары комнаты = объединение товаров её продуктовых категорий (с потомками).
+        if ($roomCategoryIds !== null) {
+            if (! empty($roomCategoryIds)) {
+                $query->where(fn ($scope) => $scope->whereHas('taxons', fn ($q) => $q->whereIn('taxons.id', $roomCategoryIds))
+                    ->orWhereHas('parentProduct.taxons', fn ($q) => $q->whereIn('taxons.id', $roomCategoryIds)));
+            } else {
+                $query->whereRaw('1 = 0');
+            }
         }
 
         if ($search) {
@@ -329,211 +451,92 @@ class ProductController extends Controller
 
         // Фильтр по производителю
         if ($manufacturerId) {
-            $query->where('manufacturer_id', (int) $manufacturerId);
+            $query->where(fn ($scope) => $scope->where('manufacturer_id', (int) $manufacturerId)
+                ->orWhere(fn ($inherited) => $inherited->whereNull('manufacturer_id')
+                    ->whereHas('parentProduct', fn ($parent) => $parent->where('manufacturer_id', (int) $manufacturerId))));
         } else if ($manufacturerSlug) {
-            $query->whereHas('manufacturer', function ($q) use ($manufacturerSlug) {
-                $q->where('slug', $manufacturerSlug);
-            });
+            $query->where(fn ($scope) => $scope->whereHas('manufacturer', fn ($maker) => $maker->where('slug', $manufacturerSlug))
+                ->orWhere(fn ($inherited) => $inherited->whereNull('manufacturer_id')
+                    ->whereHas('parentProduct.manufacturer', fn ($maker) => $maker->where('slug', $manufacturerSlug))));
         }
 
-        // Базовый запрос для мета-фильтров: все опции категории (без цвет/размер/атрибуты), чтобы показывать все фильтры, недоступные — серыми
-        $baseQueryForFilters = (clone $query)->whereNull('parent_product_id');
+        $baseQueryForFilters = clone $query;
+        $catalogFilters = app(\App\Services\Product\CatalogFilterService::class)->forLocation($location);
+        $catalogFilters->apply($query, $catalogFilters->filters($catalogInput, $roomEffectiveFilters ?? []));
+        $countCacheKey = $this->catalogCountCacheKey($query, $request, $location, $catalogRevision);
+        if ($countOnly) {
+            $total = Cache::remember($countCacheKey, 60, fn () => (clone $query)->reorder()->count('products.id'));
 
-        // Фильтр по цвету (цвет в самом товаре или в его вариациях)
-        // Убираем пустые значения
-        $colors = array_filter(array_map('trim', $colors));
-
-        if (count($colors) > 0) {
-            // Получаем все уникальные цвета из базы данных для текущей категории
-            // (после применения всех предыдущих фильтров)
-            $baseQueryForColors = (clone $query)->select('products.id');
-            $allProductIds = $baseQueryForColors->pluck('id');
-
-            $allColorsFromDb = collect();
-            if ($allProductIds->isNotEmpty()) {
-                $parentColors = Product::whereIn('id', $allProductIds)
-                    ->whereNotNull('color')
-                    ->where('color', '!=', '')
-                    ->select('color')
-                    ->distinct()
-                    ->pluck('color');
-
-                $variantColors = Product::whereIn('parent_product_id', $allProductIds)
-                    ->whereNotNull('color')
-                    ->where('color', '!=', '')
-                    ->select('color')
-                    ->distinct()
-                    ->pluck('color');
-
-                $allColorsFromDb = $parentColors->concat($variantColors)->unique()->values();
-            }
-
-            // Преобразуем переданные slug'и в полные названия цветов
-            $matchingColorNames = [];
-            foreach ($colors as $colorSlug) {
-                foreach ($allColorsFromDb as $dbColor) {
-                    $dbColorSlug = Str::slug($dbColor);
-                    if ($dbColorSlug === $colorSlug || $dbColor === $colorSlug) {
-                        $matchingColorNames[] = $dbColor;
-                        break;
-                    }
-                }
-            }
-
-            // Если нашли совпадения, применяем фильтр
-            if (count($matchingColorNames) > 0) {
-                $query->where(function ($q) use ($matchingColorNames) {
-                    $q->whereIn('color', $matchingColorNames)
-                        ->orWhereHas('variants', function ($v) use ($matchingColorNames) {
-                            $v->whereIn('color', $matchingColorNames);
-                        });
-                });
-            } else {
-                // Если не нашли совпадений, возвращаем пустой результат
-                $query->whereRaw('1 = 0');
-            }
-        }
-
-        // Фильтр по размеру (ожидается строка вида "180x90")
-        // Убираем пустые значения
-        $sizes = array_filter(array_map('trim', $sizes));
-
-        if (count($sizes) > 0) {
-            $query->where(function ($q) use ($sizes) {
-                $q->where(function ($qq) use ($sizes) {
-                    foreach ($sizes as $size) {
-                        [$length, $width] = array_pad(explode('x', strtolower($size)), 2, null);
-                        $length = $length ? (int) trim($length) : null;
-                        $width = $width ? (int) trim($width) : null;
-
-                        if ($length && $width) {
-                            $qq->orWhere(function ($qqq) use ($length, $width) {
-                                $qqq->where(function ($p) use ($length, $width) {
-                                    $p->where('length', $length)->where('width', $width);
-                                })
-                                    ->orWhereHas('variants', function ($v) use ($length, $width) {
-                                        $v->where('length', $length)->where('width', $width);
-                                    });
-                            });
-                        }
-                    }
-                });
-            });
-        }
-
-        // Фильтрация по характеристикам: пустой фильтр = все товары категории; при выборе значений — товары, у которых есть ЛЮБОЕ из выбранных (OR)
-        if (is_array($attributes) && count($attributes) > 0) {
-            foreach ($attributes as $attributeSlug => $valueSlugs) {
-                if (is_string($valueSlugs)) {
-                    $valueSlugs = [$valueSlugs];
-                }
-                $valueSlugs = array_values(array_filter(array_map('trim', (array) $valueSlugs)));
-                if (count($valueSlugs) === 0) {
-                    continue;
-                }
-
-                $attribute = Attribute::where('slug', $attributeSlug)->first();
-                if (!$attribute) {
-                    continue;
-                }
-
-                // OR по значениям одного атрибута: товар подходит, если у него есть любое из выбранных значений
-                $valueIds = AttributeValue::where('attribute_id', $attribute->id)
-                    ->whereIn('slug', $valueSlugs)
-                    ->pluck('id');
-
-                if ($attribute->is_use_in_variations) {
-                    // Атрибуты вариаций: товар или его вариация имеет одно из значений
-                    $query->where(function ($q) use ($attribute, $valueIds, $valueSlugs) {
-                        $q->where(function ($qq) use ($valueIds) {
-                            $qq->where(function ($qqq) {
-                                $qqq->whereNull('is_variable')->orWhere('is_variable', false);
-                            });
-                            if ($valueIds->isNotEmpty()) {
-                                $qq->whereHas('attributeValues', function ($avq) use ($valueIds) {
-                                    $avq->whereIn('product_attribute_values.id', $valueIds);
-                                });
-                            }
-                        })
-                            ->orWhere(function ($qq) use ($attribute, $valueIds, $valueSlugs) {
-                                $qq->where('is_variable', true)
-                                    ->whereHas('variants', function ($vq) use ($attribute, $valueIds, $valueSlugs) {
-                                        $vq->whereExists(function ($eq) use ($attribute, $valueIds, $valueSlugs) {
-                                            $eq->from('product_variant_attributes as pva')
-                                                ->whereColumn('pva.product_id', 'products.id')
-                                                ->where('pva.attribute_id', $attribute->id)
-                                                ->where(function ($pvaq) use ($valueIds, $valueSlugs) {
-                                                    if ($valueIds->isNotEmpty()) {
-                                                        $pvaq->whereIn('pva.attribute_value_id', $valueIds);
-                                                    }
-                                                    foreach ($valueSlugs as $val) {
-                                                        $val = trim((string) $val);
-                                                        if ($val === '') {
-                                                            continue;
-                                                        }
-                                                        $valLower = strtolower($val);
-                                                        $pvaq->orWhere(function ($cvq) use ($val, $valLower) {
-                                                            $cvq->where('pva.custom_value', $val)
-                                                                ->orWhereRaw('LOWER(TRIM(pva.custom_value)) = ?', [$valLower])
-                                                                ->orWhereRaw('LOWER(pva.custom_value) LIKE ?', ['%' . $valLower . '%']);
-                                                        });
-                                                    }
-                                                });
-                                        });
-                                    });
-                            });
-                    });
-                } else {
-                    // Обычные атрибуты: родительский товар имеет значение у себя или у любой вариации
-                    if ($valueIds->isNotEmpty()) {
-                        $query->where(function ($q) use ($valueIds) {
-                            $q->whereHas('attributeValues', function ($avq) use ($valueIds) {
-                                $avq->whereIn('product_attribute_values.id', $valueIds);
-                            })->orWhereHas('variants', function ($vq) use ($valueIds) {
-                                $vq->whereHas('attributeValues', function ($avq) use ($valueIds) {
-                                    $avq->whereIn('product_attribute_values.id', $valueIds);
-                                });
-                            });
-                        });
-                    }
-                }
-            }
-        }
-
-        // Фильтрация только по вариативным товарам (исключаем вариации)
-        $query->whereNull('parent_product_id');
-
-        $allowedSorts = ['created_at', 'price', 'name', 'units_sold'];
-
-        if (in_array($sortBy, $allowedSorts)) {
-            $query->orderBy($sortBy, $sortOrder);
+            return response()->json(['total' => $total]);
         }
 
         $categoryId = $categoryResolved?->id ?? $categoryId;
+        if ($filtersOnly) {
+            $filtersStarted = hrtime(true);
+            $filtersCacheMiss = false;
+
+            $filters = $categoryId && (clone $baseQueryForFilters)->limit(1)->exists() === false
+                ? $this->emptyCatalogFiltersMeta()
+                : ($this->resolveCatalogFiltersMeta(
+                    $request,
+                    $catalogFilters,
+                    $baseQueryForFilters,
+                    $catalogInput,
+                    $roomEffectiveFilters ?? [],
+                    $location,
+                    $categoryId,
+                    $categorySlugs,
+                    $roomSlug,
+                    $catalogRevision,
+                    $filtersCacheMiss,
+                ) ?? $this->emptyCatalogFiltersMeta());
+
+            $stageStarted = $this->catalogTiming(
+                $request,
+                $filtersCacheMiss ? 'catalog_filters_miss' : 'catalog_filters_hit_or_skipped',
+                $filtersStarted,
+            );
+            $request->attributes->set('catalog_serialization_start_ns', $stageStarted);
+
+            return response()->json(['filters' => $filters]);
+        }
+
+        if ($sortBy !== 'distance') {
+            app(RegionalAvailability::class)->orderFirst($query, $regionalWarehouseIds);
+        }
+        if ($sortBy === 'distance') {
+            if (! $destination['specified']) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['directory_external_id' => 'Для сортировки по расстоянию выберите местоположение.']);
+            }
+            app(\App\Services\Inventory\CatalogWarehouseDistance::class)->order($query,
+                $catalogFilters->skus($baseQueryForFilters, $catalogFilters->filters($catalogInput, $roomEffectiveFilters ?? [])), $destination);
+        } elseif ($sortBy === 'price') {
+            $prices = $catalogFilters->skus($baseQueryForFilters, $catalogFilters->filters($catalogInput, $roomEffectiveFilters ?? []))
+                ->selectRaw('products.id AS root_id, catalog_prices.effective_price AS effective_price');
+            $query->leftJoinSub($prices, 'root_prices', 'root_prices.root_id', '=', 'products.id')
+                ->select('products.*')->orderByRaw('root_prices.effective_price IS NULL')->orderBy('root_prices.effective_price', $sortOrder)->orderBy('products.id');
+        } else {
+            $this->applyCatalogSort($query, $sortBy, $sortOrder);
+        }
+
+        $stageStarted = $this->catalogTiming($request, 'catalog_query', $stageStarted);
         $indexTtl = $this->isHotIndexRequest($request) ? (int) config('cache_segments.hot_ttl', 86400) : (int) config('cache_segments.cold_ttl', 36000);
 
-        $emptyFiltersResponse = function () use ($request, $perPage, $page) {
+        $emptyFiltersResponse = function () use ($request, $perPage, $page, $includeFilters) {
             $location = $this->getRegionFromRequest($request);
             if ($location) {
                 $request->merge(['_region_id' => $location->id, '_region' => $location]);
             }
             $request->merge(['_list_view' => true]);
             $emptyPaginator = new LengthAwarePaginator([], 0, $perPage, $page, ['path' => $request->url(), 'query' => $request->query()]);
-            $emptyFilters = [
-                'price' => ['min' => 0, 'max' => 0],
-                'colors' => [],
-                'sizes' => [],
-                'attributes' => [],
-                'manufacturers' => [],
-            ];
             return ProductResource::collection($emptyPaginator)->additional([
-                'meta' => ['filters' => $emptyFilters],
+                'meta' => ['filters' => $includeFilters ? $this->emptyCatalogFiltersMeta() : null, 'fulfillment' => ['delivery_quote_endpoint' => '/api/v1/shipping/quote', 'delivery_days_source' => 'warehouse_fulfillment']],
             ]);
         };
 
-        // Пустая категория: по кэшу или один exists() — сразу отдаём пустой список без fetchProductsForCache и buildFiltersMeta
+        // Пустая категория: по кэшу или один exists() — сразу отдаём пустой список без загрузки карточек и построения фасетов
         if ($categoryId) {
-            $emptyCategoryKey = 'empty_category:' . $categoryId;
+            $emptyCategoryKey = 'empty_category:v3:'.sha1($this->canonicalCatalogSql($baseQueryForFilters).json_encode($baseQueryForFilters->getBindings()).$catalogRevision);
             if (Cache::get($emptyCategoryKey)) {
                 return $emptyFiltersResponse();
             }
@@ -543,25 +546,29 @@ class ProductController extends Controller
             }
         }
 
-        if ($categoryId) {
-            $products = Product::cachedWithTags(
-                ["category_{$categoryId}_products", "product_index_cache"],
+        $pageCacheMiss = false;
+        $tags = $revisionCategoryIds !== []
+            ? array_map(fn (int $id): string => "category_{$id}_products", $revisionCategoryIds)
+            : ['product_index_cache'];
+        // Keep the contextual ordering, membership and SQL-derived values separate
+        // from the region-independent product models and their relations.
+        $pageData = $this->catalogCacheFill(function () use ($tags, $cacheKey, $query, $perPage, $page, &$pageCacheMiss, $indexTtl, $countCacheKey) {
+            return Product::cachedWithTags(
+                $tags,
                 $cacheKey,
-                function () use ($query, $perPage, $request) {
-                    return $this->fetchProductsForCache($query, $perPage, $request, true);
+                function () use ($query, $perPage, $page, &$pageCacheMiss, $countCacheKey) {
+                    $pageCacheMiss = true;
+                    return $this->fetchProductsForCache($query, $perPage, $page, $countCacheKey);
                 },
-                $indexTtl
+                $indexTtl,
+                singleFlight: true
             );
-        } else {
-            $products = Product::cachedWithTags(
-                ["product_index_cache"],
-                $cacheKey,
-                function () use ($query, $perPage, $request) {
-                    return $this->fetchProductsForCache($query, $perPage, $request, true);
-                },
-                $indexTtl
-            );
-        }
+        });
+
+        $stageStarted = $this->catalogTiming($request, $pageCacheMiss ? 'catalog_page_miss' : 'catalog_page_hit', $stageStarted);
+        $cardsCacheMiss = false;
+        $products = $this->hydrateCatalogPage($pageData, $perPage, $page, $cardsCacheMiss);
+        $stageStarted = $this->catalogTiming($request, $cardsCacheMiss ? 'catalog_cards_miss' : 'catalog_cards_hit_or_empty', $stageStarted);
 
         // Передаём локацию в request для ProductResource (избегаем N+1)
         $location = $this->getRegionFromRequest($request);
@@ -569,14 +576,26 @@ class ProductController extends Controller
             $request->merge(['_region_id' => $location->id, '_region' => $location]);
         }
 
-        // Мета-данные фильтров: кэшируем по категории (одни и те же для всех запросов категории), TTL 5 мин.
-        // Если категория не задана, фильтрацию по атрибутам/цветам/размерам не строим — это сильно нагружает БД
-        // и в реальном фронте каталог всегда фильтруется по категории.
+        // Фасеты не блокируют получение карточек при include_filters=false.
         $filtersMeta = null;
-        if ($categoryId) {
-            $filtersMetaCacheKey = 'product_filters_meta:cat:' . $categoryId;
-            $filtersMeta = Cache::remember($filtersMetaCacheKey, 300, fn () => $this->buildFiltersMeta($baseQueryForFilters));
+        $filtersCacheMiss = false;
+        if ($includeFilters) {
+            $filtersMeta = $this->resolveCatalogFiltersMeta(
+                $request,
+                $catalogFilters,
+                $baseQueryForFilters,
+                $catalogInput,
+                $roomEffectiveFilters ?? [],
+                $location,
+                $categoryId,
+                $categorySlugs,
+                $roomSlug,
+                $catalogRevision,
+                $filtersCacheMiss,
+            );
         }
+
+        $stageStarted = $this->catalogTiming($request, $filtersCacheMiss ? 'catalog_filters_miss' : 'catalog_filters_hit_or_skipped', $stageStarted);
 
         if ($location) {
             $this->regionRuleService->preloadRulesForLocation($location);
@@ -584,34 +603,330 @@ class ProductController extends Controller
 
         // Облегчённый ответ для списка: без specifications и seo — меньше payload и быстрее сериализация
         $request->merge(['_list_view' => true]);
+        $this->markAvailableInRegion($request, $products->pluck('id')->all(), $regionalWarehouseIds);
+        $request->attributes->set('matching_sku_ids', $catalogFilters->skus((clone $baseQueryForFilters)->whereIn('products.id', $products->pluck('id')),
+            $catalogFilters->filters($catalogInput, $roomEffectiveFilters ?? []))->pluck('products.id')->all());
+        app(\App\Services\Pricing\PricingEngine::class)->preload($request->attributes->get('matching_sku_ids'), $location);
+
+        $stageStarted = $this->catalogTiming($request, 'catalog_availability_pricing', $stageStarted);
+        $request->attributes->set('catalog_serialization_start_ns', $stageStarted);
+        $request->attributes->set('include_catalog_card_gallery', true);
 
         return ProductResource::collection($products)->additional([
             'meta' => [
                 'filters' => $filtersMeta,
+                'fulfillment' => ['delivery_quote_endpoint' => '/api/v1/shipping/quote', 'delivery_days_source' => 'warehouse_fulfillment'],
             ],
         ]);
     }
 
-    /**
-     * Получить товары для кэширования (вынесено в отдельный метод для переиспользования).
-     * Для списка каталога ($listView = true) не грузим attributeValues — меньше БД и payload.
-     */
-    protected function fetchProductsForCache(\Illuminate\Database\Eloquent\Builder $query, int $perPage, Request $request, bool $listView = false)
+    private function catalogRevisionForScope(array $categoryIds, bool $search, ?int $roomId): string
     {
-        $with = [
-            'taxons',
-            'variants' => fn ($q) => $q->active()->orderBy('id'),
-            'manufacturer',
-            'media',
-        ];
-        if (!$listView) {
-            $with[] = 'attributeValues.attribute';
+        $revisions = [];
+        if ($categoryIds === []) {
+            $revisions['all'] = Cache::get('catalog_filters_revision:all', '0');
+            if ($search) {
+                $revisions['search'] = Cache::get('catalog_search_revision:all', '0');
+            }
+        } else {
+            foreach ($categoryIds as $categoryId) {
+                $revisions['category:'.$categoryId] = Cache::get('catalog_filters_revision:category:'.$categoryId, '0');
+            }
         }
-        $products = $query->with($with)->paginate($perPage);
+        if ($roomId !== null) {
+            $revisions['room:'.$roomId] = Cache::get('catalog_filters_revision:room:'.$roomId, '0');
+        }
 
-        // Не фильтруем по видимости в регионе здесь: кэш общий для всех регионов.
-        // is_visible_in_region и цены подставляются в ProductResource при отдаче по request._region.
-        return $products;
+        return sha1(json_encode($revisions));
+    }
+
+    private function fulfillmentRevisionForWarehouses(array $warehouseIds): string
+    {
+        $warehouseIds = array_values(array_unique(array_map('intval', $warehouseIds)));
+        sort($warehouseIds);
+        if ($warehouseIds === []) {
+            return (string) Cache::get('fulfillment_revision:all', '0');
+        }
+        $revisions = [];
+        foreach ($warehouseIds as $warehouseId) {
+            $revisions[$warehouseId] = Cache::get('fulfillment_warehouse_revision:'.$warehouseId, '0');
+        }
+
+        return sha1(json_encode($revisions));
+    }
+
+    private function catalogRelatedProductIds(array $productIds): array
+    {
+        $parentIds = Product::query()->whereIn('id', $productIds)
+            ->whereNotNull('parent_product_id')->pluck('parent_product_id')
+            ->map(fn ($id) => (int) $id)->all();
+        $ids = array_values(array_unique(array_merge(array_map('intval', $productIds), $parentIds)));
+        sort($ids);
+
+        return $ids;
+    }
+
+    private function catalogPriceRevision(array $productIds): array
+    {
+        $revisions = [];
+        foreach ($productIds as $id) {
+            $revisions[$id] = Cache::get('catalog_price_revision:'.$id, '0');
+        }
+
+        return $revisions;
+    }
+
+    private function catalogCardRevision(array $productIds): array
+    {
+        $revisionProductIds = $this->catalogRelatedProductIds($productIds);
+        $productRevisions = [];
+        foreach ($revisionProductIds as $id) {
+            $productRevisions[$id] = Cache::get('catalog_product_revision:'.$id, '0');
+        }
+
+        $taxonIds = DB::table('model_taxons')
+            ->where('model_type', (new Product)->getMorphClass())
+            ->whereIn('model_id', $revisionProductIds)
+            ->pluck('taxon_id')->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+        $categoryRevisions = [];
+        foreach ($taxonIds as $taxonId) {
+            $categoryRevisions[$taxonId] = Cache::get('catalog_filters_revision:category:'.$taxonId, '0');
+        }
+
+        return ['products' => $productRevisions, 'categories' => $categoryRevisions];
+    }
+
+    /**
+     * Eloquent assigns process-wide sequential aliases to self-referencing
+     * subqueries. Map them by first occurrence before hashing SQL so console
+     * warm-up and each HTTP request produce identical keys.
+     */
+    private function canonicalCatalogSql(\Illuminate\Database\Eloquent\Builder $query): string
+    {
+        $aliases = [];
+
+        return preg_replace_callback('/\blaravel_reserved_\d+\b/', function (array $match) use (&$aliases): string {
+            return $aliases[$match[0]] ??= 'laravel_reserved_'.count($aliases);
+        }, $query->toSql());
+    }
+
+    /** Stable count cache: independent of page and sort, but scoped to all membership/price context. */
+    private function catalogCountCacheKey(\Illuminate\Database\Eloquent\Builder $query, Request $request, ?ShippingLocation $location, string $catalogRevision): string
+    {
+        $countQuery = (clone $query)->reorder();
+        $destination = $request->attributes->get('warehouse_destination');
+
+        return 'catalog_count:v1:'.sha1(
+            $this->canonicalCatalogSql($countQuery)
+            .json_encode($countQuery->getBindings())
+            .$catalogRevision
+            .json_encode($destination)
+            .app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location)
+        );
+    }
+
+    /** Build facets through the same query context as products/count. */
+    private function resolveCatalogFiltersMeta(
+        Request $request,
+        \App\Services\Product\CatalogFilterService $catalogFilters,
+        \Illuminate\Database\Eloquent\Builder $baseQueryForFilters,
+        array $catalogInput,
+        array $roomEffectiveFilters,
+        ?ShippingLocation $location,
+        mixed $categoryId,
+        array $categorySlugs,
+        ?string $roomSlug,
+        string $catalogRevision,
+        ?bool &$cacheMiss = null,
+    ): ?array {
+        if (! ($categoryId || $categorySlugs || $roomSlug)) {
+            return null;
+        }
+
+        $cacheKey = 'product_filters_meta:sku-v3:'.sha1(
+            $this->canonicalCatalogSql($baseQueryForFilters)
+            .json_encode([$baseQueryForFilters->getBindings(), $catalogInput, $roomEffectiveFilters, $location?->id])
+            .$catalogRevision
+            .app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location)
+        );
+
+        return $this->catalogCacheFill(function () use (
+            $cacheKey,
+            $catalogFilters,
+            $baseQueryForFilters,
+            $catalogInput,
+            $roomEffectiveFilters,
+            &$cacheMiss,
+        ): array {
+            return app(CatalogFilterMetaCache::class)->remember($cacheKey, function () use (
+                $catalogFilters,
+                $baseQueryForFilters,
+                $catalogInput,
+                $roomEffectiveFilters,
+                &$cacheMiss,
+            ): array {
+                if ($cacheMiss !== null) {
+                    $cacheMiss = true;
+                }
+
+                return $catalogFilters->meta($baseQueryForFilters, $catalogInput, $roomEffectiveFilters);
+            });
+        });
+    }
+
+    /** Empty facet payload follows the same public shape as CatalogFilterService::meta(). */
+    private function emptyCatalogFiltersMeta(): array
+    {
+        return [
+            'price' => ['min' => 0, 'max' => 0],
+            'colors' => [],
+            'color_elements' => [],
+            'sizes' => [],
+            'attributes' => [],
+            'manufacturers' => [],
+            'has_on_sale' => false,
+            'has_sale' => false,
+            'facet_mode' => 'excluding_self',
+            'dimensions' => array_fill_keys(['width', 'depth', 'height'], ['min' => null, 'max' => null, 'unit' => 'mm']),
+        ];
+    }
+
+    /** Busy cache fills must not fall through to a second expensive query. */
+    private function catalogCacheFill(callable $fill): mixed
+    {
+        try {
+            return $fill();
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException $error) {
+            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                'message' => 'Каталог временно занят. Повторите запрос.',
+                'code' => 'catalog_cache_busy',
+            ], 503)->header('Retry-After', '2')->header('Cache-Control', 'private, no-store'));
+        }
+    }
+
+    /** Measure request-local catalog stages without exposing SQL or customer context. */
+    private function catalogTiming(Request $request, string $stage, int $started): int
+    {
+        $now = hrtime(true);
+        $timings = $request->attributes->get('catalog_timing', []);
+        $timings[$stage] = round(($now - $started) / 1_000_000, 2);
+        $request->attributes->set('catalog_timing', $timings);
+
+        return $now;
+    }
+
+    private function applyCatalogSort(\Illuminate\Database\Eloquent\Builder $query, string $sortBy, string $sortOrder): void
+    {
+        if ($sortBy === 'rating') {
+            $query->addSelect('products.*')->selectSub(
+                DB::table('reviews')->selectRaw('COALESCE(ROUND(AVG(rating), 1), 0)')
+                    ->whereColumn('reviews.product_id', 'products.id')->where('is_approved', true),
+                'rating',
+            )->orderBy('rating', $sortOrder);
+        } else {
+            $query->orderBy($sortBy, $sortOrder);
+        }
+        $query->orderBy('products.id', 'asc');
+    }
+
+    /** Cache only the ordered SKU IDs, pagination total and query-specific projections. */
+    protected function fetchProductsForCache(\Illuminate\Database\Eloquent\Builder $query, int $perPage, int $page, string $countCacheKey): array
+    {
+        $total = Cache::remember($countCacheKey, 60, fn () => (clone $query)->reorder()->count('products.id'));
+        $rows = (clone $query)->setEagerLoads([])->forPage($page, $perPage)->get();
+
+        return [
+            'total' => $total,
+            'rows' => $rows->map(fn (Product $product) => [
+                'id' => $product->id,
+                'projections' => array_intersect_key($product->getAttributes(), array_flip(['rating', 'nearest_distance_km'])),
+            ])->all(),
+        ];
+    }
+
+    /**
+     * Reuse the same batch of catalog cards for identical SKU sets, regardless
+     * of region, filters, order or customer. Never cache resolved prices,
+     * availability, request-specific palettes or response resources here.
+     */
+    private function hydrateCatalogPage(array $pageData, int $perPage, int $page, bool &$cacheMiss): LengthAwarePaginator
+    {
+        $ids = array_values(array_unique(array_map('intval', array_column($pageData['rows'], 'id'))));
+        sort($ids, SORT_NUMERIC);
+        $cards = collect();
+        if ($ids !== []) {
+            // Static card payloads do not contain regional stock or current prices.
+            $key = 'idx:sku-cards-v2:'.sha1(json_encode([$ids, $this->catalogCardRevision($ids)]));
+            $cards = $this->catalogCacheFill(function () use ($key, $ids, &$cacheMiss) {
+                return Product::cachedWithTags([], $key, function () use ($ids, &$cacheMiss) {
+                    $cacheMiss = true;
+
+                    return Product::query()->catalogItems()->soldSeparately()->whereKey($ids)->with([
+                        'taxons',
+                        'manufacturer',
+                        'manufacturerAttributes.values',
+                        'variantManufacturerAttributes.values',
+                        'parentProduct.manufacturerAttributes.values',
+                        'parentProduct.media',
+                        'parentProduct.taxons',
+                        'parentProduct.manufacturer',
+                        'media',
+                    ])->get()->keyBy('id');
+                }, 300, singleFlight: true);
+            });
+        }
+
+        $priceProductIds = $this->catalogRelatedProductIds($ids);
+        $priceRevision = $this->catalogPriceRevision($priceProductIds);
+        $priceKey = 'idx:sku-prices-v1:'.sha1(json_encode([$priceProductIds, $priceRevision]));
+        $prices = Cache::remember($priceKey, 300, function () use ($priceProductIds): array {
+            return Product::query()->whereKey($priceProductIds)->get(['id', 'price', 'original_price'])
+                ->mapWithKeys(fn (Product $product): array => [(int) $product->id => [
+                    'price' => (float) $product->price,
+                    'original_price' => $product->original_price !== null ? (float) $product->original_price : null,
+                ]])->all();
+        });
+        $stockRows = $ids !== []
+            ? Product::query()->select(['id', 'stock'])->whereKey($ids)->with('warehouseStocks.warehouse')->get()->keyBy('id')
+            : collect();
+
+        $items = collect($pageData['rows'])->map(function (array $row) use ($cards, $prices, $stockRows) {
+            $card = $cards->get($row['id']);
+            if ($card === null) {
+                return null;
+            }
+            $product = clone $card;
+            $product->setRawAttributes(array_replace($product->getAttributes(), $row['projections']), true);
+            $price = $prices[(int) $row['id']] ?? null;
+            if ($price !== null) {
+                $product->setAttribute('price', $price['price']);
+                $product->setAttribute('original_price', $price['original_price']);
+            }
+            if ($product->relationLoaded('parentProduct') && $product->parentProduct) {
+                $parent = clone $product->parentProduct;
+                $parentPrice = $prices[(int) $parent->id] ?? null;
+                if ($parentPrice !== null) {
+                    $parent->setAttribute('price', $parentPrice['price']);
+                    $parent->setAttribute('original_price', $parentPrice['original_price']);
+                }
+                $product->setRelation('parentProduct', $parent);
+            }
+            $stockProduct = $stockRows->get((int) $row['id']);
+            if ($stockProduct) {
+                $product->setAttribute('stock', $stockProduct->stock);
+            }
+            $product->setRelation(
+                'warehouseStocks',
+                $stockProduct?->warehouseStocks ?? new \Illuminate\Database\Eloquent\Collection(),
+            );
+
+            return $product;
+        })->filter()->values();
+
+        return new LengthAwarePaginator($items, $pageData['total'], $perPage, $page, [
+            'path' => LengthAwarePaginator::resolveCurrentPath(),
+            'pageName' => 'page',
+        ]);
     }
 
     /**
@@ -620,7 +935,7 @@ class ProductController extends Controller
      *     operationId="getProductDetails",
      *     summary="Получить детальную информацию о товаре",
      *     description="Возвращает товар с вариациями, характеристиками, блоками фич и доставки.
-     *         При передаче color и size для вариативного товара пытается вернуть конкретную вариацию.",
+     *         При передаче color_options[<группа>] и size для вариативного товара пытается вернуть конкретную вариацию.",
      *     tags={"Products"},
      *     @OA\Parameter(
      *         name="slug",
@@ -630,16 +945,17 @@ class ProductController extends Controller
      *         @OA\Schema(type="string", example="divan-uglovoi-modul-s-iashhikom")
      *     ),
      *     @OA\Parameter(
-     *         name="color",
+     *         name="color_options",
      *         in="query",
-     *         description="Цвет вариации (название или slug, например Синий или sinii)",
+     *         description="Выбор вариации по цвету: color_options[<key группы из color_options>]=<key варианта>, например color_options[main]=belyi&color_options[fasad]=dub-votan-belyi",
      *         required=false,
-     *         @OA\Schema(type="string")
+     *         style="deepObject",
+     *         @OA\Schema(type="object", additionalProperties=@OA\Schema(type="string"))
      *     ),
      *     @OA\Parameter(
      *         name="size",
      *         in="query",
-     *         description="Размер вариации в формате lengthxwidth (например 280x180)",
+     *         description="Коммерческий размер вариации: значение или slug характеристики size (не физические габариты товара)",
      *         required=false,
      *         @OA\Schema(type="string")
      *     ),
@@ -650,6 +966,8 @@ class ProductController extends Controller
      *         required=false,
      *         @OA\Schema(type="integer")
      *     ),
+     *     @OA\Parameter(name="include_related", in="query", description="0 — не вычислять и не возвращать похожие товары", @OA\Schema(type="boolean", default=true)),
+     *     @OA\Parameter(name="include_bundle", in="query", description="0 — не вычислять редакционную подборку; продаваемые комплекты по-прежнему описаны в product", @OA\Schema(type="boolean", default=true)),
      *     @OA\Response(
      *         response=200,
      *         description="Детальная информация о товаре",
@@ -683,9 +1001,10 @@ class ProductController extends Controller
         }
 
         // Параметры вариации:
-        // - attributes[color]=slug1&attributes[size]=slug2
-        // - attr_color=...&attr_size=...
-        // - color=...&size=... (legacy / simple)
+        // - attributes[size]=slug
+        // - attr_size=...
+        // - size=... (legacy / simple)
+        // Цвет — отдельно: color_options[<группа>]=<вариант>.
         $attributesParam = $request->get('attributes', []);
         if (!is_array($attributesParam)) {
             $attributesParam = [];
@@ -696,20 +1015,19 @@ class ProductController extends Controller
         if ($attributesParam === []) {
             $attributesParam = $this->parseAttributesFromRequest($request);
 
-            $color = trim((string) $request->query('color', ''));
-            if ($color !== '') {
-                $attributesParam['color'] = [$color];
-            }
             $size = trim((string) $request->query('size', ''));
             if ($size !== '') {
                 $attributesParam['size'] = [$size];
             }
         }
 
-        $cacheKey = "show_{$slug}" . (empty($attributesParam) ? '' : '_' . json_encode($attributesParam)) . ($region ? "_region_{$region->id}" : '');
+        $colorOptions = ProductVariantSelector::colorSelection($request->get('color_options'));
+
+        $cacheKey = "show_sku_v2_{$slug}" . (empty($attributesParam) ? '' : '_' . json_encode($attributesParam))
+            . ($colorOptions === [] ? '' : '_colors_' . json_encode($colorOptions)) . ($region ? "_region_{$region->id}" : '');
         $productId = $this->resolveProductShowCacheId($slug);
-        $loadProductCallback = function () use ($slug, $attributesParam) {
-            return $this->loadProductForShow($slug, $attributesParam);
+        $loadProductCallback = function () use ($slug, $attributesParam, $colorOptions) {
+            return $this->loadProductForShow($slug, $attributesParam, $colorOptions);
         };
         $supportsTags = in_array(config('cache.default'), ['redis', 'memcached'], true);
         if ($productId !== null && $supportsTags) {
@@ -732,21 +1050,27 @@ class ProductController extends Controller
             }
         }
 
-        $parentForLists = $this->resolveParentProductForLists($product);
         $request->merge(['_list_view' => true]);
-        $bundleItems = $this->fetchBundleProducts($parentForLists);
-        $relatedItems = $this->fetchRelatedProducts($parentForLists);
+        // Omitted flags preserve the original response for existing consumers.
+        $includeBundle = $request->boolean('include_bundle', true);
+        $includeRelated = $request->boolean('include_related', true);
+        $payload = ['product' => new ProductDetailResource($product), 'variant_info' => null];
 
-        return response()->json([
-            'product' => new ProductDetailResource($product),
-            'variant_info' => null,
-            'bundle' => [
-                'data' => ProductResource::collection($bundleItems)->resolve($request),
-            ],
-            'related' => [
-                'data' => ProductResource::collection($relatedItems)->resolve($request),
-            ],
-        ]);
+        if ($includeBundle || $includeRelated) {
+            $parentForLists = $this->resolveParentProductForLists($product);
+            if ($includeBundle) {
+                $payload['bundle'] = [
+                    'data' => ProductResource::collection($this->fetchBundleProducts($parentForLists))->resolve($request),
+                ];
+            }
+            if ($includeRelated) {
+                $payload['related'] = [
+                    'data' => ProductResource::collection($this->fetchRelatedProducts($parentForLists))->resolve($request),
+                ];
+            }
+        }
+
+        return response()->json($payload);
     }
 
     /**
@@ -770,7 +1094,7 @@ class ProductController extends Controller
                 ->whereNull('parent_product_id')
                 ->exists();
 
-            return $exists ? $numericId : null;
+            return $exists ? $numericId : Product::whereKey($numericId)->value('parent_product_id');
         }
 
         $variantParentId = Product::query()
@@ -784,7 +1108,7 @@ class ProductController extends Controller
     /**
      * Загрузить карточку: родитель по slug, вариация по attributes или прямой URL вариации (/product/{variant-slug}).
      */
-    protected function loadProductForShow(string $slug, array $attributesParam): Product
+    protected function loadProductForShow(string $slug, array $attributesParam, array $colorOptions = []): Product
     {
         $parentEagerLoad = [
             'taxons',
@@ -802,11 +1126,24 @@ class ProductController extends Controller
             ->whereNull('parent_product_id')
             ->with($parentEagerLoad)
             ->active()
+            ->soldSeparately()
             ->first();
 
         if ($product !== null) {
-            if ($product->isVariable() && $attributesParam !== []) {
-                $variant = $product->getVariantByVariationAttributes($attributesParam);
+            if ($product->isVariable() && ($attributesParam !== [] || $colorOptions !== [])) {
+                $variationSelection = [];
+                foreach ($attributesParam as $attributeSlug => $rawValue) {
+                    $candidates = is_array($rawValue) ? $rawValue : [$rawValue];
+                    foreach ($candidates as $candidate) {
+                        $candidate = trim((string) $candidate);
+                        if ($candidate !== '') {
+                            $variationSelection[$attributeSlug] = $candidate;
+                            break;
+                        }
+                    }
+                }
+
+                $variant = $this->variantSelector->variant($product, $variationSelection, $colorOptions);
                 if ($variant) {
                     return $this->loadVariantForShow($variant);
                 }
@@ -816,9 +1153,15 @@ class ProductController extends Controller
         }
 
         $variant = Product::query()
-            ->where('slug', $slug)
+            ->where(function ($query) use ($slug): void {
+                $query->where('slug', $slug);
+                if (ctype_digit($slug)) {
+                    $query->orWhere('id', (int) $slug);
+                }
+            })
             ->whereNotNull('parent_product_id')
             ->active()
+            ->soldSeparately()
             ->first();
 
         if ($variant === null) {
@@ -898,6 +1241,7 @@ class ProductController extends Controller
         return [
             'taxons',
             'variants' => fn ($q) => $q->active()->orderBy('id'),
+            'variants.media',
             'attributeValues.attribute',
             'manufacturer',
             'media',
@@ -914,6 +1258,7 @@ class ProductController extends Controller
             return $parentProduct->bundleProducts()
                 ->whereNull('parent_product_id')
                 ->active()
+                ->soldSeparately()
                 ->with($eager)
                 ->get();
         }, $hotTtl);
@@ -922,49 +1267,13 @@ class ProductController extends Controller
     protected function fetchRelatedProducts(Product $parentProduct): \Illuminate\Support\Collection
     {
         $id = (int) $parentProduct->id;
-
-        if (!$parentProduct->relationLoaded('taxons')) {
-            $parentProduct->load('taxons');
-        }
-        if (!$parentProduct->relationLoaded('relatedProducts')) {
-            $parentProduct->load('relatedProducts');
-        }
-
-        $eager = $this->relatedListEagerLoad();
-
-        return Product::cached("related_{$id}", function () use ($parentProduct, $eager) {
-            $manualRelated = $parentProduct->relatedProducts()
-                ->whereNull('parent_product_id')
-                ->active()
-                ->with($eager)
-                ->limit(4)
-                ->get();
-
-            if ($manualRelated->isNotEmpty()) {
-                return $manualRelated;
-            }
-
-            $categoryIds = $parentProduct->taxons->pluck('id');
-            if ($categoryIds->isNotEmpty()) {
-                $categoryRelated = Product::where('id', '!=', $parentProduct->id)
-                    ->whereNull('parent_product_id')
-                    ->whereHas('taxons', fn ($query) => $query->whereIn('taxons.id', $categoryIds))
-                    ->active()
-                    ->with($eager)
-                    ->limit(4)
-                    ->get();
-
-                if ($categoryRelated->isNotEmpty()) {
-                    return $categoryRelated;
-                }
-            }
-
-            return Product::where('id', '!=', $parentProduct->id)
-                ->whereNull('parent_product_id')
-                ->active()
-                ->with($eager)
-                ->limit(4)
-                ->get();
+        // Both the public API and the established admin "Related products"
+        // section must resolve the SAME effective recommendations.
+        $revision = (string) Cache::get('catalog_product_revision:'.$id, '0');
+        return Product::cached("related_v5_{$id}_{$revision}", function () use ($parentProduct) {
+            return app(\App\Services\Product\RelatedProductsResolver::class)
+                ->forProduct($parentProduct, $this->relatedListEagerLoad())
+                ->pluck('product')->values();
         });
     }
 
@@ -1001,14 +1310,14 @@ class ProductController extends Controller
                 'manufacturer',
                 'media',
             ])
-                ->whereNull('parent_product_id')
-                ->active()
+                ->catalogItems()
+                ->soldSeparately()
                 ->featured()
                 ->limit(12)
                 ->get();
         });
 
-        return ProductResource::collection($products);
+        return $this->collectionCards($request, $products);
     }
 
     /**
@@ -1044,14 +1353,14 @@ class ProductController extends Controller
                 'manufacturer',
                 'media',
             ])
-                ->whereNull('parent_product_id')
-                ->active()
+                ->catalogItems()
+                ->soldSeparately()
                 ->new()
                 ->limit(12)
                 ->get();
         });
 
-        return ProductResource::collection($products);
+        return $this->collectionCards($request, $products);
     }
 
     /**
@@ -1080,22 +1389,21 @@ class ProductController extends Controller
             $request->merge(['_region_id' => $location->id]);
         }
 
-        $products = $this->resolveHomeBlockProducts('sale', function () {
-            return Product::with([
+        $products = $this->resolveHomeBlockProducts('sale', function () use ($location) {
+            $roots = Product::with([
                 'taxons',
                 'variants' => fn ($q) => $q->active()->orderBy('id'),
                 'attributeValues.attribute',
                 'manufacturer',
                 'media',
             ])
-                ->whereNull('parent_product_id')
-                ->active()
-                ->sale()
-                ->limit(12)
-                ->get();
+                ->catalogItems()
+                ->soldSeparately();
+            app(\App\Services\Product\CatalogFilterService::class)->forLocation($location)->apply($roots, ['on_sale' => true]);
+            return $roots->limit(12)->get();
         });
 
-        return ProductResource::collection($products);
+        return $this->collectionCards($request, $products);
     }
 
     /**
@@ -1145,16 +1453,43 @@ class ProductController extends Controller
         }
 
         $hotTtl = (int) config('cache_segments.hot_ttl', 86400);
-        $products = Product::cached('collection_slug_' . $slug, function () use ($collection) {
+        $products = Product::cached('collection_sku_v1_' . $slug, function () use ($collection) {
             return $collection->getProductsForApi();
         }, $hotTtl);
 
-        return ProductResource::collection($products)->additional([
+        return $this->collectionCards($request, $products)->additional([
             'collection' => [
                 'slug' => $collection->slug,
                 'name' => $collection->name,
             ],
         ]);
+    }
+
+    private function collectionCards(Request $request, Collection $products): AnonymousResourceCollection
+    {
+        $request->attributes->set('include_catalog_card_gallery', true);
+        if ($products->isNotEmpty()) {
+            $products->loadMissing('parentProduct.media');
+        }
+
+        return ProductResource::collection($this->rankByRegion($request, $products));
+    }
+
+    private function rankByRegion(Request $request, Collection $products): Collection
+    {
+        $warehouseIds = app(RegionalAvailability::class)->warehouses($request->attributes->get('warehouse_destination'))->modelKeys();
+
+        return app(RegionalAvailability::class)->putFirst($products, $this->markAvailableInRegion($request, $products->pluck('id')->all(), $warehouseIds) ?? []);
+    }
+
+    /** @return array<int, int>|null id доступных в регионе; null — пункт не передан */
+    private function markAvailableInRegion(Request $request, array $productIds, array $warehouseIds): ?array
+    {
+        $available = $request->attributes->get('warehouse_destination')['specified']
+            ? app(RegionalAvailability::class)->availableIds($productIds, $warehouseIds) : null;
+        $request->attributes->set('available_in_region_ids', $available);
+
+        return $available;
     }
 
     /**
@@ -1171,12 +1506,12 @@ class ProductController extends Controller
             ->first();
 
         if ($collection) {
-            return Product::cached('home_collection_' . $slug, function () use ($collection) {
+            return Product::cached('home_collection_sku_v1_' . $slug, function () use ($collection) {
                 return $collection->getProductsForApi();
             }, $hotTtl);
         }
 
-        return Product::cached($slug, $scopeFallback, $hotTtl);
+        return Product::cached('sku_v1_'.$slug, $scopeFallback, $hotTtl);
     }
 
     /**
@@ -1229,10 +1564,9 @@ class ProductController extends Controller
             $this->regionRuleService->preloadRulesForLocation($location);
         }
 
-        $product = Product::query()
-            ->whereNull('parent_product_id')
-            ->active()
-            ->findOrFail($id);
+        $product = Product::with('parentProduct')->active()->findOrFail($id);
+        $product = $this->resolveParentProductForLists($product);
+        abort_unless($this->productHasActiveState($product), 404);
 
         $request->merge(['_list_view' => true]);
 
@@ -1259,7 +1593,9 @@ class ProductController extends Controller
             $this->regionRuleService->preloadRulesForLocation($location);
         }
 
-        $product = Product::with(['taxons', 'relatedProducts', 'manufacturer'])->findOrFail($id);
+        $product = Product::with('parentProduct')->active()->findOrFail($id);
+        $product = $this->resolveParentProductForLists($product);
+        abort_unless($this->productHasActiveState($product), 404);
 
         $request->merge(['_list_view' => true]);
 
@@ -1299,7 +1635,7 @@ class ProductController extends Controller
      *     @OA\Parameter(
      *         name="sort_by",
      *         in="query",
-     *         description="Поле для сортировки (created_at, price, name, units_sold)",
+     *         description="Поле для сортировки (created_at, price, name, units_sold, rating)",
      *         required=false,
      *         @OA\Schema(type="string", example="created_at")
      *     ),
@@ -1335,91 +1671,55 @@ class ProductController extends Controller
     {
         $request->validate([
             'q' => 'required|string|min:2',
+            'sort_by' => 'sometimes|in:created_at,price,name,units_sold,rating,distance',
+            'sort_order' => 'sometimes|in:asc,desc',
         ]);
-
-        // Создаем детальный ключ кэша для поиска
-        $perPage = min($request->get('per_page', 20), 100);
-        $page = max(1, (int) $request->input('page', 1));
-        $sortBy = $request->get('sort_by', 'created_at');
-        $sortOrder = $request->get('sort_order', 'desc');
-        $searchQuery = $request->q;
-
-        // Ключ без region_id — один кэш на все регионы, регион применяется в Resource при отдаче
-        $cacheKey = sprintf(
-            'search:q:%s:page:%d:per_page:%d:sort_by:%s:sort_order:%s',
-            md5($searchQuery),
-            $page,
-            $perPage,
-            $sortBy ?: 'null',
-            $sortOrder
-        );
-
-        // Регион из запроса подставляется в ProductResource при отдаче
-        $location = $this->getRegionFromRequest($request);
-        if ($location) {
-            $request->merge(['_region_id' => $location->id, '_region' => $location]);
+        $original = $request->input('q');
+        $request->merge(['search' => $original]);
+        $result = $this->index($request);
+        if (! $result instanceof AnonymousResourceCollection
+            || ! $result->resource instanceof LengthAwarePaginator
+            || $result->resource->total() !== 0) {
+            return $result;
         }
 
-        $query = Product::query()->active()->with(['taxons', 'variants', 'manufacturer']);
-        if ($location) {
-            $query = $this->applyRegionVisibilityFilter($query, $location);
+        $correction = app(\App\Services\Product\CatalogSearchCorrection::class);
+        foreach ($correction->candidates($original) as $group) {
+            $matches = [];
+            foreach ($group as $candidate) {
+                $request->merge(['search' => $candidate]);
+                if ($this->index($request, countOnly: true)->getData()->total > 0) {
+                    $matches[] = $candidate;
+                }
+                if (count($matches) === 3) {
+                    break;
+                }
+            }
+
+            if (count($matches) > 1) {
+                $request->merge(['search' => $original]);
+
+                return $result->additional(array_replace_recursive($result->additional, [
+                    'meta' => ['suggestions' => $matches],
+                ]));
+            }
+
+            if ($matches !== []) {
+                $request->merge(['search' => $matches[0]]);
+                $corrected = $this->index($request);
+
+                if ($corrected instanceof AnonymousResourceCollection && $corrected->resource->total() > 0) {
+                    return $corrected->additional(array_replace_recursive($corrected->additional, [
+                        'meta' => ['corrected_query' => $matches[0]],
+                    ]));
+                }
+                break;
+            }
         }
-        $query->whereNull('parent_product_id');
-        $query->search($searchQuery);
 
-        $allowedSorts = ['created_at', 'price', 'name', 'units_sold'];
+        $request->merge(['search' => $original]);
 
-        if (in_array($sortBy, $allowedSorts)) {
-            $query->orderBy($sortBy, $sortOrder);
-        }
-
-        // Используем кэш для поиска с тегами (без region_id; облегчённый список как в index)
-        $products = Product::cachedWithTags(
-            ["product_search_cache", "product_index_cache"],
-            $cacheKey,
-            function () use ($query, $perPage, $request) {
-                return $this->fetchProductsForCache($query, $perPage, $request, true);
-            },
-            36000
-        );
-
-        $request->merge(['_list_view' => true]);
-        return ProductResource::collection($products);
-    }
-
-    /**
-     * Применяет server-side фильтрацию по региональной видимости.
-     * Исключает товары, которые скрыты правилами текущей локации или её предков.
-     */
-    private function applyRegionVisibilityFilter(\Illuminate\Database\Eloquent\Builder $query, ShippingLocation $location)
-    {
-        $locationIds = array_reverse($location->getAncestorsIds());
-
-        $query->whereNotExists(function ($sub) use ($locationIds) {
-            $sub->select(DB::raw(1))
-                ->from('product_region_rules as prr')
-                ->whereIn('prr.shipping_location_id', $locationIds)
-                ->where('prr.is_active', true)
-                ->where('prr.is_hidden', true)
-                ->where(function ($ruleScope) {
-                    $ruleScope->where(function ($directProductRule) {
-                        $directProductRule->whereColumn('prr.product_id', 'products.id')
-                            ->whereNull('prr.variant_id');
-                    })->orWhereExists(function ($variantRule) {
-                        $variantRule->select(DB::raw(1))
-                            ->from('products as product_variants')
-                            ->whereColumn('product_variants.parent_product_id', 'products.id')
-                            ->whereColumn('prr.variant_id', 'product_variants.id');
-                    });
-                });
-        });
-
-        Log::debug('Applied region visibility filter for products listing', [
-            'location_id' => $location->id,
-            'location_ids_scope' => $locationIds,
-        ]);
-
-        return $query;
+        return $result;
     }
 
     /**
@@ -1438,6 +1738,10 @@ class ProductController extends Controller
             $attributes = [];
         }
 
+        if ($request->filled('manufacturers')) {
+            $attributes[\App\Models\Product\Attribute::SLUG_MANUFACTURER] = is_array($request->input('manufacturers'))
+                ? $request->input('manufacturers') : explode(',', $request->input('manufacturers'));
+        }
         $allParams = $request->all();
         foreach ($allParams as $key => $value) {
             if (strpos($key, 'attr_') === 0 && strlen($key) > 5) {
@@ -1471,183 +1775,4 @@ class ProductController extends Controller
         return $out;
     }
 
-    /**
-     * Построить мета-данные для фильтров каталога.
-     * Использует подзапросы вместо загрузки всех ID в память — масштабируется на большие категории.
-     */
-    private function buildFiltersMeta(\Illuminate\Database\Eloquent\Builder $baseQuery): array
-    {
-        $queryForFilters = clone $baseQuery;
-
-        $priceMin = (float) ($queryForFilters->min('price') ?? 0);
-        $priceMax = (float) ($queryForFilters->max('price') ?? 0);
-
-        // Подзапрос ID товаров категории (без загрузки списка в PHP)
-        $productIdsSubquery = fn () => (clone $queryForFilters)->select('products.id');
-        $hasProducts = (clone $queryForFilters)->exists();
-        if (!$hasProducts) {
-            return [
-                'price' => ['min' => $priceMin, 'max' => $priceMax],
-                'colors' => collect(),
-                'sizes' => collect(),
-                'attributes' => collect(),
-                'manufacturers' => collect(),
-            ];
-        }
-
-        // Цвета из товаров и их вариаций (подзапросы вместо whereIn(массив ID))
-        $parentColors = Product::whereIn('id', $productIdsSubquery())
-            ->whereNotNull('color')
-            ->where('color', '!=', '')
-            ->select('color', 'color_code')
-            ->distinct()
-            ->get();
-
-        $variantColors = Product::whereIn('parent_product_id', $productIdsSubquery())
-            ->active()
-            ->whereNotNull('color')
-            ->where('color', '!=', '')
-            ->select('color', 'color_code')
-            ->distinct()
-            ->get();
-
-        $colorCounts = Product::where(function ($q) use ($productIdsSubquery) {
-            $q->whereIn('id', $productIdsSubquery())->orWhereIn('parent_product_id', $productIdsSubquery());
-        })
-            ->whereNotNull('color')
-            ->where('color', '!=', '')
-            ->selectRaw('color, COUNT(DISTINCT COALESCE(parent_product_id, id)) as product_count')
-            ->groupBy('color')
-            ->pluck('product_count', 'color');
-
-        $colors = $parentColors->concat($variantColors)
-            ->unique(function ($item) {
-                return ($item->color ?? '') . '|' . ($item->color_code ?? '');
-            })
-            ->values()
-            ->map(function ($color, $index) use ($colorCounts) {
-                $colorName = $color->color ?? '';
-                return [
-                    'id' => $index + 1,
-                    'name' => $color->color,
-                    'slug' => Str::slug($colorName ?: 'color-' . $index),
-                    'code' => $color->color_code,
-                    'count' => (int) ($colorCounts[$colorName] ?? 0),
-                ];
-            });
-
-        // Размеры (подзапросы)
-        $parentSizes = Product::whereIn('id', $productIdsSubquery())
-            ->whereNotNull('length')
-            ->whereNotNull('width')
-            ->select('length', 'width')
-            ->distinct()
-            ->get();
-
-        $variantSizes = Product::whereIn('parent_product_id', $productIdsSubquery())
-            ->active()
-            ->whereNotNull('length')
-            ->whereNotNull('width')
-            ->select('length', 'width')
-            ->distinct()
-            ->get();
-
-        $sizeCounts = Product::where(function ($q) use ($productIdsSubquery) {
-            $q->whereIn('id', $productIdsSubquery())->orWhereIn('parent_product_id', $productIdsSubquery());
-        })
-            ->whereNotNull('length')
-            ->whereNotNull('width')
-            ->selectRaw('length, width, COUNT(DISTINCT COALESCE(parent_product_id, id)) as product_count')
-            ->groupBy('length', 'width')
-            ->get()
-            ->keyBy(fn ($row) => (int) $row->length . 'x' . (int) $row->width);
-
-        $sizes = $parentSizes->concat($variantSizes)
-            ->unique(fn ($item) => ($item->length ?? '') . 'x' . ($item->width ?? ''))
-            ->values()
-            ->map(function ($size, $index) use ($sizeCounts) {
-                $length = (int) $size->length;
-                $width = (int) $size->width;
-                $key = "{$length}x{$width}";
-                $row = $sizeCounts->get($key);
-                return [
-                    'id' => $index + 1,
-                    'name' => "{$size->length} x {$size->width} см",
-                    'slug' => Str::slug($key),
-                    'value' => $key,
-                    'count' => $row ? (int) $row->product_count : 0,
-                ];
-            });
-
-        // ID товаров и вариаций подзапросом для атрибутов (клонируем для каждого использования)
-        $productOrVariantIdsSubquery = fn () => Product::query()
-            ->whereIn('id', $productIdsSubquery())
-            ->orWhereIn('parent_product_id', $productIdsSubquery())
-            ->select('id');
-
-        $attributes = collect();
-        $attributeValueCounts = DB::table('product_product_attributes')
-            ->join('products', 'products.id', '=', 'product_product_attributes.product_id')
-            ->whereIn('product_product_attributes.product_id', $productOrVariantIdsSubquery())
-            ->selectRaw('product_product_attributes.attribute_value_id, COUNT(DISTINCT COALESCE(products.parent_product_id, products.id)) as product_count')
-            ->groupBy('product_product_attributes.attribute_value_id')
-            ->pluck('product_count', 'attribute_value_id');
-
-        $attributeValues = AttributeValue::query()
-            ->select('product_attribute_values.*')
-            ->join('product_product_attributes', 'product_product_attributes.attribute_value_id', '=', 'product_attribute_values.id')
-            ->join('product_attributes', 'product_attributes.id', '=', 'product_attribute_values.attribute_id')
-            ->where('product_attributes.is_filterable', true)
-            ->whereIn('product_product_attributes.product_id', $productOrVariantIdsSubquery())
-            ->get()
-            ->groupBy('attribute_id');
-
-        if ($attributeValues->isNotEmpty()) {
-            $attributeIds = $attributeValues->keys()->unique()->values();
-            $attributesById = Attribute::whereIn('id', $attributeIds)->get()->keyBy('id');
-
-            $attributes = $attributeValues->map(function ($values, $attributeId) use ($attributeValueCounts, $attributesById) {
-                $attribute = $attributesById->get($attributeId);
-                if (!$attribute) {
-                    return null;
-                }
-
-                $values = $values->unique('id')->values()->map(function ($value) use ($attributeValueCounts) {
-                    return [
-                        'id' => $value->id,
-                        'name' => $value->value,
-                        'slug' => $value->slug ?? Str::slug($value->value ?? 'value'),
-                        'code' => $value->color_code,
-                        'count' => (int) ($attributeValueCounts[$value->id] ?? 0),
-                    ];
-                });
-
-                return [
-                    'id' => $attribute->id,
-                    'name' => $attribute->name,
-                    'slug' => $attribute->slug ?? Str::slug($attribute->name ?? 'attribute'),
-                    'values' => $values,
-                ];
-            })->filter()->values();
-        }
-
-        // Производители (подзапрос)
-        $manufacturers = Manufacturer::query()
-            ->whereHas('products', fn ($q) => $q->whereIn('id', $productIdsSubquery()))
-            ->orderBy('name')
-            ->get()
-            ->map(fn ($m) => [
-                'id' => $m->id,
-                'name' => $m->name,
-                'slug' => $m->slug ?? Str::slug($m->name),
-            ]);
-
-        return [
-            'price' => ['min' => $priceMin, 'max' => $priceMax],
-            'colors' => $colors,
-            'sizes' => $sizes,
-            'attributes' => $attributes,
-            'manufacturers' => $manufacturers,
-        ];
-    }
 }

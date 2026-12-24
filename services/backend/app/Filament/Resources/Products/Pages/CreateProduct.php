@@ -2,18 +2,22 @@
 
 namespace App\Filament\Resources\Products\Pages;
 
+use App\Filament\Resources\Pages\CreateRecord;
 use App\Filament\Resources\Products\ProductResource;
 use App\Models\Product\Product;
-use Filament\Notifications\Notification;
-use Filament\Resources\Pages\CreateRecord;
-use Illuminate\Validation\ValidationException;
-use Filament\Actions\Action;
 use App\Services\Catalog\OneCProductSyncService;
+use App\Services\Product\ProductAttributeSyncService;
+use Filament\Actions\Action;
 use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
+use Illuminate\Validation\ValidationException;
 
 class CreateProduct extends CreateRecord
 {
     protected static string $resource = ProductResource::class;
+
+    protected array $productAttributesData = [];
+    protected ?string $manufacturerName = null;
 
     /**
      * Перед созданием товара гарантируем, что поля,
@@ -21,19 +25,18 @@ class CreateProduct extends CreateRecord
      */
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        // SKU в таблице products не допускает NULL, поэтому
-        // подставляем пустую строку, если поле не заполнено.
-        // После создания модель Product::created запишет ID, если sku пустой.
-        if (!array_key_exists('sku', $data) || $data['sku'] === null) {
+        $this->manufacturerName = $data['manufacturer_name'] ?? null;
+        unset($data['manufacturer_name']);
+        $this->productAttributesData = $data['product_attributes'] ?? [];
+        unset($data['product_attributes']);
+
+        if (! array_key_exists('sku', $data) || $data['sku'] === null) {
             $data['sku'] = '';
         }
 
         return $data;
     }
 
-    /**
-     * Обработка создания с уведомлением об ошибках валидации
-     */
     protected function handleRecordCreation(array $data): Product
     {
         try {
@@ -51,24 +54,16 @@ class CreateProduct extends CreateRecord
 
     protected function afterCreate(): void
     {
-        // Сбрасываем кэш товаров на бекенде сразу после создания
+        app(ProductAttributeSyncService::class)->sync($this->record, $this->productAttributesData);
+        app(\App\Services\Product\ProductManufacturer::class)->save($this->record, $this->manufacturerName);
+
         $this->record->flushCache();
 
-        // ВРЕМЕННО: полный сброс кэша каталога (убрать для высоконагруженных проектов)
-        if (config('cache.clear_catalog_on_product_change', true)) {
-            Product::flushAllProductCaches();
-        }
-    }
-
-    protected function getRedirectUrl(): string
-    {
-        return ProductResource::getUrl('index');
     }
 
     protected function getHeaderActions(): array
     {
         return [
-            // ... другие действия
             Action::make('syncFrom1C')
                 ->label('Загрузить из 1С')
                 ->icon('heroicon-o-arrow-down-tray')
@@ -83,11 +78,12 @@ class CreateProduct extends CreateRecord
                     $externalId = $data['external_id'];
                     $service = app(OneCProductSyncService::class);
                     $product = $service->syncProductByExternalId($externalId);
-                    if (!$product) {
+                    if (! $product) {
                         Notification::make()
                             ->title('Товар не найден в 1С')
                             ->danger()
                             ->send();
+
                         return;
                     }
 
@@ -96,7 +92,6 @@ class CreateProduct extends CreateRecord
                         ->success()
                         ->send();
 
-                    // Перенаправляем на редактирование созданного товара
                     $livewire->redirect(route('filament.admin_sv.resources.products.edit', ['record' => $product->id]));
                 }),
         ];

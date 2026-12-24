@@ -1,0 +1,160 @@
+<?php
+
+namespace Tests\Feature\Admin;
+
+use App\Filament\Resources\Shipping\Warehouses\Pages\CreateWarehouse;
+use App\Filament\Resources\Shipping\Warehouses\Pages\EditWarehouse;
+use App\Models\Inventory\Warehouse;
+use App\Models\User;
+use Filament\Facades\Filament;
+use Illuminate\Support\Facades\Http;
+use Livewire\Livewire;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+class WarehouseAddressFormTest extends TestCase
+{
+    public function test_selecting_building_clears_previous_required_error_only_for_that_field(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        $form = Livewire::test(CreateWarehouse::class)
+            ->fillForm(['name' => 'Test', 'source_type' => 'physical', 'stock_mode' => 'quantity', 'directory_locality' => 'city'])
+            ->call('create')
+            ->assertHasFormErrors(['address_external_id' => 'required']);
+        $form->set('data.address_external_id', '123')
+            ->assertHasNoFormErrors(['address_external_id']);
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Role::findOrCreate('super_admin', 'web');
+        $user = User::factory()->create();
+        $user->assignRole('super_admin');
+        $this->actingAs($user);
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        Http::preventStrayRequests();
+    }
+
+    public function test_operator_can_save_one_kladr_building_and_warehouse_point(): void
+    {
+        Http::fake(['*' => Http::response([
+            'target' => ['kind' => 'building', 'source' => 'kladr', 'externalId' => '123', 'name' => '1,10'],
+            'path' => [['kind' => 'locality', 'externalId' => 'city', 'label' => 'Воронеж']],
+            'label' => 'Воронеж, ДОМ 1,10',
+        ])]);
+        Livewire::test(CreateWarehouse::class)->fillForm([
+            'name' => 'Воронежский склад', 'source_type' => 'physical', 'stock_mode' => 'quantity',
+            'directory_locality' => 'city', 'address_external_id' => '123::10',
+            'latitude' => 51.66, 'longitude' => 39.2,
+        ])->assertSee('Основное')->assertSee('Адрес')->assertSee('Доставка')
+            ->assertDontSee('Подготовка заказа')
+            ->call('create')->assertHasNoFormErrors();
+        $warehouse = Warehouse::where('name', 'Воронежский склад')->firstOrFail();
+        $this->assertSame('123', $warehouse->address_external_id);
+        $this->assertSame('Воронеж, ДОМ 10', $warehouse->address);
+        $this->assertSame('warehouse_point', $warehouse->coordinate_precision);
+    }
+
+    public function test_saved_address_hydrates_without_hierarchy_request(): void
+    {
+        Http::fake(['*/directory/*' => Http::response([])]);
+        $warehouse = Warehouse::create([
+            'name' => 'Склад', 'address_external_id' => '123', 'address' => 'Воронеж, ДОМ 10',
+            'address_snapshot' => ['selectionId' => '123::10', 'path' => [
+                ['kind' => 'region', 'externalId' => 'region', 'label' => 'Воронежская область'],
+                ['kind' => 'locality', 'externalId' => 'city', 'label' => 'Воронеж'],
+                ['kind' => 'street', 'externalId' => 'street', 'label' => 'Московский'],
+            ]],
+        ]);
+        Livewire::test(EditWarehouse::class, ['record' => $warehouse->getRouteKey()])
+            ->assertSee('Условия доставки пока не настроены')
+            ->assertFormSet(['directory_region' => 'region', 'directory_locality' => 'city', 'directory_street' => 'street', 'address_external_id' => '123::10']);
+        Http::assertNotSent(fn ($request): bool => str_contains($request->url(), '/hierarchy/'));
+    }
+
+    public function test_editing_profile_only_uses_profile_tariffs(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        $location = \App\Models\Shipping\ShippingLocation::factory()->create(['is_active' => true]);
+        $warehouse = Warehouse::create(['name' => 'Склад']);
+        $profile = $warehouse->deliveryProfiles()->create([
+            'name' => 'Legacy', 'coverage_type' => 'radius', 'radius_km' => 10,
+            'services_location_id' => $location->id, 'base_price' => 100,
+            'delivery_days_min' => 1, 'delivery_days_max' => 2, 'priority' => 100, 'is_active' => true,
+        ]);
+        $manager = Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
+            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
+        ]);
+        $manager->callTableAction('edit', $profile, data: ['name' => 'Renamed'])->assertHasNoTableActionErrors();
+        $this->assertIsArray($profile->fresh()->service_tariffs);
+        $this->assertNull($profile->fresh()->services_location_id);
+
+        $profile->update(['service_tariffs' => ['assembly_price' => 650]]);
+        $manager->callTableAction('edit', $profile->fresh(), data: ['name' => 'New tariffs'])->assertHasNoTableActionErrors();
+        $this->assertSame(650, (int) $profile->fresh()->service_tariffs['assembly_price']);
+        $manager->callTableAction('edit', $profile->fresh(), data: ['use_profile_tariffs' => false])->assertHasNoTableActionErrors();
+        $this->assertIsArray($profile->fresh()->service_tariffs);
+        $this->assertNull($profile->fresh()->services_location_id);
+    }
+
+    public function test_operator_can_create_a_directory_delivery_profile(): void
+    {
+        Http::fake(['*/address/regions*' => Http::response([
+            ['externalId' => 'region48', 'name' => 'Липецкая область', 'label' => 'Липецкая область'],
+        ]), '*/address/localities*' => Http::response([
+            ['externalId' => 'city48', 'name' => 'Липецк', 'label' => 'Липецкая область, г. Липецк'],
+        ]), '*' => Http::response([
+            'target' => ['kind' => 'region', 'externalId' => 'region48', 'name' => 'Липецкая область'],
+            'path' => [], 'label' => 'Липецкая область',
+        ])]);
+        $warehouse = Warehouse::create(['name' => 'Склад']);
+        Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
+            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
+        ])->callTableAction('create', data: [
+            'name' => 'Липецкое направление', 'coverage_type' => 'locations',
+            'directory_territories' => [['region_id' => 'region48', 'locality_id' => null]],
+            'base_price' => 1500, 'delivery_days_min' => 2, 'delivery_days_max' => 4,
+            'priority' => 100, 'is_active' => true, 'price_per_km' => 0,
+            'use_profile_tariffs' => true,
+            'service_tariffs' => ['requires_assembly' => true, 'assembly_price' => 450, 'assembly_days' => 2],
+        ])->assertHasNoTableActionErrors();
+        $profile = $warehouse->deliveryProfiles()->firstOrFail();
+        $this->assertSame('region48', $profile->directory_territories[0]['externalId']);
+        $this->assertSame('1500.00', $profile->base_price);
+        $this->assertSame(450, (int) $profile->service_tariffs['assembly_price']);
+        $this->assertTrue((bool) $profile->service_tariffs['requires_assembly']);
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), '/address/localities')
+            && $request['parentExternalId'] === 'region48');
+    }
+
+    public function test_operator_uploads_a_map_and_picks_zones_for_the_profile(): void
+    {
+        $square = fn (float $shift) => [[[39.5 + $shift, 52.5], [39.7 + $shift, 52.5], [39.7 + $shift, 52.7], [39.5 + $shift, 52.7], [39.5 + $shift, 52.5]]];
+        $map = json_encode(['type' => 'FeatureCollection', 'features' => [
+            ['type' => 'Feature', 'properties' => ['description' => 'Город'], 'geometry' => ['type' => 'Polygon', 'coordinates' => $square(0)]],
+            ['type' => 'Feature', 'properties' => ['description' => 'Пригород'], 'geometry' => ['type' => 'Polygon', 'coordinates' => $square(1)]],
+        ]]);
+        $warehouse = Warehouse::create(['name' => 'Склад', 'latitude' => 52.6, 'longitude' => 39.6]);
+        $manager = Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
+            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
+        ]);
+        $manager->mountTableAction('create')
+            ->setTableActionData(['coverage_type' => 'zone'])
+            ->setTableActionData(['map_file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('zones.geojson', $map)])
+            ->setTableActionData(['name' => 'Пригород', 'map_selected' => ['1'], 'base_price' => 900,
+                'delivery_days_min' => 1, 'delivery_days_max' => 2, 'priority' => 100, 'is_active' => true, 'price_per_km' => 0])
+            ->callMountedTableAction()->assertHasNoTableActionErrors();
+        $profile = $warehouse->deliveryProfiles()->firstOrFail();
+        $this->assertSame('zone', $profile->coverage_type);
+        $this->assertSame(['Пригород'], array_column($profile->map_zones, 'name'));
+        $manager->callTableAction('edit', $profile, data: ['name' => 'Ближний пригород'])->assertHasNoTableActionErrors();
+        $this->assertSame(['Пригород'], array_column($profile->fresh()->map_zones, 'name'));
+
+        $html = view('filament.forms.delivery-zones-map', [
+            'getStatePath' => fn () => 'mountedActions.0.data._zones_map', 'warehousePoint' => ['latitude' => 52.6, 'longitude' => 39.6],
+        ])->render();
+        $this->assertStringContainsString("entangle('mountedActions.0.data.map_candidates')", $html);
+        $this->assertStringContainsString("entangle('mountedActions.0.data.map_selected')", $html);
+    }
+}

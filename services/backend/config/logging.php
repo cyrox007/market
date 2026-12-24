@@ -1,5 +1,6 @@
 <?php
 
+use App\Logging\PaymentsLogger;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -51,6 +52,40 @@ return [
     */
 
     'channels' => [
+
+        'http_diagnostics' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/http-diagnostics.log'),
+            'level' => 'info',
+            'days' => 14,
+            'permission' => 0600,
+            'locking' => true,
+        ],
+
+        'operator_diagnostics' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/operator-diagnostics.log'),
+            'level' => 'info',
+            'days' => 3,
+            'permission' => 0600,
+            'locking' => true,
+        ],
+
+        'rate_limits' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/rate-limits.log'),
+            'level' => 'warning',
+            'days' => 14,
+            'permission' => 0600,
+            'locking' => true,
+        ],
+
+        'payments' => [
+            'driver' => 'custom',
+            'via' => PaymentsLogger::class,
+            'path' => storage_path('logs/payments.log'),
+            'days' => 90,
+        ],
 
         'stack' => [
             'driver' => 'stack',

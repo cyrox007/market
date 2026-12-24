@@ -11,11 +11,19 @@ use App\Models\Product\Category;
 use App\Models\Product\Manufacturer;
 use App\Models\Product\Product;
 use App\Services\Catalog\AbstractCatalogImport;
+use App\Services\Product\ProductColorImport;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Vanilo\Category\Models\Taxonomy;
 
+/**
+ * Legacy full catalog import from 1C.
+ *
+ * Сохраняется для совместимости и восстановления. Обычное обновление остатков
+ * выполняется через OneCInventoryStockClient + inventory sync actions.
+ */
 class Svetofor1CCatalogImport extends AbstractCatalogImport
 {
     protected const DEFAULT_BASE_URL = 'http://api.svetofor-mebel.ru';
@@ -42,6 +50,14 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
 
     protected int $taxonomyId;
 
+    private ?ProductColorImport $colorImport = null;
+
+    /** Один на прогон импорта: кэш решений и базовых цветов живёт между строками. */
+    protected function colorImport(): ProductColorImport
+    {
+        return $this->colorImport ??= new ProductColorImport;
+    }
+
     public function __construct()
     {
         $key = static::getConfigKey();
@@ -57,7 +73,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
 
     public static function getLabel(): string
     {
-        return 'Светофор 1C';
+        return 'Светофор 1C — полный импорт (legacy)';
     }
 
     public static function getConfigKey(): ?string
@@ -79,7 +95,9 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         $rowsForFullCreate = [];
 
         $externalIds = [];
-        foreach ($mapped as $row) {
+        Product::beginCacheInvalidationBatch();
+        try {
+            foreach ($mapped as $row) {
             $externalId = (string) ($row['external_id'] ?? '');
             if ($externalId !== '') {
                 $externalIds[] = $externalId;
@@ -89,6 +107,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
 
             if ($existing === null) {
                 $rowsForFullCreate[] = $row;
+
                 continue;
             }
 
@@ -96,10 +115,13 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             $updated++;
         }
 
-        if ($rowsForFullCreate !== []) {
-            [$createdFromCreateFlow, $updatedFromCreateFlow] = $this->persistProducts($rowsForFullCreate);
-            $created += $createdFromCreateFlow;
-            $updated += $updatedFromCreateFlow;
+            if ($rowsForFullCreate !== []) {
+                [$createdFromCreateFlow, $updatedFromCreateFlow] = $this->persistProducts($rowsForFullCreate);
+                $created += $createdFromCreateFlow;
+                $updated += $updatedFromCreateFlow;
+            }
+        } finally {
+            Product::endCacheInvalidationBatch();
         }
 
         $externalIds = array_values(array_unique($externalIds));
@@ -130,6 +152,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         if ($incomingExternalId !== '' && ($product->external_id === null || $product->external_id === '')) {
             $product->external_id = $incomingExternalId;
             $product->saveQuietly();
+            $product->flushCache();
             Log::info('Catalog import: minute sync backfilled product external_id by SKU match', [
                 'product_id' => $product->id,
                 'external_id' => $incomingExternalId,
@@ -155,12 +178,15 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         if ($hasPrice && array_key_exists('price', $row) && $row['price'] !== null) {
             $product->price = (float) $row['price'];
             $product->saveQuietly();
+            $this->syncParentPriceIfVariant($product);
+            $product->flushCache();
 
             Log::info('Catalog import: minute sync updated existing product price', [
                 'product_id' => $product->id,
                 'external_id' => $product->external_id,
                 'price' => $product->price,
             ]);
+
             return;
         }
 
@@ -180,8 +206,9 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
     {
         $externalId = (string) ($row['external_id'] ?? '');
         if ($externalId !== '') {
+            // external_id — глобальный код 1С: товар мог стать торговым предложением
+            // после группировки из Ozon, поэтому не ограничиваем поиск родительскими строками.
             $byExternalId = Product::query()
-                ->whereNull('parent_product_id')
                 ->where('external_id', $externalId)
                 ->first();
             if ($byExternalId !== null) {
@@ -296,7 +323,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      */
     protected function fetchProductsRaw(?string $updatedAfter = null): array
     {
-        $url = $this->baseUrl . '/' . $this->productsCachePath;
+        $url = $this->baseUrl.'/'.$this->productsCachePath;
         $resolvedUpdatedAfter = $updatedAfter !== null && $updatedAfter !== ''
             ? $updatedAfter
             : $this->resolveUpdatedAfterIso8601();
@@ -305,7 +332,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             ->get($url, ['updatedAfter' => $resolvedUpdatedAfter]);
 
         if (! $response->successful()) {
-            throw new \RuntimeException('API products request failed: ' . $response->status() . ' ' . $response->body());
+            throw new \RuntimeException('API products request failed: '.$response->status().' '.$response->body());
         }
 
         $data = $response->json();
@@ -366,7 +393,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      */
     protected function fetchProductDetailByExternalId(string $externalId): ?array
     {
-        $url = $this->baseUrl . '/api/v1/integration/1c/products/external/' . $externalId;
+        $url = $this->baseUrl.'/api/v1/integration/1c/products/external/'.$externalId;
         $response = Http::timeout($this->timeout)
             ->withHeaders($this->requestHeaders())
             ->get($url);
@@ -419,13 +446,13 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      */
     protected function fetchManufacturersRaw(): array
     {
-        $url = $this->baseUrl . '/api/v1/integration/1c/manufacturers';
+        $url = $this->baseUrl.'/api/v1/integration/1c/manufacturers';
         $response = Http::timeout($this->timeout)
             ->withHeaders($this->requestHeaders())
             ->get($url);
 
         if (! $response->successful()) {
-            throw new \RuntimeException('API manufacturers request failed: ' . $response->status() . ' ' . $response->body());
+            throw new \RuntimeException('API manufacturers request failed: '.$response->status().' '.$response->body());
         }
 
         $data = $response->json();
@@ -451,7 +478,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         } catch (\Throwable $e) {
             Log::warning('Catalog import: manufacturers fetch failed', [
                 'error' => $e->getMessage(),
-                'url' => $this->baseUrl . '/api/v1/integration/1c/manufacturers',
+                'url' => $this->baseUrl.'/api/v1/integration/1c/manufacturers',
             ]);
 
             return;
@@ -462,7 +489,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             // Нормализуем slug из API (могут быть точки, например "futuka-kids.ru") для безопасного хранения в БД
             $slug = Str::slug((string) ($item['slug'] ?? $name));
             if ($slug === '') {
-                $slug = 'm-' . ($item['id'] ?? 'unknown');
+                $slug = 'm-'.($item['id'] ?? 'unknown');
             }
             $externalId = $item['externalId'] ?? $item['external_id'] ?? null;
             $apiId = $item['id'] ?? null;
@@ -470,7 +497,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             if ($apiId !== null) {
                 $this->manufacturerIdToExternalId[$apiId] = ($externalId !== null && $externalId !== '')
                     ? (string) $externalId
-                    : 'api_' . $apiId;
+                    : 'api_'.$apiId;
             }
 
             $manufacturer = Manufacturer::updateOrCreate(
@@ -481,7 +508,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
                 ]
             );
 
-            $key = ($externalId !== null && $externalId !== '') ? (string) $externalId : 'api_' . $apiId;
+            $key = ($externalId !== null && $externalId !== '') ? (string) $externalId : 'api_'.$apiId;
             $this->manufacturerIdByExternalId[$key] = (int) $manufacturer->id;
         }
     }
@@ -490,7 +517,6 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      * Внешний идентификатор 1С (поле externalId из API). Переопределите в наследнике под формат API.
      *
      * @param  array<string, mixed>  $item  сырой элемент категории из API
-     * @return string|null
      */
     protected function getCategoryExternalId(array $item): ?string
     {
@@ -503,7 +529,6 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      * Внешний идентификатор 1С (поле externalId из API). Переопределите в наследнике под формат API.
      *
      * @param  array<string, mixed>  $item  сырой элемент товара из API
-     * @return string|null
      */
     protected function getProductExternalId(array $item): ?string
     {
@@ -564,10 +589,12 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             $payload = (isset($item['payload']) && is_array($item['payload'])) ? $item['payload'] : $item;
             if (empty($payload['name'] ?? null) && empty($payload['title'] ?? null)) {
                 $skippedNoName++;
+
                 continue;
             }
             if ($this->getProductExternalId($item) === null) {
                 $skippedNoExternalId++;
+
                 continue;
             }
             $name = $this->decodeHtml((string) ($payload['name'] ?? $payload['title'] ?? '')) ?? '';
@@ -578,7 +605,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             if (preg_match('/\b(\d{3}\.\d{3}\.\d{3})\b/', $name, $matches)) {
                 $unknow_code = $matches[1];
                 // Удаляем этот код из названия вместе с пробелом после или перед
-                $cleanName = trim(preg_replace('/\b' . preg_quote($unknow_code, '/') . '\s*/', '', $name));
+                $cleanName = trim(preg_replace('/\b'.preg_quote($unknow_code, '/').'\s*/', '', $name));
             }
 
             $sku = $payload['sku']
@@ -612,7 +639,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
                 // Полезно для выборочного обновления существующих товаров:
                 // фиксируем какие поля реально были в payload.
                 '_payload_keys' => array_keys($payload),
-                'other_code' => $unknow_code
+                'other_code' => $unknow_code,
             ];
         }
 
@@ -735,8 +762,9 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         ]);
 
         $this->ensureManufacturersLoaded();
-
-        foreach ($mapped as $row) {
+        Product::beginCacheInvalidationBatch();
+        try {
+            foreach ($mapped as $row) {
             if (! empty($row['external_id'])) {
                 $this->enrichRowFromProductDetail($row);
             }
@@ -773,20 +801,20 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             // Для уже существующих товаров не меняем категории из импорта,
             // чтобы не затирать ручные правки в админке.
             if (! empty($taxonIds) && $product->wasRecentlyCreated) {
-                $product->taxons()->syncWithoutDetaching($taxonIds);
+                $product->attachTaxons($taxonIds, invalidate: false);
             }
 
             $this->syncProductManufacturer($product, $row);
 
             // Модификации (торговые предложения) — запрос по external_id товара
             $productExternalId = $product->external_id ?? $row['external_id'] ?? null;
-            if ($productExternalId !== null && $productExternalId !== '') {
+            if (! $product->isVariant() && $productExternalId !== null && $productExternalId !== '') {
                 try {
                     [$vCreated, $vUpdated] = $this->persistModifications($product, (string) $productExternalId);
                     $created += $vCreated;
                     $updated += $vUpdated;
                 } catch (\Throwable $e) {
-                    Log::warning('Catalog import: modifications fetch failed for product ' . $productExternalId, [
+                    Log::warning('Catalog import: modifications fetch failed for product '.$productExternalId, [
                         'error' => $e->getMessage(),
                     ]);
                 }
@@ -798,14 +826,17 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         }
 
         // Синхронизация остатков из 1С (syncStockItemsBulkFrom1C и аналогичные эндпоинты)
-        if ($this->stockPath !== '') {
-            try {
-                $this->fetchAndApplyStock();
-            } catch (\Throwable $e) {
-                Log::warning('Catalog import: stock sync failed', [
-                    'error' => $e->getMessage(),
-                ]);
+            if ($this->stockPath !== '') {
+                try {
+                    $this->fetchAndApplyStock();
+                } catch (\Throwable $e) {
+                    Log::warning('Catalog import: stock sync failed', [
+                        'error' => $e->getMessage(),
+                    ]);
+                }
             }
+        } finally {
+            Product::endCacheInvalidationBatch();
         }
 
         Log::info('Catalog import: persistProducts finished', [
@@ -823,6 +854,9 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      */
     protected function syncProductManufacturer(Product $product, array $row): void
     {
+        if (app(\App\Services\Catalog\Transfer\TransferTableAuthority::class)->owns($product, 'manufacturer')) {
+            return;
+        }
         $resolved = $this->resolveManufacturerFromRow($row);
 
         $this->detachManufacturerAttribute($product);
@@ -861,21 +895,45 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
                 continue;
             }
 
+            if (ProductColorImport::isColorField($name)) {
+                $this->colorImport()->setMainColor((int) $product->id, $value);
+
+                continue;
+            }
+
+            $attributeSlug = Attribute::canonicalSlugForName($name);
+            $tableAuthority = app(\App\Services\Catalog\Transfer\TransferTableAuthority::class);
+            foreach (['manufacturer' => 'Производитель', 'model' => 'Модель', 'width' => 'Ширина (мм)', 'height' => 'Высота (мм)', 'length' => 'Глубина (мм)'] as $field => $label) {
+                if ($attributeSlug === Attribute::canonicalSlugForName($label) && $tableAuthority->owns($product, $field)) {
+                    continue 2;
+                }
+            }
+            $isCanonicalSize = $attributeSlug === Attribute::SLUG_SIZE;
+
             $attribute = Attribute::firstOrCreate(
-                ['slug' => Str::slug($name)],
+                ['slug' => $attributeSlug],
                 [
                     'name' => $name,
-                    'type' => 'text',
+                    'type' => $isCanonicalSize ? 'select' : 'text',
                     'is_filterable' => true,
-                    'is_use_in_variations' => false,
+                    'is_use_in_variations' => $isCanonicalSize,
                     'allow_custom_value' => true,
                     'sort_order' => 0,
                 ]
             );
 
+            if ($isCanonicalSize) {
+                $attribute->forceFill([
+                    'type' => 'select',
+                    'is_filterable' => true,
+                    'is_use_in_variations' => true,
+                    'allow_custom_value' => true,
+                ])->saveQuietly();
+            }
+
             $valueSlug = Str::slug($value);
             if ($valueSlug === '') {
-                $valueSlug = 'v-' . substr(md5($value), 0, 8);
+                $valueSlug = 'v-'.substr(md5($value), 0, 8);
             }
 
             $attributeValue = AttributeValue::firstOrCreate(
@@ -891,6 +949,9 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
 
     protected function syncProductPriceFromCache(Product $product, string $externalId): bool
     {
+        if (app(\App\Services\Catalog\Transfer\TransferTableAuthority::class)->owns($product, 'price')) {
+            return false;
+        }
         if ($externalId === '') {
             return false;
         }
@@ -902,8 +963,25 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
 
         $product->price = $price;
         $product->saveQuietly();
+        $this->syncParentPriceIfVariant($product);
+        $product->flushCache();
 
         return true;
+    }
+
+    /**
+     * Цена родителя вариативного товара — минимальная по вариациям.
+     */
+    protected function syncParentPriceIfVariant(Product $product): void
+    {
+        if (! $product->isVariant()) {
+            return;
+        }
+
+        $parent = $product->parentProduct;
+        if ($parent !== null) {
+            Product::syncParentPriceFromVariants($parent);
+        }
     }
 
     protected function syncProductWarehouseStocks(Product $product, string $externalId): void
@@ -917,6 +995,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             'external_id' => $externalId,
             'rows' => $rows,
         ]);
+        $warehouseIds = [];
         foreach ($rows as $row) {
             $stockId = (string) ($row['stockId'] ?? '');
             if ($stockId === '') {
@@ -929,6 +1008,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
                 ['name' => (string) ($row['stockName'] ?? $stockId), 'is_active' => true]
             );
 
+            $warehouseIds[] = (int) $warehouse->id;
             ProductWarehouseStock::withoutEvents(function () use ($product, $warehouse, $count): void {
                 ProductWarehouseStock::updateOrCreate(
                     ['product_id' => $product->id, 'warehouse_id' => $warehouse->id],
@@ -945,6 +1025,8 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             'total_stock' => $totalStock,
         ]);
         $product->saveQuietly();
+        app(\App\Observers\ProductWarehouseStockObserver::class)
+            ->invalidateFor([(int) $product->id], $warehouseIds);
 
         Log::info('Catalog import: product stock updated', [
             'product_id' => $product->id,
@@ -957,7 +1039,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      */
     protected function fetchProductCharacteristicsRaw(string $externalId): array
     {
-        $url = $this->baseUrl . '/api/v1/integration/1c/v2/cache/products/' . urlencode($externalId) . '/characteristics';
+        $url = $this->baseUrl.'/api/v1/integration/1c/v2/cache/products/'.urlencode($externalId).'/characteristics';
         $response = Http::timeout($this->timeout)->withHeaders($this->requestHeaders())->get($url);
         if (! $response->successful()) {
             Log::warning('Catalog import: characteristics fetch failed', [
@@ -980,7 +1062,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
 
     protected function fetchProductPriceRaw(string $externalId): ?float
     {
-        $url = $this->baseUrl . '/api/v1/integration/1c/v2/cache/products/' . urlencode($externalId) . '/price';
+        $url = $this->baseUrl.'/api/v1/integration/1c/v2/cache/products/'.urlencode($externalId).'/price';
         $response = Http::timeout($this->timeout)->withHeaders($this->requestHeaders())->get($url);
         if (! $response->successful()) {
             Log::warning('Catalog import: price fetch failed', [
@@ -997,6 +1079,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
                 'external_id' => $externalId,
                 'payload' => $data,
             ]);
+
             return null;
         }
 
@@ -1013,7 +1096,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      */
     protected function fetchProductStocksRaw(string $externalId): array
     {
-        $url = $this->baseUrl . '/api/v1/integration/1c/v2/cache/products/' . urlencode($externalId) . '/stocks';
+        $url = $this->baseUrl.'/api/v1/integration/1c/v2/cache/products/'.urlencode($externalId).'/stocks';
         $response = Http::timeout($this->timeout)->withHeaders($this->requestHeaders())->get($url);
         if (! $response->successful()) {
             Log::warning('Catalog import: stocks fetch failed', [
@@ -1093,7 +1176,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         );
         $valueSlug = Str::slug($name);
         if ($valueSlug === '') {
-            $valueSlug = 'm-' . substr(md5($name), 0, 8);
+            $valueSlug = 'm-'.substr(md5($name), 0, 8);
         }
         $attrValue = AttributeValue::firstOrCreate(
             [
@@ -1135,13 +1218,13 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      */
     protected function fetchStockRaw(): array
     {
-        $url = $this->baseUrl . '/' . $this->stockPath;
+        $url = $this->baseUrl.'/'.$this->stockPath;
         $response = Http::timeout($this->timeout)
             ->withHeaders($this->requestHeaders())
             ->get($url);
 
         if (! $response->successful()) {
-            throw new \RuntimeException('API stock request failed: ' . $response->status() . ' ' . $response->body());
+            throw new \RuntimeException('API stock request failed: '.$response->status().' '.$response->body());
         }
 
         $data = $response->json();
@@ -1186,10 +1269,32 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      */
     protected function applyStockFromImport(array $items): void
     {
-        foreach ($items as $row) {
-            Product::query()
-                ->where('external_id', $row['external_id'])
-                ->update(['stock' => $row['stock']]);
+        $affectedProductIds = DB::transaction(function () use ($items): array {
+            $externalIds = array_values(array_unique(array_map(
+                fn (array $row): string => (string) $row['external_id'],
+                $items,
+            )));
+            $products = Product::query()->whereIn('external_id', $externalIds)
+                ->get(['id', 'external_id', 'stock'])->keyBy('external_id');
+            $affectedIds = [];
+
+            foreach ($items as $row) {
+                $product = $products->get((string) $row['external_id']);
+                if (! $product || (float) $product->stock === (float) $row['stock']) {
+                    continue;
+                }
+
+                Product::query()->whereKey($product->id)->update(['stock' => $row['stock']]);
+                $affectedIds[] = (int) $product->id;
+                $product->stock = $row['stock'];
+            }
+
+            return array_values(array_unique($affectedIds));
+        });
+
+        if ($affectedProductIds !== []) {
+            app(\App\Observers\ProductWarehouseStockObserver::class)
+                ->invalidateFor($affectedProductIds, []);
         }
     }
 
@@ -1200,13 +1305,13 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      */
     protected function fetchModificationsRaw(string $productExternalId): array
     {
-        $url = $this->baseUrl . '/api/v1/integration/1c/products/' . urlencode($productExternalId) . '/modifications';
+        $url = $this->baseUrl.'/api/v1/integration/1c/products/'.urlencode($productExternalId).'/modifications';
         $response = Http::timeout($this->timeout)
             ->withHeaders($this->requestHeaders())
             ->get($url);
 
         if (! $response->successful()) {
-            throw new \RuntimeException('API modifications request failed: ' . $response->status() . ' ' . $response->body());
+            throw new \RuntimeException('API modifications request failed: '.$response->status().' '.$response->body());
         }
 
         $data = $response->json();
@@ -1357,6 +1462,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             if (array_key_exists('backorder', $row) && $row['backorder'] !== null) {
                 $variant->backorder = (bool) $row['backorder'];
             }
+
             return;
         }
 
@@ -1389,10 +1495,13 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
      */
     protected function findOrResolveProduct(array $row): ?Product
     {
-        $query = Product::query()->whereNull('parent_product_id');
+        $rootQuery = Product::query()->whereNull('parent_product_id');
         $externalId = $row['external_id'] ?? null;
         if ($externalId !== null && $externalId !== '') {
-            $found = (clone $query)->where('external_id', (string) $externalId)->first();
+            // Код 1С уникален во всей таблице products. После Ozon-импорта
+            // существующий товар может быть торговым предложением, и его нужно обновить,
+            // а не создавать второй товар с тем же external_id.
+            $found = Product::query()->where('external_id', (string) $externalId)->first();
             if ($found !== null) {
                 return $found;
             }
@@ -1400,7 +1509,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
 
         $sku = $row['sku'] ?? null;
         if ($sku !== null && $sku !== '') {
-            return $query->where('sku', (string) $sku)->first();
+            return $rootQuery->where('sku', (string) $sku)->first();
         }
 
         return null;
@@ -1422,7 +1531,8 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             $product->slug = (string) ($row['slug'] ?? Str::slug($row['name'] ?? $product->name ?? ''));
         }
 
-        if (! $isUpdate || in_array('price', $payloadKeys, true) || in_array('basePrice', $payloadKeys, true)) {
+        $tableAuthority = app(\App\Services\Catalog\Transfer\TransferTableAuthority::class);
+        if ((! $isUpdate || in_array('price', $payloadKeys, true) || in_array('basePrice', $payloadKeys, true)) && ! $tableAuthority->owns($product, 'price')) {
             $product->price = (float) ($row['price'] ?? $product->price ?? 0);
         }
 
@@ -1433,6 +1543,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             if (isset($row['external_id']) && $row['external_id'] !== null && $row['external_id'] !== '') {
                 $product->external_id = (string) $row['external_id'];
             }
+
             return;
         }
 
@@ -1441,10 +1552,10 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
                 ? (float) $row['original_price']
                 : null;
         }
-        if (array_key_exists('description', $row) && in_array('description', $payloadKeys, true)) {
+        if (array_key_exists('description', $row) && in_array('description', $payloadKeys, true) && ! $tableAuthority->owns($product, 'description')) {
             $product->description = $row['description'] !== null ? (string) $row['description'] : null;
         }
-        if (array_key_exists('excerpt', $row) && (in_array('excerpt', $payloadKeys, true) || in_array('shortDescription', $payloadKeys, true))) {
+        if (array_key_exists('excerpt', $row) && (in_array('excerpt', $payloadKeys, true) || in_array('shortDescription', $payloadKeys, true)) && ! $tableAuthority->owns($product, 'excerpt')) {
             $product->excerpt = $row['excerpt'] !== null ? (string) $row['excerpt'] : null;
         }
         if (isset($row['external_id']) && ($row['external_id'] !== null && $row['external_id'] !== '')) {
@@ -1459,7 +1570,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
     {
         $headers = ['Accept' => 'application/json'];
         if ($this->apiKey !== '') {
-            $headers['Authorization'] = 'Bearer ' . $this->apiKey;
+            $headers['Authorization'] = 'Bearer '.$this->apiKey;
         }
 
         return $headers;

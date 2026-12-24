@@ -22,7 +22,9 @@ use Vanilo\Shipment\Models\ShippingMethod;
 
 class Order extends Model implements Payable
 {
+    protected $hidden = ['guest_token_hash', 'exported_to_1c'];
     use HasFactory;
+    use \App\Models\Traits\TransactionalActivityAudit;
 
     /**
      * Create a new factory instance for the model.
@@ -33,9 +35,15 @@ class Order extends Model implements Payable
         return \Database\Factories\OrderFactory::new();
     }
 
+    // Подтверждение выгрузки записывает только пакетный API 1С, не mass assignment.
+    protected $attributes = ['exported_to_1c' => false];
+
     protected $fillable = [
         'user_id',
+        'bundle_snapshot',
+        'guest_checkout',
         'number',
+        'cooling_until', 'integration_sent_at', 'integration_state', 'guest_token_hash',
         'status',
         'total',
         'subtotal',
@@ -51,6 +59,7 @@ class Order extends Model implements Payable
         'contact_email',
         'address_id',
         'address_snapshot',
+        'fulfillment_snapshot',
         'shipping_location_id',
         'region_id',
         'shipping_method_id',
@@ -64,9 +73,38 @@ class Order extends Model implements Payable
         'payable_remote_id',
     ];
 
+    /** Серверный барьер допуска к 1С для чтения и первого подтверждения выгрузки. */
+    public function scopeEligibleForOneCExport(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder
+    {
+        $statuses = ['accepted', 'assembling', 'assembled', 'shipped', 'in_transit', 'delivered'];
+
+        return $query->whereNotNull('cooling_until')
+            ->where('cooling_until', '<=', now())
+            ->where(function ($q) use ($statuses): void {
+                $q->whereIn('status', $statuses)
+                    ->orWhere(function ($cancelled) use ($statuses): void {
+                        $cancelled->where('status', 'cancelled')
+                            ->where(function ($released) use ($statuses): void {
+                                // Отмена видима только при доказанном прежнем допуске.
+                                $released->whereColumn('integration_sent_at', '>=', 'cooling_until')
+                                    ->orWhereHas('statusHistory', fn ($history) =>
+                                        $history->whereIn('status', $statuses)
+                                            ->whereColumn('order_status_history.created_at', '>=', 'orders.cooling_until')
+                                    );
+                            });
+                    });
+            });
+    }
+
     protected function casts(): array
     {
         return [
+            'checkout_snapshot' => 'array',
+            'bundle_snapshot' => 'array',
+            'guest_checkout' => 'boolean',
+            'exported_to_1c' => 'boolean',
+            'cooling_until' => 'datetime', 'integration_sent_at' => 'datetime',
+            'fulfillment_snapshot' => 'array',
             'total' => 'decimal:2',
             'subtotal' => 'decimal:2',
             'delivery_cost' => 'decimal:2',
@@ -96,6 +134,33 @@ class Order extends Model implements Payable
                 $order->status = OrderStatus::NEW->value;
             }
         });
+        static::saving(function (Order $order): void {
+            if ($order->exists && $order->getRawOriginal('checkout_snapshot') !== null) {
+                foreach (['number', 'payment_method', 'delivery_type', 'address_id', 'address_snapshot', 'checkout_snapshot', 'bundle_snapshot', 'cooling_until'] as $field) {
+                    if ($order->isDirty($field)) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([$field => 'Данные оформленного заказа зафиксированы. Изменение адреса или исходного платежа запрещено.']);
+                    }
+                }
+                $mutable = ['stock_state', 'reservation_version', 'global_stock_deltas'];
+                $before = \Illuminate\Support\Arr::except($order->getOriginal('fulfillment_snapshot') ?? [], $mutable);
+                $after = \Illuminate\Support\Arr::except($order->fulfillment_snapshot ?? [], $mutable);
+                if ($before != $after) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['fulfillment_snapshot' => 'Адрес, склад и условия оформленного заказа менять нельзя.']);
+                }
+            }
+            if ($order->cooling_until && in_array($order->status, ['new', 'awaiting_payment', 'accepted'], true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['status' => 'Для нового заказа используйте «В обработке у менеджера», затем «Собирается».']);
+            }
+            if ($order->cooling_until && now()->lt($order->cooling_until)
+                && in_array($order->status, ['accepted', 'assembling', 'assembled', 'shipped', 'in_transit', 'delivered'], true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['status' => 'Период охлаждения заказа ещё не завершён.']);
+            }
+            if ($order->cooling_until && in_array($order->status, ['assembling', 'assembled', 'shipped', 'in_transit', 'delivered'], true)
+                && in_array($order->getPaymentGateway(), ['raiffeisen_acquiring', 'raiffeisen_ecom', 'sberbank_acquiring'], true)
+                && ! app(\App\Services\Order\OrderCooling::class)->isPaid($order)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['status' => 'Онлайн-оплата не подтверждена. Передача заказа в сборку недоступна.']);
+            }
+        });
     }
 
     /**
@@ -103,20 +168,43 @@ class Order extends Model implements Payable
      */
     protected static function generateNumber(): string
     {
-        $prefix = 'ORD';
-        $date = date('Ymd');
-        $lastOrder = static::whereDate('created_at', today())
-            ->orderBy('id', 'desc')
-            ->first();
+        return \Illuminate\Support\Facades\DB::transaction(function (): string {
+            $day = now()->format('Ymd');
+            $db = \Illuminate\Support\Facades\DB::table('order_number_sequences');
+            $db->insertOrIgnore(['day' => $day, 'last_number' => 0]);
+            $sequence = (clone $db)->where('day', $day)->lockForUpdate()->first();
+            $last = (int) $sequence->last_number;
+            if ($last === 0) {
+                $existing = static::where('number', 'like', 'ORD'.$day.'%')->orderByDesc('number')->value('number');
+                $last = $existing ? (int) substr($existing, 11) : 0;
+            }
+            (clone $db)->where('day', $day)->update(['last_number' => $last + 1]);
+            return 'ORD'.$day.str_pad((string) ($last + 1), 6, '0', STR_PAD_LEFT);
+        }, 3);
+    }
 
-        if ($lastOrder) {
-            $lastNumber = (int) substr($lastOrder->number, -6);
-            $newNumber = str_pad($lastNumber + 1, 6, '0', STR_PAD_LEFT);
-        } else {
-            $newNumber = '000001';
-        }
+    public function sealCheckout(): void
+    {
+        if ($this->checkout_snapshot !== null) { return; }
+        $address = $this->address;
+        $snapshot = $address ? $address->only(['id', 'title', 'city', 'street', 'house', 'apartment', 'entrance', 'room', 'floor', 'intercom', 'comment', 'directory_external_id', 'gar_guid', 'kladr_code']) : null;
+        if ($snapshot) { $snapshot['full_address'] = $this->address_snapshot ?: $address->full_address; }
+        $this->forceFill(['checkout_snapshot' => ['address' => $snapshot]])->save();
+    }
 
-        return $prefix . $date . $newNumber;
+    public function cancellationRequest(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(CancellationRequest::class);
+    }
+
+    public function refundTask(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(RefundTask::class);
+    }
+
+    public function checkoutPaymentMethod(): BelongsTo
+    {
+        return $this->belongsTo(\App\Models\Payment\PaymentMethod::class, 'payment_method', 'code');
     }
 
     /**
@@ -208,6 +296,11 @@ class Order extends Model implements Payable
     /**
      * Логи шлюзов (оплата, доставка и т.д.) по этому заказу.
      */
+    public function fiscalReceipts(): HasMany
+    {
+        return $this->hasMany(\App\Models\Payment\FiscalReceipt::class);
+    }
+
     public function gatewayLogs(): HasMany
     {
         return $this->hasMany(GatewayLog::class)->orderByDesc('created_at');
@@ -278,13 +371,22 @@ class Order extends Model implements Payable
      * Change order status.
      * Автоматически вызывает Vanilo события при изменении статуса
      */
-    public function changeStatus(OrderStatus $status, ?string $comment = null, ?int $userId = null): void
+    public function changeStatus(OrderStatus $status, ?string $comment = null, ?int $userId = null, string $origin = 'internal'): void
     {
+        \Illuminate\Support\Facades\DB::transaction(function () use ($status, $comment, $userId, $origin): void {
+        static::whereKey($this->id)->lockForUpdate()->firstOrFail();
+        $this->refresh();
+        if ($this->cooling_until && $this->status === OrderStatus::CANCELLED->value && $status !== OrderStatus::CANCELLED) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['status' => 'Отменённый заказ нельзя возобновить. Создайте новый заказ.']);
+        }
+        if ($this->cooling_until && now()->lt($this->cooling_until) && $status === OrderStatus::ACCEPTED) {
+            $status = OrderStatus::MANAGER_PROCESSING;
+        }
         $oldStatus = $this->status;
         $this->status = $status->value;
         $this->save();
 
-        $this->statusHistory()->create([
+        $transition = $this->statusHistory()->create([
             'status' => $status->value,
             'comment' => $comment,
             'user_id' => $userId,
@@ -296,17 +398,36 @@ class Order extends Model implements Payable
 
         $this->load(['items.product']);
 
-        event(new OrderStatusChanged($this, $oldStatus, $status->value));
+        event(new OrderStatusChanged($this, $oldStatus, $status->value, $origin));
 
         // Возврат остатков при отмене (слушатель HandleOrderCancelled)
         if ($status === OrderStatus::CANCELLED) {
+            $notifications = app(\App\Services\StaffNotifications\StaffNotifications::class);
+            $eventId = $notifications->register(
+                \App\Services\StaffNotifications\OrderCancelledEvent::CODE,
+                $this->id.'-'.$transition->id,
+                ['order_id' => (int) $this->id],
+            )->id;
+            $notifications->dispatchAfterCommit($eventId);
             event(new OrderCancelled($this));
+            app(\App\Services\Order\OrderRefundTasks::class)->ensure($this);
         }
 
         // Статистика продаж при завершении заказа
         if ($status === OrderStatus::DELIVERED) {
+            app(\App\Services\Shipping\WarehouseOrderStock::class)->consume($this);
             event(new OrderCompleted($this));
         }
+        });
+    }
+
+    public function scopeCancelledDuringCooling(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder
+    {
+        return $query->where('orders.status', OrderStatus::CANCELLED->value)
+            ->whereNotNull('orders.cooling_until')
+            ->whereHas('statusHistory', fn ($history) => $history
+                ->where('order_status_history.status', OrderStatus::CANCELLED->value)
+                ->whereColumn('order_status_history.created_at', '<', 'orders.cooling_until'));
     }
 
     /**
@@ -360,6 +481,9 @@ class Order extends Model implements Payable
      */
     public function canBeCancelled(): bool
     {
+        if ($this->cooling_until) {
+            return $this->status === OrderStatus::MANAGER_PROCESSING->value && now()->lt($this->cooling_until);
+        }
         return in_array($this->status, [OrderStatus::NEW->value, OrderStatus::AWAITING_PAYMENT->value], true);
     }
 
@@ -368,7 +492,9 @@ class Order extends Model implements Payable
      */
     public function canPayOnline(): bool
     {
-        if ($this->status !== OrderStatus::AWAITING_PAYMENT->value || !$this->payment_method) {
+        if (! in_array($this->status, [OrderStatus::AWAITING_PAYMENT->value, OrderStatus::MANAGER_PROCESSING->value], true) || !$this->payment_method
+            || ($this->cooling_until && now()->gte($this->cooling_until))
+            || app(\App\Services\Order\OrderCooling::class)->isPaid($this)) {
             return false;
         }
 
@@ -404,6 +530,9 @@ class Order extends Model implements Payable
     public function getCachedPayformUrl(): ?string
     {
         $payment = $this->getLatestPayment();
+        if ($this->getPaymentGateway() === 'sberbank_acquiring') {
+            return app(\App\Services\Payment\SberbankPaymentAttempts::class)->cachedConfig($this)['payformUrl'] ?? null;
+        }
         if (!$payment || !is_array($payment->data)) {
             return null;
         }
@@ -420,6 +549,8 @@ class Order extends Model implements Payable
     {
         return match ($this->status) {
             'new' => 'Новый',
+            'manager_processing' => 'В обработке у менеджера',
+            'assembling' => 'Собирается',
             'awaiting_payment' => 'Ожидание оплаты',
             'accepted' => 'Принят',
             'assembled' => 'Собран',

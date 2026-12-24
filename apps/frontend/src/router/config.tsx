@@ -1,10 +1,12 @@
 import { lazy } from 'react';
+import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 import type { RouteObject } from 'react-router';
 import RootLayout from '../components/layout/RootLayout';
 import ProtectedRoute from '../components/auth/ProtectedRoute';
 import Catalog from '../pages/catalog/page';
 import CatalogCategory from '../pages/catalog-category/page';
 import Product from '../pages/product/page';
+import PrivateOfferRedirect from './PrivateOfferRedirect';
 
 const Home = lazy(() => import('../pages/home/page'));
 const Sets = lazy(() => import('../pages/sets/page'));
@@ -20,13 +22,13 @@ const Oferta = lazy(() => import('../pages/oferta/page'));
 const Cookies = lazy(() => import('../pages/cookies/page'));
 const About = lazy(() => import('../pages/about/page'));
 const Contacts = lazy(() => import('../pages/contacts/page'));
-const Cart = lazy(() => import('../pages/cart/page'));
-const Checkout = lazy(() => import('../pages/checkout/page'));
+const Checkout = lazy(() => import('../pages/checkout/warehouse-page'));
 const Account = lazy(() => import('../pages/account/page'));
 const Login = lazy(() => import('../pages/login/page'));
 const Register = lazy(() => import('../pages/register/page'));
 const ForgotPassword = lazy(() => import('../pages/forgot-password/page'));
 const ResetPassword = lazy(() => import('../pages/reset-password/page'));
+const VerifyEmail = lazy(() => import('../pages/verify-email/page'));
 const Favorites = lazy(() => import('../pages/favorites/page'));
 const Compare = lazy(() => import('../pages/compare/page'));
 const Orders = lazy(() => import('../pages/orders/page'));
@@ -35,13 +37,47 @@ const Search = lazy(() => import('../pages/search/page'));
 const Collection = lazy(() => import('../pages/collection/page.tsx'));
 const NotFound = lazy(() => import('../pages/NotFound'));
 
+/**
+ * Песочница UI-примитивов, маршрут /__ui. Отдельно от RootLayout: шапка и
+ * подвал сидят на генерических палитрах Tailwind и мешали бы сверять цвета.
+ *
+ * lazy() вызывается ВНУТРИ условия намеренно. На уровне модуля сборщик выпускает
+ * чанк для любого динамического импорта, даже если маршрут не зарегистрирован, —
+ * проверено, песочница уезжала в прод отдельным файлом. Внутри `if` с константой
+ * import.meta.env.DEV вся ветка вырезается вместе с импортом.
+ */
+const devRoutes: RouteObject[] = [];
+
+if (import.meta.env.DEV) {
+  const UiSandbox = lazy(() => import('../pages/ui-sandbox/page'));
+  devRoutes.push({ path: '__ui', element: <UiSandbox /> });
+  const CheckoutPreview = lazy(() => import('../pages/checkout-preview/page'));
+  devRoutes.push({ path: '__checkout-preview', element: <CheckoutPreview /> });
+}
+
+function AccountRoute() {
+  const [params] = useSearchParams();
+  if (params.get('section') === 'favorites') return <Navigate to="/favorites" replace />;
+  return <ProtectedRoute><Account /></ProtectedRoute>;
+}
+
+function OrderDetailRoute() {
+  const { id } = useParams();
+  return <OrderDetail key={id} />;
+}
+
 const routes: RouteObject[] = [
+  { path: 'offer/:token', element: <PrivateOfferRedirect /> },
+  ...devRoutes,
   {
     element: <RootLayout />,
     children: [
       { index: true, element: <Home /> },
       { path: 'catalog', element: <Catalog /> },
-      { path: 'catalog/:category', element: <CatalogCategory /> },
+      // /* — вложенные адреса из full_path бэкенда (/catalog/gostinaia/gotovye-stenki);
+      // категорию определяет последний сегмент. market-docs/40
+      { path: 'catalog/:category/*', element: <CatalogCategory /> },
+      { path: 'rooms/:category/*', element: <CatalogCategory /> },
       { path: 'collections/:slug', element: <Collection /> },
       { path: 'product/:slug', element: <Product /> },
       { path: 'sets', element: <Sets /> },
@@ -57,19 +93,16 @@ const routes: RouteObject[] = [
       { path: 'cookies', element: <Cookies /> },
       { path: 'about', element: <About /> },
       { path: 'contacts', element: <Contacts /> },
-      { path: 'cart', element: <Cart /> },
+      { path: 'cart', element: <Navigate to="/checkout" replace /> },
       { path: 'checkout', element: <Checkout /> },
       { path: 'login', element: <Login /> },
       { path: 'register', element: <Register /> },
       { path: 'forgot-password', element: <ForgotPassword /> },
       { path: 'reset-password', element: <ResetPassword /> },
+      { path: 'verify-email', element: <VerifyEmail /> },
       {
         path: 'account',
-        element: (
-          <ProtectedRoute>
-            <Account />
-          </ProtectedRoute>
-        ),
+        element: <AccountRoute />,
       },
       { path: 'favorites', element: <Favorites /> },
       { path: 'compare', element: <Compare /> },
@@ -83,14 +116,10 @@ const routes: RouteObject[] = [
       },
       {
         path: 'orders/:id',
-        element: (
-          <ProtectedRoute>
-            <OrderDetail />
-          </ProtectedRoute>
-        ),
+        element: <OrderDetailRoute />,
       },
       { path: 'search', element: <Search /> },
-      { path: '*', element: <NotFound /> },
+      { id: 'not-found', path: '*', element: <NotFound /> },
     ],
   },
 ];

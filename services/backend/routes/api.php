@@ -1,28 +1,28 @@
 <?php
 
+use App\Http\Controllers\Api\AboutController;
 use App\Http\Controllers\Api\AddressController;
-use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\ArticleController;
+use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\CompareController;
-use App\Http\Controllers\Api\AboutController;
 use App\Http\Controllers\Api\ContactController;
-use App\Http\Controllers\Api\StockSettingsController;
-use App\Http\Controllers\Api\InteriorIdeaController;
-use App\Http\Controllers\Api\OrderController;
-use App\Http\Controllers\Api\ProductController;
-use App\Http\Controllers\Api\RegionController;
-use App\Http\Controllers\Api\ReviewController;
-use App\Http\Controllers\Api\ShippingController;
-use App\Http\Controllers\Api\SliderController;
-use App\Http\Controllers\Api\StoreController;
-use App\Http\Controllers\Api\WishlistController;
-use App\Http\Controllers\Api\PaymentMethodController;
+use App\Http\Controllers\Api\CountersController;
 use App\Http\Controllers\Api\NewsletterController;
+use App\Http\Controllers\Api\OrderController;
+use App\Http\Controllers\Api\PaymentMethodController;
+use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\RaiffeisenCallbackController;
 use App\Http\Controllers\Api\RaiffeisenEcomCallbackController;
+use App\Http\Controllers\Api\RegionController;
+use App\Http\Controllers\Api\ReviewController;
+use App\Http\Controllers\Api\RoomController;
 use App\Http\Controllers\Api\SberbankCallbackController;
+use App\Http\Controllers\Api\SliderController;
+use App\Http\Controllers\Api\StockSettingsController;
+use App\Http\Controllers\Api\StoreController;
+use App\Http\Controllers\Api\WishlistController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -38,37 +38,35 @@ use Illuminate\Support\Facades\Route;
 
 // API v1 routes
 Route::prefix('v1')->group(function () {
-    // Обрабатываем preflight OPTIONS запросы для всех API путей
-    Route::options('{any}', function () {
-        $origin = request()->headers->get('Origin');
-        $allowedOrigins = config('cors.allowed_origins', []);
-        $isAllowedOrigin = $origin && in_array($origin, $allowedOrigins);
+    // Machine-only READ endpoint; never use session/customer authentication.
+    Route::get('/integration/1c/orders', [\App\Http\Controllers\Api\OneCOrdersReadController::class, 'index'])
+        ->middleware([\App\Http\Middleware\AuthorizeOneCOrdersRead::class]);
 
-        return response('', 200)
-            ->header('Access-Control-Allow-Origin', $isAllowedOrigin ? $origin : ($allowedOrigins[0] ?? '*'))
-            ->header('Access-Control-Allow-Credentials', 'true')
-            ->header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS')
-            ->header('Access-Control-Allow-Headers', 'Content-Type, Accept, Authorization, X-Requested-With, X-XSRF-TOKEN')
-            ->header('Access-Control-Max-Age', '86400');
-    })->where('any', '.*');
+    // Catalog read is independent of permission to read and update orders.
+    Route::get('/integration/1c/products', [\App\Http\Controllers\Api\OneCProductsReadController::class, 'index'])
+        ->middleware([\App\Http\Middleware\AuthorizeOneCOrdersRead::class.':'.\App\Services\Integration\OneCOrdersAccessTokens::READ_PRODUCTS_ABILITY]);
+
+    // Подтверждение выгрузки 1С. Право записи отдельно от GET.
+    Route::post('/integration/1c/orders/status',
+        [\App\Http\Controllers\Api\OneCOrderStatusController::class, 'update'])
+        ->middleware([\App\Http\Middleware\AuthorizeOneCOrderStatusWrite::class]);
+
+    Route::post('/address-directory/detect', [\App\Http\Controllers\Api\AddressDirectoryController::class, 'detect'])->middleware('throttle:address-geo');
+    Route::get('/address-directory/status', [\App\Http\Controllers\Api\AddressDirectoryController::class, 'status'])->middleware('throttle:address-read');
+    Route::get('/address-directory/hierarchy/{externalId}', [\App\Http\Controllers\Api\AddressDirectoryController::class, 'hierarchy'])->middleware('throttle:address-read');
+    Route::get('/address-directory/{level}', [\App\Http\Controllers\Api\AddressDirectoryController::class, 'index'])
+        ->where('level', 'regions|localities|streets|buildings')->middleware('throttle:address-read');
     // Public routes - auth endpoints require session middleware for cookie-based auth
     Route::middleware(['api-session'])->prefix('auth')->group(function () {
-        Route::post('/register', [AuthController::class, 'register']);
-        Route::post('/login', [AuthController::class, 'login']);
-        Route::post('/password/forgot', [AuthController::class, 'forgotPassword']);
-        Route::post('/password/reset', [AuthController::class, 'resetPassword']);
-        Route::options('{any}', function () {
-            $origin = request()->headers->get('Origin');
-            $allowedOrigins = config('cors.allowed_origins', []);
-            $isAllowedOrigin = $origin && in_array($origin, $allowedOrigins);
-
-            return response('', 200)
-                ->header('Access-Control-Allow-Origin', $isAllowedOrigin ? $origin : ($allowedOrigins[0] ?? '*'))
-                ->header('Access-Control-Allow-Credentials', 'true')
-                ->header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS')
-                ->header('Access-Control-Allow-Headers', 'Content-Type, Accept, Authorization, X-Requested-With, X-XSRF-TOKEN')
-                ->header('Access-Control-Max-Age', '86400');
-        })->where('any', '.*');
+        Route::post('/email/confirm', [\App\Http\Controllers\Api\AccountEmailController::class, 'confirm'])->middleware('throttle:10,1');
+        Route::get('/settings', \App\Http\Controllers\Api\PublicAuthSettingsController::class)->middleware('throttle:auth-settings');
+        Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:auth');
+        Route::post('/register/start', [AuthController::class, 'startRegistration'])->middleware('throttle:auth');
+        Route::post('/register/resend', [AuthController::class, 'resendRegistrationCode'])->middleware('throttle:auth');
+        Route::post('/register/verify', [AuthController::class, 'verifyRegistration'])->middleware('throttle:auth');
+        Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:auth-strict');
+        Route::post('/password/forgot', [AuthController::class, 'forgotPassword'])->middleware('throttle:auth-strict');
+        Route::post('/password/reset', [AuthController::class, 'resetPassword'])->middleware('throttle:auth-strict');
     });
 
     // Categories (public)
@@ -78,9 +76,19 @@ Route::prefix('v1')->group(function () {
         Route::get('/{slug}', [CategoryController::class, 'show']);
     });
 
+    // Rooms (public) — вторая таксономия каталога (комнаты)
+    Route::prefix('rooms')->group(function () {
+        Route::get('/', [RoomController::class, 'index']);
+        Route::get('/tree', [RoomController::class, 'tree']);
+        Route::get('/{slug}', [RoomController::class, 'show']);
+    });
+
     // Products (public)
-    Route::prefix('products')->group(function () {
+    Route::get('/manufacturers', \App\Http\Controllers\Api\ManufacturerValuesController::class);
+    Route::middleware(['api-session', \App\Http\Middleware\PricingCustomerContext::class])->prefix('products')->group(function () {
         Route::get('/', [ProductController::class, 'index']);
+        Route::get('/count', [ProductController::class, 'count']);
+        Route::get('/filters', [ProductController::class, 'filters']);
         Route::get('/featured', [ProductController::class, 'featured']);
         Route::get('/new', [ProductController::class, 'new']);
         Route::get('/sale', [ProductController::class, 'sale']);
@@ -89,13 +97,14 @@ Route::prefix('v1')->group(function () {
         Route::get('/{id}/bundle', [ProductController::class, 'bundle']);
         Route::get('/{id}/related', [ProductController::class, 'related']);
         Route::get('/{productId}/reviews', [ReviewController::class, 'index']);
-        Route::post('/{productId}/reviews', [ReviewController::class, 'store']);
+        Route::post('/{productId}/reviews', [ReviewController::class, 'store'])->middleware('throttle:writes');
         Route::get('/{slug}', [ProductController::class, 'show']);
     });
 
     // Sliders (public)
     Route::prefix('sliders')->group(function () {
         Route::get('/', [SliderController::class, 'index']);
+        Route::get('/home', [SliderController::class, 'home']);
         Route::get('/{slug}', [SliderController::class, 'show']);
     });
 
@@ -109,14 +118,16 @@ Route::prefix('v1')->group(function () {
     Route::prefix('stores')->group(function () {
         Route::get('/', [StoreController::class, 'index']);
         Route::get('/cities', [StoreController::class, 'cities']);
+        Route::get('/current', [StoreController::class, 'current'])->middleware('throttle:address-read');
         Route::get('/{slug}', [StoreController::class, 'show']);
     });
 
     // Regions (public)
-    Route::prefix('regions')->group(function () {
-        Route::get('/', [RegionController::class, 'list']);
-        Route::get('/tree', [RegionController::class, 'tree']);
-        Route::get('/detect', [RegionController::class, 'detect']);
+    Route::prefix('localities')->group(function () {
+        Route::get('/regions', [\App\Http\Controllers\Api\CustomerLocalityController::class, 'regions'])->middleware('throttle:address-read');
+        Route::post('/detect', [\App\Http\Controllers\Api\CustomerLocalityController::class, 'detect'])->middleware('throttle:address-geo');
+        Route::get('/', [\App\Http\Controllers\Api\CustomerLocalityController::class, 'index'])->middleware('throttle:address-read');
+        Route::get('/{id}', [\App\Http\Controllers\Api\CustomerLocalityController::class, 'show'])->middleware('throttle:address-read');
     });
 
     // Contact (public)
@@ -127,28 +138,21 @@ Route::prefix('v1')->group(function () {
 
     // About (public)
     Route::get('/about', [AboutController::class, 'show']);
-
-    // Interior Ideas (public)
-    Route::prefix('interior-ideas')->group(function () {
-        Route::get('/', [InteriorIdeaController::class, 'index']);
-    });
+    Route::get('/documents', [\App\Http\Controllers\Api\DocumentsController::class, 'show']);
+    Route::get('/documents/{document}/view', [\App\Http\Controllers\Api\DocumentsController::class, 'view'])->whereNumber('document');
+    Route::get('/documents/{document}/download', [\App\Http\Controllers\Api\DocumentsController::class, 'download'])->whereNumber('document');
 
     // Newsletter (public)
     Route::prefix('newsletter')->group(function () {
-        Route::post('/subscribe', [NewsletterController::class, 'subscribe']);
+        Route::post('/subscribe', [NewsletterController::class, 'subscribe'])->middleware(['api-session', 'throttle:writes']);
+        Route::get('/unsubscribe', [NewsletterController::class, 'unsubscribeForm'])->middleware('signed')->name('newsletter.unsubscribe');
+        Route::post('/unsubscribe', [NewsletterController::class, 'unsubscribe'])->middleware(['signed', 'throttle:writes']);
     });
 
     // Shipping (public)
-    Route::prefix('shipping')->group(function () {
-        Route::get('/locations', [ShippingController::class, 'getLocations']);
-        Route::get('/locations/tree', [ShippingController::class, 'getLocationTree']);
-        Route::get('/locations/{locationId}', [ShippingController::class, 'getLocationInfo']);
-        Route::get('/delivery-handling-types', [ShippingController::class, 'getDeliveryHandlingTypes']);
-        Route::post('/calculate', [ShippingController::class, 'calculateShipping']);
-        Route::get('/carriers', [ShippingController::class, 'getCarriers']);
-        Route::get('/shipping-methods', [ShippingController::class, 'getShippingMethods']);
-        Route::post('/shipping-methods/calculate', [ShippingController::class, 'calculateShippingMethod']);
-        Route::get('/additional-services', [ShippingController::class, 'getAdditionalServices']);
+    Route::middleware(['api-session', \App\Http\Middleware\PricingCustomerContext::class])->prefix('shipping')->group(function () {
+        Route::post('/quote', \App\Http\Controllers\Api\WarehouseDeliveryQuoteController::class);
+        Route::post('/pickup-options', \App\Http\Controllers\Api\WarehousePickupController::class);
     });
 
     // Payment Methods (public)
@@ -156,8 +160,13 @@ Route::prefix('v1')->group(function () {
         Route::get('/', [PaymentMethodController::class, 'index']);
     });
 
+    // Счётчики шапки одним запросом (корзина + избранное + сравнение)
+    Route::middleware(['api-session'])->get('/counters', [CountersController::class, 'index']);
+    Route::middleware(['api-session', \App\Http\Middleware\PricingCustomerContext::class])
+        ->get('/storefront/bootstrap', [CountersController::class, 'bootstrap']);
+
     // Cart (public - uses sessions)
-    Route::middleware(['api-session'])->prefix('cart')->group(function () {
+    Route::middleware(['api-session', \App\Http\Middleware\PricingCustomerContext::class])->prefix('cart')->group(function () {
         Route::get('/', [CartController::class, 'index']);
         Route::post('/', [CartController::class, 'add']);
         Route::get('/count', [CartController::class, 'count']);
@@ -185,16 +194,31 @@ Route::prefix('v1')->group(function () {
     });
 
     // Orders: создание и payment-config без auth
-    Route::middleware(['api-session'])->prefix('orders')->group(function () {
-        Route::post('/', [OrderController::class, 'store']);
+    Route::post('/private-offers/activate', [\App\Http\Controllers\Api\PrivateOfferController::class, 'activate'])
+        ->middleware(['api-session', 'throttle:30,1']);
+    Route::get('/private-offers/current', [\App\Http\Controllers\Api\PrivateOfferController::class, 'current'])
+        ->middleware(['api-session', 'throttle:30,1']);
+    Route::middleware(['api-session', \App\Http\Middleware\PricingCustomerContext::class])->prefix('orders')->group(function () {
+        Route::post('/one-click', \App\Http\Controllers\Api\DirectCheckoutController::class)->middleware('throttle:orders');
+        Route::post('/', [OrderController::class, 'store'])->middleware(['throttle:orders', \App\Http\Middleware\CheckoutIdempotency::class]);
         Route::get('/{id}/payment-config', [OrderController::class, 'paymentConfig'])->where('id', '[0-9]+');
     });
 
     // Protected routes (require authentication)
+    Route::middleware(['api-session', 'throttle:orders'])->prefix('order-access')->group(function () {
+        Route::get('/{id}', [\App\Http\Controllers\Api\OrderAccessController::class, 'show'])->whereNumber('id');
+        Route::post('/{id}/payment-status', [\App\Http\Controllers\Api\OrderAccessController::class, 'refreshPaymentStatus'])->whereNumber('id');
+        Route::post('/{id}/cancel', [\App\Http\Controllers\Api\OrderAccessController::class, 'cancel'])->whereNumber('id');
+        Route::post('/{id}/cancellation-request', [\App\Http\Controllers\Api\OrderAccessController::class, 'requestCancellation'])->whereNumber('id');
+    });
     // Используем api-session для поддержки сессий и auth:sanctum для проверки аутентификации
     Route::middleware(['api-session', 'auth:sanctum'])->group(function () {
         // Auth
         Route::prefix('auth')->group(function () {
+            Route::get('/email', [\App\Http\Controllers\Api\AccountEmailController::class, 'status']);
+            Route::post('/email/verification', [\App\Http\Controllers\Api\AccountEmailController::class, 'verify'])->middleware('throttle:6,1');
+            Route::post('/email/change', [\App\Http\Controllers\Api\AccountEmailController::class, 'change'])->middleware('throttle:6,1');
+            Route::delete('/email/change', [\App\Http\Controllers\Api\AccountEmailController::class, 'cancel'])->middleware('throttle:6,1');
             Route::post('/logout', [AuthController::class, 'logout']);
             Route::get('/me', [AuthController::class, 'me']);
             Route::put('/profile', [AuthController::class, 'updateProfile']);
@@ -214,7 +238,7 @@ Route::prefix('v1')->group(function () {
         // Orders
         Route::prefix('orders')->group(function () {
             Route::get('/', [OrderController::class, 'index']);
-            Route::get('/{id}/payment-config', [OrderController::class, 'paymentConfig'])->where('id', '[0-9]+');
+            Route::get('/summary', [OrderController::class, 'summary']);
             Route::get('/{id}', [OrderController::class, 'show'])->where('id', '[0-9]+');
             Route::post('/{id}/cancel', [OrderController::class, 'cancel'])->where('id', '[0-9]+');
             Route::post('/{id}/repeat', [OrderController::class, 'repeat'])->where('id', '[0-9]+');
@@ -245,6 +269,7 @@ Route::prefix('v1')->group(function () {
 
     // Callback от Сбербанка (ecom)
     Route::post('payment/sberbank/callback', SberbankCallbackController::class)
+        ->middleware('throttle:sberbank-callback')
         ->name('payment.sberbank.callback');
 
     if (config('app.debug')) {
@@ -257,6 +282,7 @@ Route::prefix('v1')->group(function () {
             if ((string) $url === '') {
                 $url = env('RAIFFEISEN_PAYMENT_URL', 'https://pay-test.raif.ru/pay');
             }
+
             return response()->json([
                 'gateway_client_config' => ['publicId' => (string) $fromConfig, 'url' => (string) $url],
                 'publicId_set' => (string) $fromConfig !== '',

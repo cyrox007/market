@@ -1,55 +1,97 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ArrowLeftRight, ChevronsRight, Heart, ShoppingCart } from 'lucide-react';
 import ProductLink from './ProductLink';
+import { Badge, IconButton, Tooltip } from './primitives';
+import { ColorSwatches, Price, QuantityStepper } from './composites';
+import type { ColorSwatch } from './composites';
 import type { Product } from '../../lib/api';
-import { isVariableParent } from '../../utils/cartProduct';
+import { isUnconfiguredKit, isVariableParent, needsVariantChoice } from '../../utils/cartProduct';
+import { availabilityOf } from '../../lib/availability';
+import { cn } from '../../lib/cn';
+import { useCartPanel } from '../../contexts/cart-panel-context';
+import { PRODUCT_CARD_LAYOUT } from './product-card-layout';
+import { ProductCardGallery, sameCardGallery, useProductCardGallery } from './ProductCardGallery';
 
 interface ProductCardProps {
   product: Product;
+  listingPage?: number;
   onAddToCart?: (productId: number) => void | Promise<void>;
   onIncreaseCart?: (productId: number) => void | Promise<void>;
   onDecreaseCart?: (productId: number) => void | Promise<void>;
   onToggleFavorite?: (product: Product) => void;
   onToggleCompare?: (product: Product) => void;
-  addedToCart?: boolean;
   cartQuantity?: number;
   isFavorite?: boolean;
   isInCompare?: boolean;
   className?: string;
-  onMouseEnter?: () => void;
-  onMouseLeave?: () => void;
   /** Первый ряд карточек — загрузка изображения с высоким приоритетом для быстрого LCP */
   priority?: boolean;
+  availabilityUnconfirmed?: boolean;
 }
 
+/** Кнопки лежат поверх растянутой ссылки, иначе клик по ним уводил бы на товар */
+const OVERLAY = 'relative z-10';
+
+/**
+ * Кнопка «в корзине»: белая пилюля с корзиной и шевронами, ведёт в корзину.
+ * 72 × 40, отступы 16 / 12 — в Figma рамка отражена, поэтому слева больше. market-docs/30
+ */
+const IN_CART_BUTTON = cn(
+  'inline-flex h-10 w-[72px] shrink-0 items-center gap-1 rounded-full bg-surface pl-4 pr-3 text-ink shadow-btn outline-none',
+  'transition-colors motion-reduce:transition-none',
+  'focus-visible:ring-2 focus-visible:ring-brand-green focus-visible:ring-offset-2',
+  '[@media(hover:hover)]:hover:bg-brand-green [@media(hover:hover)]:hover:text-ink-inverse',
+);
+
+function toSwatches(product: Product): ColorSwatch[] {
+  if (product.palette?.length) {
+    const solutions = new Map<number, ColorSwatch>();
+    for (const group of product.palette) {
+      for (const solution of group.solutions) {
+        if (!solutions.has(solution.id))
+          solutions.set(solution.id, {
+            value: solution.slug,
+            title: [group.element?.name, solution.name].filter(Boolean).join(': '),
+            solution,
+          });
+      }
+    }
+    return [...solutions.values()];
+  }
+  return (product.colors ?? []).flatMap((color) =>
+    color.solution
+      ? [
+          {
+            value: color.solution.slug,
+            title: [color.element?.name, color.solution.name].filter(Boolean).join(': '),
+            solution: color.solution,
+          },
+        ]
+      : color.code
+        ? [{ value: color.code, title: color.name ?? undefined }]
+        : [],
+  );
+}
 function ProductCard({
   product,
+  listingPage,
   onAddToCart,
   onIncreaseCart,
   onDecreaseCart,
   onToggleFavorite,
   onToggleCompare,
-  addedToCart = false,
   cartQuantity = 0,
   isFavorite = false,
   isInCompare = false,
   className = '',
-  onMouseEnter,
-  onMouseLeave,
   priority = false,
+  availabilityUnconfirmed = false,
 }: ProductCardProps) {
   const navigate = useNavigate();
-  const [isAdjustingCart, setIsAdjustingCart] = useState(false);
-  const [isAddingToCart, setIsAddingToCart] = useState(false);
+  const { openCart } = useCartPanel();
   const [showNavigationLoader, setShowNavigationLoader] = useState(false);
-  const [optimisticCartQuantity, setOptimisticCartQuantity] = useState<number | null>(null);
-  const displayedCartQuantity = optimisticCartQuantity ?? cartQuantity;
   const navigationLoaderTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    // Когда приходит актуальное значение из родителя/SWR, сбрасываем локальный optimistic state.
-    setOptimisticCartQuantity(null);
-  }, [cartQuantity]);
 
   useEffect(() => {
     return () => {
@@ -59,91 +101,61 @@ function ProductCard({
     };
   }, []);
 
-  const formatPrice = (price: number) => {
-    return new Intl.NumberFormat('ru-RU').format(price) + ' ₽';
-  };
-
   const variableParent = isVariableParent(product);
+  // Вариант без подсказки сервера выбирается на странице товара; иначе кладём первый доступный
+  const choiceRequired = needsVariantChoice(product);
+  const inCart = !availabilityUnconfirmed && cartQuantity > 0 && !choiceRequired;
+  // image_hd в списке товаров API отдаёт null намеренно — в цепочке он лишний
+  const gallery = useProductCardGallery(product.id, product.thumbnail || product.image, product.card_gallery);
+  const swatches = toSwatches(product);
+  const availability = availabilityOf(product);
+  const unavailable = availabilityUnconfirmed || (!variableParent && availability.status === 'out');
+  // Как в Price: зачёркнутая цена видна, когда old_price задан
+  const onSale = product.old_price != null;
 
-  const handleButtonClick = async (e: React.MouseEvent) => {
+  const handleCartClick = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
 
-    if (variableParent) {
+    if (choiceRequired) {
       navigate(`/product/${product.slug}`);
       return;
     }
-    if (!onAddToCart || isAddingToCart || isAdjustingCart) return;
-
-    try {
-      setIsAddingToCart(true);
-      await onAddToCart(product.id);
-    } catch {
-      // toast в useCartActions
-    } finally {
-      setIsAddingToCart(false);
+    // Уже в корзине — кнопка ведёт в неё, количество меняется счётчиком слева
+    if (inCart) {
+      openCart();
+      return;
     }
+    void onAddToCart?.(product.id);
   };
 
-  const handleIncreaseClick = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (isAdjustingCart) return;
-    try {
-      setIsAdjustingCart(true);
-      setOptimisticCartQuantity((prev) => (prev ?? cartQuantity) + 1);
-      if (onIncreaseCart) {
-        await onIncreaseCart(product.id);
-        return;
-      }
-      if (onAddToCart) {
-        await onAddToCart(product.id);
-      }
-    } catch {
-      setOptimisticCartQuantity(null);
-      // toast в useCartActions
-    } finally {
-      setIsAdjustingCart(false);
-    }
+  // Не блокируем и не ждём сервер: количество приходит из кэша, клики копятся в useCart. market-docs/32
+  const handleQuantityChange = (next: number) => {
+    if (next > cartQuantity) void (onIncreaseCart ?? onAddToCart)?.(product.id);
+    else if (next < cartQuantity) void onDecreaseCart?.(product.id);
   };
 
-  const handleDecreaseClick = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!onDecreaseCart || isAdjustingCart) return;
-    try {
-      setIsAdjustingCart(true);
-      setOptimisticCartQuantity((prev) => Math.max(0, (prev ?? cartQuantity) - 1));
-      await onDecreaseCart(product.id);
-    } catch {
-      setOptimisticCartQuantity(null);
-      // toast в useCartActions
-    } finally {
-      setIsAdjustingCart(false);
-    }
-  };
+  // Тексты — из макета, они же подпись кнопки для читалки
+  const favoriteLabel = isFavorite ? 'Удалить из избранного' : 'Добавить в избранное';
+  const compareLabel = isInCompare ? 'Удалить из сравнения' : 'Добавить в сравнение';
 
   const handleFavoriteClick = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (onToggleFavorite) {
-      onToggleFavorite(product);
-    }
+    onToggleFavorite?.(product);
   };
 
   const handleCompareClick = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (onToggleCompare) {
-      onToggleCompare(product);
-    }
+    onToggleCompare?.(product);
   };
 
   const handleProductLinkClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (e.defaultPrevented) return;
-    // Для открытия в новой вкладке оставляем стандартное поведение и без локального loader.
+    // Открытие в новой вкладке оставляем стандартным и без индикатора
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-    // Показываем loader только если переход реально "долгий", чтобы не было лишнего мигания.
+    // Индикатор только если переход реально долгий, иначе лишнее мигание
     navigationLoaderTimerRef.current = window.setTimeout(() => {
       setShowNavigationLoader(true);
     }, 180);
@@ -151,142 +163,203 @@ function ProductCard({
 
   return (
     <div
-      className={`bg-white border border-gray-200 rounded-2xl overflow-hidden hover:shadow-lg transition-shadow flex flex-col ${className}`}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
-    >
-      <ProductLink
-        to={`/product/${product.slug}`}
-        className={`block flex-1 flex flex-col transition-opacity ${showNavigationLoader ? 'opacity-85' : ''}`}
-        onClick={handleProductLinkClick}
-      >
-        <div className="relative h-48 md:h-80 overflow-hidden">
-          {product.thumbnail || product.image_hd || product.image ? (
-            <img
-              src={product.thumbnail || product.image_hd || product.image}
-              alt={product.name}
-              className="w-full h-full object-cover object-top transition-all duration-300"
-              loading={priority ? 'eager' : 'lazy'}
-              decoding="async"
-              fetchPriority={priority ? 'high' : undefined}
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <i className="ri-image-line text-3xl text-gray-400"></i>
-            </div>
-          )}
-          <div className="absolute top-2 md:top-3 right-2 md:right-3 flex gap-2">
-            {onToggleCompare && (
-              <button
-                onClick={handleCompareClick}
-                className={`w-8 h-8 md:w-9 md:h-9 bg-white rounded-full flex items-center justify-center shadow-md hover:bg-red-50 cursor-pointer transition-colors ${isInCompare ? 'bg-red-50' : ''
-                  }`}
-              >
-                <i className={`text-base md:text-lg ${isInCompare
-                    ? 'ri-scales-3-fill text-red-600'
-                    : 'ri-scales-3-line text-gray-600'
-                  }`}></i>
-              </button>
-            )}
-            {onToggleFavorite && (
-              <button
-                onClick={handleFavoriteClick}
-                className={`w-8 h-8 md:w-9 md:h-9 bg-white rounded-full flex items-center justify-center shadow-md hover:bg-red-50 cursor-pointer transition-colors ${isFavorite ? 'bg-red-50' : ''
-                  }`}
-              >
-                <i className={`text-base md:text-lg ${isFavorite
-                    ? 'ri-heart-fill text-red-500'
-                    : 'ri-heart-line text-red-600'
-                  }`}></i>
-              </button>
-            )}
-          </div>
-          {showNavigationLoader && (
-            <div className="absolute inset-0 bg-white/45 flex items-center justify-center pointer-events-none">
-              <div className="w-8 h-8 border-2 border-gray-300 border-t-red-600 rounded-full animate-spin" />
-            </div>
-          )}
-        </div>
-        <div className="p-3 md:p-4 flex-1 flex flex-col">
-          {product.category && (
-            <p className="text-xs text-gray-500 mb-1">{product.category.name}</p>
-          )}
-          <h3 className="font-semibold text-sm md:text-base mb-2 line-clamp-2 flex-1">{product.name}</h3>
-          <div className="flex items-center gap-2 mb-2">
-            <span className="text-lg md:text-xl font-bold text-red-600">{formatPrice(product.price)}</span>
-            {product.old_price && (
-              <span className="text-xs text-gray-400 line-through">{formatPrice(product.old_price)}</span>
-            )}
-          </div>
-        </div>
-      </ProductLink>
-      {(onAddToCart || variableParent) && (
-        <div className="px-3 md:px-4 pb-3 md:pb-4 mt-auto">
-          {variableParent ? (
-            <button
-              onClick={handleButtonClick}
-              className="w-full py-2 md:py-2.5 rounded-lg font-medium transition-colors whitespace-nowrap text-xs md:text-sm bg-red-600 text-white hover:bg-red-700"
-            >
-              Выбрать
-            </button>
-          ) : (!product.in_stock && !product.backorder) ? (
-            <button disabled className="w-full py-2 md:py-2.5 rounded-lg font-medium transition-colors whitespace-nowrap text-xs md:text-sm bg-gray-400 text-white cursor-not-allowed">
-              Недоступно
-            </button>
-          ) : (product.backorder && (product.stock ?? 0) === 0) ? (
-            <button className="w-full py-2 md:py-2.5 rounded-lg font-medium transition-colors whitespace-nowrap text-xs md:text-sm bg-yellow-600 text-white hover:bg-yellow-700">
-              Под заказ
-            </button>
-          ) : displayedCartQuantity > 0 ? (
-            <div className="flex items-center gap-3 rounded-lg border border-gray-200 px-3 py-2">
-              <button
-                onClick={handleDecreaseClick}
-                disabled={isAdjustingCart}
-                className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-red-50 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <i className="ri-subtract-line"></i>
-              </button>
-              <span className="flex-1 text-center font-semibold text-sm md:text-base">{displayedCartQuantity}</span>
-              <button
-                onClick={handleIncreaseClick}
-                disabled={isAdjustingCart}
-                className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-red-50 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <i className="ri-add-line"></i>
-              </button>
-            </div>
-          ) : (
-            <button
-              onClick={handleButtonClick}
-              disabled={isAddingToCart}
-              className={`w-full py-2 md:py-2.5 rounded-lg font-medium transition-colors whitespace-nowrap text-xs md:text-sm disabled:opacity-70 ${addedToCart
-                  ? 'bg-green-600 text-white hover:bg-green-700'
-                  : 'bg-red-600 text-white hover:bg-red-700'
-                }`}
-            >
-              {isAddingToCart ? 'Добавляем…' : addedToCart ? 'Добавлено' : 'В корзину'}
-            </button>
-          )}
-        </div>
+      data-listing-page={listingPage}
+      {...gallery.eventHandlers}
+      className={cn(
+        'storefront-listing-card group relative isolate',
+        // Приподнятая карточка идёт поверх соседних — иначе её тень подрезает следующая
+        '[@media(hover:hover)]:hover:z-10',
+        className,
       )}
+    >
+      {/* Под курсором карточка приподнимается целиком — вместе с названием и ценой.
+          Двигаем обёртку, а не корень: место карточки в сетке остаётся на месте, соседние
+          не разъезжаются, и курсор у нижней кромки не выпадает из неё (иначе дрожь). */}
+      <div
+        className={cn(
+          PRODUCT_CARD_LAYOUT.stack,
+          'transition-transform duration-slow ease-out motion-reduce:transition-none',
+          '[@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:group-hover:-translate-y-1.5',
+        )}
+      >
+        {/* Наведение: тень глубже обычной — карточка поднялась над страницей (market-docs/53) */}
+        <div
+          className={cn(
+            PRODUCT_CARD_LAYOUT.media,
+            'border-surface-stroke/[0.08] transition-shadow duration-slow ease-out motion-reduce:transition-none [@media(hover:hover)]:group-hover:shadow-lifted',
+          )}
+          ref={gallery.media}
+        >
+          <ProductCardGallery gallery={gallery} priority={priority} />
+
+          <div className={cn(OVERLAY, 'flex items-start justify-between')}>
+            {availabilityUnconfirmed ? (
+              <Badge variant="info" size="sm" className="storefront-card-stock">Наличие уточняется</Badge>
+            ) : product.stock_label ? (
+              <Badge variant="info" size="sm" className="storefront-card-stock">
+                {product.stock_label}
+              </Badge>
+            ) : (
+              <span />
+            )}
+
+            {/* relative: обе подсказки встают по правому краю пары кнопок — иначе на узкой
+                карточке подсказка сравнения уходит за левый край фото */}
+            <div className="storefront-card-stock-actions relative flex items-center gap-2">
+              {onToggleCompare && (
+                <Tooltip text={compareLabel} alignToParent>
+                  {/* Нажатое сравнение по макету не красится — состояние видно по подписи */}
+                  <IconButton
+                    label={compareLabel}
+                    variant="card"
+                    elevated
+                    onClick={handleCompareClick}
+                  >
+                    <ArrowLeftRight className="size-5" />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {onToggleFavorite && (
+                <Tooltip text={favoriteLabel} alignToParent>
+                  <IconButton
+                    label={favoriteLabel}
+                    variant="card"
+                    isActive={isFavorite}
+                    elevated
+                    onClick={handleFavoriteClick}
+                  >
+                    <Heart className="size-5" />
+                  </IconButton>
+                </Tooltip>
+              )}
+            </div>
+          </div>
+
+          <div className={cn(OVERLAY, 'flex items-center justify-between gap-1')}>
+            {inCart ? (
+              <QuantityStepper
+                className="storefront-card-quantity"
+                value={cartQuantity}
+                min={0}
+                max={availability.maxQuantity}
+                onChange={handleQuantityChange}
+              />
+            ) : (
+              <span />
+            )}
+
+            {inCart ? (
+              <button
+                type="button"
+                aria-label="Перейти в корзину"
+                onClick={handleCartClick}
+                className={IN_CART_BUTTON}
+              >
+                <ShoppingCart className="size-5" aria-hidden="true" />
+                <ChevronsRight className="size-5" aria-hidden="true" />
+              </button>
+            ) : (
+              (onAddToCart || choiceRequired) && (
+                <IconButton
+                  label={choiceRequired ? 'Выбрать вариант' : 'В корзину'}
+                  variant="yellow"
+                  elevated
+                  disabled={unavailable}
+                  onClick={handleCartClick}
+                >
+                  <ShoppingCart className="size-5" />
+                </IconButton>
+              )
+            )}
+          </div>
+
+          {showNavigationLoader && (
+            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-surface/45">
+              <div className="size-8 animate-spin rounded-full border-2 border-surface-border border-t-brand-green" />
+            </div>
+          )}
+        </div>
+
+        <div className={PRODUCT_CARD_LAYOUT.body}>
+          {/* after:inset-0 растягивает ссылку на всю карточку, не вкладывая в неё кнопки */}
+          <ProductLink
+            to={`/product/${product.slug}`}
+            onClick={handleProductLinkClick}
+            onClickCapture={gallery.onLinkClickCapture}
+            onKeyDown={gallery.onLinkKeyDown}
+            aria-keyshortcuts={gallery.hydrated && gallery.sources.length > 1 ? 'ArrowLeft ArrowRight' : undefined}
+            className={cn(
+              PRODUCT_CARD_LAYOUT.title,
+              'peer/title text-ink outline-none after:absolute after:inset-0 focus-visible:underline',
+            )}
+          >
+            {gallery.hydrated && gallery.sources.length > 1 && (
+              <span aria-hidden="true" data-card-gallery-gesture
+                className="absolute inset-x-0 top-0 z-[1] aspect-square [touch-action:pan-y_pinch-zoom]"
+                {...gallery.gestureHandlers} />
+            )}
+            <span className="relative z-10 block w-fit max-w-full truncate" data-product-title>{product.name}</span>
+          </ProductLink>
+          <span
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none invisible absolute inset-x-0 z-30 mt-7 translate-y-1 break-words rounded-lg bg-brand-green px-3 py-2 text-12 text-ink-inverse',
+              'opacity-0 transition-[opacity,transform,visibility] duration-150 motion-reduce:transform-none motion-reduce:duration-0',
+              '[@media(hover:hover)]:peer-has-[[data-product-title]:hover]/title:visible',
+              '[@media(hover:hover)]:peer-has-[[data-product-title]:hover]/title:translate-y-0',
+              '[@media(hover:hover)]:peer-has-[[data-product-title]:hover]/title:opacity-100',
+              '[@media(hover:hover)]:peer-has-[[data-product-title]:hover]/title:delay-500',
+              'peer-focus-visible/title:visible peer-focus-visible/title:translate-y-0 peer-focus-visible/title:opacity-100 peer-focus-visible/title:delay-500',
+            )}
+          >
+            {product.name}
+          </span>
+
+          <div className={PRODUCT_CARD_LAYOUT.pricing}>
+            {availabilityUnconfirmed || isUnconfiguredKit(product) ? (
+              <span className="text-16 font-medium text-ink-secondary">Цена уточняется</span>
+            ) : (
+              <Price
+                value={product.price}
+                oldValue={product.old_price ?? undefined}
+                from={variableParent}
+                shrinkOnNarrowDesktop
+              />
+            )}
+            {swatches.length > 0 && (
+              <ColorSwatches
+                colors={swatches}
+                limit={onSale ? 2 : 4}
+                mobileLimit={onSale ? 2 : 3}
+                className="shrink-0"
+              />
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
 
 function areEqual(prev: ProductCardProps, next: ProductCardProps): boolean {
   return (
+    prev.availabilityUnconfirmed === next.availabilityUnconfirmed &&
     prev.product.id === next.product.id &&
     prev.product.price === next.product.price &&
+    prev.product.is_bundle_configured === next.product.is_bundle_configured &&
     prev.product.old_price === next.product.old_price &&
     prev.product.in_stock === next.product.in_stock &&
+    prev.product.available_to_order === next.product.available_to_order &&
     prev.product.is_variable === next.product.is_variable &&
     prev.product.is_variant === next.product.is_variant &&
     prev.product.first_available_variant_id === next.product.first_available_variant_id &&
     prev.product.stock === next.product.stock &&
+    prev.product.stock_label === next.product.stock_label &&
     prev.product.thumbnail === next.product.thumbnail &&
-    prev.product.image_hd === next.product.image_hd &&
     prev.product.image === next.product.image &&
-    prev.addedToCart === next.addedToCart &&
+    sameCardGallery(prev.product.card_gallery, next.product.card_gallery) &&
+    prev.product.colors === next.product.colors &&
+    prev.product.palette === next.product.palette &&
     prev.cartQuantity === next.cartQuantity &&
     prev.isFavorite === next.isFavorite &&
     prev.isInCompare === next.isInCompare &&

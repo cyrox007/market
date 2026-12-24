@@ -26,7 +26,21 @@ class MeasureApiTiming
         $routeKey = $this->routeKey($request);
 
         if (config('api_metrics.header_response_time', true)) {
-            $response->headers->set('X-Response-Time', $durationMs . 'ms');
+            $requestStart = (float) $request->server('REQUEST_TIME_FLOAT', $start);
+            $phpMs = max($durationMs, (int) round((microtime(true) - $requestStart) * 1000));
+            $response->headers->set('X-Response-Time', $phpMs . 'ms');
+            $timings = ['php;dur='.$phpMs, 'route;dur='.$durationMs];
+            $catalogTimings = $request->attributes->get('catalog_timing', []);
+            $serializationStarted = $request->attributes->get('catalog_serialization_start_ns');
+            if (is_int($serializationStarted)) {
+                $catalogTimings['catalog_response'] = round((hrtime(true) - $serializationStarted) / 1_000_000, 2);
+            }
+            foreach ($catalogTimings as $stage => $ms) {
+                if (preg_match('/^catalog_[a-z_]+$/D', $stage) && is_numeric($ms)) {
+                    $timings[] = $stage.';dur='.max(0, $ms);
+                }
+            }
+            $response->headers->set('Server-Timing', implode(', ', $timings));
         }
 
         $threshold = config('api_metrics.log_slow_threshold_ms', 1000);
@@ -39,8 +53,10 @@ class MeasureApiTiming
                 'threshold_ms' => $threshold,
             ]);
         }
-
-        $this->collector->record($routeKey, $durationMs);
+        // Redis observability must not delay sending the catalogue to the buyer.
+        if (config('api_metrics.store_enabled', true)) {
+            app()->terminating(fn () => $this->collector->record($routeKey, $durationMs));
+        }
 
         return $response;
     }

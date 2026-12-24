@@ -34,7 +34,6 @@ class AttributeValue extends Model
         'attribute_id',
         'value',
         'slug',
-        'color_code',
         'sort_order',
     ];
 
@@ -64,16 +63,16 @@ class AttributeValue extends Model
     }
 
     /**
-     * Получить вариации с этим значением (через product_variant_attributes)
+     * Получить вариации с этим значением (через product_product_attributes)
      */
     public function variantProducts(): BelongsToMany
     {
         return $this->belongsToMany(
             Product::class,
-            'product_variant_attributes',
+            'product_product_attributes',
             'attribute_value_id',
             'product_id'
-        )->withPivot('attribute_id')->withTimestamps();
+        )->withPivot('attribute_id')->withTimestamps()->whereNotNull('products.parent_product_id');
     }
 }
 

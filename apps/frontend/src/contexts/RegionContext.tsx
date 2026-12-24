@@ -1,28 +1,11 @@
-import {
-  createContext,
-  useState,
-  useEffect,
-  useCallback,
-  useContext,
-} from 'react';
-import { api } from '@/lib/api';
-import type { ShippingLocation } from '@/lib/api';
+import { startTransition, useState, useEffect, useCallback } from 'react';
+import type { ShippingLocation, CustomerLocality } from '@/lib/api';
 import type { ReactNode } from 'react';
+import { RegionContext, type RegionContextType } from './region-context';
 
 const REGION_STORAGE_KEY = 'selected_region_id';
 const REGION_DATA_KEY = 'selected_region_data';
 const REGION_DETECTED_KEY = 'region_auto_detected';
-
-interface RegionContextType {
-  region: ShippingLocation | null;
-  regions: ShippingLocation[];
-  loading: boolean;
-  selectRegion: (selectedRegion: ShippingLocation | null) => void;
-  reloadRegions: () => Promise<void>;
-  getRegionId: () => number | null;
-}
-
-const RegionContext = createContext<RegionContextType | undefined>(undefined);
 
 interface RegionProviderProps {
   children: ReactNode;
@@ -45,21 +28,24 @@ function getStoredRegionData(): ShippingLocation | null {
 export function RegionProvider({ children, initialRegion = null }: RegionProviderProps) {
   // Первый рендер = initialRegion с SSR, без localStorage (иначе hydration mismatch и белый экран).
   const [region, setRegion] = useState<ShippingLocation | null>(initialRegion ?? null);
-  const [regions, setRegions] = useState<ShippingLocation[]>([]);
-  const [loading, setLoading] = useState<boolean>(() => !initialRegion);
-
-  const loadRegions = useCallback(async () => {
-    try {
-      setLoading(true);
-      const response = await api.regions.list();
-      setRegions(response.data || []);
-    } catch {
-      setRegions([]);
-    } finally {
-      setLoading(false);
-    }
+  const [locality, setLocality] = useState<CustomerLocality | null>(null);
+  const [localityRestored, setLocalityRestored] = useState(false);
+  useEffect(() => {
+    // Restore in a transition so an unhydrated route keeps its server tree.
+    startTransition(() => {
+      try {
+        const raw = localStorage.getItem('customer_locality');
+        if (raw) {
+          const saved = JSON.parse(raw);
+          if (saved.locality?.externalId && saved.locality?.name) {
+            setLocality(saved.locality);
+            setRegion(saved.shippingLocation ?? null);
+          }
+        }
+      } catch { /* Storage can be unavailable. */ }
+      setLocalityRestored(true);
+    });
   }, []);
-
   const saveRegion = useCallback((selectedRegion: ShippingLocation | null) => {
     try {
       if (selectedRegion) {
@@ -72,7 +58,7 @@ export function RegionProvider({ children, initialRegion = null }: RegionProvide
             slug: selectedRegion.slug,
             type: selectedRegion.type,
             parent_id: selectedRegion.parent_id,
-          })
+          }),
         );
         localStorage.removeItem(REGION_DETECTED_KEY);
       } else {
@@ -84,65 +70,6 @@ export function RegionProvider({ children, initialRegion = null }: RegionProvide
       // ignore
     }
   }, []);
-
-  const detectRegion = useCallback(async (city?: string): Promise<ShippingLocation | null> => {
-    try {
-      if (city && regions.length > 0) {
-        const cityLower = city.toLowerCase().trim();
-        const foundRegion = regions.find((r) => {
-          const nameLower = r.name.toLowerCase();
-          const cleanName = nameLower.replace(/^(г\.|г\.\s|с\.|пос\.|пгт\.|ст\.)\s*/i, '');
-          const cleanCity = cityLower.replace(/^(г\.|г\.\s|с\.|пос\.|пгт\.|ст\.)\s*/i, '');
-          return (
-            cleanName === cleanCity ||
-            cleanName.includes(cleanCity) ||
-            cleanCity.includes(cleanName) ||
-            nameLower.includes(cityLower) ||
-            cityLower.includes(nameLower)
-          );
-        });
-        if (foundRegion) {
-          localStorage.setItem(REGION_DETECTED_KEY, 'true');
-          return foundRegion;
-        }
-      }
-      const detected = await api.regions.detect({ city });
-      if (detected.region) {
-        const foundInList = regions.find((r) => r.id === detected.region!.id);
-        if (foundInList) {
-          localStorage.setItem(REGION_DETECTED_KEY, 'true');
-          return foundInList;
-        }
-        localStorage.setItem(REGION_DETECTED_KEY, 'true');
-        return detected.region;
-      }
-    } catch {
-      // ignore
-    }
-    return null;
-  }, [regions]);
-
-  const loadSavedRegion = useCallback((): boolean => {
-    try {
-      const savedRegionId = localStorage.getItem(REGION_STORAGE_KEY);
-      if (savedRegionId && regions.length > 0) {
-        const regionId = parseInt(savedRegionId, 10);
-        const foundRegion = regions.find((r) => r.id === regionId);
-        if (foundRegion) {
-          setRegion(foundRegion);
-          try {
-            sessionStorage.setItem('current_region_id', foundRegion.id.toString());
-          } catch {
-            // ignore
-          }
-          return true;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return false;
-  }, [regions]);
 
   const selectRegion = useCallback(
     (selectedRegion: ShippingLocation | null) => {
@@ -157,15 +84,12 @@ export function RegionProvider({ children, initialRegion = null }: RegionProvide
       }
       window.dispatchEvent(new CustomEvent('region-changed', { detail: selectedRegion }));
     },
-    [saveRegion]
+    [saveRegion],
   );
 
   useEffect(() => {
-    loadRegions();
-  }, [loadRegions]);
-
-  useEffect(() => {
     const storedRegion = getStoredRegionData();
+    if (!localityRestored || locality) return;
     if (storedRegion?.id && region?.id !== storedRegion.id) {
       setRegion(storedRegion);
       try {
@@ -175,44 +99,28 @@ export function RegionProvider({ children, initialRegion = null }: RegionProvide
         // ignore
       }
     }
-
-    if (regions.length > 0) {
-      // Явно выбранный пользователем регион из localStorage имеет приоритет над SSR initialRegion.
-      const hasSavedRegion = loadSavedRegion();
-      if (!hasSavedRegion && !region) {
-        detectRegion().then((detectedRegion) => {
-          if (detectedRegion) {
-            const foundRegion = regions.find((r) => r.id === detectedRegion.id);
-            setRegion(foundRegion || detectedRegion);
-            try {
-              localStorage.setItem(REGION_DETECTED_KEY, 'true');
-            } catch {
-              // ignore
-            }
-          }
-        });
-      }
-    }
-  }, [regions, loadSavedRegion, detectRegion, region]);
+  }, [region, locality, localityRestored]);
 
   const getRegionId = useCallback((): number | null => region?.id ?? null, [region]);
+  const selectLocality = useCallback((selected: CustomerLocality, shippingLocation: ShippingLocation | null) => {
+    setLocality(selected);
+    setRegion(shippingLocation);
+    saveRegion(shippingLocation);
+    try {
+      localStorage.setItem('customer_locality', JSON.stringify({ locality: selected, shippingLocation }));
+      sessionStorage.removeItem('current_region_id');
+      sessionStorage.removeItem('current_region_data');
+      if (shippingLocation) {
+        sessionStorage.setItem('current_region_id', String(shippingLocation.id));
+        sessionStorage.setItem('current_region_data', JSON.stringify(shippingLocation));
+      }
+    } catch { /* Keep in-memory choice. */ }
+    window.dispatchEvent(new CustomEvent('locality-changed', { detail: selected }));
+    window.dispatchEvent(new CustomEvent('region-changed', { detail: shippingLocation }));
+  }, [saveRegion]);
 
   const value: RegionContextType = {
-    region,
-    regions,
-    loading,
-    selectRegion,
-    reloadRegions: loadRegions,
-    getRegionId,
+    locality, locationReady: localityRestored, selectLocality, region, selectRegion, getRegionId,
   };
-
   return <RegionContext.Provider value={value}>{children}</RegionContext.Provider>;
-}
-
-export function useRegionContext(): RegionContextType {
-  const ctx = useContext(RegionContext);
-  if (ctx === undefined) {
-    throw new Error('useRegionContext must be used within RegionProvider');
-  }
-  return ctx;
 }

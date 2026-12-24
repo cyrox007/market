@@ -1,24 +1,80 @@
 <?php
 
+use App\Services\Integration\OneCOrdersAccessTokens;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
+
+if (config('registration.enabled')) {
+    Schedule::command('queue:work', ['redis', '--queue=registration-mail', '--sleep=1', '--tries=3', '--max-time=50', '--timeout=25', '--memory=128'])
+        ->everyMinute()->withoutOverlapping(2)->runInBackground();
+}
+
+// The local bank sandbox advances orders, but never schedules real integrations or bank refunds.
+if (config('local_sber.enabled')) {
+    app(\App\Services\Payment\LocalSberSimulator::class)->assertEnabled();
+    Schedule::command('payments:reconcile-sberbank')->everyMinute()->withoutOverlapping(10);
+    Schedule::command('orders:advance-cooling')->everyMinute()->withoutOverlapping(5);
+    Schedule::command('orders:cancel-expired-unpaid')->everyMinute()->withoutOverlapping(10);
+    return;
+}
+
+if (config('staff_notifications.recovery_enabled')) {
+    Schedule::command('staff-notifications:recover', ['--scheduled'])->everyMinute()->withoutOverlapping(10)->runInBackground();
+}
+
+Schedule::call(function (): void {
+    \App\Models\Payment\FiscalReceipt::query()
+        ->where('provider', 'ferma')->whereIn('state', \App\Services\Fiscalization\Fiscalization::mode() === 'off'
+            ? ['checking'] : ['queued', 'checking'])
+        ->where('next_check_at', '<=', now())->orderBy('next_check_at')->limit(100)->pluck('id')
+        ->each(fn ($id) => \App\Jobs\ProcessFiscalReceipt::dispatch($id)->onConnection(config('queue_workers.connection', 'database')));
+})->name('fiscalization:dispatch')->everyMinute()->withoutOverlapping(5);
+
+Schedule::command('audit:prune-activity')->hourly()->withoutOverlapping(10);
+Schedule::call(fn () => app(OneCOrdersAccessTokens::class)->pruneRevoked())
+    ->name('onec:prune-revoked-access-tokens')->daily()->withoutOverlapping(10);
+if (config('activity_audit.enabled')) {
+    Schedule::command('audit:check-activity')->everyFiveMinutes()->withoutOverlapping(5)->runInBackground();
+    Schedule::command('queue:work', [config('queue_workers.connection', 'database'), '--queue=activity-audit', '--sleep=1', '--tries=3', '--max-time=25', '--timeout=30', '--memory=128'])
+        ->everyMinute()->withoutOverlapping(2)->runInBackground();
+}
+
+// Full catalog-quality and image checks run in the scheduler, never in a web request.
+// The bank sandbox deliberately schedules only its own two commands.
+Schedule::command('catalog:audit-cards')->dailyAt('03:30')->withoutOverlapping(180);
+Schedule::command('catalog:sync-filter-search')->hourly()->withoutOverlapping(30);
+
+Schedule::command('payments:reconcile-sberbank')->everyMinute()->withoutOverlapping(10)->runInBackground();
+Schedule::command('orders:recover-integration')->everyFiveMinutes()->withoutOverlapping(5);
+Schedule::command('orders:process-cancellation-refunds')->everyMinute()->withoutOverlapping(10);
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
 if (config('cache_segments.warm_schedule', true)) {
-    Schedule::command('cache:warm-hot')->hourly()->withoutOverlapping(30);
+    Schedule::command('cache:warm-hot')->everyFiveMinutes()->withoutOverlapping(30)->runInBackground();
+}
+
+// Hourly warm-up for warehouse cities (enabled by default; set ADDRESS_DIRECTORY_WARM_SCHEDULE=false to opt out).
+// Never warms address hierarchies or substitutes expired data for checkout address verification.
+if (config('address_directory.warm_schedule', true)) {
+    Schedule::command('address-directory:warm-cache')->hourly()->withoutOverlapping(10);
 }
 
 Schedule::command('orders:cancel-expired-unpaid')
     ->everyMinute()
     ->withoutOverlapping(10);
 
-Schedule::command('inventory:sync-1c-minute')
-    ->everyMinute()
-    ->withoutOverlapping(1);
+Schedule::command('orders:advance-cooling')->everyMinute()->withoutOverlapping(5);
+
+// Старый минутный импорт каталога сохраняется как legacy.
+if (config('catalog_import.config.svetofor_1c.legacy_minute_sync_schedule_enabled', false)) {
+    Schedule::command('inventory:sync-1c-minute')
+        ->everyMinute()
+        ->withoutOverlapping(1);
+}
 
 // Обработка очередей (default, integration-1c) — короткий запуск раз в минуту через cron + schedule:run
 // connection — позиционный аргумент queue:work (не --connection, см. artisan queue:work --help)

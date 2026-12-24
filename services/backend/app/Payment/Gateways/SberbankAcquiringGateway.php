@@ -60,7 +60,10 @@ class SberbankAcquiringGateway implements PaymentGateway
         $operation = strtoupper((string) ($payload['operation'] ?? ''));
         $status = strtoupper((string) ($payload['status'] ?? $payload['state'] ?? $payload['paymentStatus'] ?? ''));
         $rawStatus = $payload['status'] ?? null;
-        $amount = (float) ($payload['amount'] ?? 0);
+        // This gateway consumes normalized RUB from the verified callback job.
+        // Never use the original order amount for an unpaid bank response.
+        $amount = is_numeric($payload['amount'] ?? null)
+            ? max(0.0, (float) $payload['amount']) : 0.0;
         $transactionId = $payload['mdOrder']
             ?? $payload['orderId']
             ?? $payload['order_id']
@@ -95,7 +98,7 @@ class SberbankAcquiringGateway implements PaymentGateway
             status: $vaniloStatus,
             message: $message,
             transactionId: $transactionId ? (string) $transactionId : null,
-            transactionAmount: $amount > 0 ? $amount : ($payment ? (float) $payment->getAmount() : 0.0)
+            transactionAmount: $wasSuccessful ? $amount : 0.0
         );
     }
 
@@ -114,78 +117,6 @@ class SberbankAcquiringGateway implements PaymentGateway
      */
     public function getClientConfig(AppPaymentMethod $method, Order $order, bool $refreshRegistration = false): ?array
     {
-        $paymentModelClass = \Vanilo\Payment\Models\PaymentProxy::modelClass();
-        $payment = $paymentModelClass::where('payable_type', 'order')
-            ->where('payable_id', $order->id)
-            ->orderByDesc('id')
-            ->first();
-
-        $cachedFormUrl = is_array($payment?->data)
-            ? trim((string) ($payment->data['sberbank_form_url'] ?? ''))
-            : '';
-
-        if (
-            !$refreshRegistration
-            && $payment
-            && $cachedFormUrl !== ''
-            && $payment->status->isPending()
-        ) {
-            return [
-                'useEcomApi' => true,
-                'payformUrl' => $cachedFormUrl,
-            ];
-        }
-
-        $frontendUrl = (string) (config('app.frontend_url') ?? env('APP_FRONTEND_URL', env('FRONTEND_URL', '')));
-        $frontendUrl = rtrim($frontendUrl, '/');
-
-        $returnUrl = $frontendUrl . '/orders/' . $order->id . '?payment=success';
-        $failUrl = $frontendUrl . '/orders/' . $order->id . '?payment=fail';
-
-        $registerOrderNumber = (string) $order->number;
-        if ($refreshRegistration && $payment) {
-            $attempt = (int) ($payment->data['sberbank_register_attempt'] ?? 0) + 1;
-            $registerOrderNumber = $order->number . '-R' . $payment->id . '-' . $attempt;
-        }
-
-        $result = $this->client->registerOrder(
-            $order,
-            (float) $order->total,
-            $returnUrl,
-            $failUrl,
-            $registerOrderNumber,
-        );
-
-        if (!($result['ok'] ?? false)) {
-            // Важно: если банк не вернул форму оплаты, фронту некуда редиректить.
-            // Пусть OrderController вернёт 503 (payment_init_failed), чтобы не уводить пользователя на 404.
-            return null;
-        }
-
-        $formUrl = (string) $result['form_url'];
-
-        // Сохраняем remote_id и formUrl, чтобы повторный payment-config не регистрировал заказ заново.
-        try {
-            if ($payment) {
-                if (!empty($result['remote_id'])) {
-                    $payment->remote_id = (string) $result['remote_id'];
-                }
-                $data = is_array($payment->data) ? $payment->data : [];
-                $data['sberbank_form_url'] = $formUrl;
-                if ($refreshRegistration) {
-                    $data['sberbank_register_attempt'] = (int) ($data['sberbank_register_attempt'] ?? 0) + 1;
-                }
-                $payment->data = $data;
-                $payment->save();
-            }
-        } catch (\Throwable) {
-            // Не ломаем UX оплаты, если не удалось сохранить данные платежа
-        }
-
-        return [
-            'useEcomApi' => true,
-            'payformUrl' => $formUrl,
-        ];
+        return app(\App\Services\Payment\SberbankPaymentAttempts::class)->config($order, $refreshRegistration);
     }
 }
-

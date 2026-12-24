@@ -2,201 +2,97 @@
 
 namespace Tests\Feature\Api;
 
-use App\Models\Mail\MailEvent;
-use App\Models\Mail\MailEventTemplate;
-use App\Models\Order\Order;
 use App\Models\Payment\PaymentMethod;
 use App\Models\Product\Product;
+use App\Models\Settings\PublicAuthSettings;
 use App\Models\User;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
+use Tests\Concerns\WarehouseInventoryFixtures;
 use Tests\TestCase;
 
 class OrderControllerAutoRegistrationTest extends TestCase
 {
-    use RefreshDatabase;
+    use WarehouseInventoryFixtures;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->configureWarehouseInventoryFixtures();
 
         PaymentMethod::query()->firstOrCreate(
             ['code' => 'card'],
-            ['name' => 'Оплата картой', 'is_active' => true, 'is_enabled' => true, 'gateway' => 'manual']
+            ['name' => 'Оплата картой', 'is_active' => true, 'is_enabled' => true, 'gateway' => 'manual'],
         );
     }
 
-    private function addProductToCart(Product $product, int $quantity = 1): void
+    public function test_guest_order_creates_no_account_even_when_registration_is_enabled(): void
     {
-        $this->postJson('/api/v1/cart', [
-            'product_id' => $product->id,
-            'quantity' => $quantity,
-        ])->assertStatus(201);
-    }
+        PublicAuthSettings::current()->update(['registration_enabled' => true, 'login_enabled' => true]);
 
-    public function test_guest_order_creates_user_and_logs_in(): void
-    {
-        // Создаем почтовые события для теста
-        $orderCreatedEvent = MailEvent::factory()->create([
-            'code' => 'order.created',
-            'is_active' => true,
-        ]);
+        $response = $this->checkout('guest@example.com')->assertCreated();
+        $id = $response->json('order.id');
+        $token = $response->json('guest_order_token');
 
-        MailEventTemplate::factory()->create([
-            'mail_event_id' => $orderCreatedEvent->id,
-            'is_active' => true,
-            'is_default' => true,
-        ]);
-
-        $userRegisteredEvent = MailEvent::factory()->create([
-            'code' => 'user.registered',
-            'is_active' => true,
-        ]);
-
-        MailEventTemplate::factory()->create([
-            'mail_event_id' => $userRegisteredEvent->id,
-            'is_active' => true,
-            'is_default' => true,
-        ]);
-
-        $product = Product::factory()->create([
-            'state' => 'active',
-            'price' => 1000,
-            'stock' => 10,
-            'backorder' => false,
-        ]);
-
-        $this->addProductToCart($product, 1);
-
-        $email = 'newuser@example.com';
-        $name = 'New User';
-
-        $response = $this->postJson('/api/v1/orders', [
-            'contact_name' => $name,
-            'contact_phone' => '+79991234567',
-            'contact_email' => $email,
-            'payment_method' => 'card',
-            'delivery_type' => 'pickup',
-        ]);
-
-        $response->assertStatus(201)
-            ->assertJson([
-                'user_registered' => true,
-            ]);
-
-        // Проверяем, что пользователь создан
-        $this->assertDatabaseHas('users', [
-            'email' => $email,
-            'name' => $name,
-        ]);
-
-        // Проверяем, что пользователь авторизован
-        $user = User::where('email', $email)->first();
-        $this->assertNotNull($user);
-        $this->assertTrue(Auth::check());
-        $this->assertEquals($user->id, Auth::id());
-
-        // Проверяем, что заказ привязан к пользователю
+        $this->assertIsString($token);
+        $this->assertFalse(Auth::check());
+        $this->assertDatabaseMissing('users', ['email' => 'guest@example.com']);
         $this->assertDatabaseHas('orders', [
-            'user_id' => $user->id,
-            'contact_email' => $email,
+            'id' => $id,
+            'user_id' => null,
+            'guest_checkout' => true,
+            'contact_email' => 'guest@example.com',
         ]);
+        $this->getJson("/api/v1/order-access/$id", ['X-Order-Token' => $token])->assertOk();
     }
 
-    public function test_guest_order_with_existing_email_logs_in_existing_user(): void
+    public function test_guest_order_does_not_bind_to_an_existing_account_by_email(): void
     {
-        // Создаем существующего пользователя
-        $existingUser = User::factory()->create([
-            'email' => 'existing@example.com',
-            'name' => 'Existing User',
-        ]);
+        $user = User::factory()->create(['phone' => '+79991234567']);
 
-        $orderCreatedEvent = MailEvent::factory()->create([
-            'code' => 'order.created',
-            'is_active' => true,
-        ]);
+        $response = $this->checkout($user->email)->assertCreated();
 
-        MailEventTemplate::factory()->create([
-            'mail_event_id' => $orderCreatedEvent->id,
-            'is_active' => true,
-            'is_default' => true,
-        ]);
-
-        $product = Product::factory()->create([
-            'state' => 'active',
-            'price' => 1000,
-            'stock' => 10,
-            'backorder' => false,
-        ]);
-
-        $this->addProductToCart($product, 1);
-
-        $response = $this->postJson('/api/v1/orders', [
-            'contact_name' => 'New Name',
-            'contact_phone' => '+79991234567',
-            'contact_email' => $existingUser->email,
-            'payment_method' => 'card',
-            'delivery_type' => 'pickup',
-        ]);
-
-        $response->assertStatus(201);
-
-        // Проверяем, что новый пользователь НЕ создан
-        $this->assertEquals(1, User::where('email', $existingUser->email)->count());
-
-        // Проверяем, что пользователь авторизован
-        $this->assertTrue(Auth::check());
-        $this->assertEquals($existingUser->id, Auth::id());
-
-        // Проверяем, что заказ привязан к существующему пользователю
+        $this->assertFalse(Auth::check());
+        $this->assertSame(1, User::count());
         $this->assertDatabaseHas('orders', [
-            'user_id' => $existingUser->id,
-            'contact_email' => $existingUser->email,
+            'id' => $response->json('order.id'),
+            'user_id' => null,
+            'guest_checkout' => true,
+            'contact_email' => $user->email,
         ]);
     }
 
-    public function test_authenticated_user_order_does_not_create_new_user(): void
+    public function test_signed_in_customer_order_stays_linked_to_their_account(): void
     {
         $user = User::factory()->create();
-        $this->actingAs($user);
+        $response = $this->checkout($user->email, $user)->assertCreated();
 
-        $orderCreatedEvent = MailEvent::factory()->create([
-            'code' => 'order.created',
-            'is_active' => true,
+        $this->assertSame(1, User::count());
+        $this->assertDatabaseHas('orders', [
+            'id' => $response->json('order.id'),
+            'user_id' => $user->id,
+            'guest_checkout' => false,
         ]);
+    }
 
-        MailEventTemplate::factory()->create([
-            'mail_event_id' => $orderCreatedEvent->id,
-            'is_active' => true,
-            'is_default' => true,
-        ]);
+    private function checkout(string $email, ?User $user = null): \Illuminate\Testing\TestResponse
+    {
+        $product = Product::factory()->create(['state' => 'active', 'price' => 1000, 'stock' => 10, 'backorder' => false]);
+        if ($user !== null) {
+            $this->actingAs($user);
+        }
+        $this->postJson('/api/v1/cart', ['product_id' => $product->id, 'quantity' => 1])->assertCreated();
+        if ($user !== null) {
+            $this->actingAs($user);
+        }
 
-        $product = Product::factory()->create([
-            'state' => 'active',
-            'price' => 1000,
-            'stock' => 10,
-            'backorder' => false,
-        ]);
-
-        $this->addProductToCart($product, 1);
-
-        $response = $this->postJson('/api/v1/orders', [
-            'contact_name' => $user->name,
+        return $this->postJson('/api/v1/orders', [
+            'contact_name' => 'Иванов Иван',
             'contact_phone' => '+79991234567',
-            'contact_email' => $user->email,
+            'contact_email' => $email,
             'payment_method' => 'card',
             'delivery_type' => 'pickup',
-        ]);
-
-        $response->assertStatus(201)
-            ->assertJsonMissing(['user_registered']);
-
-        // Проверяем, что количество пользователей не изменилось
-        $this->assertEquals(1, User::count());
-
-        // Проверяем, что заказ привязан к текущему пользователю
-        $this->assertDatabaseHas('orders', [
-            'user_id' => $user->id,
+            'pickup_directory_external_id' => 'region48',
+            'warehouse_id' => $this->inventoryWarehouse->id,
         ]);
     }
 }

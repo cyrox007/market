@@ -14,7 +14,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
 
-class SyncOrderTo1CJob implements ShouldQueue
+class SyncOrderTo1CJob implements ShouldQueue, \Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing
 {
     use Dispatchable;
     use InteractsWithQueue;
@@ -24,15 +24,22 @@ class SyncOrderTo1CJob implements ShouldQueue
     public int $tries = 3;
 
     public int $backoff = 20;
+    public int $uniqueFor = 600;
+    public int $timeout = 120;
+
+    private ?array $auditContext = null;
+
+    public function uniqueId(): string { return 'order:'.$this->orderId; }
+    public function middleware(): array
+    {
+        return [new \App\Jobs\Middleware\WithActivityAuditContext('integration', $this->auditContext), (new \Illuminate\Queue\Middleware\WithoutOverlapping('order-sync:'.$this->orderId))->releaseAfter(10)->expireAfter(180)];
+    }
 
     public function __construct(
-        private readonly int $orderId
+        private readonly int $orderId, ?array $auditContext = null
     ) {
-        $this->queue = (string) (
-            config('services.integration_1c.orders_queue')
-            ?? config('services.onec.orders_queue')
-            ?? 'integration-1c'
-        );
+        $this->auditContext = $auditContext ?? \App\Services\Audit\AuditExecutionContext::capture('integration');
+        $this->queue = (string) (config('services.integration_1c.orders_queue') ?? 'integration-orders');
     }
 
     public function handle(
@@ -43,10 +50,22 @@ class SyncOrderTo1CJob implements ShouldQueue
         if ($order === null) {
             return;
         }
+        if ($order->cooling_until && ($order->status === 'manager_processing' || now()->lt($order->cooling_until)
+            || ($order->status === 'cancelled' && ! $order->integration_sent_at))) {
+            return;
+        }
 
         $payload = $buildOrderSyncPayloadAction->execute($order);
         $ok = $syncOrdersTo1CAction->execute([$payload]);
 
+        if (! $ok) {
+            $order->update(['integration_state' => 'failed']);
+            app(\App\Services\Audit\ActivityAudit::class)->bestEffort('order', 'integration.order_send', 'order', $this->orderId, 'error');
+            throw new \RuntimeException('Order integration did not acknowledge successful delivery.');
+        }
+        $order->update(['integration_state' => 'sent', 'integration_sent_at' => now()]);
+
+        app(\App\Services\Audit\ActivityAudit::class)->bestEffort('order', 'integration.order_send', 'order', $this->orderId);
         Log::info('SyncOrderTo1CJob finished', [
             'order_id' => $this->orderId,
             'order_number' => $order->number,
@@ -57,6 +76,7 @@ class SyncOrderTo1CJob implements ShouldQueue
 
     public function failed(\Throwable $e): void
     {
+        Order::whereKey($this->orderId)->update(['integration_state' => 'failed']);
         Log::error('SyncOrderTo1CJob failed', [
             'order_id' => $this->orderId,
             'error' => $e->getMessage(),

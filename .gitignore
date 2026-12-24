@@ -21,6 +21,10 @@ tools/k6/reports
 .fleet
 .idea
 
+# Локальные настройки среды (не для репозитория)
+/docker-compose.override.yml
+/services/backend/docker/nginx.conf
+
 # AI / IDE (internal dev tooling, not for client handoff)
 .cursor/
 .claude/
@@ -31,3 +35,10 @@ CLAUDE.md
 .vscode
 .osp
 .env
+
+# Local geographic source datasets (large, not application assets)
+/storage/geodata/
+/scripts/geodata/__pycache__/
+
+# RDP-only preparation scripts
+/scripts/local/prepare-*.ps1

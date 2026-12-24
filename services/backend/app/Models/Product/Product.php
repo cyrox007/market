@@ -5,9 +5,19 @@ namespace App\Models\Product;
 use App\Contracts\Models\PageableContract;
 use App\Models\Inventory\ProductWarehouseStock;
 use App\Models\Page\InteriorIdeaHotspot;
+use App\Models\Product\Attribute;
+use App\Models\Product\AttributeValue;
+use App\Models\Product\Category;
+use App\Models\Product\Color\ProductColorRow;
+use App\Models\Product\Manufacturer;
+use App\Models\Product\ProductCollection;
+use App\Models\Product\ProductDocument;
+use App\Models\Product\ProductRegionRule;
+use App\Models\Product\Review;
 use App\Models\Traits\Cacheable;
 use App\Models\Traits\Pageable;
 use App\Models\Traits\SEO\MetaUniversalSEO;
+use App\Services\Product\ProductVariationAttributeService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -17,22 +27,13 @@ use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
 use RalphJSmit\Laravel\SEO\Support\HasSEO;
+use Spatie\Image\Enums\Fit;
 use Spatie\MediaLibrary\HasMedia;
 use Spatie\MediaLibrary\InteractsWithMedia;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
-use Spatie\Image\Enums\Fit;
 use Vanilo\Category\Models\TaxonProxy;
 use Vanilo\Contracts\Buyable;
 use Vanilo\Product\Models\Product as VaniloProduct;
-use App\Models\Product\Attribute;
-use App\Models\Product\AttributeValue;
-use App\Models\Product\Category;
-use App\Models\Product\Manufacturer;
-use App\Models\Product\ProductCollection;
-use App\Models\Product\ProductDeliveryBlock;
-use App\Models\Product\ProductFeatureBlock;
-use App\Models\Product\ProductRegionRule;
-use App\Models\Product\Review;
 
 class Product extends VaniloProduct implements HasMedia, PageableContract, Buyable
 {
@@ -49,14 +50,22 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
     {
         parent::boot();
 
+        static::saved(function (self $product): void {
+            if ($product->wasChanged('bundle_price') && $product->isVariant()
+                && $product->parentProduct?->is_sellable_bundle) {
+                app(\App\Services\Product\SellableBundle::class)->syncBasePrice($product);
+            }
+        });
+
         static::bootCacheable();
 
-        // Сбрасываем кэш при любом изменении/создании товара (flushCache также вызывается из трейта Cacheable)
-        static::saved(function ($product) {
-            if ($product->wasChanged() || $product->wasRecentlyCreated) {
-                $product->flushCategoryCaches();
-                // Сбрасываем кэш товара и списков при любом изменении
-                $product->flushCache();
+        // Базовая цена виртуального предложения зависит от цен физических SKU.
+        // Точную региональную цену оформления всё равно рассчитывает PricingEngine.
+        static::saved(function (self $product): void {
+            if ($product->wasChanged('price') && ! $product->is_sellable_bundle
+                && ! $product->parentProduct?->is_sellable_bundle) {
+                app(\App\Services\Product\SellableBundle::class)
+                    ->syncOffersUsingComponent((int) $product->id);
             }
         });
 
@@ -65,7 +74,6 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             if ($product->isVariant() && $product->parent_product_id) {
                 $parent = static::find($product->parent_product_id);
                 if ($parent) {
-                    $parent->flushCache();
                     static::syncParentPriceFromVariants($parent);
                 }
             }
@@ -78,20 +86,53 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             }
         });
 
-        // Если артикул не задан, подставляем ID товара после создания
-        static::created(function (self $product) {
-            $sku = (string) ($product->attributes['sku'] ?? $product->sku ?? '');
-            if ($sku === '' || $sku === null) {
-                $product->forceFill(['sku' => (string) $product->getKey()])->saveQuietly();
+        // У общего вариативного товара собственного артикула нет: SKU живут у торговых предложений.
+        // Для обычных товаров сохраняем прежнее поведение — пустой SKU заменяется ID товара.
+        static::saving(function (self $product) {
+            $sku = trim((string) ($product->attributes['sku'] ?? ''));
+
+            if ($sku !== '') {
+                return;
             }
+
+            if ($product->isVariable() && ! $product->isVariant()) {
+                $product->attributes['sku'] = null;
+
+                return;
+            }
+
+            if ($product->exists && $product->getKey()) {
+                $product->attributes['sku'] = (string) $product->getKey();
+            }
+        });
+
+        // Для нового обычного товара ID становится запасным SKU уже после INSERT,
+        // когда первичный ключ известен. Вариативный родитель сохраняет NULL.
+        static::created(function (self $product) {
+            $sku = trim((string) ($product->attributes['sku'] ?? ''));
+
+            if ($sku !== '' || ($product->isVariable() && ! $product->isVariant())) {
+                return;
+            }
+
+            $product->forceFill(['sku' => (string) $product->getKey()])->saveQuietly();
         });
 
         // Каскадная очистка хотспотов для совместимости со старыми данными
         // (в таблице hotspots нет FK on delete cascade).
         static::deleting(function (self $product) {
+            if ($product->variants()->exists()) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'product' => 'Сначала перенесите или удалите торговые предложения товара.',
+                ]);
+            }
+
             if (Schema::hasTable('interior_idea_hotspots')) {
                 InteriorIdeaHotspot::query()->where('product_id', $product->getKey())->delete();
             }
+
+            // Через модели, чтобы вместе со строками удалились и файлы документов.
+            $product->documents()->get()->each->delete();
         });
     }
 
@@ -101,7 +142,18 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
      */
     public static function syncParentPriceFromVariants(self $parent): void
     {
-        $minPrice = $parent->variants()->active()->min('price');
+        // A virtual kit offer without a complete component mapping must not make
+        // the catalogue's minimum price 0 ₽ (or its stale manual price).
+        if ($parent->is_sellable_bundle && $parent->isVariable()) {
+            $required = $parent->sellableBundleGroups()->count();
+            $minPrice = $required > 0
+                ? $parent->variants()->active()
+                    ->whereHas('sellableBundleComponents', fn ($q) => $q, '=', $required)
+                    ->min('price')
+                : null;
+        } else {
+            $minPrice = $parent->variants()->active()->min('price');
+        }
         if ($minPrice !== null) {
             $parent->updateQuietly(['price' => (float) $minPrice]);
         }
@@ -129,24 +181,30 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         );
     }
 
-    public function deliveryBlocks(): BelongsToMany
+    public function attachTaxons(array $taxonIds, bool $invalidate = true): void
     {
-        return $this->belongsToMany(
-            ProductDeliveryBlock::class,
-            'product_delivery_blocks_pivot',
-            'product_id',
-            'delivery_block_id'
-        )->withPivot('sort_order')->withTimestamps();
+        $this->cacheInvalidationCategoryIds = array_values(array_unique(array_merge(
+            $this->cacheInvalidationCategoryIds,
+            $this->taxons()->pluck('id')->map(fn ($id) => (int) $id)->all(),
+        )));
+        $this->taxons()->syncWithoutDetaching($taxonIds);
+        if ($invalidate) {
+            $this->flushCache();
+        }
     }
 
-    public function featureBlocks(): BelongsToMany
+    public function syncTaxons(array $taxonIds, bool $invalidate = true): array
     {
-        return $this->belongsToMany(
-            ProductFeatureBlock::class,
-            'product_feature_blocks_pivot',
-            'product_id',
-            'feature_block_id'
-        )->withPivot('sort_order')->withTimestamps();
+        $this->cacheInvalidationCategoryIds = array_values(array_unique(array_merge(
+            $this->cacheInvalidationCategoryIds,
+            $this->taxons()->pluck('id')->map(fn ($id) => (int) $id)->all(),
+        )));
+        $changes = $this->taxons()->sync($taxonIds);
+        if ($invalidate) {
+            $this->flushCache();
+        }
+
+        return $changes;
     }
 
     /**
@@ -167,12 +225,25 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             'product_product_attributes',
             'product_id',
             'attribute_id'
-        )->withPivot('attribute_value_id', 'custom_value')->withTimestamps();
+        )->withPivot('attribute_value_id', 'custom_value', 'sort_order')->withTimestamps()
+            ->orderBy('product_product_attributes.sort_order')
+            ->orderBy('product_product_attributes.id');
     }
 
     /**
      * Получить значения характеристик продукта
      */
+    public function manufacturerAttributes(): BelongsToMany
+    {
+        return $this->attributes()->where('product_attributes.slug', Attribute::SLUG_MANUFACTURER)
+            ->withPivot('attribute_value_id', 'custom_value');
+    }
+
+    public function variantManufacturerAttributes(): BelongsToMany
+    {
+        return $this->manufacturerAttributes();
+    }
+
     public function attributeValues(): BelongsToMany
     {
         return $this->belongsToMany(
@@ -238,6 +309,8 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         $this->loadMissing(['attributes']);
 
         $specifications = [];
+        $hasValue = static fn ($value): bool => $value !== null
+            && preg_match('/^[\s\p{Z}\x{200B}\x{FEFF}]*$/u', (string) $value) !== 1;
 
         $productAttributes = $this->relationLoaded('attributes')
             ? $this->getRelation('attributes')
@@ -247,14 +320,14 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             $pivot = $attribute->pivot;
             $value = null;
 
-            if ($pivot && $pivot->custom_value !== null && $pivot->custom_value !== '') {
+            if ($pivot && $hasValue($pivot->custom_value)) {
                 $value = (string) $pivot->custom_value;
             } elseif ($pivot?->attribute_value_id) {
                 $attribute->loadMissing('values');
                 $value = $attribute->values->firstWhere('id', $pivot->attribute_value_id)?->value;
             }
 
-            if ($value === null || $value === '') {
+            if (! $hasValue($value)) {
                 continue;
             }
 
@@ -265,22 +338,70 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             ];
         }
 
-        if ($this->length || $this->width || $this->height || $this->weight) {
+        $parent = $this->isVariant() ? $this->parentProduct : null;
+        $length = $this->length ?? $parent?->length;
+        $width = $this->width ?? $parent?->width;
+        $height = $this->height ?? $parent?->height;
+        $weight = $this->weight ?? $parent?->weight;
+        if ($length || $width || $height || $weight) {
             $specifications[] = [
                 'name' => 'Размеры (ДxШxВ)',
-                'value' => ($this->length ?? '-') . ' x ' . ($this->width ?? '-') . ' x ' . ($this->height ?? '-') . ' см',
+                'value' => ($length ?? '-') . ' x ' . ($width ?? '-') . ' x ' . ($height ?? '-') . ' см',
                 'slug' => 'dimensions',
             ];
-            if ($this->weight) {
+            if ($weight) {
                 $specifications[] = [
                     'name' => 'Вес',
-                    'value' => $this->weight . ' кг',
+                    'value' => $weight . ' кг',
                     'slug' => 'weight',
                 ];
             }
         }
 
-        return $specifications;
+        return collect($specifications)->groupBy('slug')->map(function ($rows): array {
+            $first = $rows->first();
+            $first['value'] = $rows->pluck('value')->unique()->implode(', ');
+
+            return $first;
+        })->values()->all();
+    }
+
+    /** Shared properties are inherited by attribute, never instead of all own properties. */
+    public function buildEffectiveSpecificationsForApi(): array
+    {
+        $own = $this->buildSpecificationsForApi();
+        if (! $this->isVariant() || ! $this->parentProduct) {
+            return $own;
+        }
+        $this->loadMissing('attributes', 'parentProduct.attributes');
+        $ownBySlug = collect($own)->groupBy('slug');
+        // Being available as a variation attribute does not make a shared value disappear.
+        $variantSlugs = collect([Attribute::SLUG_SIZE, 'variant']);
+        $shared = collect($this->parentProduct->buildSpecificationsForApi())
+            ->reject(fn (array $spec) => $variantSlugs->contains($spec['slug']))->groupBy('slug');
+        $result = collect();
+        foreach ($shared as $slug => $specs) {
+            // Override values in place: identical shared fields retain the parent's order.
+            $result = $result->concat($ownBySlug->get($slug, $specs));
+        }
+
+        return $result->concat($ownBySlug->except($shared->keys()->all())->flatten(1))->values()->all();
+    }
+
+    public function getEffectiveDescription(): ?string
+    {
+        $html = app(\App\Services\Product\ProductDescriptionHtml::class);
+        if ($html->hasContent($this->description)) {
+            return $this->description;
+        }
+        $parent = $this->isVariant() ? $this->parentProduct : null;
+
+        return $parent && $html->hasContent($parent->description) ? $parent->description : null;
+    }
+
+    public function setDescriptionAttribute(?string $value): void
+    {
+        $this->attributes['description'] = app(\App\Services\Product\ProductDescriptionHtml::class)->hasContent($value) ? $value : null;
     }
 
     /**
@@ -297,6 +418,17 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
     public function isVariant(): bool
     {
         return !is_null($this->attributes['parent_product_id'] ?? $this->parent_product_id ?? null);
+    }
+
+    /** Галочка «Не продаётся отдельно» ставится на карточку и действует на её предложения. */
+    public function isSoldOnlyInBundle(): bool
+    {
+        return (bool) $this->sold_only_in_bundle || (bool) $this->parentProduct?->sold_only_in_bundle;
+    }
+
+    public function siteUrl(): string
+    {
+        return url('/product/'.$this->slug);
     }
 
     /**
@@ -338,39 +470,9 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             'product_related_products',
             'product_id',
             'related_product_id'
-        )->withTimestamps();
-    }
-
-    /**
-     * Получить массив цветов для товара
-     */
-    public function getColorsArray(): array
-    {
-        $colors = [];
-        
-        // Ищем характеристику "Цвет"
-        $colorAttribute = Attribute::where('slug', 'color')->first();
-        if (!$colorAttribute) {
-            return $colors;
-        }
-        
-        // Получаем значения цвета через характеристики
-        $colorValues = $this->attributeValues()
-            ->whereHas('attribute', function ($q) use ($colorAttribute) {
-                $q->where('id', $colorAttribute->id);
-            })
-            ->get();
-        
-        foreach ($colorValues as $value) {
-            $colors[] = [
-                'id' => $value->id,
-                'value' => $value->value,
-                'slug' => $value->slug,
-                'color_code' => $value->color_code,
-            ];
-        }
-        
-        return $colors;
+        )->withTimestamps()->withPivot('sort_order')
+            ->orderBy('product_related_products.sort_order')
+            ->orderBy('product_related_products.id');
     }
 
     /**
@@ -383,12 +485,17 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             return;
         }
 
-        // Привязываем в обоих направлениях без дублирования
-        $this->relatedProducts()->syncWithoutDetaching([$related->getKey()]);
-        $related->relatedProducts()->syncWithoutDetaching([$this->getKey()]);
+        // Порядок на каждой стороне связи независимый.
+        foreach ([[$this, $related], [$related, $this]] as [$source, $destination]) {
+            if ($source->relatedProducts()->where('products.id', $destination->getKey())->exists()) {
+                continue;
+            }
+            $last = (int) ($source->relatedProducts()->max('product_related_products.sort_order') ?? 0);
+            $source->relatedProducts()->attach($destination->getKey(), ['sort_order' => $last + 1]);
+        }
 
-        // Сбрасываем кэши, чтобы блок "С этим товаром покупают" обновился
-        static::flushAllProductCaches();
+        $this->flushCache();
+        $related->flushCache();
     }
 
     /**
@@ -403,7 +510,39 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         $this->relatedProducts()->detach($related->getKey());
         $related->relatedProducts()->detach($this->getKey());
 
-        static::flushAllProductCaches();
+        $this->flushCache();
+        $related->flushCache();
+    }
+
+    /**
+     * Parent catalogue groups used to configure every sellable variation separately.
+     * The group itself never becomes an order line.
+     */
+    public function sellableBundleGroups(): BelongsToMany
+    {
+        return $this->belongsToMany(Product::class, 'sellable_bundle_groups', 'product_id', 'component_group_id')
+            ->withPivot('sort_order')->withTimestamps()
+            ->orderBy('sellable_bundle_groups.sort_order')->orderBy('sellable_bundle_groups.id');
+    }
+
+    /**
+     * Concrete SKUs forming a sellable kit. This is deliberately separate
+     * from editorial bundleProducts (which are just product recommendations).
+     */
+    public function sellableBundleComponents(): BelongsToMany
+    {
+        return $this->belongsToMany(Product::class, 'sellable_bundle_components', 'product_id', 'component_product_id')
+            ->withPivot('quantity', 'sort_order')->withTimestamps()
+            ->orderBy('sellable_bundle_components.sort_order')->orderBy('sellable_bundle_components.id');
+    }
+
+    /**
+     * Блок «Цвета товара»: строки элемент + цветовые решения.
+     */
+    public function colorRows(): HasMany
+    {
+        return $this->hasMany(ProductColorRow::class, 'product_id')
+            ->orderBy('sort_order');
     }
 
     /**
@@ -437,7 +576,9 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
 
         foreach ($productIds as $rawId) {
             $id = (int) $rawId;
-            if ($id <= 0 || $id === $ownerId || in_array($id, $existingIds, true)) {
+            if ($id <= 0 || $id === $ownerId || in_array($id, $existingIds, true)
+                || ! Product::whereKey($id)->whereNull('parent_product_id')->exists()
+                || $this->bundleWouldCycle($id)) {
                 $skipped[] = $id;
 
                 continue;
@@ -451,7 +592,6 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
 
         if ($attached !== []) {
             $this->flushCache();
-            static::flushAllProductCaches();
         }
 
         \Illuminate\Support\Facades\Log::info('[Product.attachBundleProducts]', [
@@ -463,6 +603,33 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         return ['attached' => $attached, 'skipped' => $skipped];
     }
 
+    /**
+     * Проверить цепочку связей до добавления нового элемента.
+     * Учитывает уже существующие связи и предотвращает A → B → ... → A.
+     */
+    private function bundleWouldCycle(int $candidateId): bool
+    {
+        $ownerId = (int) $this->getKey();
+        $pending = [$candidateId];
+        $visited = [];
+
+        while ($pending !== []) {
+            $current = array_pop($pending);
+            if ($current === $ownerId) {
+                return true;
+            }
+            if (isset($visited[$current])) {
+                continue;
+            }
+            $visited[$current] = true;
+            $next = \Illuminate\Support\Facades\DB::table('product_bundle_products')
+                ->where('product_id', $current)->pluck('bundle_product_id')->map(fn ($id) => (int) $id)->all();
+            array_push($pending, ...$next);
+        }
+
+        return false;
+    }
+
     public function detachBundleProduct(Product $bundleProduct): void
     {
         if ($this->is($bundleProduct)) {
@@ -471,7 +638,6 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
 
         $this->bundleProducts()->detach($bundleProduct->getKey());
         $this->flushCache();
-        static::flushAllProductCaches();
 
         \Illuminate\Support\Facades\Log::info('[Product.detachBundleProduct]', [
             'owner_id' => $this->getKey(),
@@ -516,6 +682,11 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         return $this->hasMany(ProductWarehouseStock::class);
     }
 
+    public function documents(): HasMany
+    {
+        return $this->hasMany(ProductDocument::class)->orderBy('sort_order')->orderBy('id');
+    }
+
 
     /**
      * Рассчитать средний рейтинг продукта из одобренных отзывов
@@ -540,13 +711,13 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
     }
 
     /**
-     * Получить характеристики вариации (через product_variant_attributes)
+     * Получить характеристики вариации (через product_product_attributes)
      */
     public function variantAttributes(): BelongsToMany
     {
         return $this->belongsToMany(
             Attribute::class,
-            'product_variant_attributes',
+            'product_product_attributes',
             'product_id',
             'attribute_id'
         )->withPivot('attribute_value_id', 'custom_value')->withTimestamps();
@@ -559,7 +730,7 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
     {
         return $this->belongsToMany(
             AttributeValue::class,
-            'product_variant_attributes',
+            'product_product_attributes',
             'product_id',
             'attribute_value_id'
         )->withPivot('attribute_id', 'custom_value')->withTimestamps();
@@ -606,12 +777,12 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             return collect();
         }
 
-        $rows = \DB::table('product_variant_attributes')
-            ->join('products', 'products.id', '=', 'product_variant_attributes.product_id')
-            ->where('product_variant_attributes.attribute_id', $attribute->id)
+        $rows = \DB::table('product_product_attributes')
+            ->join('products', 'products.id', '=', 'product_product_attributes.product_id')
+            ->where('product_product_attributes.attribute_id', $attribute->id)
             ->where('products.parent_product_id', $this->id)
             ->where('products.state', self::ACTIVE)
-            ->select('product_variant_attributes.attribute_value_id', 'product_variant_attributes.custom_value')
+            ->select('product_product_attributes.attribute_value_id', 'product_product_attributes.custom_value')
             ->distinct()
             ->get();
 
@@ -627,7 +798,6 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
                     'value' => $av->value,
                     'name' => $av->value,
                     'slug' => $av->slug,
-                    'color_code' => $attribute->type === 'color' ? ($av->color_code ?? null) : null,
                 ]);
             }
         }
@@ -637,7 +807,6 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
                 'value' => $custom,
                 'name' => $custom,
                 'slug' => \Str::slug($custom),
-                'color_code' => null,
             ]);
         }
         return $result;
@@ -647,7 +816,7 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
      * Найти вариацию по набору атрибутов. $attributes = ['attribute_slug' => 'value_slug_or_value', ...].
      * Поддерживает и справочные значения (attribute_value_id), и ручной ввод (custom_value).
      */
-    public function getVariantByVariationAttributes(array $attributes): ?Product
+    public function getVariantByVariationAttributes(array $attributes, ?array $onlyIds = null): ?Product
     {
         if (!$this->isVariable() || empty($attributes)) {
             return $this->isVariable() ? null : $this;
@@ -659,7 +828,7 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             return null;
         }
 
-        $query = $this->variants()->active();
+        $query = $this->variants()->active()->when($onlyIds !== null, fn ($q) => $q->whereIn('id', $onlyIds));
         $variantIds = $this->variants()->active()->pluck('id');
 
         foreach ($attrs as $attr) {
@@ -681,7 +850,7 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             // Сопоставление custom_value в PHP: в БД только текст, slug считаем здесь.
             $matchingCustomValues = collect();
             if (($input !== '' || $inputSlug !== '') && $variantIds->isNotEmpty()) {
-                $customValues = \DB::table('product_variant_attributes')
+                $customValues = \DB::table('product_product_attributes')
                     ->whereIn('product_id', $variantIds)
                     ->where('attribute_id', $attr->id)
                     ->whereNotNull('custom_value')
@@ -704,7 +873,7 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             }
 
             $query->whereExists(function ($q) use ($attr, $valueIds, $matchingCustomValues) {
-                $q->from('product_variant_attributes as pva')
+                $q->from('product_product_attributes as pva')
                     ->whereColumn('pva.product_id', 'products.id')
                     ->where('pva.attribute_id', $attr->id)
                     ->where(function ($q2) use ($valueIds, $matchingCustomValues) {
@@ -729,13 +898,12 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         if (!$this->isVariant()) {
             return [];
         }
-        $rows = \DB::table('product_variant_attributes')
-            ->where('product_id', $this->id)
-            ->get();
+        $this->loadMissing('attributes.values');
+        $rows = $this->getRelation('attributes');
         $out = [];
-        foreach ($rows as $row) {
-            $attr = Attribute::find($row->attribute_id);
-            if (!$attr || !$attr->is_use_in_variations) {
+        foreach ($rows as $attr) {
+            $row = $attr->pivot;
+            if (!$attr->is_use_in_variations && $attr->slug !== 'variant') {
                 continue;
             }
             if (!empty($row->custom_value)) {
@@ -743,14 +911,13 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
                     'attribute_slug' => $attr->slug,
                     'value_slug' => \Str::slug($row->custom_value),
                     'value_name' => $row->custom_value,
-                    'code' => null,
                 ];
                 continue;
             }
             if (empty($row->attribute_value_id)) {
                 continue;
             }
-            $av = AttributeValue::find($row->attribute_value_id);
+            $av = $attr->values->firstWhere('id', $row->attribute_value_id);
             if (!$av) {
                 continue;
             }
@@ -758,336 +925,18 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
                 'attribute_slug' => $attr->slug,
                 'value_slug' => $av->slug,
                 'value_name' => $av->value,
-                'code' => $attr->type === 'color' ? ($av->color_code ?? null) : null,
             ];
         }
         return $out;
     }
 
     /**
-     * Получить доступные цвета для вариаций
-     * Цвета теперь хранятся в полях color и color_code вариаций
-     */
-    public function getAvailableColors(): Collection
-    {
-        if (!$this->isVariable()) {
-            // Для невариативных товаров возвращаем цвет самого товара
-            if ($this->color) {
-                return collect([
-                    (object) [
-                        'id' => 1,
-                        'value' => $this->color,
-                        'slug' => \Str::slug($this->color),
-                        'color_code' => $this->color_code,
-                    ]
-                ]);
-            }
-            return collect();
-        }
-
-        // Получаем уникальные цвета из всех вариаций (используем уже загруженные, чтобы избежать N+1)
-        $variantsCollection = $this->relationLoaded('variants')
-            ? $this->variants
-            : $this->variants()->active()->get();
-
-        $colors = $variantsCollection
-            ->whereNotNull('color')
-            ->where('color', '!=', '')
-            ->map(fn ($item) => (object) ['color' => $item->color, 'color_code' => $item->color_code ?? null])
-            ->unique(function ($item) {
-                return ($item->color ?? '') . ($item->color_code ?? '');
-            })
-            ->values();
-
-        // Преобразуем в коллекцию объектов для совместимости с API
-        return $colors->map(function ($color, $index) {
-            return (object) [
-                'id' => $index + 1,
-                'value' => $color->color,
-                'slug' => \Str::slug($color->color),
-                'color_code' => $color->color_code,
-            ];
-        });
-    }
-
-    /**
-     * Получить доступные размеры для вариаций
-     * Размеры вычисляются из length x width x height вариаций
+     * Совместимый API: коммерческие размеры читаются только из характеристики size.
+     * Физические length/width/height используются исключительно как габариты доставки.
      */
     public function getAvailableSizes(): Collection
     {
-        if (!$this->isVariable()) {
-            // Для невариативных товаров возвращаем размер самого товара
-            if ($this->length && $this->width && $this->height) {
-                $sizeStr = "{$this->length}x{$this->width}";
-                return collect([
-                    (object) [
-                        'id' => 1,
-                        'value' => $sizeStr,
-                        'slug' => \Str::slug($sizeStr),
-                        'name' => "{$this->length} x {$this->width} см",
-                    ]
-                ]);
-            }
-            return collect();
-        }
-
-        // Получаем уникальные размеры из вариаций (length x width; height не обязателен)
-        $variants = $this->variants()
-            ->active()
-            ->whereNotNull('length')
-            ->whereNotNull('width')
-            ->select('length', 'width', 'height')
-            ->distinct()
-            ->get();
-
-        // Группируем по length x width (высота может отличаться)
-        $sizes = $variants->map(function ($variant) {
-            return (object) [
-                'length' => $variant->length,
-                'width' => $variant->width,
-                'height' => $variant->height,
-                'key' => "{$variant->length}x{$variant->width}",
-            ];
-        })->unique('key')->values();
-
-        // Преобразуем в коллекцию объектов для совместимости с API
-        return $sizes->map(function ($size, $index) {
-            $sizeStr = $size->key;
-            return (object) [
-                'id' => $index + 1,
-                'value' => $sizeStr,
-                'slug' => \Str::slug($sizeStr),
-                'name' => "{$size->length} x {$size->width} см",
-            ];
-        });
-    }
-
-    /**
-     * Получить вариацию по цвету и размеру
-     * Размер передается как строка "280x180" (length x width)
-     * ВАЖНО: Если переданы оба параметра (цвет и размер), ищется точная вариация
-     * Если передан только один параметр, возвращается первая подходящая вариация
-     */
-    public function getVariantByAttributes(?string $color = null, ?string $size = null): ?Product
-    {
-        if (!$this->isVariable()) {
-            // Для невариативных товаров возвращаем сам товар
-            return $this;
-        }
-
-        $query = $this->variants()->active();
-
-        // Цвет хранится в поле color вариации
-        if ($color) {
-            // Получаем все уникальные цвета из вариаций для сравнения
-            $allColors = $this->variants()
-                ->active()
-                ->whereNotNull('color')
-                ->where('color', '!=', '')
-                ->select('color')
-                ->distinct()
-                ->pluck('color')
-                ->toArray();
-
-            // Нормализуем переданный цвет (может быть название или slug)
-            // Фронтенд может передать как "Белая", так и "belaia" (slug)
-            $colorSlug = \Str::slug($color);
-            $matchingColors = [];
-
-            // Ищем точное совпадение или совпадение по slug
-            foreach ($allColors as $dbColor) {
-                $dbColorSlug = \Str::slug($dbColor);
-                // Сравниваем: точное совпадение, совпадение по slug, или обратное (если передан slug, ищем по name)
-                if (
-                    $dbColor === $color ||
-                    $dbColorSlug === $colorSlug ||
-                    $dbColorSlug === $color ||
-                    $dbColor === $colorSlug
-                ) {
-                    $matchingColors[] = $dbColor;
-                }
-            }
-
-            \Log::debug('Product::getVariantByAttributes - Поиск цвета', [
-                'product_id' => $this->id,
-                'color_input' => $color,
-                'color_slug' => $colorSlug,
-                'all_colors_in_db' => $allColors,
-                'matching_colors' => $matchingColors,
-            ]);
-
-            if (count($matchingColors) > 0) {
-                $query->whereIn('color', $matchingColors);
-            } else {
-                // Если не нашли точного совпадения, возвращаем null
-                \Log::warning('Product::getVariantByAttributes - Цвет не найден', [
-                    'product_id' => $this->id,
-                    'color_input' => $color,
-                    'available_colors' => $allColors,
-                ]);
-                return null;
-            }
-        }
-
-        // Размер передается как "280x180" (length x width)
-        // Фронтенд может передать как "210x160", так и "210 x 160 см" или "210x160"
-        if ($size) {
-            // Убираем пробелы и приводим к нижнему регистру
-            $normalizedSize = strtolower(str_replace([' ', 'см', 'cm'], '', $size));
-            $sizeParts = explode('x', $normalizedSize);
-
-            if (count($sizeParts) >= 2) {
-                $length = (int) trim($sizeParts[0]);
-                $width = (int) trim($sizeParts[1]);
-
-                \Log::debug('Product::getVariantByAttributes - Поиск размера', [
-                    'product_id' => $this->id,
-                    'size_input' => $size,
-                    'normalized_size' => $normalizedSize,
-                    'length' => $length,
-                    'width' => $width,
-                ]);
-
-                // Ищем точное совпадение по длине и ширине
-                $query->where('length', $length)
-                    ->where('width', $width);
-            } else {
-                \Log::warning('Product::getVariantByAttributes - Неверный формат размера', [
-                    'product_id' => $this->id,
-                    'size_input' => $size,
-                    'normalized_size' => $normalizedSize,
-                ]);
-            }
-        }
-
-        // ВАЖНО: Если переданы оба параметра (цвет и размер), должна найтись ТОЧНАЯ вариация
-        // Если передано только одно условие, возвращаем первую подходящую
-        $variant = $query->first();
-
-        // Если не нашли вариацию, но переданы оба параметра, это ошибка
-        if (!$variant && $color && $size) {
-            // Логируем для отладки (можно убрать в продакшене)
-            \Log::warning("Variant not found", [
-                'product_id' => $this->id,
-                'color' => $color,
-                'size' => $size,
-            ]);
-        }
-
-        return $variant;
-    }
-
-    /**
-     * Получить доступные размеры для конкретного цвета
-     * @param string|null $color - название цвета (например "Белая") или slug (например "belaia")
-     */
-    public function getAvailableSizesForColor(?string $color = null): Collection
-    {
-        if (!$this->isVariable()) {
-            return $this->getAvailableSizes();
-        }
-
-        $query = $this->variants()
-            ->active()
-            ->whereNotNull('length')
-            ->whereNotNull('width');
-
-        if ($color) {
-            // Получаем все уникальные цвета из вариаций для сравнения
-            $allColors = $this->variants()
-                ->active()
-                ->whereNotNull('color')
-                ->where('color', '!=', '')
-                ->select('color')
-                ->distinct()
-                ->pluck('color')
-                ->toArray();
-
-            // Нормализуем переданный цвет (может быть название или slug)
-            $colorSlug = \Str::slug($color);
-            $matchingColors = [];
-
-            // Ищем точное совпадение или совпадение по slug
-            foreach ($allColors as $dbColor) {
-                $dbColorSlug = \Str::slug($dbColor);
-                if ($dbColor === $color || $dbColorSlug === $colorSlug || $dbColorSlug === $color) {
-                    $matchingColors[] = $dbColor;
-                }
-            }
-
-            if (count($matchingColors) > 0) {
-                $query->whereIn('color', $matchingColors);
-            } else {
-                // Если не нашли точного совпадения, возвращаем пустую коллекцию
-                return collect();
-            }
-        }
-
-        $variants = $query->select('length', 'width', 'height')
-            ->distinct()
-            ->get();
-
-        $sizes = $variants->map(function ($variant) {
-            return (object) [
-                'length' => $variant->length ?? null,
-                'width' => $variant->width ?? null,
-                'height' => $variant->height ?? null,
-                'key' => ($variant->length ?? 0) . 'x' . ($variant->width ?? 0),
-            ];
-        })->unique('key')->values();
-
-        return $sizes->map(function ($size, $index) {
-            return (object) [
-                'id' => $index + 1,
-                'value' => $size->key ?? null,
-                'slug' => \Str::slug($size->key ?? ''),
-                'name' => ($size->length ?? 0) . ' x ' . ($size->width ?? 0) . ' см',
-            ];
-        });
-    }
-
-    /**
-     * Получить доступные цвета для конкретного размера
-     */
-    public function getAvailableColorsForSize(?string $size = null): Collection
-    {
-        if (!$this->isVariable()) {
-            return $this->getAvailableColors();
-        }
-
-        $query = $this->variants()
-            ->active()
-            ->whereNotNull('color')
-            ->where('color', '!=', '');
-
-        if ($size) {
-            $sizeParts = explode('x', $size);
-            if (count($sizeParts) === 2) {
-                $length = (int) trim($sizeParts[0]);
-                $width = (int) trim($sizeParts[1]);
-                $query->where('length', $length)
-                    ->where('width', $width);
-            }
-        }
-
-        $colors = $query->select('color', 'color_code')
-            ->distinct()
-            ->orderBy('color')
-            ->get()
-            ->unique(function ($item) {
-                return $item->color . $item->color_code;
-            })
-            ->values();
-
-        return $colors->map(function ($color, $index) {
-            return (object) [
-                'id' => $index + 1,
-                'value' => $color->color,
-                'slug' => \Str::slug($color->color),
-                'color_code' => $color->color_code,
-            ];
-        });
+        return app(ProductVariationAttributeService::class)->sizes($this);
     }
 
     /**
@@ -1191,15 +1040,35 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
             ->whereNotNull('price');
     }
 
-    /**
-     * Scope a query to filter by category (taxon) including all descendant categories.
-     */
+    /** Public catalog positions: simple products and individual active offers. */
+    public function scopeCatalogItems(Builder $query): Builder
+    {
+        return $query->active()->where(function (Builder $items): void {
+            $items->where(function (Builder $simple): void {
+                $simple->whereNull('parent_product_id')
+                    ->where(fn (Builder $flag) => $flag->whereNull('is_variable')->orWhere('is_variable', false))
+                    ->whereDoesntHave('variants');
+            })->orWhere(function (Builder $offer): void {
+                $offer->whereNotNull('parent_product_id')->whereHas('parentProduct', fn (Builder $parent) => $parent->active()->whereNull('parent_product_id'));
+            });
+        });
+    }
+
+    /** Товары, которые продаются по отдельности. */
+    public function scopeSoldSeparately(Builder $query): Builder
+    {
+        return $query->where($query->qualifyColumn('sold_only_in_bundle'), false)
+            ->whereDoesntHave('parentProduct', fn (Builder $parent) => $parent->where('sold_only_in_bundle', true));
+    }
+
+    /** Filter by own or inherited category, including descendant categories. */
     public function scopeInCategory(Builder $query, $taxonId): Builder
     {
         $categoryIds = Category::getAllDescendantIdsFor($taxonId);
 
-        return $query->whereHas('taxons', function ($q) use ($categoryIds) {
-            $q->whereIn('taxons.id', $categoryIds);
+        return $query->where(function (Builder $scope) use ($categoryIds): void {
+            $scope->whereHas('taxons', fn ($q) => $q->whereIn('taxons.id', $categoryIds))
+                ->orWhereHas('parentProduct.taxons', fn ($q) => $q->whereIn('taxons.id', $categoryIds));
         });
     }
 
@@ -1208,13 +1077,24 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
      */
     public function scopeSearch(Builder $query, string $term): Builder
     {
-        $searchTerm = '%' . $term . '%';
-        return $query->where(function ($q) use ($searchTerm) {
-            $q->where('name', 'like', $searchTerm)
-                ->orWhere('description', 'like', $searchTerm)
-                //->orWhere('excerpt', 'like', $searchTerm)
-                ->orWhere('sku', 'like', $searchTerm);
-        });
+        $words = preg_split('/\s+/u', $term, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        foreach (array_unique($words) as $word) {
+            $searchTerm = '%'.$word.'%';
+
+            $query->where(function (Builder $match) use ($searchTerm): void {
+                $match->where('name', 'like', $searchTerm)
+                    ->orWhere('description', 'like', $searchTerm)
+                    ->orWhere('sku', 'like', $searchTerm)
+                    ->orWhere('external_id', 'like', $searchTerm)
+                    ->orWhereHas('manufacturer', fn (Builder $maker) => $maker->where('name', 'like', $searchTerm))
+                    ->orWhereHas('parentProduct', fn (Builder $parent) => $parent->where(fn (Builder $text) => $text
+                        ->where('name', 'like', $searchTerm)
+                        ->orWhere('description', 'like', $searchTerm)
+                        ->orWhereHas('manufacturer', fn (Builder $maker) => $maker->where('name', 'like', $searchTerm))));
+            });
+        }
+
+        return $query;
     }
 
     /**
@@ -1502,6 +1382,14 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         return $media ? $media->getUrl('fullhd') : null;
     }
 
+    /** Фотографии галереи в порядке редактора. */
+    public function getOrderedGalleryMedia(): Collection
+    {
+        return $this->getMedia('gallery')->sortBy(
+            fn (Media $media) => [$media->order_column ?? PHP_INT_MAX, $media->id]
+        );
+    }
+
     /**
      * Get all images URLs (main image + gallery).
      */
@@ -1516,10 +1404,7 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         }
 
         // Gallery images
-        $galleryImages = $this->getMedia('gallery')
-            ->sortBy(function ($media) {
-                return [$media->order_column ?? PHP_INT_MAX, $media->id];
-            });
+        $galleryImages = $this->getOrderedGalleryMedia();
         foreach ($galleryImages as $image) {
             $urls[] = $image->getUrl();
         }
@@ -1541,10 +1426,7 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
         }
 
         // Gallery images
-        $galleryImages = $this->getMedia('gallery')
-        ->sortBy(function ($media) {
-            return [$media->order_column ?? PHP_INT_MAX, $media->id];
-        });
+        $galleryImages = $this->getOrderedGalleryMedia();
         foreach ($galleryImages as $image) {
             $urls[] = $image->getUrl('hd');
         }
@@ -1747,12 +1629,45 @@ class Product extends VaniloProduct implements HasMedia, PageableContract, Buyab
      */
     public static function flushAllProductCaches(): void
     {
-        // Сбрасываем мета-фильтры категорий (ключи без тегов, поэтому сбрасываем явно)
-        $categoryIds = Category::pluck('id');
-        foreach ($categoryIds as $categoryId) {
-            \Cache::forget('product_filters_meta:cat:' . $categoryId);
+        $revision = (string) \Illuminate\Support\Str::uuid();
+        \Cache::forever('catalog_filters_revision:all', $revision);
+        \Cache::forever('catalog_search_revision:all', $revision);
+        \Cache::forever('catalog_rating_revision:all', $revision);
+        \Cache::forever('fulfillment_revision:all', $revision);
+        foreach (static::pluck('id')->map(fn ($id) => (int) $id)->all() as $productId) {
+            \Cache::forever('catalog_product_revision:'.$productId, $revision);
+            \Cache::forever('catalog_price_revision:'.$productId, $revision);
+            \Cache::forever('fulfillment_product_revision:'.$productId, $revision);
         }
-        \Cache::forget('product_filters_meta:cat:0');
+        foreach (Category::pluck('id')->map(fn ($id) => (int) $id)->all() as $categoryId) {
+            \Cache::forever('catalog_filters_revision:category:'.$categoryId, $revision);
+        }
+        foreach (\App\Models\Product\Room::pluck('id')->map(fn ($id) => (int) $id)->all() as $roomId) {
+            \Cache::forever('catalog_filters_revision:room:'.$roomId, $revision);
+        }
+        foreach (\App\Models\Inventory\Warehouse::pluck('id')->map(fn ($id) => (int) $id)->all() as $warehouseId) {
+            \Cache::forever('fulfillment_warehouse_revision:'.$warehouseId, $revision);
+        }
+        // Сбрасываем мета-фильтры категорий (ключи без тегов, поэтому сбрасываем явно)
+        $keys = Category::pluck('id')->map(fn ($id) => 'product_filters_meta:cat:'.$id)
+            ->push('product_filters_meta:cat:0')->all();
+        $cache = \Cache::store();
+        $store = $cache->getStore();
+        if ($store instanceof \Illuminate\Cache\DatabaseStore) {
+            // Match DatabaseStore::forget(), including the flexible cache timestamp.
+            $prefix = $store->getPrefix();
+            $table = config('cache.stores.'.config('cache.default').'.table', 'cache');
+            foreach (array_chunk($keys, 400) as $batch) {
+                $prefixed = [];
+                foreach ($batch as $key) {
+                    $prefixed[] = $prefix.$key;
+                    $prefixed[] = $prefix.'illuminate:cache:flexible:created:'.$key;
+                }
+                $store->getConnection()->table($table)->whereIn('key', $prefixed)->delete();
+            }
+        } else {
+            $cache->deleteMultiple($keys);
+        }
 
         // Используем теги для эффективной инвалидации
         if (static::supportsCacheTags()) {

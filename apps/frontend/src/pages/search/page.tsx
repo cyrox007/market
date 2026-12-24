@@ -1,436 +1,269 @@
-import { useState, useEffect, useLayoutEffect, useMemo } from 'react';
-import { useSearchParams, Link, useNavigate } from 'react-router-dom';
-import useSWR from 'swr';
-import ProductCard from '../../components/ui/ProductCard';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import useSWR, { unstable_serialize, useSWRConfig } from 'swr';
+import { isSheetHistoryEntry, SearchInput } from '../../components/ui/primitives';
+import SortControl from '../../components/catalog/SortControl';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { api } from '../../lib/api';
-import { useSSR } from '../../contexts/SSRContext';
-import { useCartActions } from '../../hooks/useCartActions';
-import { getCartQuantityForProduct } from '../../utils/cartProduct';
-import { useCounters } from '../../hooks/useCounters';
+import { useSSR } from '../../contexts/ssr-context';
 import { useRegion } from '../../hooks/useRegion';
-import { useWishlistAndCompare } from '../../hooks/useWishlistAndCompare';
+import { useListingPricingContext } from '../../hooks/useListingPricingContext';
+import { useListingScrollRestoration } from '../../lib/catalog-listing/historyRestoration';
+import { listingCacheIsFresh } from '../../lib/catalog-listing/pageKey';
+import { snapshotTime } from '../../lib/catalog-listing/viewFreshness';
 import { getSearchKey } from '../../utils/ssr-to-swr';
-import {
-	getSortSelectValue,
-	parseSortSelectValue,
-	SORT_OPTIONS,
-	CATALOG_PRODUCTS_PER_PAGE,
-} from '../../lib/catalog-sort';
-import { normalizeListProduct } from '../../utils/cartProduct';
-import type { Product } from '../../lib/api';
+import { isDirectoryUnavailable } from '../../lib/product-list-search';
+import Button from '../../components/ui/primitives/Button';
 import { usePageSeo } from '../../hooks/usePageSeo';
-import { buildTitle } from '../../constants/seo';
+import { SEARCH_SEO } from './seo';
+import {
+  CATALOG_PER_PAGE,
+  CATALOG_SORT_OPTIONS,
+  DEFAULT_SORT,
+  searchSort,
+  withSort,
+  type CatalogSort,
+} from '../../lib/catalog-query';
+import { BELOW_MD, STOREFRONT_CONTAINER } from '../../lib/layout';
+import { scrollToTop } from '../../lib/motion';
+import CategoryBreadcrumbs from '../../components/catalog/CategoryBreadcrumbs';
+import ProductCount from '../../components/catalog/ProductCount';
+import EmptyState from '../../components/catalog/EmptyState';
+import PageLinks from '../../components/catalog/PageLinks';
+import ProductGrid from '../../components/catalog/ProductGrid';
 
 export default function Search() {
-	const [searchParams, setSearchParams] = useSearchParams();
-	const navigate = useNavigate();
-	const ssrData = useSSR();
-	const { cart, addProductToCart, changeProductQuantity } = useCartActions();
-	const { refreshWishlistCount, refreshCompareCount } = useCounters();
-	const { region } = useRegion();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const ssrData = useSSR();
+  const entryKey = useLocation().key;
+  const pricing = useListingPricingContext();
+  const { cache } = useSWRConfig();
+  const { region, locality, locationReady } = useRegion();
+  // Сортировка ниже 980 — шторкой снизу, как в каталоге
+  const compact = useMediaQuery(BELOW_MD);
 
-	// Используем SSR данные если они есть
-	const initialSearchQuery = ssrData?.search?.query || '';
-	const initialProducts = ssrData?.search?.products || null;
+  // Используем SSR данные если они есть
+  const initialSearchQuery = ssrData?.search?.query || '';
+  const initialProducts = ssrData?.search?.products || null;
 
-	const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
-	const [products, setProducts] = useState<Product[]>(initialProducts?.data || []);
-	const [isLoading, setIsLoading] = useState(!initialProducts);
-	const [currentPage, setCurrentPage] = useState(1);
-	const [totalPages, setTotalPages] = useState(1);
-	const [total, setTotal] = useState(0);
-	// Используем централизованный хук для wishlist и compare
-	const { wishlistProductIds: favorites, compareProductIds: compareList, mutateWishlist, mutateCompare } = useWishlistAndCompare();
+  const query = searchParams.get('q') || '';
+  const [input, setInput] = useState({ query, value: query });
+  if (input.query !== query) setInput({ query, value: query });
+  const searchQuery = input.query === query ? input.value : query;
+  const setSearchQuery = (value: string) => setInput({ query, value });
 
-	// Синхронизируем состояние с SSR данными
-	useLayoutEffect(() => {
-		if (initialProducts && initialSearchQuery) {
-			setProducts(initialProducts.data || []);
-			setTotalPages(initialProducts.meta?.last_page || 1);
-			setTotal(initialProducts.meta?.total || 0);
-			setIsLoading(false);
-		}
-	}, [initialProducts, initialSearchQuery]);
+  usePageSeo(SEARCH_SEO);
 
-	// Инициализация из URL параметров
-	useEffect(() => {
-		const q = searchParams.get('q') || '';
-		const page = parseInt(searchParams.get('page') || '1', 10);
-		setSearchQuery(q);
-		setCurrentPage(page);
-	}, [searchParams]);
+  // Параметры для SWR/API из URL. sort_by и sort_order — как в API, ключ кэша уникален при смене сортировки.
+  const searchParamsForSWR = useMemo(() => {
+    const q = searchParams.get('q');
+    if (!q || q.trim().length < 2) return null;
 
-	usePageSeo({
-		title: buildTitle('Поиск'),
-		description: 'Результаты поиска в интернет-магазине Светофор-Мебель.',
-		image: '/logo.png',
-		canonical_url: window.location.href,
-		robots: 'noindex, follow',
-		open_graph_title: buildTitle('Поиск'),
-		locale: 'ru_RU',
-	});
+    const rawPage = Number.parseInt(searchParams.get('page') || '1', 10);
+    const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+    const { sort, sort_by, sort_order } = searchSort(searchParams);
 
-	// Параметры для SWR/API из URL. sort_by и sort_order — как в API, ключ кэша уникален при смене сортировки.
-	const searchParamsForSWR = useMemo(() => {
-		const q = searchParams.get('q');
-		if (!q || q.trim().length < 2) return null;
+    return {
+      query: q,
+      page,
+      sort,
+      sort_by,
+      sort_order,
+      region_id: region?.id,
+      directory_external_id: locality?.externalId,
+    };
+  }, [searchParams, region?.id, locality?.externalId]);
 
-		const page = parseInt(searchParams.get('page') || '1', 10);
-		const sortBy = searchParams.get('sort') || 'created_at';
-		const sortOrder = (searchParams.get('order') || 'desc') as 'asc' | 'desc';
+  // The result key is scoped to the same buyer/session/offer as the request.
+  const key = searchParamsForSWR
+    ? [getSearchKey(searchParamsForSWR.query, searchParamsForSWR), pricing.key, pricing.offer] as const
+    : null;
+  const shouldUseSSRSearch = Boolean(
+    pricing.canUseSsr && initialProducts &&
+    listingCacheIsFresh({ loadedAt: snapshotTime(initialProducts) }) &&
+    initialSearchQuery === searchParamsForSWR?.query &&
+    searchParamsForSWR &&
+    !searchParamsForSWR.directory_external_id && searchParamsForSWR.region_id === ssrData?.region?.id &&
+    searchParamsForSWR.page === (initialProducts.meta?.current_page || 1) &&
+    searchParamsForSWR.sort === (ssrData?.search?.sort ?? DEFAULT_SORT),
+  );
+  const fallback = shouldUseSSRSearch && initialProducts
+    ? { response: initialProducts, loadedAt: snapshotTime(initialProducts) }
+    : undefined;
+  const activeKey = key && !pricing.authPending && (locationReady || shouldUseSSRSearch) ? key : null;
+  const serializedKey = activeKey ? unstable_serialize(activeKey) : '';
+  const cached = serializedKey ? cache.get(serializedKey)?.data : undefined;
+  const { data: result, error, isValidating, mutate } = useSWR(
+    activeKey,
+    activeKey && searchParamsForSWR
+      ? async ([, , offer]) => ({
+          response: await api.products.search(searchParamsForSWR.query, {
+            per_page: CATALOG_PER_PAGE,
+            page: searchParamsForSWR.page,
+            sort_by: searchParamsForSWR.sort_by,
+            sort_order: searchParamsForSWR.sort_order,
+            region_id: searchParamsForSWR.region_id,
+            directory_external_id: searchParamsForSWR.directory_external_id,
+          }, offer),
+          loadedAt: Date.now(),
+        })
+      : null,
+    {
+      fallbackData: fallback,
+      revalidateIfStale: !listingCacheIsFresh(cached ?? fallback),
+      revalidateOnFocus: false,
+      shouldRetryOnError: false,
+    },
+  );
+  useEffect(() => {
+    if (serializedKey && fallback && cache.get(serializedKey)?.data === undefined) {
+      void mutate(fallback, { revalidate: false }).catch(() => {});
+    }
+  }, [cache, fallback, mutate, serializedKey]);
+  const previousVisit = useRef({ key: serializedKey, entryKey });
+  useEffect(() => {
+    const previous = previousVisit.current;
+    previousVisit.current = { key: serializedKey, entryKey };
+    // A same-key browser navigation keeps SWR mounted. Recheck only on entry
+    // transitions; do not make timestamp expiry a new polling mechanism.
+    if (serializedKey && previous.key === serializedKey && previous.entryKey !== entryKey &&
+      !listingCacheIsFresh(cache.get(serializedKey)?.data ?? fallback)) {
+      void mutate().catch(() => {});
+    }
+  }, [cache, entryKey, fallback, mutate, serializedKey]);
+  const searchData = activeKey ? result?.response : undefined;
 
-		return {
-			query: q,
-			page,
-			sort_by: sortBy,
-			sort_order: sortOrder,
-			region_id: region?.id,
-		};
-	}, [searchParams, region?.id]);
+  const searchMeta = searchData?.meta;
+  const products = error ? [] : searchData?.data ?? [];
+  const isLoading = Boolean(searchParamsForSWR && !searchData && !error);
+  const currentPage = searchParamsForSWR?.page ?? 1;
+  const totalPages = searchMeta?.last_page ?? 1;
+  const total = searchMeta?.total ?? 0;
+  useListingScrollRestoration(Boolean(!searchParamsForSWR || error || searchData));
 
-	// Используем SWR для загрузки результатов поиска
-	const swrKey = searchParamsForSWR ? getSearchKey(searchParamsForSWR.query, searchParamsForSWR) : null;
-	const shouldUseSSRSearch =
-		initialProducts &&
-		initialSearchQuery === searchParamsForSWR?.query &&
-		searchParamsForSWR &&
-		searchParamsForSWR.page === (initialProducts.meta?.current_page || 1) &&
-		searchParamsForSWR.sort_by === 'created_at' &&
-		searchParamsForSWR.sort_order === 'desc';
+  // Wishlist и compare загружаются через централизованный хук useWishlistAndCompare
 
-	// Всегда передаём ключ SWR при наличии searchParamsForSWR, чтобы кэш обновлялся (revalidateInterval/revalidateOnFocus).
-	// При SSR используем fallbackData — данные показываются сразу, SWR ревалидирует в фоне.
-	const { data: searchData, isLoading: isLoadingSearch } = useSWR(
-		swrKey ? swrKey : null,
-		swrKey
-			? () =>
-				api.products.search(searchParamsForSWR!.query, {
-					per_page: CATALOG_PRODUCTS_PER_PAGE,
-					page: searchParamsForSWR!.page,
-					sort_by: searchParamsForSWR!.sort_by,
-					sort_order: searchParamsForSWR!.sort_order,
-					region_id: searchParamsForSWR!.region_id,
-				})
-			: null,
-		{
-			fallbackData: shouldUseSSRSearch ? initialProducts : undefined,
-			revalidateOnMount: !shouldUseSSRSearch,
-			revalidateIfStale: true,
-		}
-	);
+  const submitSearch = (value: string) => {
+    if (value.length >= 2) {
+      const newParams = new URLSearchParams();
+      newParams.set('q', value);
+      newParams.set('page', '1');
+      if (pricing.offer) newParams.set('offer', pricing.offer);
+      setSearchParams(newParams);
+    }
+  };
 
-	// Обновляем состояние при изменении данных
-	useEffect(() => {
-		if (!searchParamsForSWR) {
-			setProducts([]);
-			setTotal(0);
-			setIsLoading(false);
-			return;
-		}
+  const handlePageChange = (page: number) => {
+    const newParams = new URLSearchParams(searchParams);
+    newParams.set('page', page.toString());
+    setSearchParams(newParams);
+    scrollToTop();
+  };
 
-		if (searchData) {
-			const data = (searchData.data || []).map((p) => normalizeListProduct(p));
-			const meta = searchData.meta || {};
-			const total = meta.total ?? 0;
-			const lastPage = meta.last_page ?? 1;
+  const handleSortChange = (sort: CatalogSort) => {
+    // Выбрали в шторке сортировки — адрес заменяет её запись в истории
+    setSearchParams(withSort(searchParams, sort), { replace: isSheetHistoryEntry() });
+  };
 
-			setProducts(data);
-			setTotalPages(lastPage);
-			setTotal(total);
-			setIsLoading(false);
-		} else if (initialProducts && shouldUseSSRSearch) {
-			setProducts(initialProducts.data || []);
-			setTotalPages(initialProducts.meta?.last_page || 1);
-			setTotal(initialProducts.meta?.total || 0);
-			setIsLoading(false);
-		} else if (isLoadingSearch) {
-			setIsLoading(true);
-		}
+  const hrefOf = (page: number) => {
+    const next = new URLSearchParams(searchParams);
+    if (page > 1) next.set('page', String(page));
+    else next.delete('page');
+    return `/search?${next.toString()}`;
+  };
+  const tooShort = query.trim().length < 2;
 
-		// Обновляем локальное состояние параметров
-		if (searchParamsForSWR) {
-			setCurrentPage(searchParamsForSWR.page);
-		}
-	}, [searchData, initialProducts, shouldUseSSRSearch, isLoadingSearch, searchParamsForSWR]);
+  // Вид — как у списка каталога (market-docs/52): крошки, заголовок с числом, сетка, номера
+  return (
+    <main className="bg-surface">
+      <div
+        className={`${STOREFRONT_CONTAINER} pb-16 pt-6 max-md:pb-12 max-md:pt-5 max-vsm:pb-10 max-vsm:pt-4`}
+      >
+        <CategoryBreadcrumbs name="Поиск" inCatalog={false} />
+        <div className="mt-7 flex flex-wrap items-baseline gap-x-3 gap-y-2 max-md:mt-5">
+          <h1 className="text-24 font-bold text-ink">Результаты поиска</h1>
+          {!tooShort && !isLoading && !error && (
+            <ProductCount total={total} className="font-medium md:text-14" />
+          )}
+        </div>
 
-	// Wishlist и compare загружаются через централизованный хук useWishlistAndCompare
+        {/* Тот же SearchInput, что в шапке (Figma 235:3090 «search») */}
+        <SearchInput
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          onSearch={submitSearch}
+          placeholder="Диван-кровать, шкаф-купе, матрас..."
+          aria-label="Поиск по каталогу"
+          wrapperClassName="mt-6 max-w-2xl"
+        />
 
-	const handleSearch = (e: React.FormEvent) => {
-		e.preventDefault();
-		if (searchQuery.trim().length >= 2) {
-			const newParams = new URLSearchParams();
-			newParams.set('q', searchQuery.trim());
-			newParams.set('page', '1');
-			setSearchParams(newParams);
-		}
-	};
+        {!isLoading && !error && searchMeta?.corrected_query && (
+          <p className="mt-4 text-14 text-ink-secondary">
+            Показаны результаты по запросу «{searchMeta.corrected_query}»
+          </p>
+        )}
+        {!isLoading && !error && !!searchMeta?.suggestions?.length && (
+          <div className="mt-4 flex flex-wrap gap-x-3 gap-y-1 text-14">
+            <span>Возможно, вы имели в виду</span>
+            {searchMeta.suggestions.map((suggestion: string) => {
+              const params = new URLSearchParams(searchParams);
+              params.set('q', suggestion);
+              params.delete('page');
 
-	const handlePageChange = (page: number) => {
-		const newParams = new URLSearchParams(searchParams);
-		newParams.set('page', page.toString());
-		setSearchParams(newParams);
-		window.scrollTo({ top: 0, behavior: 'smooth' });
-	};
+              return (
+                <Link key={suggestion} to={`?${params.toString()}`} className="underline">
+                  {suggestion}
+                </Link>
+              );
+            })}
+          </div>
+        )}
 
-	const handleSortChange = (selectValue: string) => {
-		const { sortBy, sortOrder } = parseSortSelectValue(selectValue);
-		const newParams = new URLSearchParams(searchParams);
-		newParams.set('sort', sortBy);
-		newParams.set('order', sortOrder);
-		newParams.set('page', '1');
-		setSearchParams(newParams);
-	};
+        {!tooShort && products.length > 0 && (
+          <div className="mt-6">
+            <SortControl
+              options={CATALOG_SORT_OPTIONS}
+              value={searchSort(searchParams).sort}
+              asSheet={compact}
+              onChange={handleSortChange}
+            />
+          </div>
+        )}
 
-	const handleAddToCart = async (productId: number) => {
-		const product = products.find((p) => p.id === productId);
-		if (product) await addProductToCart(product, 1);
-	};
+        <div className="mt-6">
+          {tooShort ? (
+            <EmptyState title="Введите запрос для поиска" hint="Минимум 2 символа." />
+          ) : error ? (
+            <div role="alert"><EmptyState
+              title={isDirectoryUnavailable(error) ? 'Не удалось уточнить наличие для вашего города' : 'Не удалось загрузить результаты поиска'}
+              action={<Button isLoading={isValidating} onClick={() => void mutate().catch(() => {})}>Попробовать снова</Button>}
+            /></div>
+          ) : !isLoading && products.length === 0 ? (
+            <EmptyState
+              title={`По запросу «${query}» ничего не нашлось`}
+              hint="Попробуйте изменить запрос или поискать по другим словам."
+            />
+          ) : (
+            <ProductGrid
+              products={products}
+              isLoading={isLoading}
+              isLoadingMore={false}
+              isRefreshing={false}
+            />
+          )}
+        </div>
 
-	const updateCartQuantityByProduct = async (productId: number, delta: number) => {
-		const product = products.find((p) => p.id === productId);
-		if (!product) return;
-		await changeProductQuantity(product, delta);
-	};
-
-	const getProductIdForWishlist = (product: Product): number => {
-		return product.id;
-	};
-
-	const getProductIdForCompare = (product: Product): number => {
-		if (product.is_variable && !product.is_variant && product.first_available_variant_id) {
-			return product.first_available_variant_id;
-		}
-		return product.id;
-	};
-
-	const toggleFavorite = async (product: Product) => {
-		try {
-			const productIdToAdd = getProductIdForWishlist(product);
-
-			if (!productIdToAdd || productIdToAdd === 0) {
-				console.error('Invalid product ID for wishlist:', product);
-				return;
-			}
-
-			const response = await api.wishlist.toggle(productIdToAdd);
-
-			// Оптимистично обновляем SWR кеш
-			await mutateWishlist(async (current: any) => {
-				const wishlistItems = current?.data || [];
-				if (response.in_wishlist) {
-					return { data: [...wishlistItems, { product_id: productIdToAdd }] };
-				} else {
-					return {
-						data: wishlistItems.filter((item: any) =>
-							(item.product_id || item.product?.id) !== productIdToAdd
-						)
-					};
-				}
-			}, false);
-
-			await refreshWishlistCount();
-		} catch (error) {
-			console.error('Failed to toggle favorite:', error);
-			mutateWishlist();
-		}
-	};
-
-	const toggleCompare = async (product: Product) => {
-		try {
-			const productIdToAdd = getProductIdForCompare(product);
-
-			const isInCompare = compareList.includes(productIdToAdd);
-
-			if (isInCompare) {
-				await api.compare.remove(productIdToAdd);
-				await mutateCompare(async (current: any) => {
-					const products = current?.products || [];
-					return {
-						products: products.filter((p: Product) => p.id !== productIdToAdd)
-					};
-				}, false);
-			} else {
-				await api.compare.add(productIdToAdd);
-				await mutateCompare();
-			}
-
-			await refreshCompareCount();
-		} catch (error: any) {
-			console.error('Failed to toggle compare:', error);
-			mutateCompare();
-			if (error.status === 422) {
-				alert(error.data?.message || 'Не удалось добавить товар в сравнение.');
-			}
-		}
-	};
-
-
-	const query = searchParams.get('q') || '';
-
-	return (
-		<div className="min-h-screen bg-white">
-
-			<div className="max-w-7xl mx-auto px-4 py-6 md:py-12">
-				{/* Breadcrumbs */}
-				<div className="flex items-center gap-2 text-xs md:text-sm mb-4">
-					<Link to="/" className="text-gray-600 hover:text-red-600">Главная</Link>
-					<i className="ri-arrow-right-s-line text-gray-400"></i>
-					<span className="text-gray-900">Поиск</span>
-				</div>
-
-				{/* Search Header */}
-				<div className="mb-6 md:mb-8">
-					<h1 className="text-2xl md:text-4xl font-bold mb-4">Результаты поиска</h1>
-
-					{/* Search Input */}
-					<form onSubmit={handleSearch} className="max-w-2xl">
-						<div className="relative">
-							<input
-								type="text"
-								value={searchQuery}
-								onChange={(e) => setSearchQuery(e.target.value)}
-								placeholder="Поиск товаров..."
-								className="w-full pl-10 pr-12 py-3 border border-gray-300 rounded-full text-sm md:text-base focus:outline-none focus:border-red-600 transition-colors bg-white"
-							/>
-							<i className="ri-search-line absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
-							{searchQuery && (
-								<button
-									type="button"
-									onClick={() => {
-										setSearchQuery('');
-										navigate('/search');
-									}}
-									className="absolute right-12 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-								>
-									<i className="ri-close-line text-lg"></i>
-								</button>
-							)}
-							<button
-								type="submit"
-								className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center text-white bg-red-600 rounded-full hover:bg-red-700 transition-colors"
-							>
-								<i className="ri-search-line text-lg"></i>
-							</button>
-						</div>
-					</form>
-
-					{query && total > 0 && (
-						<p className="text-gray-600 text-sm md:text-base mt-4">
-							По запросу <span className="font-semibold text-gray-900">"{query}"</span> найдено: <span className="font-semibold">{total}</span> {total === 1 ? 'товар' : total < 5 ? 'товара' : 'товаров'}
-						</p>
-					)}
-					{query && total === 0 && !isLoading && (
-						<p className="text-gray-600 text-sm md:text-base mt-4">
-							По запросу <span className="font-semibold text-gray-900">"{query}"</span> ничего не найдено
-						</p>
-					)}
-				</div>
-
-				{/* Results */}
-				{!query || query.trim().length < 2 ? (
-					<div className="text-center py-12">
-						<i className="ri-search-line text-6xl text-gray-300 mb-4"></i>
-						<p className="text-gray-500 text-lg mb-2">Введите запрос для поиска</p>
-						<p className="text-gray-400 text-sm">Минимум 2 символа</p>
-					</div>
-				) : isLoading ? (
-					<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-5">
-						{[...Array(8)].map((_, i) => (
-							<div key={i} className="bg-gray-200 rounded-2xl h-96 animate-pulse" />
-						))}
-					</div>
-				) : products.length === 0 ? (
-					<div className="text-center py-12">
-						<i className="ri-search-line text-6xl text-gray-300 mb-4"></i>
-						<p className="text-gray-500 text-lg mb-2">Ничего не найдено</p>
-						<p className="text-gray-400 text-sm">Попробуйте изменить запрос или использовать другие ключевые слова</p>
-					</div>
-				) : (
-					<>
-						{/* Sort */}
-						<div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-6">
-							<p className="text-gray-600 text-sm">
-								Найдено товаров: <span className="font-semibold">{total}</span>
-							</p>
-							<select
-								value={getSortSelectValue(searchParams)}
-								onChange={(e) => handleSortChange(e.target.value)}
-								className="w-full sm:w-auto px-4 py-2 border border-gray-300 rounded-lg text-sm pr-8"
-							>
-								{SORT_OPTIONS.map((opt) => (
-									<option key={opt.value} value={opt.value}>
-										{opt.label}
-									</option>
-								))}
-							</select>
-						</div>
-
-						{/* Products Grid */}
-						<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-5" data-product-shop>
-							{products.map((product) => (
-								<ProductCard
-									key={product.id}
-									product={product}
-									onAddToCart={handleAddToCart}
-									onIncreaseCart={(productId) => updateCartQuantityByProduct(productId, 1)}
-									onDecreaseCart={(productId) => updateCartQuantityByProduct(productId, -1)}
-									onToggleFavorite={toggleFavorite}
-									onToggleCompare={toggleCompare}
-									cartQuantity={getCartQuantityForProduct(cart?.items, product)}
-									isFavorite={favorites.includes(getProductIdForWishlist(product))}
-									isInCompare={compareList.includes(getProductIdForCompare(product))}
-								/>
-							))}
-						</div>
-
-						{/* Pagination */}
-						{totalPages > 1 && (
-							<div className="flex items-center justify-center gap-2 mt-8 md:mt-12">
-								<button
-									onClick={() => handlePageChange(currentPage - 1)}
-									disabled={currentPage === 1}
-									className="w-8 h-8 md:w-10 md:h-10 flex items-center justify-center border border-gray-300 rounded-lg hover:border-red-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-								>
-									<i className="ri-arrow-left-s-line text-sm md:text-base"></i>
-								</button>
-								{(() => {
-									const pages: number[] = [];
-									const maxPages = 5;
-									let startPage = Math.max(1, currentPage - Math.floor(maxPages / 2));
-									let endPage = Math.min(totalPages, startPage + maxPages - 1);
-
-									if (endPage - startPage < maxPages - 1) {
-										startPage = Math.max(1, endPage - maxPages + 1);
-									}
-
-									for (let i = startPage; i <= endPage; i++) {
-										pages.push(i);
-									}
-
-									return pages.map((page) => (
-										<button
-											key={page}
-											onClick={() => handlePageChange(page)}
-											className={`w-8 h-8 md:w-10 md:h-10 flex items-center justify-center rounded-lg font-medium cursor-pointer text-sm md:text-base ${currentPage === page ? 'bg-red-600 text-white' : 'border border-gray-300 hover:border-red-600'
-												}`}
-										>
-											{page}
-										</button>
-									));
-								})()}
-								<button
-									onClick={() => handlePageChange(currentPage + 1)}
-									disabled={currentPage === totalPages}
-									className="w-8 h-8 md:w-10 md:h-10 flex items-center justify-center border border-gray-300 rounded-lg hover:border-red-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-								>
-									<i className="ri-arrow-right-s-line text-sm md:text-base"></i>
-								</button>
-							</div>
-						)}
-					</>
-				)}
-			</div>
-
-		</div>
-	);
+        {!tooShort && !isLoading && !error && (
+          <div className="mt-8">
+            <PageLinks
+              pages={{ from: currentPage, to: currentPage }}
+              lastPage={totalPages}
+              hrefOf={hrefOf}
+              onPage={handlePageChange}
+            />
+          </div>
+        )}
+      </div>
+    </main>
+  );
 }

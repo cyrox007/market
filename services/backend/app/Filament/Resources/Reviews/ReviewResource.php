@@ -29,9 +29,9 @@ class ReviewResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedChatBubbleLeftRight;
 
-    protected static string|UnitEnum|null $navigationGroup = 'Товары';
+    protected static string|UnitEnum|null $navigationGroup = 'Контент';
 
-    protected static ?int $navigationSort = 3;
+    protected static ?int $navigationSort = 90;
 
     public static function form(Schema $schema): Schema
     {

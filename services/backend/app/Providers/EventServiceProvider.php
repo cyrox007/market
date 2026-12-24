@@ -14,9 +14,6 @@ use App\Listeners\Inventory\HandleOrderCreated;
 use App\Listeners\Inventory\SyncWarehouseStockTo1C;
 use App\Listeners\Integration\DispatchOrderSyncTo1C;
 use App\Listeners\Integration\DispatchOrderStatusSyncTo1C;
-use App\Listeners\Mail\SendOrderCancelledMail;
-use App\Listeners\Mail\SendOrderCreatedMail;
-use App\Listeners\Mail\SendOrderStatusChangedMail;
 use App\Listeners\Mail\SendUserRegisteredMail;
 use Illuminate\Foundation\Support\Providers\EventServiceProvider as ServiceProvider;
 
@@ -28,22 +25,19 @@ class EventServiceProvider extends ServiceProvider
      * @var array<class-string, array<int, class-string>>
      */
     protected $listen = [
-        // События для управления остатками
+        // Customer order mail listeners are discovered by Laravel.
         OrderCreated::class => [
             HandleOrderCreated::class,
             DispatchOrderSyncTo1C::class,
-            SendOrderCreatedMail::class,
         ],
         OrderCancelled::class => [
             HandleOrderCancelled::class,
-            SendOrderCancelledMail::class,
         ],
         OrderCompleted::class => [
             HandleOrderCompleted::class,
         ],
         OrderStatusChanged::class => [
             DispatchOrderStatusSyncTo1C::class,
-            SendOrderStatusChangedMail::class,
         ],
         UserAutoRegistered::class => [
             SendUserRegisteredMail::class,
