@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Payment\FiscalReceipt;
 use App\Services\Fiscalization\Ferma;
+use App\Services\Fiscalization\FermaValidationRejection;
 use App\Services\Fiscalization\Fiscalization;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -59,6 +60,10 @@ final class ProcessFiscalReceipt implements ShouldQueue, ShouldBeUnique
             $result = $submit
                 ? ['provider_id' => $ferma->submit($receipt->payload), 'reason' => null]
                 : $this->readStatus($ferma, $receipt);
+        } catch (FermaValidationRejection) {
+            $result = $submit
+                ? ['state' => 'review', 'reason' => FermaValidationRejection::REASON]
+                : ['reason' => 'ferma_request_failed'];
         } catch (Throwable) {
             $result = ['reason' => 'ferma_request_failed'];
         }
@@ -90,11 +95,11 @@ final class ProcessFiscalReceipt implements ShouldQueue, ShouldBeUnique
             return ['state' => 'review', 'reason' => 'multiple_provider_receipts'];
         }
         $status = reset($statuses);
-        if (! is_array($status) || empty($status['ReceiptId'])) {
+        if (! is_array($status)) {
             return ['reason' => 'provider_receipt_unconfirmed'];
         }
 
-        $result = ['provider_id' => $status['ReceiptId'], 'reason' => null];
+        $result = ['provider_id' => $status['ReceiptId'] ?? $receipt->provider_id, 'reason' => null];
         if (($status['StatusName'] ?? null) === 'CONFIRMED') {
             $url = data_get($status, 'Device.OfdReceiptUrl');
             $host = is_string($url) ? parse_url($url, PHP_URL_HOST) : null;

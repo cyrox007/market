@@ -10,6 +10,15 @@ final class Ferma
 {
     private const URL = 'https://ferma.ofd.ru';
 
+    private const TEST_URL = 'https://ferma-test.ofd.ru';
+
+    public function __construct(private readonly bool $sandbox = false) {}
+
+    public static function forSandbox(): self
+    {
+        return new self(sandbox: true);
+    }
+
     public function submit(array $request): string
     {
         $response = $this->call('POST', '/api/kkt/cloud/receipt', ['Request' => $request['Request']]);
@@ -27,9 +36,17 @@ final class Ferma
             'Request' => $providerId ? ['ReceiptId' => $providerId] : ['InvoiceId' => $operation],
         ]);
 
-        $statuses = $providerId ? [$response['Data'] ?? null] : ($response['DataList'] ?? null);
+        $data = $response['Data'] ?? null;
+        $statuses = $response['DataList'] ?? (is_array($data) ? [$data] : null);
         if (! is_array($statuses) || ! array_is_list($statuses)) {
             throw new RuntimeException('ferma_invalid_status_response');
+        }
+        foreach ($statuses as $status) {
+            if (! is_array($status) || (isset($status['InvoiceId']) && $status['InvoiceId'] !== $operation)
+                || ($providerId !== null && isset($status['ReceiptId']) && $status['ReceiptId'] !== $providerId)
+                || ($providerId === null && empty($status['ReceiptId']) && ($status['InvoiceId'] ?? null) !== $operation)) {
+                throw new RuntimeException('ferma_unbound_status_response');
+            }
         }
 
         return $statuses;
@@ -45,7 +62,11 @@ final class Ferma
     private function call(string $method, string $path, array $data): array
     {
         try {
-            $http = Http::baseUrl(self::URL)->acceptJson()->asJson()->withoutRedirecting()
+            if ($this->sandbox && (! app()->environment('testing') || config('database.default') !== 'sqlite'
+                || config('database.connections.sqlite.database') !== ':memory:')) {
+                throw new RuntimeException('ferma_sandbox_requires_isolation');
+            }
+            $http = Http::baseUrl($this->sandbox ? self::TEST_URL : self::URL)->acceptJson()->asJson()->withoutRedirecting()
                 ->connectTimeout(3)->timeout(8);
             $settings = app(ConnectionSettings::class)->all();
             $tokenResponse = $http->post('/api/Authorization/CreateAuthToken', [
@@ -61,11 +82,21 @@ final class Ferma
                 : $http->withQueryParameters(['AuthToken' => $token])->post($path, $data);
 
             $body = $response->json();
+            $error = (int) data_get($body, 'Error.Code');
+            if ($path === '/api/kkt/cloud/status' && $response->status() === 404 && $error === 1004) {
+                return ['DataList' => []];
+            }
+            if ($path === '/api/kkt/cloud/receipt' && $response->status() === 400
+                && in_array($error, [1010, 1011, 1017, 1050], true)) {
+                throw new FermaValidationRejection(FermaValidationRejection::REASON);
+            }
             if (! $response->successful() || ! is_array($body) || ($body['Status'] ?? null) !== 'Success') {
                 throw new RuntimeException();
             }
 
             return $body;
+        } catch (FermaValidationRejection $failure) {
+            throw $failure;
         } catch (Throwable) {
             // Transport exceptions can include the token-bearing request URL.
             throw new RuntimeException('ferma_request_failed');

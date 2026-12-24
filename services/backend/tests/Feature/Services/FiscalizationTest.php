@@ -44,12 +44,12 @@ class FiscalizationTest extends TestCase
         Http::preventStrayRequests()->fake([
             'ferma.ofd.ru/api/Authorization/CreateAuthToken' => Http::response(['Status' => 'Success', 'Data' => ['AuthToken' => 'fake']]),
             'ferma.ofd.ru/api/kkt/cloud/receipt*' => Http::response([], 503),
-            'ferma.ofd.ru/api/kkt/cloud/status*' => Http::response(['Status' => 'Success', 'DataList' => [[
-                'ReceiptId' => 'ferma-123',
+            'ferma.ofd.ru/api/kkt/cloud/status*' => Http::response(['Status' => 'Success', 'Data' => [
+                'InvoiceId' => $operation,
                 'StatusName' => 'CONFIRMED',
                 'ReceiptDateUtc' => '2026-05-01T17:00:00',
                 'Device' => ['OfdReceiptUrl' => 'https://check.ofd.ru/rec/123'],
-            ]]]),
+            ]]),
         ]);
 
         $this->travel(1)->seconds();
@@ -58,6 +58,7 @@ class FiscalizationTest extends TestCase
         $this->travel(2)->minutes();
         $this->app->call([new ProcessFiscalReceipt($prepayment->id), 'handle']);
         $this->assertSame('issued', $prepayment->fresh()->state);
+        $this->assertNull($prepayment->fresh()->provider_id);
         Http::assertSentCount(4);
         Http::assertSent(fn (Request $request) => str_contains($request->url(), '/cloud/status?')
             && $request['Request'] === ['InvoiceId' => $operation]);
@@ -225,6 +226,107 @@ class FiscalizationTest extends TestCase
         $this->app->call([new ProcessFiscalReceipt($replacement->id), 'handle']);
         $this->assertSame('queued', $replacement->fresh()->state);
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/cloud/receipt'));
+    }
+
+    public function test_document_not_found_allows_one_retry_with_the_same_invoice(): void
+    {
+        $this->configureFerma();
+        [, $payment] = $this->prepareOrder();
+        $payment->update(['status' => 'paid', 'amount_paid' => 130]);
+        $receipt = FiscalReceipt::query()->sole();
+        Http::preventStrayRequests()->fake([
+            'ferma.ofd.ru/api/Authorization/CreateAuthToken' => Http::response(['Status' => 'Success', 'Data' => ['AuthToken' => 'fake']]),
+            'ferma.ofd.ru/api/kkt/cloud/receipt*' => Http::sequence()->push([], 503)
+                ->push(['Status' => 'Success', 'Data' => ['ReceiptId' => 'retry-id']]),
+            'ferma.ofd.ru/api/kkt/cloud/status*' => Http::sequence()
+                ->push(['Status' => 'Failed', 'Error' => ['Code' => 1004]], 404)
+                ->push(['Status' => 'Success', 'Data' => ['StatusName' => 'CONFIRMED', 'InvoiceId' => $receipt->operation]]),
+        ]);
+        for ($attempt = 0; $attempt < 3; ++$attempt) {
+            $this->travel(2)->minutes();
+            $this->app->call([new ProcessFiscalReceipt($receipt->id), 'handle']);
+        }
+        $this->assertSame('issued', $receipt->fresh()->state);
+        $this->assertSame('retry-id', $receipt->fresh()->provider_id);
+        $attempts = Http::recorded(fn (Request $request) => str_contains($request->url(), '/cloud/receipt?'));
+        $this->assertCount(2, $attempts);
+        foreach ($attempts as [$request]) {
+            $this->assertSame($receipt->operation, $request['Request']['InvoiceId']);
+        }
+    }
+
+    public function test_explicit_validation_rejection_can_be_reissued_after_verifying_absence(): void
+    {
+        $this->configureFerma();
+        [, $payment] = $this->prepareOrder();
+        $payment->update(['status' => 'paid', 'amount_paid' => 130]);
+        $receipt = FiscalReceipt::query()->sole();
+        Http::preventStrayRequests()->fake([
+            'ferma.ofd.ru/api/Authorization/CreateAuthToken' => Http::response(['Status' => 'Success', 'Data' => ['AuthToken' => 'fake']]),
+            'ferma.ofd.ru/api/kkt/cloud/receipt*' => Http::response(['Status' => 'Failed', 'Error' => ['Code' => 1010]], 400),
+            'ferma.ofd.ru/api/kkt/cloud/status*' => Http::sequence()
+                ->push(['Status' => 'Success', 'Data' => ['StatusName' => 'CONFIRMED', 'InvoiceId' => $receipt->operation]])
+                ->push(['Status' => 'Failed', 'Error' => ['Code' => 1004]], 404),
+        ]);
+        $this->travel(1)->second();
+        $this->app->call([new ProcessFiscalReceipt($receipt->id), 'handle']);
+        $receipt->refresh();
+        $this->assertSame('ferma_validation_rejected', $receipt->reason);
+        $service = app(Fiscalization::class);
+        $this->assertRejected(fn () => $service->recoverRejected($receipt, 42));
+        $this->assertDatabaseCount('fiscal_receipts', 1);
+        $replacement = $service->recoverRejected($receipt, 42);
+        $this->assertSame('queued', $replacement->state);
+        $this->assertSame('superseded', $receipt->fresh()->state);
+        $this->assertNotSame($receipt->operation, $replacement->operation);
+    }
+
+    public function test_sandbox_client_uses_only_demo_host_and_requires_an_isolated_database(): void
+    {
+        Http::preventStrayRequests()->fake([
+            'ferma-test.ofd.ru/api/Authorization/CreateAuthToken' => Http::response(['Status' => 'Success', 'Data' => ['AuthToken' => 'fake']]),
+            'ferma-test.ofd.ru/api/kkt/cloud/stats/cashboxes/extended*' => Http::response(['Status' => 'Success', 'Data' => []]),
+        ]);
+        $ferma = Ferma::forSandbox();
+        $this->assertSame([], $ferma->health()['Data']);
+        Http::assertSentCount(2);
+        config(['database.connections.sqlite.database' => 'persisted-test.sqlite']);
+        try {
+            $ferma->health();
+            $this->fail('The sandbox client must reject a persistent database.');
+        } catch (\RuntimeException $failure) {
+            $this->assertSame('ferma_request_failed', $failure->getMessage());
+        }
+        Http::assertSentCount(2);
+    }
+
+    public function test_bundle_receipt_uses_saved_component_prices_and_service_costs(): void
+    {
+        $this->configureFerma();
+        $first = Product::factory()->create(['name' => 'Первый модуль']);
+        $second = Product::factory()->create(['name' => 'Второй модуль']);
+        $componentSnapshot = ['bundle_id' => $first->id, 'primary_sku_id' => $first->id, 'bundle_quantity' => 1];
+        $order = Order::factory()->create([
+            'total' => 130, 'delivery_cost' => 20, 'assembly_cost' => 10, 'contact_email' => 'test@example.com',
+            'bundle_snapshot' => $componentSnapshot,
+        ]);
+        foreach ([[$first, 70], [$second, 30]] as [$product, $price]) {
+            $order->items()->create([
+                'product_id' => $product->id, 'quantity' => 1, 'price' => $price, 'total' => $price,
+                'pricing_snapshot' => ['bundle' => $componentSnapshot],
+            ]);
+            $product->update(['price' => 9000]);
+        }
+        $gateway = PaymentMethod::create(['name' => 'Сбер', 'code' => 'test-sber', 'gateway' => 'sberbank_acquiring']);
+        $order->payments()->create([
+            'payment_method_id' => $gateway->id, 'currency' => 'RUB',
+            'amount' => 130, 'amount_paid' => 130, 'status' => 'paid',
+        ]);
+
+        $receipt = $order->fiscalReceipts()->sole();
+        $items = $receipt->payload['Request']['CustomerReceipt']['Items'];
+        $this->assertSame(['Первый модуль', 'Второй модуль', 'Доставка', 'Сборка'], array_column($items, 'Label'));
+        $this->assertSame([70, 30, 20, 10], array_column($items, 'Amount'));
     }
 
     public function test_admin_settings_are_encrypted_and_do_not_enable_live_receipts(): void

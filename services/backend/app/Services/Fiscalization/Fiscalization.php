@@ -201,9 +201,10 @@ final class Fiscalization
 
     public function recoverRejected(FiscalReceipt $receipt, int $actor): FiscalReceipt
     {
-        if ($receipt->state !== 'review' || $receipt->provider !== 'ferma' || $receipt->reason !== 'ferma_kkt_error'
-            || ! $receipt->provider_id || ! $receipt->payload) {
-            throw ValidationException::withMessages(['recovery' => 'Повтор доступен после подтверждённого отказа ККТ.']);
+        $reason = $receipt->reason;
+        if ($receipt->state !== 'review' || $receipt->provider !== 'ferma' || ! $receipt->payload
+            || ! in_array($reason, ['ferma_kkt_error', FermaValidationRejection::REASON], true)) {
+            throw ValidationException::withMessages(['recovery' => 'Повтор доступен после подтверждённого отказа Ferma.']);
         }
 
         try {
@@ -212,15 +213,21 @@ final class Fiscalization
             throw ValidationException::withMessages(['recovery' => 'Ferma не подтвердила состояние исходной операции.']);
         }
         $status = $statuses[0] ?? [];
-        if (count($statuses) !== 1 || ($status['ReceiptId'] ?? null) !== $receipt->provider_id
-            || (int) ($status['StatusCode'] ?? 0) !== 3 || ($status['StatusName'] ?? null) !== 'KKT_ERROR'
-            || filled(data_get($status, 'Device.FDN')) || filled(data_get($status, 'Device.FPD'))) {
+        $matchesReceipt = filled($status['ReceiptId'] ?? null) && filled($receipt->provider_id)
+            ? $status['ReceiptId'] === $receipt->provider_id
+            : ($status['InvoiceId'] ?? null) === $receipt->operation;
+        $confirmedRejection = $reason === FermaValidationRejection::REASON
+            ? $statuses === [] && blank($receipt->provider_id)
+            : count($statuses) === 1 && $matchesReceipt
+                && (int) ($status['StatusCode'] ?? 0) === 3 && ($status['StatusName'] ?? null) === 'KKT_ERROR'
+                && blank(data_get($status, 'Device.FDN')) && blank(data_get($status, 'Device.FPD'));
+        if (! $confirmedRejection) {
             throw ValidationException::withMessages(['recovery' => 'Ferma не подтвердила однозначный отказ без фискального документа.']);
         }
 
-        return DB::transaction(function () use ($receipt, $actor): FiscalReceipt {
+        return DB::transaction(function () use ($receipt, $actor, $reason): FiscalReceipt {
             [$order, $current] = $this->lockReview($receipt);
-            if ($current->reason !== 'ferma_kkt_error' || $current->provider_id !== $receipt->provider_id) {
+            if ($current->reason !== $reason || $current->provider_id !== $receipt->provider_id) {
                 throw ValidationException::withMessages(['recovery' => 'Состояние операции изменилось. Обновите реестр.']);
             }
             try {

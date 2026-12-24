@@ -6,6 +6,7 @@ use App\Filament\Resources\Orders\RelationManagers\FiscalReceiptsRelationManager
 use App\Models\Payment\FiscalReceipt;
 use App\Services\Fiscalization\ConnectionSettings;
 use App\Services\Fiscalization\Ferma;
+use App\Services\Fiscalization\FermaValidationRejection;
 use App\Services\Fiscalization\Fiscalization;
 use App\Services\Fiscalization\ReceiptPayload;
 use BackedEnum;
@@ -147,22 +148,24 @@ class FiscalizationPage extends Page implements HasTable
                         abort_unless(static::canAccess(), 403);
                         $this->enqueue(fn () => app(Fiscalization::class)->prepare($record, [], (int) auth()->id()));
                     }),
-                Action::make('recover_rejected')->label('Перевыпустить после отказа ККТ')->requiresConfirmation()
-                    ->modalDescription('Сначала исправьте реквизиты в настройках кассы или заказе. Ferma должна подтвердить отказ по исходному номеру операции.')
+                Action::make('recover_rejected')->label('Перевыпустить после отказа Ferma')->requiresConfirmation()
+                    ->modalDescription('Сначала исправьте реквизиты кассы или заказа. Система сверит отказ по исходному номеру операции.')
                     ->visible(fn (FiscalReceipt $record) => $record->state === 'review' && $record->provider === 'ferma'
-                        && $record->reason === 'ferma_kkt_error' && filled($record->provider_id))
+                        && in_array($record->reason, ['ferma_kkt_error', FermaValidationRejection::REASON], true))
                     ->action(function (FiscalReceipt $record): void {
                         abort_unless(static::canAccess(), 403);
                         $this->enqueue(fn () => app(Fiscalization::class)->recoverRejected($record, (int) auth()->id()));
                     }),
                 Action::make('recheck')->label('Проверить в Ferma')->requiresConfirmation()
                     ->visible(fn (FiscalReceipt $record) => $record->state === 'review'
-                        && $record->provider === 'ferma' && $record->checks > 0)
+                        && $record->provider === 'ferma' && $record->checks > 0
+                        && $record->reason !== FermaValidationRejection::REASON)
                     ->action(function (FiscalReceipt $record): void {
                         abort_unless(static::canAccess(), 403);
                         DB::transaction(function () use ($record): void {
                             $receipt = FiscalReceipt::query()->lockForUpdate()->findOrFail($record->id);
-                            if ($receipt->state === 'review' && $receipt->provider === 'ferma' && $receipt->checks > 0) {
+                            if ($receipt->state === 'review' && $receipt->provider === 'ferma' && $receipt->checks > 0
+                                && $receipt->reason !== FermaValidationRejection::REASON) {
                                 $receipt->update(['state' => 'checking', 'next_check_at' => now(), 'reason' => null]);
                             }
                         });

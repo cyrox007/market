@@ -18,6 +18,7 @@ return [
     'provider_receipt_unconfirmed' => 'Ferma пока не подтвердила чек',
     'multiple_provider_receipts' => 'Ferma вернула несколько чеков по операции',
     'ferma_kkt_error' => 'ККТ вернула ошибку. Проверьте операцию в Ferma',
+    'ferma_validation_rejected' => 'Ferma отклонила реквизиты чека. Проверьте СНО, НДС, место расчёта и контакты.',
     'fiscal_settings_invalid' => 'Проверьте настройки налогообложения и реквизиты кассы',
     'customer_contact_missing' => 'Нет действительного телефона или электронной почты покупателя',
     'custom_service_requires_review' => 'Услуга с договорной ценой требует проверки',
