@@ -22,10 +22,12 @@ afterEach(cleanup);
 it('shows guest challenge, sends once, reads the saved conversation', async () => {
   render(<MemoryRouter><Support /></MemoryRouter>);
   fireEvent.change(await screen.findByLabelText('Сообщение'), { target: { value: 'Где заказ?' } });
+  fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Тестовый гость' } });
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'guest-support@example.test' } });
   fireEvent.change(screen.getByLabelText('Сколько будет 2 + 3?'), { target: { value: '5' } });
   fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
   expect(await screen.findByText('Где заказ?')).toBeInTheDocument();
-  expect(api.support.start).toHaveBeenCalledWith('synthetic', expect.objectContaining({ body: 'Где заказ?', answer: 5, challenge_id: 'challenge', nonce: expect.any(String) }), expect.any(AbortSignal));
+  expect(api.support.start).toHaveBeenCalledWith('synthetic', expect.objectContaining({ body: 'Где заказ?', answer: 5, challenge_id: 'challenge', guest_contact: expect.objectContaining({ first_name: 'Тестовый гость', email: 'guest-support@example.test' }), nonce: expect.any(String) }), expect.any(AbortSignal));
   expect(api.support.start).toHaveBeenCalledTimes(1);
   expect(screen.queryByLabelText('Сколько будет 2 + 3?')).not.toBeInTheDocument();
 });
@@ -33,6 +35,8 @@ it('reuses the same nonce when response was not confirmed', async () => {
   vi.mocked(api.support.start).mockRejectedValueOnce(new Error('offline'));
   render(<MemoryRouter><Support /></MemoryRouter>);
   fireEvent.change(await screen.findByLabelText('Сообщение'), { target: { value: 'Где заказ?' } });
+  fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Тестовый гость' } });
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'guest-support@example.test' } });
   fireEvent.change(screen.getByLabelText('Сколько будет 2 + 3?'), { target: { value: '5' } });
   fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Сообщение не подтверждено');

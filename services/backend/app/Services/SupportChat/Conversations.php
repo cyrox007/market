@@ -25,17 +25,17 @@ final class Conversations
     public function claimGuest(int $owner, string $guest): void
     {
         // Сессия сохраняет случайный ключ при штатной регенерации после входа.
-        SupportConversation::query()->customer(null, $guest)->update(['owner_id' => $owner, 'guest_digest' => null]);
+        SupportConversation::query()->customer(null, $guest)->update(['owner_id' => $owner, 'guest_digest' => null, 'guest_contact' => null]);
     }
 
-    public function start(?int $owner, string $guest, string $body, string $nonce): SupportConversation
+    public function start(?int $owner, string $guest, string $body, string $nonce, ?array $guestContact = null): SupportConversation
     {
-        return DB::transaction(function () use ($owner, $guest, $body, $nonce): SupportConversation {
+        return DB::transaction(function () use ($owner, $guest, $body, $nonce, $guestContact): SupportConversation {
             $prior = SupportConversation::query()->customer($owner, $guest)->whereHas('messages', fn ($query) => $query->where('nonce', $nonce)->where('author', 'customer'))->lockForUpdate()->first();
             if ($prior) { $this->sameMessage($prior, $nonce, 'customer', $body); return $prior; }
             $key = $this->creationKey($owner, $guest, $nonce);
             $conversation = SupportConversation::query()->firstOrCreate(['creation_key' => $key], [
-                'owner_id' => $owner, 'guest_digest' => $owner === null ? $guest : null, 'last_message_at' => now(),
+                'owner_id' => $owner, 'guest_digest' => $owner === null ? $guest : null, 'guest_contact' => $owner === null ? $guestContact : null, 'last_message_at' => now(),
             ]);
             $conversation = SupportConversation::query()->customer($owner, $guest)->whereKey($conversation->id)->lockForUpdate()->firstOrFail();
             if ($conversation->last_customer_id) {

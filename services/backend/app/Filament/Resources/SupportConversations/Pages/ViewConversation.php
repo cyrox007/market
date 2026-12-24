@@ -30,6 +30,18 @@ final class ViewConversation extends ViewRecord
         Gate::authorize('view', $row);
         return $row;
     }
+    public function contactDetails(): array
+    {
+        $row = $this->current();
+        if ($row->owner_id !== null) {
+            $owner = $row->owner()->first(['id','name','email','email_verified_at','phone']);
+            if ($owner) return ['type'=>'Покупатель','name'=>$owner->name,'email'=>$owner->email,
+                'email_verified'=>$owner->email_verified_at !== null,'phone'=>$owner->phone,'account_id'=>$owner->id];
+        }
+        $guest = $row->guest_contact ?? [];
+        return ['type'=>$row->customerType(),'name'=>implode(' ', array_filter([$guest['last_name'] ?? null, $guest['first_name'] ?? null, $guest['patronymic'] ?? null])),
+            'email'=>$guest['email'] ?? null,'email_verified'=>false,'phone'=>null,'account_id'=>null];
+    }
     public function messages(): array
     {
         return $this->current()->messages()->when($this->before, fn ($q) => $q->where('id', '<', $this->before))->latest('id')->limit(50)->get()->reverse()->values()->all();
