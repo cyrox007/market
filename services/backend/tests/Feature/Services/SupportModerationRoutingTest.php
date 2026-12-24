@@ -59,7 +59,9 @@ class SupportModerationRoutingTest extends TestCase
         $this->assertSame(0,$this->event(SupportNewEvent::CODE,$review)->count());
         $this->assertSame(1,$this->event(SupportNewEvent::CODE,$warning)->count());
         $event=$this->event(SupportReviewEvent::CODE,$review)->sole();
-        $this->assertSame(['conversation_id'=>$review->id,'generation'=>1],$event->payload);
+        // JSON-объекты MySQL и SQLite могут иметь разный порядок ключей; набор полей и типы должны совпадать строго.
+        $payload=$event->payload; ksort($payload);
+        $this->assertSame(['conversation_id'=>$review->id,'generation'=>1],$payload);
         app(StaffNotifications::class)->processEvent($event->id);
         $this->assertSame(0,$manager->notifications()->count());
         $this->assertSame(1,$moderator->notifications()->count());
