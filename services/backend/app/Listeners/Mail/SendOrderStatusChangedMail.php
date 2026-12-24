@@ -24,6 +24,7 @@ class SendOrderStatusChangedMail implements ShouldQueue
      */
     public function handle(OrderStatusChanged $event): void
     {
+        if ($event->customerMailManaged) { return; }
         try {
             $order = $event->getOrder();
             if ($order->user_id && \App\Models\User::whereKey($order->user_id)->where('email_order_notifications', false)->exists()) {
@@ -84,30 +85,6 @@ class SendOrderStatusChangedMail implements ShouldQueue
      */
     protected function prepareVariables($order, string $oldStatus, string $newStatus): array
     {
-        return [
-            'order_number' => $order->number,
-            'order_id' => $order->id,
-            'old_status' => $this->getStatusLabel($oldStatus),
-            'new_status' => $this->getStatusLabel($newStatus),
-            'order_total' => number_format((float) $order->total, 2, '.', ' ') . ' ₽',
-            'contact_name' => $order->contact_name,
-        ];
-    }
-
-    /**
-     * Get status label.
-     */
-    protected function getStatusLabel(string $status): string
-    {
-        return match ($status) {
-            'new' => 'Новый',
-            'accepted' => 'Принят',
-            'assembled' => 'Собран',
-            'shipped' => 'Отправлен',
-            'in_transit' => 'В пути',
-            'delivered' => 'Доставлен',
-            'cancelled' => 'Отменен',
-            default => $status,
-        };
+        return \App\Services\CustomerNotifications\OrderMailContent::transition($order, $oldStatus, $newStatus);
     }
 }

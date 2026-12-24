@@ -179,6 +179,8 @@ class OrderControllerTest extends TestCase
             'delivery_type' => 'pickup',
         ]);
 
+        $this->assertDatabaseHas('customer_notification_events', ['order_id' => $response->json('order.id'), 'type' => 'order.created', 'owner_id' => null]);
+
         // Корзина должна быть очищена после создания заказа
         $this->getJson('/api/v1/cart')->assertJsonPath('is_empty', true);
         // Должна быть создана запись в истории статусов
@@ -326,6 +328,7 @@ class OrderControllerTest extends TestCase
             'id' => $order->id,
             'status' => 'cancelled',
         ]);
+        $this->assertDatabaseHas('customer_notification_events', ['order_id' => $order->id, 'owner_id' => $user->id, 'type' => 'order.cancelled']);
     }
 
     public function test_can_repeat_order(): void
@@ -390,6 +393,9 @@ class OrderControllerTest extends TestCase
             ]);
 
         $response->assertStatus(201);
+
+        $this->assertDatabaseHas('customer_notification_events', ['order_id' => $response->json('order.id'), 'type' => 'order.created', 'owner_id' => $user->id]);
+        $this->actingAs($user, 'sanctum')->getJson('/api/v1/notifications')->assertOk()->assertJsonPath('data.0.type', 'order.created');
 
         // Проверяем, что адрес создан в профиле пользователя
         $this->assertDatabaseHas('user_addresses', [

@@ -563,7 +563,8 @@ class OrderController extends Controller
                 throw new \RuntimeException('payment_init_failed');
             }
 
-            app(\App\Services\CustomerNotifications\OrderFacts::class)->created($order);
+            $customerFacts = app(\App\Services\CustomerNotifications\OrderFacts::class);
+            $customerMailManaged = $customerFacts->manageMail($customerFacts->created($order), $order, 'created');
             $orderIdForSession = (int) $order->id;
             $staffEvent = app(\App\Services\StaffNotifications\StaffNotifications::class)->register(
                 \App\Services\StaffNotifications\NewOrderEvent::CODE, (string) $orderIdForSession, ['order_id' => $orderIdForSession]
@@ -581,11 +582,11 @@ class OrderController extends Controller
                     ]);
                 }
             });
-            DB::afterCommit(function () use ($orderIdForSession, $initialStatus) {
+            DB::afterCommit(function () use ($orderIdForSession, $initialStatus, $customerMailManaged) {
                 // Событие создания заказа (уменьшение остатков и т.д.) — только после коммита.
                 $freshOrder = Order::with(['items.product'])->find($orderIdForSession);
                 if ($freshOrder) {
-                    event(new OrderCreated($freshOrder));
+                    event(new OrderCreated($freshOrder, $customerMailManaged));
                 }
 
                 if ($initialStatus === OrderStatus::AWAITING_PAYMENT) {

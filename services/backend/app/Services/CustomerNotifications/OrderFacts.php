@@ -43,6 +43,14 @@ final class OrderFacts
         return $type ? $this->register($order, $type, (string) $transition, $previous, $order->status) : null;
     }
 
+    /** Выбор маршрута фиксируется вместе с фактом, даже если его нет для внутреннего статуса. */
+    public function manageMail(?CustomerNotificationEvent $event, Order $order, string $group): bool
+    {
+        if (! config('customer_notifications.mail.'.$group)) { return false; }
+        if ($event) { app(Deliveries::class)->registerMail($event, $order); }
+        return true;
+    }
+
     /** Вызывается исключительно внутри транзакции реального факта заказа. */
     private function register(Order $order, string $type, string $source, ?string $before, ?string $after): CustomerNotificationEvent
     {

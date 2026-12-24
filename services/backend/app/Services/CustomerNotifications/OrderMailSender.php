@@ -1,0 +1,79 @@
+<?php
+
+namespace App\Services\CustomerNotifications;
+
+use App\Mail\OrderCancelledMail;
+use App\Mail\OrderCreatedMail;
+use App\Mail\OrderStatusChangedMail;
+use App\Models\CustomerNotificationEvent;
+use App\Models\Mail\MailEvent;
+use App\Models\Order\Order;
+use App\Models\User;
+use App\Services\Mail\MailDeliveryPolicy;
+use Illuminate\Support\Facades\Mail;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
+use Symfony\Component\Mailer\Transport\Smtp\SmtpTransport;
+
+final class OrderMailSender implements CustomerMailSender
+{
+    public function prepare(CustomerNotificationEvent $event, Order $order): ?object
+    {
+        if (! $this->applicable($event, $order)) { return null; }
+        $mailer = (string) config('mail.default');
+        $transport = config('mail.mailers.'.$mailer.'.transport');
+        // Никакого log/failover/roundrobin: исключить запись секретов и неявную повторную передачу.
+        if (! in_array($transport, ['smtp', 'sendmail'], true) && ! (app()->environment('testing') && $transport === 'array')) {
+            throw new \RuntimeException('Для покупательских доставок требуется прямой почтовый транспорт.');
+        }
+        [$code, $mailable, $variables] = match ($event->type) {
+            'order.created' => [($order->guest_checkout || $order->user_id === null) ? 'order.created.guest' : 'order.created',
+                new OrderCreatedMail($order), OrderMailContent::created($order)],
+            'order.cancelled' => ['order.cancelled', new OrderCancelledMail($order), OrderMailContent::cancelled($order)],
+            default => ['order.status_changed', new OrderStatusChangedMail($order, $event->old_status, $event->new_status),
+                OrderMailContent::transition($order, $event->old_status, $event->new_status)],
+        };
+        if (! app(MailDeliveryPolicy::class)->deliver($code, $order->contact_email, fn () => true)) { return null; }
+        $template = MailEvent::findByCode($code)?->getActiveTemplate();
+        if (! $template || ! $template->is_active) { throw new \RuntimeException('Шаблон покупательского письма недоступен.'); }
+        $rendered = $template->replaceVariables($variables, html: true);
+        $mailable->subject($rendered['subject']);
+        $mailable->setBody($rendered['body']);
+        return new PreparedMail($event->id, $code, $order->contact_email, $mailer, $mailable);
+    }
+
+    public function send(object $prepared): void
+    {
+        if (! $prepared instanceof PreparedMail) { throw new \LogicException('Неверный тип подготовленного письма.'); }
+        $event = CustomerNotificationEvent::query()->with('order')->find($prepared->eventId);
+        $order = $event?->order;
+        if (! $event || ! $order || ! $this->applicable($event, $order) || $order->contact_email !== $prepared->recipient
+            || ! app(MailDeliveryPolicy::class)->deliver($prepared->code, $prepared->recipient, fn () => true)) {
+            throw new SuppressedMail('Получатель или применимость изменились.');
+        }
+        // Отдельный экземпляр штатного MailManager: не менять транспорт прежних сообщений.
+        $manager = clone app('mail.manager');
+        $manager->forgetMailers();
+        $mailer = $manager->mailer($prepared->mailer);
+        $transport = $mailer->getSymfonyTransport();
+        if ($transport instanceof SmtpTransport) {
+            // Сбой подключения до передачи сообщения достоверно повторим.
+            $transport->setRestartThreshold(PHP_INT_MAX);
+            try { $transport->start(); }
+            catch (TransportExceptionInterface) { throw new ConfirmedNotSent('SMTP недоступен до передачи.'); }
+        }
+        // Любое исключение после начала send считаем неопределённым. Не логируем тело/адрес/trace.
+        if ($mailer->to($prepared->recipient)->send($prepared->mailable) === null) {
+            throw new SuppressedMail('Отправка была отменена.');
+        }
+    }
+
+    private function applicable(CustomerNotificationEvent $event, Order $order): bool
+    {
+        if ($event->owner_id !== $order->user_id || ! $order->contact_email) { return false; }
+        if ($event->type === 'order.created') { return true; }
+        if ($event->type === 'order.cancelled') { return $order->status === 'cancelled'; }
+        if ($order->user_id && User::whereKey($order->user_id)->where('email_order_notifications', false)->exists()) { return false; }
+        if ($event->type === 'order.preparing') { return in_array($order->status, ['accepted', 'assembling'], true); }
+        return $event->new_status === $order->status;
+    }
+}

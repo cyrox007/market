@@ -51,6 +51,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->bind(\App\Services\CustomerNotifications\CustomerMailSender::class, \App\Services\CustomerNotifications\OrderMailSender::class);
         // Регистрируем сервис синхронизации с 1С, если включен
         if (config('services.integration_1c.enabled', false)) {
             $this->app->singleton(InventorySyncInterface::class, function ($app) {

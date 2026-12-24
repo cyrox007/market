@@ -19,6 +19,11 @@ if (config('local_sber.enabled')) {
     return;
 }
 
+if (config('customer_notifications.recovery_enabled')) {
+    Schedule::call(fn () => app(\App\Services\CustomerNotifications\Deliveries::class)->recover())
+        ->name('customer-notifications:recover')->everyMinute()->withoutOverlapping(10);
+}
+
 if (config('staff_notifications.recovery_enabled')) {
     Schedule::command('staff-notifications:recover', ['--scheduled'])->everyMinute()->withoutOverlapping(10)->runInBackground();
 }

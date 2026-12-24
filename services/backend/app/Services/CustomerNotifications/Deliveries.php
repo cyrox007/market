@@ -96,6 +96,8 @@ final class Deliveries
         try {
             $sender->send($prepared);
             $this->finish($id, $token, 'sent', null);
+        } catch (SuppressedMail) {
+            $this->finish($id, $token, 'skipped', 'not_applicable');
         } catch (ConfirmedNotSent) {
             $this->retry($claim, $token, 'transport_not_started');
         } catch (Throwable) {
