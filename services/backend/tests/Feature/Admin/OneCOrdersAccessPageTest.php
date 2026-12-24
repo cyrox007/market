@@ -39,6 +39,55 @@ class OneCOrdersAccessPageTest extends TestCase
             ->assertDontSee('Скопировать токен');
     }
 
+    public function test_existing_token_can_gain_and_lose_independent_permissions(): void
+    {
+        $user = $this->admin();
+        $tokens = app(OneCOrdersAccessTokens::class);
+        ['id' => $id, 'token' => $secret] = $tokens->issue('Рабочая база', null, [], $user->id);
+        $products = OneCOrdersAccessTokens::READ_PRODUCTS_ABILITY;
+        $orders = OneCOrdersAccessTokens::READ_ABILITY;
+        $this->assertNull($tokens->authenticate($secret, null, $products));
+
+        $component = Livewire::test(OneCOrdersAccessPage::class)
+            ->call('editTokenAbilities', $id)->assertSet('editingAbilities', [$orders])
+            ->set('editingAbilities', [])->call('saveTokenAbilities')->assertHasErrors('editingAbilities')
+            ->set('editingAbilities', [$orders, $products])->call('saveTokenAbilities')->assertHasNoErrors();
+
+        $this->assertNotNull($tokens->authenticate($secret, null, $orders));
+        $this->assertNotNull($tokens->authenticate($secret, null, $products));
+
+        $component->call('editTokenAbilities', $id)->set('editingAbilities', [$products])
+            ->call('saveTokenAbilities')->assertHasNoErrors();
+        $this->assertNull($tokens->authenticate($secret, null, $orders));
+        $this->assertNotNull($tokens->authenticate($secret, null, $products));
+        $this->assertSame(2, DB::table('onec_orders_access_token_events')->where('event', 'abilities_updated')->count());
+
+        $component->call('editTokenAbilities', $id)->set('editingAbilities', [$orders]);
+        $tokens->revoke($id, $user->id);
+        $component->call('saveTokenAbilities')->assertSet('editingTokenId', null);
+        $this->assertDatabaseHas('onec_orders_access_tokens', ['id' => $id, 'abilities' => json_encode([$products])]);
+    }
+
+    public function test_cleanup_only_deletes_tokens_revoked_for_at_least_the_retention_period(): void
+    {
+        $user = $this->admin();
+        $tokens = app(OneCOrdersAccessTokens::class);
+        $old = $tokens->issue('Старый', null, [], $user->id)['id'];
+        $recent = $tokens->issue('Недавний', null, [], $user->id)['id'];
+        $active = $tokens->issue('Активный', null, [], $user->id)['id'];
+        $tokens->revoke($old, $user->id);
+        $tokens->revoke($recent, $user->id);
+        DB::table('onec_orders_access_tokens')->where('id', $old)->update([
+            'revoked_at' => now()->subDays(OneCOrdersAccessTokens::REVOKED_RETENTION_DAYS),
+        ]);
+
+        $this->assertSame(1, $tokens->pruneRevoked());
+        $this->assertDatabaseMissing('onec_orders_access_tokens', ['id' => $old]);
+        $this->assertDatabaseMissing('onec_orders_access_token_events', ['token_id' => $old]);
+        $this->assertDatabaseHas('onec_orders_access_tokens', ['id' => $recent]);
+        $this->assertDatabaseHas('onec_orders_access_tokens', ['id' => $active]);
+    }
+
     public function test_issued_token_works_without_static_env_setting_and_can_be_revoked(): void
     {
         config([
