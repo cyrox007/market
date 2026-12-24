@@ -437,9 +437,13 @@ class OneCOrdersReadTest extends TestCase
             ->assertJsonPath('data.0.delivery.address.kladr_code', '480000010000013')
             ->assertJsonPath('data.0.delivery.address.building_kladr_code', '480000010000013')
             ->assertJsonPath('data.0.delivery.address.gar_guid', 'saved-gar-guid')
-            ->assertJsonPath('data.0.delivery.address.details', [
-                'apartment' => '5', 'entrance' => '2', 'floor' => 0, 'intercom' => '5К',
-            ]);
+            // MySQL JSON переупорядочивает ключи объектов. Проверяем точный
+            // состав, значения и типы, не требуя порядка полей JSON-объекта.
+            ->assertJsonCount(4, 'data.0.delivery.address.details')
+            ->assertJsonPath('data.0.delivery.address.details.apartment', '5')
+            ->assertJsonPath('data.0.delivery.address.details.entrance', '2')
+            ->assertJsonPath('data.0.delivery.address.details.floor', 0)
+            ->assertJsonPath('data.0.delivery.address.details.intercom', '5К');
     }
 
     public function test_fulfillment_address_remains_authoritative_over_checkout_fallback(): void
