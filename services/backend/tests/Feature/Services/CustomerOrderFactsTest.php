@@ -12,6 +12,30 @@ use Tests\TestCase;
 
 class CustomerOrderFactsTest extends TestCase
 {
+    public function test_package_foreign_keys_use_the_canonical_database_column_types(): void
+    {
+        $schema = DB::connection()->getSchemaBuilder();
+        foreach ([
+            ['customer_notification_events', 'owner_id', 'users'],
+            ['customer_notification_events', 'order_id', 'orders'],
+            ['customer_notification_events', 'support_conversation_id', 'support_conversations'],
+            ['customer_notification_deliveries', 'event_id', 'customer_notification_events'],
+            ['support_conversations', 'owner_id', 'users'],
+            ['support_conversations', 'assigned_to', 'users'],
+            ['support_messages', 'conversation_id', 'support_conversations'],
+            ['support_messages', 'sender_id', 'users'],
+            ['support_training_samples', 'conversation_id', 'support_conversations'],
+            ['support_moderation_actions', 'conversation_id', 'support_conversations'],
+            ['support_moderation_actions', 'actor_id', 'users'],
+        ] as [$table, $column, $related]) {
+            $this->assertSame(
+                $schema->getColumnType($related, 'id', true),
+                $schema->getColumnType($table, $column, true),
+                "$table.$column → $related.id",
+            );
+        }
+    }
+
     public function test_creation_is_idempotent_and_visible_only_to_owner(): void
     {
         Http::preventStrayRequests();

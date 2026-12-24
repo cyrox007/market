@@ -100,7 +100,13 @@ jobs:
           vendor/bin/phpunit tests/Feature/Api/OneCOrdersReadTest.php
       - name: Клиентские уведомления и обращения на MySQL
         run: |
-          vendor/bin/phpunit tests/Feature/Services/CustomerOrderFactsTest.php tests/Feature/Services/CustomerDeliveryTest.php tests/Feature/Services/CustomerOrderMailCutoverTest.php tests/Feature/Api/CustomerNotificationTest.php tests/Feature/Api/SupportChatTest.php tests/Feature/Admin/SupportConversationTest.php tests/Feature/Services/GuestMarketingConsentTest.php
+          vendor/bin/phpunit tests/Feature/Services/CustomerOrderFactsTest.php
+          vendor/bin/phpunit tests/Feature/Services/CustomerDeliveryTest.php
+          vendor/bin/phpunit tests/Feature/Services/CustomerOrderMailCutoverTest.php
+          vendor/bin/phpunit tests/Feature/Api/CustomerNotificationTest.php
+          vendor/bin/phpunit tests/Feature/Api/SupportChatTest.php
+          vendor/bin/phpunit tests/Feature/Admin/SupportConversationTest.php
+          vendor/bin/phpunit tests/Feature/Services/GuestMarketingConsentTest.php
           php artisan migrate:fresh --force
           set -o pipefail
           php tests/Manual/CustomerSupportMysqlRace.php | tee /tmp/customer-support-mysql.log

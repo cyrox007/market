@@ -14,7 +14,9 @@ return new class extends Migration
             $table->string('type', 60);
             $table->unsignedSmallInteger('schema_version')->default(1);
             $table->foreignId('owner_id')->nullable()->constrained('users')->cascadeOnDelete();
-            $table->foreignId('order_id')->nullable()->constrained('orders')->cascadeOnDelete();
+            // Vanilo использует INT UNSIGNED; учитываем фактический тип связанного поля.
+            $table->intOrBigIntBasedOnRelated('order_id', Schema::connection(null), 'orders.id')->nullable();
+            $table->foreign('order_id')->references('id')->on('orders')->cascadeOnDelete();
             $table->string('title', 160);
             $table->string('body', 500);
             $table->string('old_status', 32)->nullable();
