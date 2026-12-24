@@ -59,7 +59,7 @@ export function AccountMenuContent({ level, onLevel, onClose, ownerId }: { level
       <button ref={backRef} type="button" aria-label="Назад в кабинет" title="Назад в кабинет" className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-grey outline-none focus-visible:ring-2 focus-visible:ring-brand-green" onClick={() => onLevel('menu')}><ArrowLeft className="size-5" /></button>
       <h2 className="font-display text-20 font-semibold">Уведомления</h2>
     </div>
-    <AccountNotificationInbox compact ownerId={ownerId} unreadCount={notifications.data?.unread_count} onReadCount={unread_count => void notifications.mutate({ unread_count }, { revalidate: false })} onNavigate={onClose} />
+    <AccountNotificationInbox compact ownerId={ownerId} unreadCount={notifications.data?.unread_count} onReadCount={unread_count => void notifications.mutate({ unread_count }, { revalidate: false })} onNavigate={onClose} onRefreshCount={() => notifications.mutate(() => runSessionRead(() => api.customerNotifications.summary()), { revalidate: false, throwOnError: true })} />
   </div>;
 
   return <div key="menu" className="motion-safe:animate-fadeIn-subtle">

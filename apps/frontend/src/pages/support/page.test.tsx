@@ -159,3 +159,34 @@ it('discards a late conversation list page after a new load', async () => {
   expect(await screen.findByText('Текст 13')).toBeVisible();
   expect(screen.queryByRole('button', { name: /Обращение №99/ })).not.toBeInTheDocument();
 });
+
+it('drains delayed pages after closure, resumes a cancelled page on visibility change, and stops only at the end', async () => {
+  twoConversations();
+  const closed = { ...conversation, state: 'closed' as const };
+  const page2 = deferred<SupportMessages>(); const resumed = deferred<SupportMessages>();
+  vi.mocked(api.support.poll).mockResolvedValueOnce({ conversation: closed, data: [row('Первая страница закрытия', '23')], has_more: true })
+    .mockReturnValueOnce(page2.promise).mockReturnValueOnce(resumed.promise)
+    .mockResolvedValueOnce({ conversation: closed, data: [row('Последняя страница закрытия', '25')], has_more: false });
+  render(<MemoryRouter initialEntries={['/support?conversation=12']}><Support /></MemoryRouter>);
+  expect(await screen.findByText('Первая страница закрытия', {}, { timeout: 3000 })).toBeVisible();
+  await waitFor(() => expect(api.support.poll).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.support.poll).mock.calls[1].slice(0, 3)).toEqual(['12','23','closed']);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  try {
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(vi.mocked(api.support.poll).mock.calls[1][3].aborted).toBe(true);
+    await act(async () => page2.resolve({ conversation: closed, data: [row('Устаревший ответ', '24')], has_more: true }));
+    expect(screen.queryByText('Устаревший ответ')).not.toBeInTheDocument();
+    hidden.mockReturnValue(false);
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(api.support.poll).toHaveBeenCalledTimes(3), { timeout: 3000 });
+    expect(vi.mocked(api.support.poll).mock.calls[2].slice(0, 3)).toEqual(['12','23','closed']);
+    await act(async () => resumed.resolve({ conversation: closed, data: [row('Вторая страница закрытия', '24')], has_more: true }));
+    expect(await screen.findByText('Последняя страница закрытия')).toBeVisible();
+    expect(screen.getByText('Вторая страница закрытия')).toBeVisible();
+    expect(vi.mocked(api.support.poll).mock.calls[3].slice(0, 3)).toEqual(['12','24','closed']);
+    expect(screen.queryByLabelText('Сообщение')).not.toBeInTheDocument();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1100)); });
+    expect(api.support.poll).toHaveBeenCalledTimes(4);
+  } finally { hidden.mockRestore(); }
+});

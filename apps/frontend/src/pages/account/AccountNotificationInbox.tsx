@@ -31,12 +31,14 @@ function groupDate(value: string) {
   return label;
 }
 
-export default function AccountNotificationInbox({ ownerId, onReadCount, unreadCount, compact = false, onNavigate }: { ownerId: number; onReadCount: (count: number) => void; unreadCount?: number; compact?: boolean; onNavigate?: () => void }) {
+export default function AccountNotificationInbox({ ownerId, onReadCount, unreadCount, compact = false, onNavigate, onRefreshCount }: { ownerId: number; onReadCount: (count: number) => void; unreadCount?: number; compact?: boolean; onNavigate?: () => void; onRefreshCount?: () => Promise<unknown> }) {
   const [unread, setUnread] = useState(false);
   const instance = useId();
   const [revisions, setRevisions] = useState({ all: 0, unread: 0 });
   const [pending, setPending] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshCountFailed, setRefreshCountFailed] = useState(false);
   const getKey = (index: number, previous: CustomerNotificationPage | null) => {
     if (index && !previous?.meta.next_cursor) return null;
     return ['customer-notifications', ownerId, unread, previous?.meta.next_cursor ?? null, instance, revisions[unread ? 'unread' : 'all']] as const;
@@ -52,6 +54,16 @@ export default function AccountNotificationInbox({ ownerId, onReadCount, unreadC
     const day = groupDate(item.occurred_at);
     if (!groups.has(day)) groups.set(day, []);
     groups.get(day)!.push(item);
+  }
+  async function refresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshCountFailed(false);
+    try {
+      // Список и неизменный общий summary владельца обновляются одной командой, без дополнительного polling.
+      const [, summary] = await Promise.allSettled([mutate(), onRefreshCount?.()]);
+      setRefreshCountFailed(summary.status === 'rejected');
+    } finally { setRefreshing(false); }
   }
   async function mark(id: string, read: boolean) {
     if (pending) return;
@@ -79,10 +91,11 @@ export default function AccountNotificationInbox({ ownerId, onReadCount, unreadC
           {filter.label}{filter.value && unreadCount !== undefined && <span className="rounded-full bg-surface-grey px-2 text-12 font-semibold tabular-nums text-ink">{unreadCount}</span>}
         </Button>)}
       </div>
-      {!compact && <Button size="sm" variant="outline" aria-label="Обновить" title="Обновить" onClick={() => void mutate()} disabled={isValidating} leftIcon={<Icon name={RefreshCw} className={`size-4 ${isValidating ? 'animate-spin motion-reduce:animate-none' : ''}`} />} className="max-vsm:hidden">Обновить</Button>}
-      <IconButton label="Обновить" title="Обновить" size="md" variant="white" className={compact ? "border border-surface-border size-9" : "border border-surface-border vsm:hidden"} onClick={() => void mutate()} disabled={isValidating}><Icon name={RefreshCw} className={`size-4 ${isValidating ? 'animate-spin motion-reduce:animate-none' : ''}`} /></IconButton>
+      {!compact && <Button size="sm" variant="outline" aria-label="Обновить" title="Обновить" onClick={() => void refresh()} disabled={isValidating || refreshing || pending !== null} leftIcon={<Icon name={RefreshCw} className={`size-4 ${(isValidating || refreshing) ? 'animate-spin motion-reduce:animate-none' : ''}`} />} className="max-vsm:hidden">Обновить</Button>}
+      <IconButton label="Обновить" title="Обновить" size="md" variant="white" className={compact ? "border border-surface-border size-9" : "border border-surface-border vsm:hidden"} onClick={() => void refresh()} disabled={isValidating || refreshing || pending !== null}><Icon name={RefreshCw} className={`size-4 ${(isValidating || refreshing) ? 'animate-spin motion-reduce:animate-none' : ''}`} /></IconButton>
     </div>
-    {error && <AccountDataError label="Не удалось загрузить уведомления" onRetry={() => mutate()} />}
+    {error && <AccountDataError label="Не удалось загрузить уведомления" onRetry={refresh} />}
+    {refreshCountFailed && <AccountDataError label="Не удалось обновить количество уведомлений" onRetry={refresh} />}
     {failed && <p role="alert" className="text-brand-red">Не удалось обновить отметку. Повторите действие.</p>}
     {isLoading && <div role="status" aria-label="Загрузка уведомлений" className="space-y-3">
       {Array.from({ length: 3 }, (_, i) => <div key={i} aria-hidden="true" className="flex items-center gap-3 py-4">

@@ -34,6 +34,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
   const nonce = useRef<string | null>(draft?.current.nonce ?? null);
   const cursor = useRef('0');
   const state = useRef('new');
+  const catchUpPending = useRef(false);
   const generation = useRef(0);
   const selection = useRef(0);
   const activeId = useRef<string | null | undefined>(undefined);
@@ -58,7 +59,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
     selection.current++;
     selectionAbort.current?.abort();
     const controller = new AbortController(); selectionAbort.current = controller;
-    activeId.current = id; selectionReady.current = false; cursor.current = '0'; state.current = 'new';
+    activeId.current = id; selectionReady.current = false; cursor.current = '0'; state.current = 'new'; catchUpPending.current = false;
     pendingRef.current = historyRef.current = false;
     setPending(false); setHistoryBusy(false); setReady(null); setMessages([]); setBefore(null);
     setError(''); setPollError(false); setUnavailable(false);
@@ -83,7 +84,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
   function applyHistory(result: SupportMessages, id: string, s: SupportSession, g: number, version: number, signal: AbortSignal) {
     if (!scope(g, version, id)) return;
     if (result.conversation?.id !== id) { setUnavailable(true); setOpening(false); setSelected(undefined); setError('Обращение недоступно.'); return; }
-    updateList(result.conversation); setSelected(result.conversation); state.current = result.conversation.state;
+    updateList(result.conversation); setSelected(result.conversation); state.current = result.conversation.state; catchUpPending.current = false;
     selectionReady.current = true; setMessages(result.data); cursor.current = result.data.at(-1)?.id ?? '0'; setBefore(result.next_before ?? null); setReady(id); setOpening(false);
     markRead(id, s.csrf, cursor.current, g, version, signal);
   }
@@ -165,7 +166,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
     finally { if (generation.current === g) { listRef.current = false; setListBusy(false); } }
   }
   useEffect(() => {
-    if (!active || !session || !visible || ready !== active || state.current === 'closed') return;
+    if (!active || !session || !visible || ready !== active || (state.current === 'closed' && !catchUpPending.current)) return;
     const g = generation.current, version = selection.current, selectionSignal = selectionAbort.current!.signal;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -183,13 +184,15 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
         if (!current()) return;
         if (result.retry) throw new Error('retry');
         if (result.conversation?.id !== active) { selectionReady.current = false; setUnavailable(true); setSelected(undefined); setError('Обращение недоступно.'); return; }
-        state.current = result.conversation.state; setSelected(result.conversation); updateList(result.conversation);
+        state.current = result.conversation.state; catchUpPending.current = Boolean(result.has_more); setSelected(result.conversation); updateList(result.conversation);
         if (result.data.length) {
           setMessages(rows => merge(rows, result.data)); cursor.current = result.data.at(-1)!.id;
           markRead(active, session.csrf, cursor.current, g, version, selectionSignal);
         }
         delay = Math.min(30000, Math.max(1000, result.poll_after_ms ?? 1000)); setPollError(false);
-        if (result.conversation.state !== 'closed') timer = setTimeout(next, result.has_more ? 0 : delay);
+        // Закрытие запрещает новые сообщения, но не отменяет доставку оставшихся страниц.
+        // Флаг сохраняется при смене видимости, а точный курсор — под scope активной переписки.
+        if (catchUpPending.current || result.conversation.state !== 'closed') timer = setTimeout(next, catchUpPending.current && result.data.length ? 0 : delay);
       } catch {
         if (current()) { setPollError(true); delay = Math.min(30000, delay * 2); timer = setTimeout(next, delay); }
       } finally { clearTimeout(timeout); selectionSignal.removeEventListener('abort', abort); }
