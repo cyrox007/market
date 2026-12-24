@@ -12,6 +12,10 @@
         </dl>
     </x-filament::section>
     <x-filament::section heading="Состояние кассы">
+        <label for="lookup-rnm">РНМ для проверки (необязательно)</label>
+        <x-filament::input.wrapper>
+            <x-filament::input id="lookup-rnm" wire:model="lookupRnm" type="text" inputmode="numeric" />
+        </x-filament::input.wrapper>
         <x-filament::button wire:click="checkHealth">Проверить кассу</x-filament::button>
         @if ($health)
             <p class="mt-3" role="status">{{ $health }}</p>

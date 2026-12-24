@@ -40,6 +40,8 @@ class FiscalizationPage extends Page implements HasTable
     #[Locked]
     public ?string $health = null;
 
+    public string $lookupRnm = '';
+
     public static function canAccess(): bool
     {
         return (bool) auth()->user()?->hasRole('super_admin');
@@ -55,10 +57,24 @@ class FiscalizationPage extends Page implements HasTable
         }
 
         try {
-            $data = $ferma->health();
-            $this->health = data_get($data, 'Data.0.kktState') ?: 'ККТ с этим идентификатором не найдена.';
-        } catch (RuntimeException) {
-            $this->health = 'Запрос состояния Ferma завершился ошибкой.';
+            $rnm = trim($this->lookupRnm);
+            if ($rnm !== '' && ! preg_match('/^\d{16}$/D', $rnm)) {
+                $this->health = 'Укажите 16 цифр РНМ.';
+                return;
+            }
+            $data = $ferma->health($rnm === '' ? null : $rnm);
+            $device = collect($data['Data'] ?? [])->first(fn (array $row) => $rnm === ''
+                ? (string) ($row['deviceId'] ?? '') === (string) $settings['device_id']
+                : (string) ($row['rnm'] ?? '') === $rnm);
+            $this->health = $device
+                ? sprintf('ID ККТ %s · РНМ %s · %s', $device['deviceId'], $device['rnm'] ?? 'не указан', $device['kktState'] ?? 'статус не указан')
+                : 'ККТ с этим идентификатором не найдена.';
+        } catch (RuntimeException $failure) {
+            $this->health = match ($failure->getMessage()) {
+                'ferma_health_temporarily_unavailable' => 'Ferma временно не отвечает на запрос состояния.',
+                'ferma_health_auth_rejected' => 'Ferma отклонила авторизацию API.',
+                default => 'Запрос состояния Ferma завершился ошибкой.',
+            };
         }
     }
 
@@ -74,10 +90,10 @@ class FiscalizationPage extends Page implements HasTable
                         ->placeholder('2026-12-24T12:00:00+03:00'),
                     TextInput::make('inn')->label('ИНН')->required(),
                     TextInput::make('device_id')->label('Идентификатор ККТ')->integer()->minValue(1),
-                    Select::make('taxation')->label('СНО')->options(array_combine(ConnectionSettings::TAX_SYSTEMS, ConnectionSettings::TAX_SYSTEMS))->required(),
-                    Select::make('goods_vat')->label('НДС товаров')->options(array_combine(ConnectionSettings::VAT, ConnectionSettings::VAT))->required(),
-                    Select::make('services_vat')->label('НДС услуг')->options(array_combine(ConnectionSettings::VAT, ConnectionSettings::VAT))->required(),
-                    TextInput::make('settlement_address')->label('Место расчёта')->maxLength(255)->required(),
+                    Select::make('taxation')->label('СНО')->options(array_combine(ConnectionSettings::TAX_SYSTEMS, ConnectionSettings::TAX_SYSTEMS)),
+                    Select::make('goods_vat')->label('НДС товаров')->options(array_combine(ConnectionSettings::VAT, ConnectionSettings::VAT)),
+                    Select::make('services_vat')->label('НДС услуг')->options(array_combine(ConnectionSettings::VAT, ConnectionSettings::VAT)),
+                    TextInput::make('settlement_address')->label('Место расчёта')->maxLength(255),
                     TextInput::make('login')->label('Новый логин')->maxLength(255)->autocomplete('off'),
                     TextInput::make('password')->label('Новый пароль')->password()->maxLength(255)->autocomplete('new-password'),
                 ])

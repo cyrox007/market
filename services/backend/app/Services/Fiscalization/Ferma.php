@@ -52,11 +52,14 @@ final class Ferma
         return $statuses;
     }
 
-    public function health(): array
+    public function health(?string $rnm = null): array
     {
-        return $this->call('GET', '/api/kkt/cloud/stats/cashboxes/extended', [
-            'deviceId' => (int) app(ConnectionSettings::class)->all()['device_id'],
-        ]);
+        $filters = $rnm === null
+            ? ['deviceId' => (int) app(ConnectionSettings::class)->all()['device_id']]
+            : ['rnm' => $rnm];
+
+        return retry(3, fn () => $this->call('GET', '/api/kkt/cloud/stats/cashboxes/extended', $filters),
+            700, fn (Throwable $failure) => $failure->getMessage() === 'ferma_health_temporarily_unavailable');
     }
 
     private function call(string $method, string $path, array $data): array
@@ -75,7 +78,10 @@ final class Ferma
             ]);
             $token = $tokenResponse->json('Data.AuthToken');
             if (! $tokenResponse->successful() || ! is_string($token) || $token === '') {
-                throw new RuntimeException();
+                if ($path === '/api/kkt/cloud/stats/cashboxes/extended' && in_array($tokenResponse->status(), [401, 403], true)) {
+                    throw new RuntimeException('ferma_health_auth_rejected');
+                }
+                throw new RuntimeException($tokenResponse->serverError() ? 'ferma_health_temporarily_unavailable' : '');
             }
             $response = $method === 'GET'
                 ? $http->get($path, $data + ['AuthToken' => $token])
@@ -91,14 +97,22 @@ final class Ferma
                 throw new FermaValidationRejection(FermaValidationRejection::REASON);
             }
             if (! $response->successful() || ! is_array($body) || ($body['Status'] ?? null) !== 'Success') {
-                throw new RuntimeException();
+                throw new RuntimeException($response->serverError() ? 'ferma_health_temporarily_unavailable' : '');
             }
 
             return $body;
         } catch (FermaValidationRejection $failure) {
             throw $failure;
-        } catch (Throwable) {
+        } catch (Throwable $failure) {
             // Transport exceptions can include the token-bearing request URL.
+            if ($path === '/api/kkt/cloud/stats/cashboxes/extended') {
+                if ($failure instanceof \Illuminate\Http\Client\ConnectionException || $failure->getMessage() === 'ferma_health_temporarily_unavailable') {
+                    throw new RuntimeException('ferma_health_temporarily_unavailable');
+                }
+                if ($failure->getMessage() === 'ferma_health_auth_rejected') {
+                    throw new RuntimeException('ferma_health_auth_rejected');
+                }
+            }
             throw new RuntimeException('ferma_request_failed');
         }
     }
