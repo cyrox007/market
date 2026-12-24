@@ -84,21 +84,15 @@ final class OrderFacts
     {
         if (! $refund->isCompleted() || (float) $refund->amount <= 0) { return; }
         if (DB::transactionLevel() === 0) { throw new LogicException('Факт возврата должен записываться в транзакции.'); }
-        $state = $this->paymentState($order);
-        if ($state['amount_paid'] <= 0 || $state['amount_refunded'] <= 0) { return; }
-        // Подтверждённая сумма не включает только callback-отметки без независимого результата банка.
+        // Вызывается исключительно после достоверного результата банка / сверки.
+        // Подтверждение фиксируется до чтения единой клиентской проекции в той же транзакции.
         if (! data_get($refund->meta, 'customer_notice_confirmed_at')) {
             $refund->update(['meta' => array_merge($refund->meta ?? [], ['customer_notice_confirmed_at' => now()->toISOString()])]);
         }
-        $confirmedAmount = PaymentRefund::whereIn('payment_id', $order->payments()->select('payments.id'))
-            ->where('status', PaymentRefund::STATUS_COMPLETED)->get(['amount', 'meta'])->filter(function (PaymentRefund $row): bool {
-                $meta = $row->meta ?? [];
-                return isset($meta['customer_notice_confirmed_at']) || isset($meta['verified_at'])
-                    || strtoupper((string) ($meta['bank_status'] ?? '')) === 'COMPLETED'
-                    || strtoupper((string) (data_get($meta, 'api_response.refundStatus') ?? data_get($meta, 'api_response.status') ?? '')) === 'COMPLETED';
-            })->sum('amount');
+        $state = $this->paymentState($order);
+        if ($state['amount_paid'] <= 0 || $state['amount_refunded'] <= 0) { return; }
         $this->extended($order, 'order.refund_confirmed', (string) $refund->id,
-            (round((float) $confirmedAmount, 2) >= $state['amount_paid'] ? 'Возврат оплаченной суммы подтверждён.' : 'Частичный возврат подтверждён.').
+            ($state['amount_refunded'] >= $state['amount_paid'] ? 'Возврат оплаченной суммы подтверждён.' : 'Частичный возврат подтверждён.').
             ' Актуальные суммы доступны в карточке заказа.');
     }
 

@@ -51,11 +51,13 @@ final class SupportChatController extends Controller
         $data = $this->text($request, true);
         $key = $this->conversations->creationKey($owner, $guest, $data['nonce']);
         $existing = SupportConversation::query()->customer($owner, $guest)->where('creation_key', $key)->first();
+        $guestContact = null;
         if (! $existing) {
+            if ($owner === null) { $guestContact = $this->guestContact($request); }
             $this->rate($request, $owner, $guest, 'create', $owner === null ? 3 : 8, 3600);
             if ($owner === null && ! $request->session()->get('support_verified')) { $this->verifyChallenge($request, $data); }
         }
-        $row = $this->conversations->start($owner, $guest, $data['body'], $data['nonce']);
+        $row = $this->conversations->start($owner, $guest, $data['body'], $data['nonce'], $guestContact);
         if ($owner === null) { $request->session()->put('support_verified', true); $request->session()->forget('support_challenge'); }
         return $this->json(['conversation' => $this->conversation($row)], $existing ? 200 : 201);
     }
@@ -153,6 +155,23 @@ final class SupportChatController extends Controller
             abort(403, 'Сеанс чата устарел. Откройте чат повторно.');
         }
         return [$owner, $guest];
+    }
+
+    /** Контакты для ответа менеджера, не подтверждение email, не ACL и не подписка. */
+    private function guestContact(Request $request): array
+    {
+        $data = $request->validate([
+            'guest_contact' => 'required|array:first_name,last_name,patronymic,email',
+            'guest_contact.first_name' => ['required','string','max:80','not_regex:/[\x00-\x1F\x7F<>]/u'],
+            'guest_contact.last_name' => ['nullable','string','max:80','not_regex:/[\x00-\x1F\x7F<>]/u'],
+            'guest_contact.patronymic' => ['nullable','string','max:80','not_regex:/[\x00-\x1F\x7F<>]/u'],
+            'guest_contact.email' => 'required|email:rfc|max:254',
+        ], [], [
+            'guest_contact.first_name'=>'имя', 'guest_contact.last_name'=>'фамилия',
+            'guest_contact.patronymic'=>'отчество', 'guest_contact.email'=>'электронная почта',
+        ])['guest_contact'];
+        return ['first_name' => trim($data['first_name']), 'last_name' => $data['last_name'] ?? null,
+            'patronymic' => $data['patronymic'] ?? null, 'email' => mb_strtolower(trim($data['email']))];
     }
 
     private function verifyChallenge(Request $request, array $data): void

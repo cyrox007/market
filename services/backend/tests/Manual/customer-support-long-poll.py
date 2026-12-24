@@ -31,14 +31,14 @@ def req(path, data=None, csrf=None, client=None):
 session = req('/session', {})
 a,b = map(int,re.findall(r'\d+',session['challenge']['question']))
 csrf=session['csrf']
-conversation = req('/conversations', {'body':'Синтетическое обращение','nonce':str(uuid.uuid4()),'challenge_id':session['challenge']['id'],'answer':a+b}, csrf)['conversation']
+conversation = req('/conversations', {'body':'Синтетическое обращение','nonce':str(uuid.uuid4()),'challenge_id':session['challenge']['id'],'answer':a+b,'guest_contact':{'first_name':'Тестовый гость','email':'support-http-first@example.test'}}, csrf)['conversation']
 id_=conversation['id']; endpoint=f'/conversations/{id_}/messages'
 initial=req(endpoint)['data']; after=initial[-1]['id']
 # Отдельная сессия для нормальной конкуренции, не генератор нагрузки.
 other_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 other_session = req('/session', {}, client=other_opener)
 x,y = map(int,re.findall(r'\d+',other_session['challenge']['question']))
-other_conversation = req('/conversations', {'body':'Второе синтетическое обращение','nonce':str(uuid.uuid4()),'challenge_id':other_session['challenge']['id'],'answer':x+y}, other_session['csrf'], other_opener)['conversation']
+other_conversation = req('/conversations', {'body':'Второе синтетическое обращение','nonce':str(uuid.uuid4()),'challenge_id':other_session['challenge']['id'],'answer':x+y,'guest_contact':{'first_name':'Второй гость','email':'support-http-second@example.test'}}, other_session['csrf'], other_opener)['conversation']
 other_endpoint = f"/conversations/{other_conversation['id']}/messages"
 other_after = req(other_endpoint, client=other_opener)['data'][-1]['id']
 admin_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))

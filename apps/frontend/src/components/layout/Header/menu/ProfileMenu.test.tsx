@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { SWRConfig } from 'swr';
+import useSWR, { SWRConfig } from 'swr';
 import { runSessionTask } from '../../../../lib/session-queue';
 import ProfileMenu from './ProfileMenu';
 
@@ -58,4 +58,28 @@ it('opens compact notifications as the second profile-menu level on the same rou
   fireEvent.click(await screen.findByRole('link', { name: 'Открыть заказ' }));
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/orders/21'));
   expect(screen.getByRole('button', { name: 'Кабинет' })).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('refreshes the shared header count and list when a new message arrives before an explicit refresh', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  const event = { id: '90', type: 'order.created', schema_version: 1, title: 'Заказ оформлен', body: 'Синтетическое уведомление', occurred_at: '2026-12-24T11:00:00Z', created_at: '2026-12-24T11:00:00Z', read_at: null, target: null };
+  state.list.mockResolvedValue({ data: [event], meta: { next_cursor: null, has_more: false } });
+  function Header() {
+    const { data } = useSWR(['customer-notifications-summary', 73], () => state.summary());
+    return <ProfileMenu onAuth={vi.fn()} unreadCount={data?.unread_count} />;
+  }
+  render(<SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false }}><MemoryRouter><Header /></MemoryRouter></SWRConfig>);
+  const icon = await screen.findByRole('button', { name: 'Кабинет' });
+  await waitFor(() => expect(icon).toHaveAttribute('aria-description', 'Непрочитанных уведомлений: 3'));
+  fireEvent.click(icon);
+  fireEvent.click(await screen.findByRole('button', { name: /Уведомления/ }));
+  expect(await screen.findByRole('heading', { name: 'Заказ оформлен' })).toBeVisible();
+  state.summary.mockResolvedValue({ unread_count: 7 });
+  state.list.mockResolvedValue({ data: [{ ...event, id: '91', type: 'support.reply', title: 'Менеджер ответил' }, event], meta: { next_cursor: null, has_more: false } });
+  fireEvent.click(screen.getByRole('button', { name: 'Обновить' }));
+  expect(await screen.findByRole('heading', { name: 'Менеджер ответил' })).toBeVisible();
+  await waitFor(() => expect(icon).toHaveAttribute('aria-description', 'Непрочитанных уведомлений: 7'));
+  expect(screen.getByRole('button', { name: /Непрочитанные/ })).toHaveTextContent('7');
+  fireEvent.click(screen.getByRole('button', { name: 'Назад в кабинет' }));
+  expect(screen.getByRole('button', { name: /Уведомления/ })).toHaveTextContent('7');
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, type SupportConversation, type SupportMessage, type SupportMessages, type SupportSession } from '../../lib/api';
+import { api, type SupportConversation, type SupportGuestContact, type SupportMessage, type SupportMessages, type SupportSession } from '../../lib/api';
 import { runSessionRead, runSessionTask } from '../../lib/session-queue';
 import { useAuth } from '../../hooks/useAuth';
 import { usePageSeo } from '../../hooks/usePageSeo';
@@ -10,9 +10,12 @@ import { ChevronRight, MessageCircle } from 'lucide-react';
 
 const labels = { new: 'Новое', in_progress: 'В работе', closed: 'Закрыто' };
 const merge = (a: SupportMessage[], b: SupportMessage[]) => [...new Map([...a, ...b].map(row => [row.id, row])).values()].sort((x, y) => x.id.length - y.id.length || x.id.localeCompare(y.id));
-export interface SupportChatDraft { text: string; nonce: string | null; conversation: string | null | undefined; }
+const emptyGuestContact = (): SupportGuestContact => ({ first_name: '', email: '', last_name: '', patronymic: '' });
+export interface SupportChatDraft { text: string; nonce: string | null; conversation: string | null | undefined; guestContact?: SupportGuestContact; }
 export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.MutableRefObject<SupportChatDraft> }) {
   const [params, setParams] = useSearchParams();
+  const { user } = useAuth();
+  const [guestContact, setGuestContact] = useState<SupportGuestContact>(() => draft?.current.guestContact ?? emptyGuestContact());
   const [session, setSession] = useState<SupportSession>();
   const [conversations, setConversations] = useState<SupportConversation[]>([]);
   const [listBefore, setListBefore] = useState<string | null>(null);
@@ -34,6 +37,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
   const nonce = useRef<string | null>(draft?.current.nonce ?? null);
   const cursor = useRef('0');
   const state = useRef('new');
+  const catchUpPending = useRef(false);
   const generation = useRef(0);
   const selection = useRef(0);
   const activeId = useRef<string | null | undefined>(undefined);
@@ -51,14 +55,19 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
   const validId = (id: string) => /^[1-9][0-9]{0,18}$/.test(id) && (id.length < 19 || id <= '9223372036854775807');
   const updateList = (row: SupportConversation) => setConversations(rows => rows.some(item => item.id === row.id) ? rows.map(item => item.id === row.id ? row : item) : [row, ...rows]);
   const clearText = (id: string | null) => {
-    textRef.current = ''; setText(''); setAnswer(''); nonce.current = null;
+    textRef.current = ''; setText(''); setAnswer(''); setGuestContact(emptyGuestContact()); nonce.current = null;
     if (draft) draft.current = { text: '', nonce: null, conversation: id };
+  };
+  const changeGuestContact = (field: keyof SupportGuestContact, value: string) => {
+    const next = { ...guestContact, [field]: value };
+    setGuestContact(next); nonce.current = null;
+    if (draft) { draft.current.guestContact = next; draft.current.nonce = null; }
   };
   function invalidateSelection(id: string | null) {
     selection.current++;
     selectionAbort.current?.abort();
     const controller = new AbortController(); selectionAbort.current = controller;
-    activeId.current = id; selectionReady.current = false; cursor.current = '0'; state.current = 'new';
+    activeId.current = id; selectionReady.current = false; cursor.current = '0'; state.current = 'new'; catchUpPending.current = false;
     pendingRef.current = historyRef.current = false;
     setPending(false); setHistoryBusy(false); setReady(null); setMessages([]); setBefore(null);
     setError(''); setPollError(false); setUnavailable(false);
@@ -83,7 +92,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
   function applyHistory(result: SupportMessages, id: string, s: SupportSession, g: number, version: number, signal: AbortSignal) {
     if (!scope(g, version, id)) return;
     if (result.conversation?.id !== id) { setUnavailable(true); setOpening(false); setSelected(undefined); setError('Обращение недоступно.'); return; }
-    updateList(result.conversation); setSelected(result.conversation); state.current = result.conversation.state;
+    updateList(result.conversation); setSelected(result.conversation); state.current = result.conversation.state; catchUpPending.current = false;
     selectionReady.current = true; setMessages(result.data); cursor.current = result.data.at(-1)?.id ?? '0'; setBefore(result.next_before ?? null); setReady(id); setOpening(false);
     markRead(id, s.csrf, cursor.current, g, version, signal);
   }
@@ -165,7 +174,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
     finally { if (generation.current === g) { listRef.current = false; setListBusy(false); } }
   }
   useEffect(() => {
-    if (!active || !session || !visible || ready !== active || state.current === 'closed') return;
+    if (!active || !session || !visible || ready !== active || (state.current === 'closed' && !catchUpPending.current)) return;
     const g = generation.current, version = selection.current, selectionSignal = selectionAbort.current!.signal;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -183,13 +192,15 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
         if (!current()) return;
         if (result.retry) throw new Error('retry');
         if (result.conversation?.id !== active) { selectionReady.current = false; setUnavailable(true); setSelected(undefined); setError('Обращение недоступно.'); return; }
-        state.current = result.conversation.state; setSelected(result.conversation); updateList(result.conversation);
+        state.current = result.conversation.state; catchUpPending.current = Boolean(result.has_more); setSelected(result.conversation); updateList(result.conversation);
         if (result.data.length) {
           setMessages(rows => merge(rows, result.data)); cursor.current = result.data.at(-1)!.id;
           markRead(active, session.csrf, cursor.current, g, version, selectionSignal);
         }
         delay = Math.min(30000, Math.max(1000, result.poll_after_ms ?? 1000)); setPollError(false);
-        if (result.conversation.state !== 'closed') timer = setTimeout(next, result.has_more ? 0 : delay);
+        // Закрытие запрещает новые сообщения, но не отменяет доставку оставшихся страниц.
+        // Флаг сохраняется при смене видимости, а точный курсор — под scope активной переписки.
+        if (catchUpPending.current || result.conversation.state !== 'closed') timer = setTimeout(next, catchUpPending.current && result.data.length ? 0 : delay);
       } catch {
         if (current()) { setPollError(true); delay = Math.min(30000, delay * 2); timer = setTimeout(next, delay); }
       } finally { clearTimeout(timeout); selectionSignal.removeEventListener('abort', abort); }
@@ -201,6 +212,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
     event.preventDefault();
     const id = activeId.current; const g = generation.current; const version = selection.current; const controller = selectionAbort.current;
     if (!session || id === undefined || !controller || !selectionReady.current || opening || unavailable || (id !== null && ready !== id) || !textRef.current.trim() || pendingRef.current) return;
+    if (id === null && !session.authenticated && (!guestContact.first_name.trim() || !guestContact.email.trim())) return;
     pendingRef.current = true; setPending(true); setError('');
     const key = nonce.current ?? crypto.randomUUID(); const body = textRef.current.trim(); nonce.current = key; if (draft) draft.current.nonce = key;
     const current = () => scope(g, version, id) && !controller.signal.aborted;
@@ -215,7 +227,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
       } else {
         const result = await runSessionTask(() => {
           if (!current()) throw cancelled();
-          return api.support.start(session.csrf, { body, nonce: key, ...(session.challenge ? { challenge_id: session.challenge.id, answer: Number(answer) } : {}) }, controller.signal);
+          return api.support.start(session.csrf, { body, nonce: key, ...(!session.authenticated ? { guest_contact: guestContact } : {}), ...(session.challenge ? { challenge_id: session.challenge.id, answer: Number(answer) } : {}) }, controller.signal);
         });
         if (!current()) return;
         const nextSession = { ...session, challenge: null }; setSession(nextSession); updateList(result.conversation);
@@ -231,6 +243,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
     <p className="text-14 text-ink-secondary">Задайте вопрос о товаре или заказе. Не передавайте пароли и банковские коды.</p>
     {error && <div role="alert" className="text-brand-red">{error} <button type="button" className="underline" disabled={pending} onClick={() => void load()}>Обновить чат</button></div>}
     {pollError && <p role="status">Связь прервана, повторяем проверку. <button disabled={pending} onClick={() => void load()} className="underline">Обновить</button></p>}
+    {session && <p className="text-12 text-ink-secondary" data-testid="support-client-type">{session.authenticated ? `Покупатель${user?.name ? ' · ' + user.name : ''}. Обращение связано с вашим аккаунтом.` : 'Гость. Переписка доступна в этой сессии и сохранится при входе в аккаунт.'}</p>}
     {!session ? <p role="status">Открываем чат…</p> : <div className={popup ? "min-w-0 flex flex-col gap-3" : "grid grid-cols-[260px_minmax(0,1fr)] max-md:grid-cols-1 gap-4"}>
       <aside className="space-y-3 min-w-0"><Button size={popup ? "xs" : "sm"} fullWidth onClick={() => choose()} disabled={pending}>Новое обращение</Button>
         {popup ? <details className="rounded-btn border border-surface-border p-2"><summary className="cursor-pointer text-14">Мои обращения ({conversations.length})</summary><div className="space-y-2 pt-2">{conversations.map(row => <button key={row.id} type="button" aria-pressed={active === row.id} disabled={pending} className={`w-full text-left rounded-popover border p-4 [overflow-wrap:anywhere] text-14 ${active === row.id ? 'border-brand-green bg-surface-grey' : 'border-surface-border bg-surface'}`} onClick={() => choose(row)}>Обращение №{row.id} · {labels[row.state]}{row.unread ? ' · Новый ответ' : ''}</button>)}
@@ -241,9 +254,20 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
         <h2 className="font-semibold">{selected ? `Обращение №${selected.id} · ${labels[selected.state]}` : unavailable ? 'Обращение недоступно' : opening ? 'Открываем обращение…' : 'Новое обращение'}</h2>
         {before && active && <Button size="xs" variant="outline" disabled={historyBusy} onClick={() => void moreMessages()}>Предыдущие сообщения</Button>}
         <ul className={popup ? "space-y-2 max-h-[30dvh] overflow-y-auto overscroll-contain" : "space-y-3 max-h-[50vh] overflow-y-auto"} aria-live="polite">{messages.map(row => <li key={row.id} className={`rounded-btn p-3 min-w-0 ${row.author === 'manager' ? 'bg-surface-grey' : 'border'}`}><p className="font-semibold text-14">{row.author === 'manager' ? 'Менеджер' : 'Вы'}</p><p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{row.body}</p><time className="text-12 text-ink-secondary" dateTime={row.created_at}>{new Date(row.created_at).toLocaleString('ru-RU')}</time></li>)}</ul>
-        {opening ? <p role="status">Загружаем переписку…</p> : unavailable ? <p>Выберите другое обращение или начните новое.</p> : selected?.state === 'closed' ? <p>Обращение закрыто. При необходимости начните новое.</p> : <form onSubmit={submit} className="space-y-3"><label className="block" htmlFor="support-message">Сообщение</label><textarea id="support-message" className="block w-full resize-y scroll-mb-28 rounded-btn border border-surface-border bg-surface px-5 py-3.5 text-14 outline-none focus:border-brand-green" maxLength={2000} rows={popup ? 3 : 4} value={text} onChange={e => { textRef.current = e.target.value; setText(e.target.value); nonce.current = null; if (draft) { draft.current.text = e.target.value; draft.current.nonce = null; } }} disabled={pending} required />
+        {opening ? <p role="status">Загружаем переписку…</p> : unavailable ? <p>Выберите другое обращение или начните новое.</p> : selected?.state === 'closed' ? <p>Обращение закрыто. При необходимости начните новое.</p> : <form onSubmit={submit} className="space-y-3">
+          {!selected && !session.authenticated && <fieldset className="space-y-2 rounded-btn bg-surface-grey p-3">
+            <legend className="text-14 font-semibold">Контакты гостя</legend>
+            <div className="grid gap-2 sm:grid-cols-2 max-vsm:grid-cols-1">
+              <label className="block min-w-0 text-14">Имя <span aria-hidden="true">*</span><input aria-label="Имя" autoComplete="given-name" required maxLength={80} disabled={pending} value={guestContact.first_name} onChange={e => changeGuestContact('first_name', e.target.value)} className="mt-1 w-full min-w-0 rounded-btn border border-surface-border bg-surface px-3 py-2 outline-none focus:border-brand-green" /></label>
+              <label className="block min-w-0 text-14">Фамилия<input aria-label="Фамилия" autoComplete="family-name" maxLength={80} disabled={pending} value={guestContact.last_name ?? ''} onChange={e => changeGuestContact('last_name', e.target.value)} className="mt-1 w-full min-w-0 rounded-btn border border-surface-border bg-surface px-3 py-2 outline-none focus:border-brand-green" /></label>
+              <label className="block min-w-0 text-14">Отчество<input aria-label="Отчество" autoComplete="additional-name" maxLength={80} disabled={pending} value={guestContact.patronymic ?? ''} onChange={e => changeGuestContact('patronymic', e.target.value)} className="mt-1 w-full min-w-0 rounded-btn border border-surface-border bg-surface px-3 py-2 outline-none focus:border-brand-green" /></label>
+              <label className="block min-w-0 text-14">Email <span aria-hidden="true">*</span><input aria-label="Email" type="email" autoComplete="email" required maxLength={254} disabled={pending} value={guestContact.email} onChange={e => changeGuestContact('email', e.target.value)} className="mt-1 w-full min-w-0 rounded-btn border border-surface-border bg-surface px-3 py-2 outline-none focus:border-brand-green" /></label>
+            </div>
+            <p className="text-12 text-ink-secondary">* Обязательные поля. Email передаётся менеджеру как непроверенный контакт и не оформляет подписку на рассылку.</p>
+          </fieldset>}
+          <label className="block" htmlFor="support-message">Сообщение</label><textarea id="support-message" className="block w-full resize-y scroll-mb-28 rounded-btn border border-surface-border bg-surface px-5 py-3.5 text-14 outline-none focus:border-brand-green" maxLength={2000} rows={popup ? 3 : 4} value={text} onChange={e => { textRef.current = e.target.value; setText(e.target.value); nonce.current = null; if (draft) { draft.current.text = e.target.value; draft.current.nonce = null; } }} disabled={pending} required />
           {!selected && session.challenge && <label className="block">{session.challenge.question}<input className="block w-full max-w-[180px] rounded-btn border border-surface-border bg-surface px-4 py-2 text-14" type="text" inputMode="numeric" pattern="[0-9]{1,2}" required value={answer} onChange={e => setAnswer(e.target.value)} /></label>}
-          <Button type="submit" size="sm" className="scroll-mb-28" disabled={pending || !text.trim()} isLoading={pending}>Отправить</Button></form>}
+          <Button type="submit" size="sm" className="scroll-mb-28" disabled={pending || !text.trim() || (!selected && !session.authenticated && (!guestContact.first_name.trim() || !guestContact.email.trim()))} isLoading={pending}>Отправить</Button></form>}
       </section>
     </div>}
     {!popup && <Link to="/contacts" className="underline">Другие способы связи</Link>}

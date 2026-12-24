@@ -2634,10 +2634,12 @@
             "type": "number"
           },
           "amount_refunded": {
-            "type": "number"
+            "type": "number",
+            "description": "Сумма только независимо подтверждённых завершённых возвратов, согласованная с историей уведомлений."
           },
           "refund_status": {
             "type": "string",
+            "description": "pending включает локально завершённую запись без независимого подтверждения; она не объявляется зачислением.",
             "enum": [
               "none",
               "pending",
@@ -12923,7 +12925,7 @@
         "tags": [
           "Support chat"
         ],
-        "description": "Гостю обязательна локальная проверка; nonce исключает повтор. Не хранить сторонние секреты в сообщении.",
+        "description": "Для нового гостевого обращения обязательны имя, email и локальная проверка (если сеанс ещё не проверен); фамилия и отчество опциональны. У покупателя — данные профиля; гостевой email не подтверждён и не используется как право доступа или согласие на рекламу. nonce исключает повтор. Не хранить сторонние секреты в сообщении.",
         "responses": {
           "200": {
             "description": "Успешно",
@@ -12998,6 +13000,21 @@
                   "nonce": {
                     "type": "string",
                     "format": "uuid"
+                  },
+                  "guest_contact": {
+                    "type": "object",
+                    "description": "Обязателен для нового гостевого обращения; не нужен покупателю или при повторе принятого обращения. Не возвращается в публичном ответе.",
+                    "additionalProperties": false,
+                    "required": [
+                      "first_name",
+                      "email"
+                    ],
+                    "properties": {
+                      "first_name": { "type": "string", "maxLength": 80 },
+                      "last_name": { "type": "string", "maxLength": 80, "nullable": true },
+                      "patronymic": { "type": "string", "maxLength": 80, "nullable": true },
+                      "email": { "type": "string", "format": "email", "maxLength": 254 }
+                    }
                   },
                   "challenge_id": {
                     "type": "string"

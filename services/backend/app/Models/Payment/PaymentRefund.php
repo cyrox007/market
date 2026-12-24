@@ -60,6 +60,18 @@ class PaymentRefund extends Model
         return $this->status === self::STATUS_COMPLETED;
     }
 
+    /** Клиентское подтверждение: завершённый статус и сохранённое независимое доказательство.
+     * Не используется для финансовых переходов, проводок или расчёта доступного возврата.
+     */
+    public function isConfirmedForCustomer(): bool
+    {
+        if (! $this->isCompleted() || (float) $this->amount <= 0) { return false; }
+        $meta = $this->meta ?? [];
+        return isset($meta['customer_notice_confirmed_at']) || isset($meta['verified_at'])
+            || strtoupper((string) ($meta['bank_status'] ?? '')) === 'COMPLETED'
+            || strtoupper((string) (data_get($meta, 'api_response.refundStatus') ?? data_get($meta, 'api_response.status') ?? '')) === 'COMPLETED';
+    }
+
     public function isFailed(): bool
     {
         return $this->status === self::STATUS_FAILED;

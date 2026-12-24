@@ -212,6 +212,11 @@ class ExtendedCustomerOrderFactsTest extends TestCase
         $make = fn ($key, $amount, $status = 'in_progress') => PaymentRefund::create(['payment_id' => $payment->id, 'refund_id' => $key, 'amount' => $amount, 'status' => $status, 'gateway' => 'manual']);
         $first = $make('synthetic-a', 400);
         $unverified = $make('synthetic-b', 600, 'completed');
+        $projection = app(\App\Services\Order\CustomerOrderPresentation::class);
+        $before = $projection->present($order->fresh())['payment'];
+        $this->assertSame(0.0, $before['amount_refunded']);
+        $this->assertSame('paid', $before['status']);
+        $this->assertSame('pending', $before['refund_status']);
         $this->assertDatabaseMissing('customer_notification_events', ['type' => 'order.refund_confirmed']);
         $service = app(ConfirmedRefund::class);
         DB::beginTransaction();
@@ -222,10 +227,23 @@ class ExtendedCustomerOrderFactsTest extends TestCase
         $service->persist($order, $first); $service->persist($order, $first);
         $fact = $this->fact($order, 'order.refund_confirmed');
         $this->assertStringContainsString('Частичный возврат', $fact->body);
+        $partial = $projection->present($order->fresh())['payment'];
+        $this->assertSame(400.0, $partial['amount_refunded']);
+        $this->assertSame('partially_refunded', $partial['status']);
+        $this->assertSame('pending', $partial['refund_status']);
+        $this->withToken($order->user->createToken('synthetic-presentation')->plainTextToken)
+            ->getJson('/api/v1/orders/'.$order->id)->assertOk()
+            ->assertJsonPath('order.presentation.payment.amount_refunded', 400)
+            ->assertJsonPath('order.presentation.payment.status', 'partially_refunded')
+            ->assertJsonPath('order.presentation.payment.refund_status', 'pending');
         $this->assertSame(1, $fact->deliveries()->count());
         $service->persist($order, $unverified);
         $this->assertDatabaseCount('customer_notification_events', 2);
         $this->assertStringContainsString('Возврат оплаченной суммы', CustomerNotificationEvent::latest('id')->firstOrFail()->body);
+        $full = $projection->present($order->fresh())['payment'];
+        $this->assertSame(1000.0, $full['amount_refunded']);
+        $this->assertSame('refunded', $full['status']);
+        $this->assertSame('completed', $full['refund_status']);
         $this->assertSame('cancelled', $order->fresh()->status);
     }
 

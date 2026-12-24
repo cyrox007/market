@@ -20,6 +20,29 @@ use Tests\TestCase;
 
 class SupportConversationTest extends TestCase
 {
+    public function test_manager_sees_contact_type_current_profile_and_review_state(): void
+    {
+        Http::preventStrayRequests(); Queue::fake();
+        $manager = User::factory()->create(); $manager->assignRole(Role::findOrCreate('manager', 'web'));
+        $manager->givePermissionTo(['viewAny support_conversations','view support_conversations','update support_conversations','moderate support_conversations']);
+        $buyer = User::factory()->create(['name'=>'Тестовый покупатель','email'=>'buyer-profile@example.test']);
+        $guest = app(Conversations::class)->start(null,'synthetic-guest','Реклама https://example.test/a https://example.test/b https://example.test/c',(string)Str::uuid(),
+            ['first_name'=>'Имя','last_name'=>'Фамилия','patronymic'=>'Отчество','email'=>'guest-profile@example.test']);
+        $customer = app(Conversations::class)->start($buyer->id,'synthetic','Когда будет доставка?',(string)Str::uuid());
+        $legacy = app(Conversations::class)->start(null,'synthetic-legacy','Прежнее обращение',(string)Str::uuid());
+        $this->assertTrue($guest->fresh()->review_required);
+        $this->assertSame('new',$guest->fresh()->state);
+        $this->assertFalse($customer->fresh()->review_required);
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        $this->actingAs($manager,'web');
+        Livewire::test(ViewConversation::class,['record'=>$guest->id])->assertSee('Гость')->assertSee('Фамилия Имя Отчество')
+            ->assertSee('guest-profile@example.test')->assertSee('не подтверждён')->assertSee('Требуется ручная проверка')->assertSee('В спам')->assertDontSee('buyer-profile@example.test');
+        Livewire::test(ViewConversation::class,['record'=>$customer->id])->assertSee('Покупатель')->assertSee('Тестовый покупатель')->assertSee('buyer-profile@example.test')->assertDontSee('guest-profile@example.test');
+        Livewire::test(ViewConversation::class,['record'=>$legacy->id])->assertSee('Гость')->assertSee('Имя не указано')->assertSee('Email не указан');
+        Livewire::test(\App\Filament\Resources\SupportConversations\Pages\ListConversations::class)
+            ->filterTable('customer_type','guest')->assertCanSeeTableRecords([$guest,$legacy])->assertCanNotSeeTableRecords([$customer]);
+    }
+
     public function test_manager_resource_access_staff_event_and_reply(): void
     {
         Http::preventStrayRequests(); Queue::fake();

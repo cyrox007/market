@@ -128,7 +128,7 @@ final class SpamClassifier
                     || ! $sample?->spam || ! $sample->trained_at || $sample->trained_at->lt($conversation->spam_at)) { return 0; }
                 $conversation->messages()->delete();
                 \App\Models\CustomerNotificationEvent::where('support_conversation_id', $id)->delete();
-                $conversation->update(['creation_key' => bin2hex(random_bytes(32)), 'purged_at' => now(), 'owner_id' => null, 'guest_digest' => null, 'assigned_to' => null,
+                $conversation->update(['creation_key' => bin2hex(random_bytes(32)), 'purged_at' => now(), 'owner_id' => null, 'guest_digest' => null, 'guest_contact' => null, 'assigned_to' => null,
                     'customer_read_id' => 0, 'manager_read_id' => 0, 'last_customer_id' => 0, 'last_manager_id' => 0]);
                 SupportModerationAction::create(['conversation_id' => $id, 'action' => 'purge', 'label_version' => $sample->version]);
                 return 1;

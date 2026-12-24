@@ -1,5 +1,16 @@
 <x-filament-panels::page>
     <div wire:poll.visible.10s="refreshMessages" class="space-y-4">
+        @php($contact = $this->contactDetails())
+        <x-filament::section heading="Клиент" compact>
+            <div class="space-y-2" data-testid="support-client-identity">
+                <x-filament::badge :color="$contact['type'] === 'Покупатель' ? 'success' : ($contact['type'] === 'Гость' ? 'warning' : 'gray')">{{ $contact['type'] }}</x-filament::badge>
+                @if($contact['account_id'])<p class="text-sm text-gray-500">Аккаунт № {{ $contact['account_id'] }}</p>@endif
+                <p class="font-semibold" style="overflow-wrap:anywhere">{{ $contact['name'] ?: 'Имя не указано' }}</p>
+                @if($contact['email'])<p class="text-sm" style="overflow-wrap:anywhere">Email: {{ $contact['email'] }} <span class="text-gray-500">({{ $contact['email_verified'] ? 'подтверждён' : 'не подтверждён' }})</span></p>@else<p class="text-sm text-gray-500">Email не указан.</p>@endif
+                @if($contact['phone'])<p class="text-sm" style="overflow-wrap:anywhere">Телефон: {{ $contact['phone'] }}</p>@endif
+                @if($contact['type'] === 'Гость')<p class="text-xs text-gray-500">Контакты указаны гостем, личность не подтверждена.</p>@endif
+            </div>
+        </x-filament::section>
         <x-filament::section heading="Состояние обращения" compact>
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="space-y-2">
@@ -36,7 +47,7 @@
             <div class="space-y-3" aria-label="Переписка">
                 @forelse($this->messages() as $message)
                     <article wire:key="support-message-{{ $message->id }}" class="max-w-3xl space-y-2 rounded-lg border border-gray-200 p-4 dark:border-white/10 {{ $message->author === 'manager' ? 'ml-auto bg-gray-50 dark:bg-white/5' : 'bg-white dark:bg-gray-900' }}">
-                        <div class="flex flex-wrap items-center justify-between gap-2"><p class="font-semibold text-sm">{{ $message->author === 'customer' ? 'Покупатель' : 'Менеджер' }}</p><time class="text-xs text-gray-500" datetime="{{ $message->created_at->toIso8601String() }}">{{ $message->created_at->format('d.m.Y H:i') }}</time></div>
+                        <div class="flex flex-wrap items-center justify-between gap-2"><p class="font-semibold text-sm">{{ $message->author === 'manager' ? 'Менеджер' : ($message->sender_id !== null ? 'Покупатель' : ($record->owner_id !== null ? 'Гость (до входа)' : $contact['type'])) }}</p><time class="text-xs text-gray-500" datetime="{{ $message->created_at->toIso8601String() }}">{{ $message->created_at->format('d.m.Y H:i') }}</time></div>
                         <p class="whitespace-pre-wrap text-sm" style="overflow-wrap:anywhere">{{ $message->body }}</p>
                         @if($message->risk_reasons)<p class="text-xs text-warning-600 dark:text-warning-400">Сигналы проверки: {{ implode(', ', array_map(fn ($reason) => ['frequent_messages'=>'частые сообщения','repeated_messages'=>'повторы','many_links'=>'много ссылок','unsolicited_promotion'=>'признаки рекламы','fraud_warning'=>'подозрительное требование','learned_risk'=>'статистическая оценка'][$reason] ?? 'прочий признак', $message->risk_reasons)) }}</p>@endif
                     </article>

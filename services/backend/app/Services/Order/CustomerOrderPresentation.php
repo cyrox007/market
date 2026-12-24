@@ -2,8 +2,8 @@
 namespace App\Services\Order;
 
 use App\Models\Order\Order;
+use App\Models\Payment\PaymentRefund;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Facades\DB;
 
 /** Read-only customer view. Does not drive warehouse, payment or order transitions. */
 class CustomerOrderPresentation
@@ -17,8 +17,9 @@ class CustomerOrderPresentation
             'payments.history' => fn ($q) => $q->where('new_status', 'paid')->select(['id', 'payment_id', 'new_status', 'created_at']),
             'checkoutPaymentMethod', 'refundTask',
         ]);
-        $refunds = DB::table('payment_refunds')->whereIn('payment_id', $orders->flatMap(fn ($o) => $o->payments->pluck('id')))
-            ->get(['payment_id', 'amount', 'status'])->groupBy('payment_id');
+        $refunds = PaymentRefund::query()->whereIn('payment_id', $orders->flatMap(fn ($o) => $o->payments->pluck('id')))
+            ->get(['payment_id', 'amount', 'status', 'meta'])
+            ->each(fn (PaymentRefund $refund) => $refund->makeHidden('meta'))->groupBy('payment_id');
         foreach ($orders as $order) {
             $order->setRelation('customerRefunds', $order->payments->flatMap(fn ($p) => $refunds->get($p->id, collect())));
         }
@@ -80,8 +81,10 @@ class CustomerOrderPresentation
     {
         $paid = round((float) $order->payments->sum('amount_paid'), 2);
         $refunds = $order->getRelation('customerRefunds');
-        $refunded = round((float) $refunds->where('status', 'completed')->sum('amount'), 2);
-        $pendingRefund = $refunds->whereIn('status', ['pending', 'in_progress'])->isNotEmpty();
+        $refunded = round((float) $refunds->filter(fn (PaymentRefund $refund) => $refund->isConfirmedForCustomer())->sum('amount'), 2);
+        // Не обещать зачисление, пока есть завершённая по локальному статусу запись без доказательства.
+        $pendingRefund = $refunds->contains(fn (PaymentRefund $refund) => in_array($refund->status, ['pending', 'in_progress'], true)
+            || ($refund->isCompleted() && (float) $refund->amount > 0 && ! $refund->isConfirmedForCustomer()));
         $hasRefundTask = $order->refundTask && $order->refundTask->status !== 'completed';
         $paidAt = null;
         if ($paid > 0 && $paid >= (float) $order->total) {

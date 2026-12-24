@@ -29,7 +29,7 @@ class SupportChatTest extends TestCase
         Http::preventStrayRequests(); Queue::fake();
         $init = $this->postJson('/api/v1/support/session')->assertOk()->json();
         preg_match('/(\d+) \+ (\d+)/', $init['challenge']['question'], $numbers);
-        $data = ['body' => 'Подскажите, когда привезут шкаф ORD20261224000002?', 'nonce' => (string) Str::uuid(), 'challenge_id' => $init['challenge']['id'], 'answer' => (int) $numbers[1] + (int) $numbers[2]];
+        $data = ['body' => 'Подскажите, когда привезут шкаф ORD20261224000002?', 'nonce' => (string) Str::uuid(), 'challenge_id' => $init['challenge']['id'], 'answer' => (int) $numbers[1] + (int) $numbers[2], 'guest_contact' => ['first_name'=>'Тестовый гость','email'=>'guest-support@example.test']];
         $this->postJson('/api/v1/support/conversations', $data)->assertForbidden();
         $this->withHeader('X-Support-CSRF', $init['csrf']);
         $id = $this->postJson('/api/v1/support/conversations', $data)->assertCreated()->json('conversation.id');
@@ -55,7 +55,63 @@ class SupportChatTest extends TestCase
         $this->travel(8)->days();
         $this->assertSame(1, $classifier->purge());
         $this->assertSame(0, SupportConversation::find($id)->messages()->count());
+        $this->assertNull(SupportConversation::find($id)->guest_contact);
         $this->assertNotNull(SupportTrainingSample::find($id)->trained_at);
+    }
+
+    public function test_guest_contact_is_required_private_and_idempotent_but_legacy_guest_still_works(): void
+    {
+        Http::preventStrayRequests(); Queue::fake();
+        $init = $this->postJson('/api/v1/support/session')->assertOk()->json();
+        preg_match('/(\d+) \+ (\d+)/', $init['challenge']['question'], $numbers);
+        $this->withHeader('X-Support-CSRF', $init['csrf']);
+        $data = ['body'=>'Синтетическое обращение', 'nonce'=>(string)Str::uuid(), 'challenge_id'=>$init['challenge']['id'], 'answer'=>(int)$numbers[1]+(int)$numbers[2]];
+        $this->postJson('/api/v1/support/conversations', $data)->assertUnprocessable()->assertJsonValidationErrors('guest_contact');
+        $this->postJson('/api/v1/support/conversations', $data + ['guest_contact'=>['first_name'=>'Имя','email'=>'invalid']])->assertUnprocessable()->assertJsonValidationErrors('guest_contact.email');
+        $this->postJson('/api/v1/support/conversations', $data + ['guest_contact'=>['email'=>'guest-contact@example.test']])->assertUnprocessable()->assertJsonValidationErrors('guest_contact.first_name');
+        $response = $this->postJson('/api/v1/support/conversations', $data + ['guest_contact'=>['first_name'=>'Имя','email'=>'guest-contact@example.test']])->assertCreated();
+        $id = $response->json('conversation.id');
+        $this->assertStringNotContainsString('guest-contact@example.test', $response->getContent());
+        $row = SupportConversation::findOrFail($id);
+        $this->assertSame(['first_name'=>'Имя','last_name'=>null,'patronymic'=>null,'email'=>'guest-contact@example.test'], $row->guest_contact);
+        $this->assertStringNotContainsString('guest-contact@example.test', $row->getRawOriginal('guest_contact'));
+        $this->assertArrayNotHasKey('guest_contact', $row->toArray());
+        $this->postJson('/api/v1/support/conversations', $data + ['guest_contact'=>['first_name'=>'Другое','email'=>'other@example.test']])->assertOk()->assertJsonPath('conversation.id', $id);
+        $this->assertSame('Имя', $row->fresh()->guest_contact['first_name']);
+        $this->getJson('/api/v1/support/conversations/'.$id.'/messages')->assertOk()->assertJsonMissingPath('conversation.guest_contact');
+        $legacy = app(Conversations::class)->start(null, $row->guest_digest, 'Прежнее обращение', (string)Str::uuid());
+        $this->assertNull($legacy->guest_contact);
+        $this->getJson('/api/v1/support/conversations/'.$legacy->id.'/messages')->assertOk()->assertJsonPath('data.0.body', 'Прежнее обращение');
+    }
+
+    public function test_buyer_uses_account_without_guest_contact_and_claim_minimizes_contact(): void
+    {
+        Http::preventStrayRequests(); Queue::fake();
+        $buyer = User::factory()->create(['email'=>'guest-claim@example.test']);
+        $init = $this->postJson('/api/v1/support/session')->assertOk()->json();
+        preg_match('/(\d+) \+ (\d+)/', $init['challenge']['question'], $numbers);
+        $this->withHeader('X-Support-CSRF', $init['csrf']);
+        $id = $this->postJson('/api/v1/support/conversations', ['body'=>'Тестовое обращение', 'nonce'=>(string)Str::uuid(), 'challenge_id'=>$init['challenge']['id'], 'answer'=>(int)$numbers[1]+(int)$numbers[2], 'guest_contact'=>['first_name'=>'Имя','last_name'=>'Фамилия','patronymic'=>'Отчество','email'=>$buyer->email]])->assertCreated()->json('conversation.id');
+        $row = SupportConversation::findOrFail($id);
+        $this->assertNull($row->owner_id);
+        $this->assertSame('Гость',$row->customerType());
+        $this->assertSame('Фамилия',$row->guest_contact['last_name']);
+        $this->assertSame('Отчество',$row->guest_contact['patronymic']);
+        $secret = session()->get('support_secret');
+        $csrf = session()->get('support_csrf');
+        $this->withToken($buyer->createToken('test')->plainTextToken);
+        $this->withSession(['support_secret'=>str_repeat('x',64)]);
+        $this->postJson('/api/v1/support/session')->assertOk();
+        $this->assertNull($row->fresh()->owner_id);
+        $this->withSession(['support_secret'=>$secret,'support_csrf'=>$csrf]);
+        $this->postJson('/api/v1/support/session')->assertOk();
+        $this->getJson('/api/v1/support/conversations/'.$id.'/messages')->assertOk();
+        $this->assertSame($buyer->id,$row->fresh()->owner_id);
+        $this->assertNull($row->fresh()->guest_contact);
+        $this->assertNull($row->messages()->sole()->sender_id);
+        $next = $this->postJson('/api/v1/support/conversations', ['body'=>'Новый вопрос покупателя','nonce'=>(string)Str::uuid()])->assertCreated()->json('conversation.id');
+        $this->assertSame('Покупатель',SupportConversation::findOrFail($next)->customerType());
+        $this->assertNull(SupportConversation::findOrFail($next)->guest_contact);
     }
 
     public function test_auth_customer_reply_in_inbox_and_foreign_conversation_denied(): void
@@ -129,7 +185,7 @@ class SupportChatTest extends TestCase
         $init = $this->postJson('/api/v1/support/session')->assertOk()->json();
         preg_match('/(\d+) \+ (\d+)/', $init['challenge']['question'], $numbers);
         $this->withHeader('X-Support-CSRF', $init['csrf']);
-        $id = $this->postJson('/api/v1/support/conversations', ['body'=>'Где товар?', 'nonce'=>(string)Str::uuid(), 'challenge_id'=>$init['challenge']['id'], 'answer'=>(int)$numbers[1]+(int)$numbers[2]])->assertCreated()->json('conversation.id');
+        $id = $this->postJson('/api/v1/support/conversations', ['body'=>'Где товар?', 'nonce'=>(string)Str::uuid(), 'challenge_id'=>$init['challenge']['id'], 'answer'=>(int)$numbers[1]+(int)$numbers[2], 'guest_contact'=>['first_name'=>'Тестовый гость','email'=>'guest-limit@example.test']])->assertCreated()->json('conversation.id');
         foreach (range(1,6) as $i) { $this->postJson('/api/v1/support/conversations/'.$id.'/messages', ['body'=>'Вопрос '.$i,'nonce'=>(string)Str::uuid()])->assertOk(); }
         $this->postJson('/api/v1/support/conversations/'.$id.'/messages', ['body'=>'Следующее сообщение','nonce'=>(string)Str::uuid()])->assertStatus(429)->assertHeader('Retry-After');
         $manager = $this->manager(); $other = $this->manager();
