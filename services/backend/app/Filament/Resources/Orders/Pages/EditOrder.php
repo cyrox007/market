@@ -49,6 +49,22 @@ class EditOrder extends EditRecord
             && $sberRefunds->canManuallyRefundSberbank($order, $latestPayment);
 
         return [
+            Action::make('fiscal_handover')->label('Подтвердить передачу покупателю')
+                ->visible(fn () => OrderResource::canEdit($order)
+                    && $order->fiscalReceipts()->where('kind', 'prepayment')->exists()
+                    && ! \Illuminate\Support\Facades\DB::table('fiscal_handover_events')->where('order_id', $order->id)->exists())
+                ->requiresConfirmation()
+                ->modalDescription('Подтвердите фактическую передачу всех позиций покупателю и выполнение всех включённых в расчёт услуг.')
+                ->action(function () use ($order): void {
+                    abort_unless(OrderResource::canEdit($order), 403);
+                    try {
+                        app(\App\Services\Fiscalization\Fiscalization::class)->handover($order, (int) auth()->id());
+                    } catch (\Illuminate\Validation\ValidationException $failure) {
+                        Notification::make()->title($failure->getMessage())->danger()->send();
+                        return;
+                    }
+                    Notification::make()->title('Передача покупателю зафиксирована')->success()->send();
+                }),
             Action::make('activity_audit')->label('Журнал действий')
                 ->visible(fn () => \App\Services\Audit\ActivityAudit::canView(auth()->user()))
                 ->url(fn () => \App\Filament\Resources\ActivityAudit\ActivityAuditResource::getUrl('index', ['filters' => ['order' => ['id' => $order->id]]])),

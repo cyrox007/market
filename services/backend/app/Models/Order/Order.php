@@ -269,6 +269,11 @@ class Order extends Model implements Payable
     /**
      * Логи шлюзов (оплата, доставка и т.д.) по этому заказу.
      */
+    public function fiscalReceipts(): HasMany
+    {
+        return $this->hasMany(\App\Models\Payment\FiscalReceipt::class);
+    }
+
     public function gatewayLogs(): HasMany
     {
         return $this->hasMany(GatewayLog::class)->orderByDesc('created_at');
