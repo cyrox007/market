@@ -86,6 +86,15 @@ jobs:
           set -o pipefail
           php tests/Manual/TelegramCatalogMysqlRace.php | tee /tmp/telegram-catalog-mysql.log
           grep -Fxq TELEGRAM_CATALOG_MYSQL_RACE_PASS /tmp/telegram-catalog-mysql.log
+      - name: Telegram checkout on isolated MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/TelegramSharedCheckoutTest.php tests/Feature/TelegramCheckoutDialogueTest.php
+          php artisan migrate:fresh --force
+          php artisan migrate:rollback --step=2 --force
+          php artisan migrate --force
+          set -o pipefail
+          php tests/Manual/TelegramCheckoutMysqlRace.php | tee /tmp/telegram-checkout-mysql.log
+          grep -Fxq TELEGRAM_CHECKOUT_MYSQL_RACE_PASS /tmp/telegram-checkout-mysql.log
       - name: Audit feature tests on MySQL
         run: vendor/bin/phpunit tests/Feature/Admin/ActivityAuditTest.php
       - name: Цены каталога и оформления заказа на MySQL

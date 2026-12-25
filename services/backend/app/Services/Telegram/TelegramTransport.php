@@ -67,6 +67,7 @@ final class TelegramTransport
             ['command' => 'search', 'description' => 'Поиск по названию или артикулу'],
             ['command' => 'region', 'description' => 'Выбрать регион'],
             ['command' => 'cart', 'description' => 'Моя корзина'],
+            ['command' => 'checkout', 'description' => 'Оформить заказ'],
         ];
     }
 
