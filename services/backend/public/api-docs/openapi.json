@@ -565,6 +565,11 @@
           "price": {
             "type": "number"
           },
+          "private_offer_id": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Идентификатор действующего закрытого предложения для именно этого SKU в текущем сессионном контексте. null для обычной цены; не токен и не хеш."
+          },
           "old_price": {
             "type": "number",
             "nullable": true
@@ -651,6 +656,11 @@
           },
           "price": {
             "type": "number"
+          },
+          "private_offer_id": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Идентификатор действующего закрытого предложения для именно этого SKU в текущем сессионном контексте. null для обычной цены; не токен и не хеш."
           },
           "old_price": {
             "type": "number",
@@ -1631,6 +1641,11 @@
               "private_link"
             ]
           },
+          "private_offer_id": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Идентификатор действующего закрытого предложения, сохранённого в этой строке корзины. null для обычной или утратившей доступ строки; не зависит от заголовка текущей страницы."
+          },
           "colors": {
             "type": "array",
             "items": {
@@ -2380,6 +2395,39 @@
           "subtotal": {
             "type": "number",
             "description": "Стоимость выбранных товаров по региональным правилам, рубли"
+          },
+          "pricing_signature": {
+            "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Непрозрачный идентификатор актуальных ценовых строк для подтверждения заказа."
+          },
+          "cart_composition_signature": {
+            "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Непрозрачный идентификатор полного состава серверной корзины, включая предложения и комплекты, без цены. При несовпадении нужно обновить корзину и повторить расчёт."
+          },
+          "priced_cart_items": {
+            "type": "array", "description": "При расчёте серверной корзины — актуальные суммы отдельных строк, включая независимые персональные/обычные цены одного SKU.",
+            "items": {"type": "object", "properties": {"id":{"type":"integer"}, "product_id":{"type":"integer"}, "private_offer_id":{"type":"integer","nullable":true}, "quantity":{"type":"integer"}, "price":{"type":"number"}, "total":{"type":"number"}}}
+          },
+          "priced_components": {
+            "type": "array",
+            "description": "При прямом оформлении: актуальные цены физического SKU или распределённых компонентов комплекта. Сумма total равна subtotal; услуги доставки не включены. Не содержит внутреннего ценового снимка, токена или хеша.",
+            "items": {
+              "type": "object",
+              "required": ["product_id", "sku", "name", "quantity", "unit_price", "total", "price_allocations"],
+              "properties": {
+                "product_id": { "type": "integer" },
+                "sku": { "type": "string" },
+                "name": { "type": "string" },
+                "quantity": { "type": "integer", "minimum": 1 },
+                "unit_price": { "type": "number", "description": "Средняя цена единицы; для точного распределения по копейкам использовать price_allocations" },
+                "total": { "type": "number" },
+                "price_allocations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": { "quantity": { "type": "integer" }, "unit_price": { "type": "number" } }
+                  }
+                }
+              }
+            }
           },
           "estimate": {
             "type": "boolean",
@@ -6434,6 +6482,8 @@
                       "type": "number",
                       "description": "Фактическая сумма товаров после ценовых правил; стоимость доставки/услуг не включена"
                     },
+                    "pricing_signature": {"type":"string","nullable":true,"pattern":"^[0-9a-f]{64}$","description":"Непрозрачный идентификатор актуальных ценовых строк; null для пустой или недоступной корзины."},
+                    "cart_composition_signature": {"type":"string","nullable":true,"pattern":"^[0-9a-f]{64}$","description":"Идентификатор состава корзины, независимо от распределения цен по копейкам; null для пустой или недоступной корзины."},
                     "item_count": {
                       "type": "integer"
                     },
@@ -7147,7 +7197,7 @@
       "post": {
         "operationId": "createOrder",
         "summary": "Создать заказ",
-        "description": "Доступен БЕЗ аутентификации (только сессия). Позиции и subtotal берутся из серверной корзины, не из тела запроса. Проверяет остатки. Возможна авторегистрация нового пользователя или login существующего по contact_email (без пароля). Статус: AWAITING_PAYMENT для онлайн-оплаты, иначе ACCEPTED.\nДля нового самовывоза передайте delivery_type=pickup, warehouse_id и store_id (если точка магазина) из shipping/quote.pickup. Сервер повторно проверяет точку/остатки и резервирует выбранный склад. При складской доставке передайте directory_external_id здания, warehouse_id при явном выборе и услуги; цены пересчитывает сервер.\nДля продаваемого комплекта: items содержит реальные физические SKU, bundle_id/primary_sku_id/bundle_quantity идентифицируют виртуальное предложение. Состав проверяется повторно. При разных складах резерв/списание выполняется для каждого SKU из собственного источника, а fulfillment_snapshot сохраняет warehouse_allocations. Мультискладская доставка доступна без сборки/подъёма/прочих услуг; самовывоз требует единую точку. Срок и конкретное время доставки не бронируются: поля delivery_date и delivery_time запрещены. Клиентские цены доставки и сборки запрещены. При изменении expected_subtotal ответ 409.",
+        "description": "Доступен БЕЗ аутентификации (только сессия). Позиции и subtotal берутся из серверной корзины, не из тела запроса. Проверяет остатки. Возможна авторегистрация нового пользователя или login существующего по contact_email (без пароля). Статус: AWAITING_PAYMENT для онлайн-оплаты, иначе ACCEPTED.\nДля нового самовывоза передайте delivery_type=pickup, warehouse_id и store_id (если точка магазина) из shipping/quote.pickup. Сервер повторно проверяет точку/остатки и резервирует выбранный склад. При складской доставке передайте directory_external_id здания, warehouse_id при явном выборе и услуги; цены пересчитывает сервер.\nДля продаваемого комплекта: items содержит реальные физические SKU, bundle_id/primary_sku_id/bundle_quantity идентифицируют виртуальное предложение. Состав проверяется повторно. При разных складах резерв/списание выполняется для каждого SKU из собственного источника, а fulfillment_snapshot сохраняет warehouse_allocations. Мультискладская доставка доступна без сборки/подъёма/прочих услуг; самовывоз требует единую точку. Срок и конкретное время доставки не бронируются: поля delivery_date и delivery_time запрещены. Клиентские цены доставки и сборки запрещены. При изменении expected_subtotal, expected_pricing_signature или expected_fulfillment_cost ответ 409 price_changed и требуется новый расчёт.",
         "tags": [
           "Orders"
         ],
@@ -7296,6 +7346,12 @@
                     "minimum": 1,
                     "maximum": 1000,
                     "description": "Количество комплектов, обязательно при bundle_id"
+                  },
+                  "expected_pricing_signature": {
+                    "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Подтверждённый идентификатор актуальных ценовых строк, из расчёта сервера. Не является разрешением на персональную цену."
+                  },
+                  "expected_fulfillment_cost": {
+                    "type": "number", "minimum": 0, "description": "Подтверждённая стоимость доставки и дополнительных услуг. При изменении цены или услуг вернуть 409 price_changed и запрашивать подтверждение нового расчёта."
                   },
                   "expected_subtotal": {
                     "type": "number",
@@ -10463,7 +10519,7 @@
         },
         "responses": {
           "200": {
-            "description": "Подготовка оформления. В ответ включены colors выбранного SKU; для комплектов priced_components[].colors. items[] остаётся массивом физических SKU и количеств.",
+            "description": "Подготовка оформления. В ответ включается pricing_signature для подтверждения актуального расчёта, colors выбранного SKU; для комплектов priced_components[].colors. items[] остаётся массивом физических SKU и количеств.",
             "content": {
               "application/json": {
                 "example": {
