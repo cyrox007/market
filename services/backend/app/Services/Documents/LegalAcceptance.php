@@ -50,11 +50,14 @@ final class LegalAcceptance
             return $existing;
         }
 
-        $version = SiteDocument::query()->whereKey($documentId)->lockForUpdate()->first();
+        // Never manufacture evidence for a previously existing subject.
+        if (! $subject->wasRecentlyCreated) { $this->reject(); }
+
+        $version = SiteDocument::query()->whereKey($documentId)->exists() ? DocumentRevisions::lockRevision($documentId) : null;
         if (! $version || ! $version->sealed || ! $version->is_published || ! $version->published_at
             || $version->document_kind !== $purpose || $version->current_key !== 'legal:'.$purpose
             || ! $version->category?->is_published || ! filled($version->body)
-            || ! $version->content_sha256 || ! hash_equals($version->content_sha256, $sha256)) {
+            || ! DocumentRevisions::matchesContentHash($version) || ! hash_equals($version->content_sha256, $sha256)) {
             $this->reject();
         }
 

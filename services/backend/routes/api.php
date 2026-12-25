@@ -152,7 +152,7 @@ Route::prefix('v1')->group(function () {
     Route::get('/documents/{document}/view', [\App\Http\Controllers\Api\DocumentsController::class, 'view'])->whereNumber('document');
     Route::get('/documents/{document}/download', [\App\Http\Controllers\Api\DocumentsController::class, 'download'])->whereNumber('document');
     Route::get('/documents/{document}/revision', [\App\Http\Controllers\Api\DocumentsController::class, 'revision'])->whereNumber('document');
-    Route::get('/documents/products/{product}/conformity', [\App\Http\Controllers\Api\DocumentsController::class, 'conformity'])->whereNumber('product');
+    Route::get('/documents/products/{documentProductId}/conformity', [\App\Http\Controllers\Api\DocumentsController::class, 'conformity'])->whereNumber('documentProductId');
 
     // Newsletter (public)
     Route::prefix('newsletter')->group(function () {

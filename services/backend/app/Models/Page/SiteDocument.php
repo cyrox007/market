@@ -74,6 +74,9 @@ class SiteDocument extends Model implements HasMedia
     /** Only the approved publication service calls this method inside its transaction. */
     public function writeLifecycle(array $attributes): void
     {
+        if ($this->sealed && array_diff(array_keys($attributes), ['is_published', 'current_key', 'archived_at'])) {
+            throw ValidationException::withMessages(['document' => 'Содержимое опубликованной редакции неизменно.']);
+        }
         $this->lifecycleWrite = true;
         try {
             $this->forceFill($attributes)->saveOrFail();

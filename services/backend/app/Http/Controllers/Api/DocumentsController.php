@@ -39,16 +39,23 @@ class DocumentsController extends Controller
 
     private function available(SiteDocument $document): bool
     {
-        return $document->file() !== null || ($document->sealed && $document->published_at && $document->isLegal() && filled($document->body));
+        return $this->publicFile($document) !== null || ($document->sealed && $document->published_at && $document->isLegal() && filled($document->body));
+    }
+
+    private function publicFile(SiteDocument $document): ?\Spatie\MediaLibrary\MediaCollections\Models\Media
+    {
+        $file = $document->file();
+        return $file && $file->disk === 'local' && in_array($file->mime_type, SiteDocument::MIME_TYPES, true)
+            && Storage::disk('local')->exists($file->getPathRelativeToRoot()) ? $file : null;
     }
 
     private function summary(SiteDocument $document): array
     {
-        $file = $document->file();
+        $file = $this->publicFile($document);
         return [
             'id' => $document->id, 'name' => $document->title,
             'format' => $file ? strtoupper(pathinfo($file->file_name, PATHINFO_EXTENSION)) : 'Текст',
-            'size_bytes' => $file?->size ?? 0, 'can_preview' => $document->canPreview(),
+            'size_bytes' => $file?->size ?? 0, 'can_preview' => $file !== null && $document->canPreview(),
             'has_file' => $file !== null,
             'has_body' => $document->sealed && $document->published_at !== null && $document->isLegal() && filled($document->body),
             'revision' => $document->revision, 'published_at' => $document->published_at?->toISOString(),
@@ -67,25 +74,26 @@ class DocumentsController extends Controller
     {
         $this->assertPublic($document);
         abort_unless($document->isLegal() && $document->sealed && $document->published_at
-            && filled($document->body) && filled($document->content_sha256), 404);
+            && filled($document->body) && DocumentRevisions::matchesContentHash($document), 404);
         return response()->json(['document' => [
             ...$this->summary($document), 'body' => $document->body, 'content_sha256' => $document->content_sha256,
         ]])->header('Cache-Control', 'no-store');
     }
 
     /** A precise SKU/product link, never an inferred manufacturer-wide certificate. */
-    public function conformity(int $product): JsonResponse
+    public function conformity(int $documentProductId): JsonResponse
     {
-        $record = Product::query()->whereKey($product)->where('state', 'active')->firstOrFail();
+        $record = Product::query()->whereKey($documentProductId)->where('state', 'active')->firstOrFail();
         if ($record->parent_product_id) {
             abort_unless(Product::query()->whereKey($record->parent_product_id)->where('state', 'active')->exists(), 404);
         }
         $documents = SiteDocument::query()->whereIn('document_kind', SiteDocument::CONFORMITY_KINDS)
             ->where('sealed', true)->where('is_published', true)->whereNotNull('current_key')
-            ->whereJsonContains('applicable_product_ids', $product)
+            ->whereJsonContains('applicable_product_ids', $documentProductId)
             ->whereHas('category', fn ($query) => $query->where('is_published', true))
             ->with('media')->orderBy('sort_order')->orderBy('id')->get()
             ->filter(fn (SiteDocument $document) => $this->available($document)
+                && DocumentRevisions::matchesContentHash($document)
                 && DocumentRevisions::isRegistryRecord($document->registry_url ?? '', $document->document_kind))
             ->map(fn (SiteDocument $document) => $this->summary($document))->values();
         return response()->json(['documents' => $documents])->header('Cache-Control', 'no-store');

@@ -3,10 +3,10 @@ import { api } from '../../../lib/api';
 
 /** Only explicitly linked, published records for the exact selected product. */
 export default function ConformityDocuments({ productId }: { productId: number | null }) {
-  const { data } = useSWR(productId === null ? null : ['conformity-documents', productId],
+  const { data, error, isValidating } = useSWR(productId === null ? null : ['conformity-documents', productId],
     () => api.documents.conformity(productId!), { shouldRetryOnError: false, revalidateOnMount: true });
   const documents = data?.documents ?? [];
-  if (!documents.length) return null;
+  if (error || isValidating || !documents.length) return null;
   return (
     <section aria-label="Документы о соответствии" className="my-6 rounded-card border border-surface-border p-4">
       <h2 className="font-bold text-20">Документы о соответствии</h2>

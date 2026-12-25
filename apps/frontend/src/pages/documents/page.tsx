@@ -6,6 +6,8 @@ import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
 import { api, type PublicDocumentFile } from '../../lib/api';
 import { Link } from 'react-router-dom';
+import { usePublicContact } from '../../hooks/usePublicContact';
+import { resolvePublicContact } from '../../lib/public-contact';
 import {
   Award,
   BookOpen,
@@ -103,6 +105,8 @@ export default function Documents() {
     shouldRetryOnError: false,
   });
   const page = data?.page;
+  const { contact } = usePublicContact();
+  const publicContact = resolvePublicContact(contact);
   usePageSeo(page?.seo ?? {
     title: buildTitle('Документы'),
     description: 'Документы интернет-магазина Светофор-Мебель.',
@@ -193,24 +197,24 @@ export default function Documents() {
               )}
             </div>
           )}
-          {page.email && (
+          {publicContact.email && (
             <div className="bg-yellow-50 rounded-card p-8 text-center">
               <div className="w-16 h-16 bg-yellow-600 rounded-full flex items-center justify-center mx-auto mb-4">
                 <Mail className="size-[1em] text-3xl text-white" />
               </div>
               <h3 className="text-xl font-bold mb-2">Email</h3>
               <p className="text-ink-secondary mb-4">Отправьте запрос на почту</p>
-              <a href={`mailto:${page.email}`} className="text-yellow-600 font-medium hover:underline break-words">{page.email}</a>
+              <a href={`mailto:${publicContact.email}`} className="text-yellow-600 font-medium hover:underline break-words">{publicContact.email}</a>
             </div>
           )}
-          {page.phone && (
+          {publicContact.phone && publicContact.phoneHref && (
             <div className="bg-green-50 rounded-card p-8 text-center">
               <div className="w-16 h-16 bg-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
                 <Phone className="size-[1em] text-3xl text-white" />
               </div>
               <h3 className="text-xl font-bold mb-2">Телефон</h3>
               <p className="text-ink-secondary mb-4">Позвоните нам</p>
-              <a href={`tel:${page.phone.replace(/[^+\d]/g, '')}`} className="text-green-600 font-medium hover:underline">{page.phone}</a>
+              <a href={publicContact.phoneHref} className="text-green-600 font-medium hover:underline">{publicContact.phone}</a>
             </div>
           )}
         </div>

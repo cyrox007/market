@@ -4,7 +4,6 @@ namespace App\Services\Documents;
 
 use App\Models\Page\DocumentCategory;
 use App\Models\Page\SiteDocument;
-use App\Models\Product\Product;
 use App\Models\Settings\ContactSettings;
 use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -21,7 +20,7 @@ final class DocumentRevisions
         Gate::forUser($actor)->authorize('create', SiteDocument::class);
 
         return DB::transaction(function () use ($document): SiteDocument {
-            $row = SiteDocument::query()->lockForUpdate()->findOrFail($document->id);
+            $row = self::lockRevision($document->id);
             if (! $row->sealed || blank($row->series_key)) {
                 $this->reject('Новая редакция создаётся из сохранённой опубликованной версии.');
             }
@@ -41,8 +40,7 @@ final class DocumentRevisions
         Gate::forUser($actor)->authorize('update', $document);
         try {
             return DB::transaction(function () use ($document, $actor): SiteDocument {
-                $row = SiteDocument::query()->lockForUpdate()->findOrFail($document->id);
-                DocumentCategory::query()->lockForUpdate()->findOrFail($row->document_category_id);
+                $row = self::lockRevision($document->id);
                 if ($row->sealed || $row->is_published) {
                     $this->reject('Редакция уже была опубликована; создайте новую.');
                 }
@@ -69,24 +67,14 @@ final class DocumentRevisions
                     $row->applicable_product_ids = array_values(array_map('intval', $row->applicable_product_ids));
                 }
                 $snapshot = $row->isLegal() ? $this->organizationSnapshot() : null;
-                $metadata = [
-                    'title' => $row->title, 'kind' => $row->document_kind, 'body' => $row->body,
-                    'file_sha256' => $fileHash, 'organization' => $snapshot,
-                    'registration_number' => $row->registration_number, 'registry_url' => $row->registry_url,
-                    'valid_from' => $row->valid_from?->toDateString(), 'valid_until' => $row->valid_until?->toDateString(),
-                    'applicable_product_ids' => $row->applicable_product_ids,
-                ];
                 $row->writeLifecycle([
                     'series_key' => $key, 'revision' => ($latest?->revision ?? 0) + 1,
                     'is_published' => true, 'sealed' => true, 'current_key' => $key,
                     'published_at' => now(), 'published_by' => $actor->id, 'archived_at' => null,
                     'sealed_media_id' => $file?->id, 'file_sha256' => $fileHash,
                     'organization_snapshot' => $snapshot,
-                    'content_sha256' => hash('sha256', json_encode($metadata, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
+                    'content_sha256' => self::calculateContentHash($row, $snapshot, $fileHash),
                 ]);
-                if ($row->isConformity()) {
-                    DB::afterCommit(fn () => Product::flushAllProductCaches());
-                }
                 return $row;
             }, 3);
         } catch (UniqueConstraintViolationException) {
@@ -98,13 +86,24 @@ final class DocumentRevisions
     {
         Gate::forUser($actor)->authorize('update', $document);
         DB::transaction(function () use ($document): void {
-            $row = SiteDocument::query()->lockForUpdate()->findOrFail($document->id);
+            $row = self::lockRevision($document->id);
             if (! $row->sealed || ! $row->is_published) {
                 $this->reject('Нет опубликованной редакции.');
             }
             $row->writeLifecycle(['is_published' => false, 'current_key' => null, 'archived_at' => $row->archived_at ?? now()]);
-            if ($row->isConformity()) { DB::afterCommit(fn () => Product::flushAllProductCaches()); }
         });
+    }
+
+    /** Shared lock order: category first, then its document row. */
+    public static function lockRevision(int $id): SiteDocument
+    {
+        $candidate = SiteDocument::query()->findOrFail($id);
+        DocumentCategory::query()->lockForUpdate()->findOrFail($candidate->document_category_id);
+        $locked = SiteDocument::query()->lockForUpdate()->findOrFail($id);
+        if ($candidate->document_category_id !== $locked->document_category_id) {
+            throw ValidationException::withMessages(['document' => 'Раздел документа изменён. Повторите операцию.']);
+        }
+        return $locked;
     }
 
     public static function hashPrivateFile(SiteDocument $document): ?string
@@ -115,7 +114,7 @@ final class DocumentRevisions
         }
         $disk = Storage::disk('local');
         $path = $file->getPathRelativeToRoot();
-        if (! $disk->exists($path)) {
+        if (! $disk->exists($path) || $disk->size($path) > 10 * 1024 * 1024) {
             return null;
         }
         $stream = $disk->readStream($path);
@@ -137,7 +136,7 @@ final class DocumentRevisions
         $parts = parse_url($url);
         if (! is_array($parts) || ($parts['scheme'] ?? '') !== 'https'
             || strtolower($parts['host'] ?? '') !== 'pub.fsa.gov.ru'
-            || isset($parts['user'], $parts['pass']) || isset($parts['user']) || isset($parts['port'])
+            || isset($parts['user']) || isset($parts['pass']) || isset($parts['port'])
             || isset($parts['query']) || isset($parts['fragment'])) {
             return false;
         }
@@ -155,6 +154,9 @@ final class DocumentRevisions
         if ($row->isLegal() && blank($row->body)) {
             $this->reject('Укажите согласованный текст редакции. Файл без текста не является редакцией для акцепта.');
         }
+        if (! $row->isLegal() && filled($row->body)) {
+            $this->reject('Текст юридической редакции предусмотрен только для юридического документа.');
+        }
         if ($row->isConformity()) {
             Validator::make([
                 'registration_number' => $row->registration_number, 'registry_url' => $row->registry_url,
@@ -163,29 +165,44 @@ final class DocumentRevisions
             ], [
                 'registration_number' => ['required', 'string', 'max:120'],
                 'registry_url' => ['required', 'string', 'max:1024'],
-                'valid_from' => ['nullable', 'date'], 'valid_until' => ['nullable', 'date', 'after_or_equal:valid_from'],
+                'valid_from' => ['nullable', 'date'], 'valid_until' => ['nullable', 'date', ...($row->valid_from ? ['after_or_equal:valid_from'] : [])],
                 'products' => ['required', 'array', 'min:1', 'max:200'],
                 'products.*' => ['required', 'integer', 'distinct', 'exists:products,id'],
             ])->validate();
             if (! self::isRegistryRecord($row->registry_url, $row->document_kind)) {
                 $this->reject('Укажите ссылку HTTPS на конкретную запись официального реестра Росаккредитации.');
             }
-        } elseif ($row->applicable_product_ids || filled($row->registry_url) || filled($row->registration_number)) {
+        } elseif ($row->applicable_product_ids || filled($row->registry_url) || filled($row->registration_number) || $row->valid_from || $row->valid_until) {
             $this->reject('Реквизиты реестра относятся только к сертификату или декларации.');
         }
     }
 
+    public static function matchesContentHash(SiteDocument $document): bool
+    {
+        return filled($document->content_sha256) && hash_equals(
+            $document->content_sha256,
+            self::calculateContentHash($document, $document->organization_snapshot, $document->file_sha256),
+        );
+    }
+
+    private static function calculateContentHash(SiteDocument $row, ?array $snapshot, ?string $fileHash): string
+    {
+        // MySQL JSON may reorder object keys. The evidence hash is canonical.
+        if ($snapshot !== null) { ksort($snapshot); }
+        $metadata = [
+            'title' => $row->title, 'kind' => $row->document_kind, 'body' => $row->body,
+            'file_sha256' => $fileHash, 'organization' => $snapshot,
+            'registration_number' => $row->registration_number, 'registry_url' => $row->registry_url,
+            'valid_from' => $row->valid_from?->toDateString(), 'valid_until' => $row->valid_until?->toDateString(),
+            'applicable_product_ids' => $row->applicable_product_ids,
+        ];
+        return hash('sha256', json_encode($metadata, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+
     private function organizationSnapshot(): array
     {
-        $settings = ContactSettings::query()->find(1);
-        // Actual agreed text is stored verbatim; snapshot contains only public
-        // organization values, never payment credentials or private contacts.
-        if (! $settings) { return []; }
-        // L01 provides the shared accessor; during the independent local patch
-        // test the legacy base has only company_name.
-        return method_exists($settings, 'publicOrganization')
-            ? ['company_name' => $settings->company_name, ...$settings->publicOrganization()]
-            : ['company_name' => $settings->company_name];
+        $settings = ContactSettings::getInstance();
+        return ['company_name' => $settings->company_name, ...$settings->publicOrganization()];
     }
 
     private function reject(string $message): never
