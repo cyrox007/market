@@ -3,7 +3,7 @@ import { ShieldCheck, FileText, HeartHandshake } from 'lucide-react';
 import InfoPage from '../../components/layout/InfoPage';
 import Button from '../../components/ui/primitives/Button';
 import ClaimsContact from '../../components/support/ClaimsContact';
-import { supportTopicUrl } from '../../components/support/service-topics';
+import { SupportTopicAction } from '../../components/support/SupportLauncher';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
 
@@ -21,7 +21,7 @@ export default function Guarantee() {
             <h2 className={headingClass}>Гарантийные условия для вашего заказа</h2>
             <p className="mt-2 text-16 leading-relaxed text-ink-secondary">Срок гарантии зависит от конкретного товара и изготовителя. Гарантийные условия не заменяют права покупателя, установленные законодательством.</p>
           </div>
-          <Button to={supportTopicUrl('warranty')} size="sm" className="max-vsm:w-full">Обратиться по гарантии</Button>
+          <SupportTopicAction topic="warranty" className="max-vsm:w-full">Обратиться по гарантии</SupportTopicAction>
         </section>
         <section className="space-y-4" aria-labelledby="guarantee-information">
           <h2 id="guarantee-information" className={headingClass}>Что важно знать</h2>
@@ -51,7 +51,7 @@ export default function Guarantee() {
             <li>Обратитесь в центральную службу. Можно обратиться без входа в аккаунт. Укажите своё требование: ремонт, замену, уменьшение цены или возврат денег в предусмотренных законом случаях.</li>
             <li>Менеджер уточнит дальнейшие действия и при необходимости организует проверку качества. Доставку крупногабаритного товара и товара весом более 5 кг с недостатком организует продавец за свой счёт.</li>
           </ol>
-          <Button to={supportTopicUrl('manufacturing-defect')} size="sm">Обратиться по качеству</Button>
+          <SupportTopicAction topic="manufacturing-defect">Обратиться по качеству</SupportTopicAction>
         </section>
         <ClaimsContact />
         <nav className="flex flex-wrap gap-3 border-t border-surface-border pt-5" aria-label="Полезные разделы">

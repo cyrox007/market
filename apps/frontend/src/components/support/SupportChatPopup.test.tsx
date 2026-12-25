@@ -4,17 +4,20 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { api } from '../../lib/api';
 import SupportChatPopup from './SupportChatPopup';
-import { SupportLauncher, SupportLauncherContext } from './SupportLauncher';
+import { SupportLauncher, SupportLauncherContext, SupportTopicAction } from './SupportLauncher';
+import type { ServiceTopic } from './service-topics';
 vi.mock('../../hooks/useMediaQuery', () => ({ useMediaMatch: () => false }));
-vi.mock('../../hooks/useAuth', () => ({ useAuth: () => ({ user: null, isLoading: false }) }));
-vi.mock('../../lib/api', () => ({ api: { support: { session: vi.fn(), list: vi.fn() } } }));
+const auth = vi.hoisted(() => ({ user: null as null | {id: number; name: string} }));
+vi.mock('../../hooks/useAuth', () => ({ useAuth: () => ({ user: auth.user, isLoading: false }) }));
+vi.mock('../../lib/api', () => ({ api: { support: { session: vi.fn(), list: vi.fn(), start: vi.fn(), messages: vi.fn(), read: vi.fn(), poll: vi.fn() }, orders: { listCompact: vi.fn() } } }));
 function Host() {
   const [open, setOpen] = useState(false);
   const [city, setCity] = useState(false);
-  return <SupportLauncherContext.Provider value={() => setOpen(true)}><SupportLauncher>Написать менеджеру</SupportLauncher><p>Карточка товара</p><button onClick={() => setCity(true)}>Выберите город</button>{city && <div role="dialog" aria-modal="true" aria-label="Город"><button onClick={() => setCity(false)}>Закрыть город</button></div>}<SupportChatPopup open={open} onClose={() => setOpen(false)} /></SupportLauncherContext.Provider>;
+  const [request, setRequest] = useState<{topic: ServiceTopic; key: number} | null>(null);
+  return <SupportLauncherContext.Provider value={topic => { setRequest(old => topic ? { topic, key: (old?.key ?? 0) + 1 } : null); setOpen(true); }}><SupportLauncher>Написать менеджеру</SupportLauncher><SupportTopicAction topic="warranty">По гарантии</SupportTopicAction><SupportTopicAction topic="quality-return">По возврату</SupportTopicAction><p>Карточка товара</p><button onClick={() => setCity(true)}>Выберите город</button>{city && <div role="dialog" aria-modal="true" aria-label="Город"><button onClick={() => setCity(false)}>Закрыть город</button></div>}<SupportChatPopup open={open} topicRequest={request} onClose={() => { setOpen(false); setRequest(null); }} /></SupportLauncherContext.Provider>;
 }
 afterEach(cleanup);
-beforeEach(() => { vi.resetAllMocks(); vi.mocked(api.support.session).mockResolvedValue({ csrf: 'synthetic', authenticated: false, challenge: null }); vi.mocked(api.support.list).mockResolvedValue({ data: [], next_before: null }); });
+beforeEach(() => { auth.user = null; vi.resetAllMocks(); vi.mocked(api.support.session).mockResolvedValue({ csrf: 'synthetic', authenticated: false, challenge: null }); vi.mocked(api.support.list).mockResolvedValue({ data: [], next_before: null }); });
 it('opens only on demand, keeps the storefront and draft, Escape closes and returns focus', async () => {
   render(<MemoryRouter><Host /></MemoryRouter>);
   const launcher = screen.getByRole('button', { name: 'Написать менеджеру' }); launcher.focus();
@@ -43,4 +46,57 @@ it('defers chat while the city dialog has priority and resumes the same draft', 
   screen.getByLabelText('Сообщение').focus(); fireEvent.keyDown(document, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(screen.getByRole('button', { name: 'Написать менеджеру' })).toHaveFocus();
+});
+
+const historyRow = { id: '9', state: 'closed' as const, unread: false, updated_at: '2026-12-25T12:00:00Z' };
+const startedRow = { ...historyRow, id: '22' };
+it('service topic opens a new guest draft in the same popup, not recent history, and close restores normal draft', async () => {
+  render(<MemoryRouter initialEntries={['/guarantee']}><Host /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', {name:'Написать менеджеру'}));
+  fireEvent.change(await screen.findByLabelText('Сообщение'), {target:{value:'Обычный черновик'}});
+  fireEvent.click(screen.getByRole('button', {name:'Свернуть чат'}));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  vi.mocked(api.support.list).mockResolvedValue({data:[historyRow],next_before:null});
+  fireEvent.click(screen.getByRole('button', {name:'По гарантии'}));
+  expect(await screen.findByLabelText('Тема обращения')).toHaveTextContent('Гарантийное обращение');
+  expect(await screen.findByLabelText('Сообщение')).toHaveValue('');
+  expect(screen.getByLabelText('Имя')).toBeInTheDocument();
+  expect(api.support.messages).not.toHaveBeenCalled();
+  expect(api.orders.listCompact).not.toHaveBeenCalled();
+  expect(api.support.start).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Сообщение'), {target:{value:'Тематический черновик'}});
+  fireEvent.click(screen.getByRole('button', {name:'Свернуть чат'}));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', {name:'Написать менеджеру'}));
+  expect(await screen.findByLabelText('Сообщение')).toHaveValue('Обычный черновик');
+  expect(screen.queryByLabelText('Тема обращения')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name:'Свернуть чат'}));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', {name:'По возврату'}));
+  expect(await screen.findByLabelText('Тема обращения')).toHaveTextContent('Возврат товара надлежащего качества');
+  expect(await screen.findByLabelText('Сообщение')).toHaveValue('');
+  expect(api.support.start).not.toHaveBeenCalled();
+});
+
+it('buyer explicitly selects own order and sends one contextual start; no older dialog selected', async () => {
+  auth.user = {id: 7, name:'Тестовый покупатель'};
+  vi.mocked(api.support.session).mockResolvedValue({csrf:'synthetic',authenticated:true,challenge:null});
+  vi.mocked(api.support.list).mockResolvedValue({data:[historyRow],next_before:null});
+  vi.mocked(api.orders.listCompact).mockResolvedValue({data:[{id:71,number:'TEST-71'}],meta:{current_page:1,last_page:1,per_page:10,total:1},links:{first:'',last:'',prev:null,next:null}} as Awaited<ReturnType<typeof api.orders.listCompact>>);
+  vi.mocked(api.support.start).mockResolvedValue({conversation:startedRow});
+  vi.mocked(api.support.messages).mockResolvedValue({conversation:startedRow,data:[],next_before:null});
+  render(<MemoryRouter initialEntries={['/guarantee']}><Host /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button',{name:'По гарантии'}));
+  expect(await screen.findByLabelText('Тема обращения')).toHaveTextContent('Гарантийное обращение');
+  expect(screen.queryByLabelText('Имя')).not.toBeInTheDocument();
+  await screen.findByRole('option',{name:'№TEST-71'});
+  fireEvent.change(screen.getByLabelText('Выбрать из моих заказов'),{target:{value:'71'}});
+  fireEvent.change(screen.getByLabelText('Сообщение'),{target:{value:'Тестовый вопрос'}});
+  expect(api.support.messages).not.toHaveBeenCalled();
+  expect(api.support.start).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Отправить'}));
+  await screen.findByRole('heading',{name:'Обращение №22 · Закрыто'});
+  expect(api.support.start).toHaveBeenCalledTimes(1);
+  expect(api.support.start).toHaveBeenCalledWith('synthetic', {body:'Тема: Гарантийное обращение\nЗаказ №TEST-71\n\nТестовый вопрос', nonce:expect.any(String)},expect.any(AbortSignal));
+  expect(api.support.messages).toHaveBeenCalledWith('22',null,expect.any(AbortSignal));
 });

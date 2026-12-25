@@ -3,7 +3,8 @@ import { PackageCheck, ShoppingBag, PackageX, ShieldCheck, FileText, Truck, Cloc
 import InfoPage from '../../components/layout/InfoPage';
 import Button from '../../components/ui/primitives/Button';
 import ClaimsContact from '../../components/support/ClaimsContact';
-import { supportTopicUrl, type ServiceTopic } from '../../components/support/service-topics';
+import type { ServiceTopic } from '../../components/support/service-topics';
+import { SupportTopicAction } from '../../components/support/SupportLauncher';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
 
@@ -37,7 +38,7 @@ export default function Returns() {
             <h2 id="return-term" className={headingClass}>30 дней на возврат качественного товара</h2>
             <p className="mt-2 text-16 leading-relaxed text-ink-secondary">Для дистанционных покупок действует дополнительный срок возврата, установленный магазином. Он не ограничивает права покупателя по закону. Возврат интернет-заказа организует центральная служба.</p>
           </div>
-          <Button to={supportTopicUrl('quality-return')} size="sm" className="max-vsm:w-full">Обратиться по возврату</Button>
+          <SupportTopicAction topic="quality-return" className="max-vsm:w-full">Обратиться по возврату</SupportTopicAction>
         </section>
 
         <section className="space-y-4" aria-labelledby="return-scenarios">
@@ -48,7 +49,7 @@ export default function Returns() {
                 <Icon className="size-8 text-brand-green" aria-hidden="true" />
                 <h3 className="text-18 font-semibold">{title}</h3>
                 <p className="flex-1 text-14 leading-relaxed text-ink-secondary">{text}</p>
-                <Link to={supportTopicUrl(topic)} aria-label={'Открыть обращение: ' + title} className="font-medium text-brand-green underline-offset-2 hover:underline focus-visible:underline">Открыть обращение <span aria-hidden="true">→</span></Link>
+                <SupportTopicAction inline topic={topic} label={'Открыть обращение: ' + title} className="text-left font-medium text-brand-green underline-offset-2 hover:underline focus-visible:underline">Открыть обращение <span aria-hidden="true">→</span></SupportTopicAction>
               </article>
             ))}
           </div>
@@ -58,7 +59,7 @@ export default function Returns() {
           <article className={cardClass + ' space-y-3'}>
             <h2 className={headingClass}>Если заказ ещё не получен</h2>
             <p>От товара, заказанного на сайте, можно отказаться в любое время до его передачи. Откройте заказ в разделе <Link to="/orders" className={linkClass}>«Мои заказы»</Link>.</p>
-            <p>Если доступна кнопка «Отменить заказ», воспользуйтесь ей. Если доступна кнопка «Подать заявку на отмену», отправьте заявку менеджеру. Если этих кнопок нет или заказ оформлен без входа, <Link to={supportTopicUrl('cancel-order')} className={linkClass}>свяжитесь с менеджером</Link>.</p>
+            <p>Если доступна кнопка «Отменить заказ», воспользуйтесь ей. Если доступна кнопка «Подать заявку на отмену», отправьте заявку менеджеру. Если этих кнопок нет или заказ оформлен без входа, <SupportTopicAction inline topic="cancel-order" className={linkClass}>свяжитесь с менеджером</SupportTopicAction>.</p>
             <p>Если заказ уже оплачен, статус возврата появится в карточке заказа после регистрации возврата. Зачисление может занять дополнительное время.</p>
           </article>
           <article className={cardClass + ' space-y-3'}>

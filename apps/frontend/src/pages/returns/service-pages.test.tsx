@@ -1,9 +1,10 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ContactInfo } from '../../lib/api';
 import Returns from './page';
 import Guarantee from '../guarantee/page';
+import { SupportLauncherContext } from '../../components/support/SupportLauncher';
 
 vi.mock('../../hooks/usePageSeo', () => ({ usePageSeo: vi.fn() }));
 const state = vi.hoisted(() => ({ contact: null as ContactInfo | null }));
@@ -44,4 +45,15 @@ it('guarantee explains per-product terms without a fabricated fixed duration and
   expect(screen.getByText(/Срок гарантии зависит от конкретного товара и изготовителя/)).toBeVisible();
   expect(screen.getByRole('link', { name: 'Обратиться по гарантии' })).toHaveAttribute('href','/support?topic=warranty');
   expect(screen.getByRole('link', { name: 'Обратиться по качеству' })).toHaveAttribute('href','/support?topic=manufacturing-defect');
+});
+
+it('hydrated service CTAs call the shared launcher with exact topics instead of navigation', () => {
+  const open=vi.fn();
+  render(<MemoryRouter initialEntries={['/returns']}><SupportLauncherContext.Provider value={open}><Returns /><Guarantee /></SupportLauncherContext.Provider></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button',{name:'Обратиться по возврату'}));
+  screen.getAllByRole('button',{name:/Открыть обращение/}).forEach(button=>fireEvent.click(button));
+  fireEvent.click(screen.getByRole('button',{name:'свяжитесь с менеджером'}));
+  fireEvent.click(screen.getByRole('button',{name:'Обратиться по гарантии'}));
+  fireEvent.click(screen.getByRole('button',{name:'Обратиться по качеству'}));
+  expect(open.mock.calls.map(([topic])=>topic)).toEqual(['quality-return','cancel-order','quality-return','damaged-item','missing-parts','manufacturing-defect','warranty','cancel-order','warranty','manufacturing-defect']);
 });

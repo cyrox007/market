@@ -8,13 +8,13 @@ import Button from '../../components/ui/primitives/Button';
 import { PAGE_CONTAINER } from '../../lib/layout';
 import { ChevronRight, MessageCircle } from 'lucide-react';
 import ServiceOrderSelect from '../../components/support/ServiceOrderSelect';
-import { parseServiceTopic, SERVICE_TOPICS, supportMessagePrefix } from '../../components/support/service-topics';
+import { parseServiceTopic, SERVICE_TOPICS, supportMessagePrefix, type ServiceTopic } from '../../components/support/service-topics';
 
 const labels = { new: 'Новое', in_progress: 'В работе', closed: 'Закрыто' };
 const merge = (a: SupportMessage[], b: SupportMessage[]) => [...new Map([...a, ...b].map(row => [row.id, row])).values()].sort((x, y) => x.id.length - y.id.length || x.id.localeCompare(y.id));
 const emptyGuestContact = (): SupportGuestContact => ({ first_name: '', email: '', last_name: '', patronymic: '' });
-export interface SupportChatDraft { text: string; nonce: string | null; conversation: string | null | undefined; guestContact?: SupportGuestContact; }
-export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.MutableRefObject<SupportChatDraft> }) {
+export interface SupportChatDraft { text: string; nonce: string | null; conversation: string | null | undefined; guestContact?: SupportGuestContact; orderNumber?: string | null; }
+export function Chat({ popup = false, draft, popupTopic }: { popup?: boolean; draft?: React.MutableRefObject<SupportChatDraft>; popupTopic?: ServiceTopic }) {
   const [params, setParams] = useSearchParams();
   const { user } = useAuth();
   const [guestContact, setGuestContact] = useState<SupportGuestContact>(() => draft?.current.guestContact ?? emptyGuestContact());
@@ -22,7 +22,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
   const [conversations, setConversations] = useState<SupportConversation[]>([]);
   const [listBefore, setListBefore] = useState<string | null>(null);
   const [selected, setSelected] = useState<SupportConversation>();
-  const [orderNumber, setOrderNumber] = useState<string | null>(null);
+  const [orderNumber, setOrderNumber] = useState<string | null>(draft?.current.orderNumber ?? null);
   const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [before, setBefore] = useState<string | null>(null);
   const [ready, setReady] = useState<string | null>(null);
@@ -52,7 +52,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
   const [visible, setVisible] = useState(typeof document === 'undefined' || !document.hidden);
   const active = selected?.id;
   const requested = popup ? draft?.current.conversation : params.get('conversation');
-  const topic = !popup && !params.has('conversation') ? parseServiceTopic(params.get('topic')) : null;
+  const topic = popup ? popupTopic ?? null : !params.has('conversation') ? parseServiceTopic(params.get('topic')) : null;
   const lastRoute = useRef({ requested, topic });
   const prefix = supportMessagePrefix(!active ? topic : null, session?.authenticated && user ? orderNumber : null);
   const messageLimit = 2000 - prefix.length;
@@ -267,9 +267,9 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
           {!selected && topic && <div className="rounded-btn bg-surface-grey p-3 space-y-2" aria-label="Тема обращения">
             <p className="text-14"><strong>Тема:</strong> {SERVICE_TOPICS[topic]}</p>
             <p className="text-12 text-ink-secondary">Менеджер получит сообщение с выбранной темой. Отправка не отменяет заказ и не запускает возврат денег. Не передавайте банковские коды, пароли и реквизиты карты.</p>
-            <p className="text-12"><Link to={topic === 'warranty' ? '/guarantee' : '/returns'} className="underline">Условия и другие способы обращения</Link></p>
+            {!popup && <p className="text-12"><Link to={topic === 'warranty' ? '/guarantee' : '/returns'} className="underline">Условия и другие способы обращения</Link></p>}
           </div>}
-          {!selected && topic && session.authenticated && user && <ServiceOrderSelect key={user.id + ':' + topic} userId={user.id} selected={orderNumber} disabled={pending} onSelect={number => { setOrderNumber(number); nonce.current = null; }} />}
+          {!selected && topic && session.authenticated && user && <ServiceOrderSelect key={user.id + ':' + topic} userId={user.id} selected={orderNumber} disabled={pending} onSelect={number => { setOrderNumber(number); nonce.current = null; if (draft) { draft.current.orderNumber = number; draft.current.nonce = null; } }} />}
           {!selected && topic && !session.authenticated && <p className="text-12 text-ink-secondary">Если номер заказа известен, напишите его в сообщении. Вход в аккаунт не обязателен.</p>}
           {!selected && !session.authenticated && <fieldset className="space-y-2 rounded-btn bg-surface-grey p-3">
             <legend className="text-14 font-semibold">Контакты гостя</legend>

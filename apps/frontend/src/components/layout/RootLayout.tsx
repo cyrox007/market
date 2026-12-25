@@ -19,6 +19,7 @@ import CartPanel from '../cart/CartPanel';
 import AuthSheet, { type AuthMode } from '../auth/AuthSheet';
 import SupportChatPopup from '../support/SupportChatPopup';
 import { SupportLauncherContext } from '../support/SupportLauncher';
+import type { ServiceTopic } from '../support/service-topics';
 
 function StorefrontPage() {
   const { pathname } = useLocation();
@@ -66,7 +67,9 @@ export default function RootLayout() {
   }, [pathname, search, user?.id, navigate, isPhone]);
   const { loginEnabled, registrationEnabled } = usePublicAuthSettings();
   const [supportOpen, setSupportOpen] = useState(false);
-  useEffect(() => { if (pathname === '/support') setSupportOpen(false); }, [pathname]);
+  const [supportRequest, setSupportRequest] = useState<{ topic: ServiceTopic; key: number } | null>(null);
+  const closeSupport = () => { setSupportOpen(false); setSupportRequest(null); };
+  useEffect(() => { if (pathname === '/support') { setSupportOpen(false); setSupportRequest(null); } }, [pathname]);
   const [auth, setAuth] = useState<{ open: boolean; mode: AuthMode }>({
     open: false,
     mode: 'login',
@@ -74,13 +77,13 @@ export default function RootLayout() {
   const allowed = (requested: AuthMode) =>
     requested === 'login' ? loginEnabled : registrationEnabled;
   const openAuth = (requested: AuthMode) => {
-    if (allowed(requested)) { setAccountLevel(null); setSupportOpen(false); setAuth({ open: true, mode: requested }); }
+    if (allowed(requested)) { setAccountLevel(null); closeSupport(); setAuth({ open: true, mode: requested }); }
   };
   const closeAuth = () => setAuth((current) => ({ ...current, open: false }));
   useEffect(() => { if (cart.isOpen) setAccountLevel(null); }, [cart.isOpen]);
   const changeAccountLevel = (level: AccountMenuLevel) => {
     if (level) {
-      if (supportOpen) setSupportOpen(false);
+      if (supportOpen) closeSupport();
       if (auth.open) closeAuth();
       if (cart.isOpen) cart.closeCart();
     }
@@ -89,7 +92,12 @@ export default function RootLayout() {
   if (auth.open && !allowed(auth.mode)) closeAuth();
 
   return (
-    <SupportLauncherContext.Provider value={() => { if (pathname === '/support') { document.getElementById('support-message')?.focus(); return; } closeAuth(); setAccountLevel(null); setSupportOpen(true); }}>
+    <SupportLauncherContext.Provider value={topic => {
+      if (pathname === '/support') { document.getElementById('support-message')?.focus(); return; }
+      closeAuth(); setAccountLevel(null);
+      setSupportRequest(previous => topic ? { topic, key: (previous?.key ?? 0) + 1 } : null);
+      setSupportOpen(true);
+    }}>
     <div className="min-h-screen bg-white flex flex-col max-vsm:pb-[calc(68px+env(safe-area-inset-bottom))]">
       <Header onAuth={openAuth} accountLevel={accountLevel} onAccountLevel={changeAccountLevel} unreadCount={notificationSummary.data?.unread_count} />
       <main className="flex-1">
@@ -100,7 +108,7 @@ export default function RootLayout() {
       <CookieConsentBanner />
       <CartPanel />
       <AuthSheet open={auth.open} mode={auth.mode} onMode={openAuth} onClose={closeAuth} />
-      <SupportChatPopup open={supportOpen} onClose={() => setSupportOpen(false)} />
+      <SupportChatPopup open={supportOpen} onClose={closeSupport} topicRequest={supportRequest} />
     </div>
     </SupportLauncherContext.Provider>
   );
