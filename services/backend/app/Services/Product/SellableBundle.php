@@ -235,9 +235,8 @@ class SellableBundle
     {
         $composition = $this->composition($bundleId, $primarySkuId, $quantity);
         $skus = Product::with('parentProduct')->whereIn('id', array_column($composition['items'], 'product_id'))->get()->keyBy('id');
-        $base = app(\App\Services\Pricing\PrivateOfferAccess::class)->pricedItems(
+        $lines = app(BundlePricing::class)->pricedItems($composition,
             app(\App\Services\Order\DirectCheckout::class)->items($composition['items']), $region);
-        $lines = app(BundlePricing::class)->apply($composition, $base);
         $rows = collect($lines)->groupBy('product_id')->map(function ($group, $id) use ($skus): array {
             $quantity = $group->sum('quantity');
             $total = round($group->sum(fn ($row) => $row['price'] * $row['quantity']), 2);

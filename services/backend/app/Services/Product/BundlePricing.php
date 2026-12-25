@@ -3,22 +3,52 @@
 namespace App\Services\Product;
 
 use App\Models\Product\Product;
+use App\Models\Pricing\PrivatePriceLink;
+use App\Models\Shipping\ShippingLocation;
+use App\Services\Pricing\PrivateOfferAccess;
 use Illuminate\Validation\ValidationException;
 
 class BundlePricing
 {
-    /** Allocate the fixed set price in kopecks; split units when a line cannot divide evenly. */
-    public function apply(array $composition, array $lines): array
+    /** The selected kit SKU owns the offer; physical components never inherit
+     * individual grants inside this composition. Cart callers scope the saved line
+     * before entering; direct calls use the existing session/header context. */
+    public function pricedItems(array $composition, iterable $items, ?ShippingLocation $region): array
     {
-        $price = Product::findOrFail($composition['primary_sku_id'])->bundle_price;
-        if ($price === null) {
-            return $lines;
+        $access = app(PrivateOfferAccess::class);
+        $ordinary = $access->withoutGrants(fn () => $access->pricedItems($items, $region));
+        // Resolve eligibility after ordinary calculation so a link expiring during
+        // that calculation cannot be applied to the aggregate result.
+        $primary = (int) $composition['primary_sku_id'];
+        $grant = $access->grants()->get($primary);
+        $expired = $grant === null && $access->expectedFor($primary);
+        foreach ($ordinary as &$line) {
+            $line['expired_offer'] = $expired;
+            $line['pricing_snapshot']['private_offer_id'] = $grant?->id;
         }
-        if (! is_numeric($price) || $price <= 0 || $price > 99999999.99) {
+        unset($line);
+        return $this->apply($composition, $ordinary, $grant);
+    }
+
+    /** Allocate the final whole-set price in kopecks, preserving existing ordinary
+     * fixed-price precedence and taking the lesser of ordinary / private cap. */
+    public function apply(array $composition, array $lines, ?PrivatePriceLink $grant = null): array
+    {
+        if ($grant !== null && (int) $grant->product_id !== (int) $composition['primary_sku_id']) {
+            throw new \LogicException('Private offer does not belong to selected bundle SKU.');
+        }
+        $price = Product::findOrFail($composition['primary_sku_id'])->bundle_price;
+        if ($price !== null && (! is_numeric($price) || $price <= 0 || $price > 99999999.99)) {
             throw ValidationException::withMessages(['bundle_price' => 'Недопустимая цена комплекта.']);
         }
-        $target = (int) round((float) $price * 100) * $composition['bundle_quantity'];
         $weights = array_map(fn ($line) => max(0, (int) round($line['price'] * 100)) * $line['quantity'], $lines);
+        $ordinaryTarget = $price === null ? array_sum($weights) : (int) round((float) $price * 100) * $composition['bundle_quantity'];
+        $privateTarget = $grant === null ? null : (int) round((float) $grant->price * 100) * $composition['bundle_quantity'];
+        $capApplied = $privateTarget !== null && $privateTarget < $ordinaryTarget;
+        if ($price === null && ! $capApplied) {
+            return $lines;
+        }
+        $target = $capApplied ? $privateTarget : $ordinaryTarget;
         $weight = array_sum($weights);
         if ($weight === 0) {
             $weights = array_column($lines, 'quantity');
@@ -47,9 +77,10 @@ class BundlePricing
                 }
                 $result[] = [...$line, 'quantity' => $units, 'price' => $unitPrice / 100,
                     'pricing_snapshot' => [...($line['pricing_snapshot'] ?? []), 'bundle_pricing' => [
-                        'mode' => 'fixed', 'price_per_bundle' => (float) $price,
+                        'mode' => $capApplied ? 'private_cap' : 'fixed', 'price_per_bundle' => (float) ($target / $composition['bundle_quantity'] / 100),
                         'bundle_quantity' => $composition['bundle_quantity'],
                         'base_unit_price' => $line['price'],
+                        ...($grant === null ? [] : ['private_offer_id' => $grant->id, 'ordinary_price_per_bundle' => (float) ($ordinaryTarget / $composition['bundle_quantity'] / 100)]),
                     ]],
                 ];
             }

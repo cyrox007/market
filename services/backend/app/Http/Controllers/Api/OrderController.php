@@ -311,10 +311,7 @@ class OrderController extends Controller
 
             // Проверка остатков
             $subtotal = 0;
-            $pricedItems = app(\App\Services\Product\CartFulfillment::class)->pricedItems($cartItems, $region);
-            if ($bundleComposition !== null) {
-                $pricedItems = app(\App\Services\Product\BundlePricing::class)->apply($bundleComposition, $pricedItems);
-            }
+            $pricedItems = app(\App\Services\Product\CartFulfillment::class)->pricedItems($cartItems, $region, $bundleComposition);
             foreach ($pricedItems as $pricingLine) {
                 $subtotal += $pricingLine['price'] * $pricingLine['quantity'];
                 if ($pricingLine['expired_offer'] && ! array_key_exists('expected_subtotal', $validated)) {
@@ -407,10 +404,10 @@ class OrderController extends Controller
                         $bundleComposition['bundle_id'], $bundleComposition['primary_sku_id'], $bundleComposition['bundle_quantity']
                     );
                     app(\App\Services\Product\SellableBundle::class)->assertMatches($lockedComposition, $bundleComposition['items']);
-                    $lockedPrices = app(\App\Services\Product\BundlePricing::class)->apply($lockedComposition,
-                        app(\App\Services\Pricing\PrivateOfferAccess::class)->pricedItems($cartItems, $region));
+                    $lockedPrices = app(\App\Services\Product\CartFulfillment::class)->pricedItems($cartItems, $region, $lockedComposition);
                     $priceIdentity = fn (array $lines): array => array_map(fn ($line) => [
                         $line['product_id'], $line['quantity'], $line['price'], $line['pricing_snapshot']['bundle_pricing'] ?? null,
+                        $line['pricing_snapshot']['private_offer_id'] ?? null, $line['expired_offer'],
                     ], $lines);
                     if ($priceIdentity($lockedPrices) !== $priceIdentity($pricedItems)) {
                         throw \Illuminate\Validation\ValidationException::withMessages(['expected_subtotal' => 'Цена комплекта изменилась. Пересчитайте заказ.']);
@@ -420,7 +417,8 @@ class OrderController extends Controller
                     $fresh = app(\App\Services\Product\CartFulfillment::class)->pricedItems(Cart::model()->items()->lockForUpdate()->get(), $region);
                     $identity = fn (array $lines) => array_map(fn ($line) => [
                         (int) $line['product_id'], (int) $line['quantity'], round((float) $line['price'], 2),
-                        $line['pricing_snapshot']['bundle'] ?? null,
+                        $line['pricing_snapshot']['bundle'] ?? null, $line['pricing_snapshot']['bundle_pricing'] ?? null,
+                        $line['pricing_snapshot']['private_offer_id'] ?? null, $line['expired_offer'],
                     ], $lines);
                     if ($identity($fresh) !== $identity($pricedItems)) {
                         throw \Illuminate\Validation\ValidationException::withMessages(['cart' => 'Состав или цена корзины изменились. Пересчитайте заказ.']);

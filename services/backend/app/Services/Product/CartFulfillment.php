@@ -61,15 +61,26 @@ class CartFulfillment
                 $result->push((object) [
                     'product_id' => $component['product_id'], 'quantity' => $component['quantity'],
                     'buyable' => Product::findOrFail($component['product_id']),
-                    'configuration' => ['bundle_composition' => $composition, 'bundle_cart_item_id' => $item->id],
+                    'configuration' => ['bundle_composition' => $composition, 'bundle_cart_item_id' => $item->id,
+                        'private_offer_hash' => ($item->configuration ?? [])['private_offer_hash'] ?? null],
                 ]);
             }
         }
         return $result;
     }
 
-    public function pricedItems(iterable $items, ?ShippingLocation $region): array
+    public function pricedItems(iterable $items, ?ShippingLocation $region, ?array $directBundle = null): array
     {
+        if ($directBundle !== null) {
+            // Direct checkout already validated composition/items. Keep the same
+            // purchase-price checks and aggregate cap as saved cart bundles.
+            foreach ($items as $item) {
+                \App\Services\Catalog\Transfer\OzonTransfer::requirePriceForPurchase(
+                    $item->buyable ?? Product::findOrFail($item->product_id),
+                );
+            }
+            return app(BundlePricing::class)->pricedItems($directBundle, $items, $region);
+        }
         $result = [];
         $groups = $this->expand($items)->groupBy(fn ($item) => isset($item->configuration['bundle_composition'])
             ? 'bundle:'.$item->configuration['bundle_cart_item_id'] : 'single:'.spl_object_id($item));
@@ -80,9 +91,10 @@ class CartFulfillment
                 );
             }
             $composition = $group->first()->configuration['bundle_composition'] ?? null;
-            $priced = app(PrivateOfferAccess::class)->pricedItems($group, $region);
+            $access = app(PrivateOfferAccess::class);
             if ($composition !== null) {
-                $priced = app(BundlePricing::class)->apply($composition, $priced);
+                $priced = $access->withSavedHash($group->first()->configuration['private_offer_hash'] ?? null,
+                    fn () => app(BundlePricing::class)->pricedItems($composition, $group, $region));
                 foreach ($priced as &$line) {
                     $line['pricing_snapshot']['bundle'] = [
                         'bundle_id' => $composition['bundle_id'], 'primary_sku_id' => $composition['primary_sku_id'],
@@ -91,6 +103,8 @@ class CartFulfillment
                     ];
                 }
                 unset($line);
+            } else {
+                $priced = $access->pricedItems($group, $region);
             }
             array_push($result, ...$priced);
         }

@@ -38,13 +38,33 @@ class PrivateOfferAccess
     {
         // Real cart rows retain their own price source. Direct checkout uses the explicit link context.
         if (! $item instanceof \Illuminate\Database\Eloquent\Model) { return $callback(); }
+        return $this->withSavedHash(($item->configuration ?? [])['private_offer_hash'] ?? null, $callback);
+    }
+
+    /** Scope a saved cart line, including an explicitly ordinary line with no grant. */
+    public function withSavedHash(mixed $hash, callable $callback): mixed
+    {
         $attributes = request()->attributes;
         $had = $attributes->has('private_offer_line_hashes');
         $previous = $attributes->get('private_offer_line_hashes');
-        $hash = ($item->configuration ?? [])['private_offer_hash'] ?? null;
-        $attributes->set('private_offer_line_hashes', $hash ? [$hash] : []);
+        $attributes->set('private_offer_line_hashes', is_string($hash) && $hash !== '' ? [$hash] : []);
         try { return $callback(); }
         finally { if ($had) $attributes->set('private_offer_line_hashes', $previous); else $attributes->remove('private_offer_line_hashes'); }
+    }
+
+    /** Ordinary pricing is isolated from every private grant, then the selected bundle is capped once. */
+    public function withoutGrants(callable $callback): mixed
+    {
+        return $this->withSavedHash(null, $callback);
+    }
+
+    public function expectedFor(int $skuId): bool
+    {
+        if (request()->attributes->has('private_offer_line_hashes')) {
+            return !empty(request()->attributes->get('private_offer_line_hashes'));
+        }
+        return request()->hasSession() && filled(request()->header('X-Private-Price-Context'))
+            && isset(request()->session()->get('private_offer_grants', [])[$skuId]);
     }
 
     public function pricedItems(iterable $items, ?\App\Models\Shipping\ShippingLocation $region): array

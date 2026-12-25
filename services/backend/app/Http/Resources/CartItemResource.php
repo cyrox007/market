@@ -102,7 +102,8 @@ class CartItemResource extends JsonResource
         if ($isBundle) {
             $root = $product->isVariant() ? $product->parentProduct : $product;
             try {
-                $bundleQuote = app(\App\Services\Product\SellableBundle::class)->quote($root->id, $product->isVariant() ? $product->id : null, 1, $region);
+                $bundleQuote = app(\App\Services\Pricing\PrivateOfferAccess::class)->withItem($this->resource,
+                    fn () => app(\App\Services\Product\SellableBundle::class)->quote($root->id, $product->isVariant() ? $product->id : null, 1, $region));
                 $regionalPrice = $bundleQuote['subtotal'];
             } catch (\Illuminate\Validation\ValidationException $e) {
                 // Keep a stale cart line visible so the buyer can remove it.

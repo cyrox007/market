@@ -62,10 +62,7 @@ class WarehouseDeliveryQuoteController extends Controller
             $pricingItems = isset($data['items'])
                 ? app(\App\Services\Order\DirectCheckout::class)->items($lines)
                 : Cart::getItems();
-            $pricedItems = app(\App\Services\Product\CartFulfillment::class)->pricedItems($pricingItems, $region);
-            if ($isBundle) {
-                $pricedItems = app(\App\Services\Product\BundlePricing::class)->apply($composition, $pricedItems);
-            }
+            $pricedItems = app(\App\Services\Product\CartFulfillment::class)->pricedItems($pricingItems, $region, $isBundle ? $composition : null);
             $data['_cart_subtotal'] = collect($pricedItems)->sum(fn ($line) => $line['price'] * $line['quantity']);
             $data['_priced_unit_prices'] = app(\App\Services\Product\BundlePricing::class)->unitPrices($pricedItems);
             $result = $quotes->calculate($id, $lines, $region,
