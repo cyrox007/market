@@ -132,6 +132,52 @@ final class StaffNotificationDiagnosticsTest extends TestCase
         $this->assertNotNull($uncertain->fresh()->uncertain_at);
     }
 
+    public function test_customer_deliveries_are_visible_on_same_page_with_existing_quarantine_and_no_pii(): void
+    {
+        $operator = $this->staff([StaffNotificationOperationsAccess::DIAGNOSE]);
+        $buyer = User::factory()->create(['email'=>'private-buyer@example.test']);
+        $make = function (string $type, string $state, array $extra = []) use ($buyer) {
+            $event = \App\Models\CustomerNotificationEvent::create(['event_key'=>'synthetic:'.Str::uuid(), 'type'=>$type,
+                'owner_id'=>$buyer->id, 'title'=>'private-customer-title', 'body'=>'private-customer-body', 'occurred_at'=>now()]);
+            return \App\Models\CustomerNotificationDelivery::create($extra + ['event_id'=>$event->id, 'channel'=>'mail',
+                'state'=>$state, 'available_at'=>now(), 'contact_digest'=>'private-customer-contact', 'reason'=>'private-unknown-code']);
+        };
+        $pending = $make('order.created', 'pending');
+        $failed = $make('order.cancelled', 'failed', ['reason'=>'prepare_error']);
+        $uncertain = $make('order.created', 'uncertain', ['reason'=>'transport_outcome_unknown']);
+        $expired = $make('order.cancelled', 'processing', ['lease_until'=>now()->subMinute(), 'attempt_started_at'=>now()->subMinutes(2), 'lease_token'=>(string)Str::uuid()]);
+        $sent = $make('order.created', 'sent', ['sent_at'=>now()]);
+        $skipped = $make('order.preparing', 'skipped', ['reason'=>'recipient_changed']);
+        $service = app(\App\Services\StaffNotifications\StaffNotificationDiagnostics::class);
+        $summary = $service->customerDeliverySummary();
+        $this->assertSame(4, $summary['mandatory_attention']);
+        $this->assertSame(2, $summary['uncertain']);
+        $this->assertSame(1, $summary['failed']);
+        $this->assertSame(1, $summary['sent']);
+        $this->assertSame(3, $service->customerDeliveries('attention')->total());
+        $this->assertSame(5, $service->customerDeliveries('attention', includeQuarantine:true)->total());
+        $this->actingAs($operator, 'web');
+        $page = Livewire::test(StaffNotificationDiagnostics::class)
+            ->assertSee('Покупательские доставки')->assertSee('customer-diagnostics-count-mandatory_attention')
+            ->assertSee('customer-diagnostics-row-'.$pending->id)->assertSee('customer-diagnostics-row-'.$failed->id)
+            ->assertSee('customer-diagnostics-row-'.$skipped->id)->assertDontSee('customer-diagnostics-row-'.$uncertain->id)
+            ->assertDontSee('customer-diagnostics-row-'.$expired->id)->assertDontSee('customer-diagnostics-row-'.$sent->id)
+            ->assertDontSee('private-customer')->assertDontSee('private-buyer')->assertDontSee('private-unknown-code');
+        $page->call('setCustomerState','all')->assertSuccessful()->assertSee('customer-diagnostics-row-'.$sent->id);
+        $page->call('setCustomerState','uncertain')->assertSuccessful()->assertDontSee('customer-diagnostics-row-'.$uncertain->id);
+        $operator->givePermissionTo(StaffNotificationOperationsAccess::QUARANTINE);
+        $this->actingAs($operator->fresh(), 'web');
+        $page->call('$refresh')->assertSuccessful()->assertSee('customer-diagnostics-row-'.$uncertain->id)->assertSee('customer-diagnostics-row-'.$expired->id)->assertDontSee('private-customer');
+        $operator->revokePermissionTo(StaffNotificationOperationsAccess::QUARANTINE);
+        $this->actingAs($operator->fresh(), 'web');
+        $page->call('$refresh')->assertSuccessful()->assertDontSee('customer-diagnostics-row-'.$uncertain->id)->assertDontSee('customer-diagnostics-row-'.$expired->id);
+        $operator->revokePermissionTo(StaffNotificationOperationsAccess::DIAGNOSE);
+        $this->actingAs($operator->fresh(), 'web');
+        $page->call('$refresh')->assertStatus(403);
+        $this->assertSame('uncertain', $uncertain->fresh()->state);
+        $this->assertSame('processing', $expired->fresh()->state);
+    }
+
     public function test_default_roles_are_not_granted_diagnostics_and_delegated_grants_survive_reseed(): void
     {
         $this->seed(RolesAndPermissionsSeeder::class);

@@ -15,6 +15,9 @@ class OrderStatusChanged
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 
+    // Очереди прежней версии десериализуются с false.
+    public bool $customerMailManaged = false;
+
     /**
      * Create a new event instance.
      */
@@ -22,8 +25,10 @@ class OrderStatusChanged
         public Order $order,
         public string $oldStatus,
         public string $newStatus,
-        public string $origin = 'internal'
+        public string $origin = 'internal',
+        bool $customerMailManaged = false
     ) {
+        $this->customerMailManaged = $customerMailManaged;
     }
 
     /**

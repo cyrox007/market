@@ -396,9 +396,13 @@ class Order extends Model implements Payable
             return;
         }
 
+        $customerFacts = app(\App\Services\CustomerNotifications\OrderFacts::class);
+        $customerFact = $customerFacts->transition($this, (int) $transition->id, $oldStatus);
+        $customerMailManaged = $customerFacts->manageMail($customerFact, $this, $status === OrderStatus::CANCELLED ? 'cancelled' : 'status');
+
         $this->load(['items.product']);
 
-        event(new OrderStatusChanged($this, $oldStatus, $status->value, $origin));
+        event(new OrderStatusChanged($this, $oldStatus, $status->value, $origin, $customerMailManaged || $status === OrderStatus::CANCELLED));
 
         // Возврат остатков при отмене (слушатель HandleOrderCancelled)
         if ($status === OrderStatus::CANCELLED) {
@@ -409,7 +413,7 @@ class Order extends Model implements Payable
                 ['order_id' => (int) $this->id],
             )->id;
             $notifications->dispatchAfterCommit($eventId);
-            event(new OrderCancelled($this));
+            event(new OrderCancelled($this, $customerMailManaged));
             app(\App\Services\Order\OrderRefundTasks::class)->ensure($this);
         }
 

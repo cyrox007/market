@@ -144,6 +144,7 @@ export default function RegistrationFlow({ onSuccess, onSwitch, switchTo, loginE
         last_name: fieldValue(fields, 'last_name'),
         patronymic: fieldValue(fields, 'patronymic') || null,
         phone: `+7${phone.slice(1)}`,
+        email_promotions: fields.has('email_promotions'),
       });
       if (authenticated === false || !loginEnabled) {
         setLoginDisabledAtCompletion(true);
@@ -233,6 +234,10 @@ export default function RegistrationFlow({ onSuccess, onSwitch, switchTo, loginE
               <RegistrationField label="Имя" name="first_name" autoComplete="given-name" />
               <RegistrationField label="Отчество (необязательно)" name="patronymic" required={false} />
               <RegistrationField label="Телефон" name="phone" type="tel" autoComplete="tel" />
+              <label className="flex items-start gap-2 text-14">
+                <input name="email_promotions" type="checkbox" className="mt-1 accent-brand-green" />
+                <span>Хочу получать акции и предложения на подтверждённый email. Можно отказаться в любой момент.</span>
+              </label>
             </>
           )}
           <Button type="submit" isLoading={busy} size="lg" shape="rounded" fullWidth>

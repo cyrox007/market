@@ -159,7 +159,8 @@ class AuthController extends Controller
      *             @OA\Property(property="first_name", type="string", example="Иван"),
      *             @OA\Property(property="last_name", type="string", example="Петров"),
      *             @OA\Property(property="patronymic", type="string", nullable=true, example="Иванович"),
-     *             @OA\Property(property="phone", type="string", example="+7 (999) 123-45-67")
+     *             @OA\Property(property="phone", type="string", example="+7 (999) 123-45-67"),
+     *             @OA\Property(property="email_promotions", type="boolean", description="Необязательный явный выбор после подтверждения email")
      *         )
      *     ),
      *     @OA\Response(
@@ -202,6 +203,7 @@ class AuthController extends Controller
             'phone' => PhoneNumber::normalize($request->input('phone')),
         ])->validate([
             'registration_id' => ['required', 'string', 'regex:/\A[0-9a-f]{64}\z/'],
+            'email_promotions' => ['sometimes', 'boolean'],
             'first_name' => ['required', 'string', 'max:255'],
             'last_name' => ['required', 'string', 'max:255'],
             'patronymic' => ['nullable', 'string', 'max:255'],
@@ -225,8 +227,14 @@ class AuthController extends Controller
                 $user->forceFill([
                     'password' => $draft['password_hash'],
                     'email_verified_at' => \Illuminate\Support\Carbon::createFromTimestamp($draft['verified_at'], 'UTC'),
-                    'registration_consents' => $draft['consents'],
+                    'registration_consents' => $draft['consents'] + (array_key_exists('email_promotions', $validated) ? [
+                        'marketing_email' => ['accepted' => (bool) $validated['email_promotions'], 'recorded_at' => now()->timestamp],
+                    ] : []),
+                    ... (array_key_exists('email_promotions', $validated) ? ['email_promotions' => (bool) $validated['email_promotions']] : []),
                 ])->save();
+                if (array_key_exists('email_promotions', $validated)) {
+                    app(\App\Services\Newsletter\GuestConsent::class)->syncAccount($user);
+                }
 
                 return $user;
             },
@@ -758,8 +766,15 @@ class AuthController extends Controller
             ], 401);
         }
 
-        $user->fill($validated);
-        $user->save();
+        if (array_key_exists('email_promotions', $validated) && $validated['email_promotions'] && ! $user->email_verified_at) {
+            throw ValidationException::withMessages(['email_promotions' => 'Сначала подтвердите адрес электронной почты.']);
+        }
+        \Illuminate\Support\Facades\DB::transaction(function () use ($user, $validated): void {
+            $user->fill($validated);
+            $user->save();
+            // Явная отписка должна применяться даже при прежнем false в профиле.
+            if (array_key_exists('email_promotions', $validated)) { app(\App\Services\Newsletter\GuestConsent::class)->syncAccount($user); }
+        });
 
         return response()->json([
             'message' => 'Настройки уведомлений обновлены',

@@ -25,7 +25,13 @@ class SendPromotionalMail implements ShouldQueue
         $subscriber = NewsletterSubscriber::find($this->subscriberId);
         if ($event && $subscriber) {
             // Consent and frequency are rechecked when delivered.
-            $mail->send($event->code, $subscriber->email, ['recipient_email' => $subscriber->email]);
+            if ($mail->send($event->code, $subscriber->email, ['recipient_email' => $subscriber->email])) {
+                try { app(\App\Services\CustomerNotifications\PromotionHistory::class)->delivered($event, $subscriber); }
+                catch (\Throwable $failure) {
+                    // Не повторяем уже переданное письмо при ошибке отображения истории.
+                    logger()->warning('Не удалось записать историю предложения', ['event_id' => $event->id, 'subscriber_id' => $subscriber->id, 'failure_type' => $failure::class]);
+                }
+            }
         }
     }
 }

@@ -180,6 +180,7 @@ class OrderController extends Controller
                 'expected_subtotal' => 'nullable|numeric|min:0',
                 'contact_phone' => ['required', new PhoneNumberRule],
                 'contact_email' => 'required|email|max:255',
+                'marketing_opt_in' => 'sometimes|boolean',
                 'payment_method' => [
                     'required',
                     'string',
@@ -563,6 +564,8 @@ class OrderController extends Controller
                 throw new \RuntimeException('payment_init_failed');
             }
 
+            $customerFacts = app(\App\Services\CustomerNotifications\OrderFacts::class);
+            $customerMailManaged = $customerFacts->manageMail($customerFacts->created($order), $order, 'created');
             $orderIdForSession = (int) $order->id;
             $staffEvent = app(\App\Services\StaffNotifications\StaffNotifications::class)->register(
                 \App\Services\StaffNotifications\NewOrderEvent::CODE, (string) $orderIdForSession, ['order_id' => $orderIdForSession]
@@ -580,11 +583,17 @@ class OrderController extends Controller
                     ]);
                 }
             });
-            DB::afterCommit(function () use ($orderIdForSession, $initialStatus) {
+            if ($order->user_id === null && ($validated['marketing_opt_in'] ?? false)) {
+                DB::afterCommit(function () use ($order): void {
+                    try { app(\App\Services\Newsletter\GuestConsent::class)->request($order->contact_email, 'checkout'); }
+                    catch (\Throwable $failure) { logger()->warning('Не удалось зарегистрировать необязательное согласие покупателя', ['order_id' => $order->id, 'failure_type' => $failure::class]); }
+                });
+            }
+            DB::afterCommit(function () use ($orderIdForSession, $initialStatus, $customerMailManaged) {
                 // Событие создания заказа (уменьшение остатков и т.д.) — только после коммита.
                 $freshOrder = Order::with(['items.product'])->find($orderIdForSession);
                 if ($freshOrder) {
-                    event(new OrderCreated($freshOrder));
+                    event(new OrderCreated($freshOrder, $customerMailManaged));
                 }
 
                 if ($initialStatus === OrderStatus::AWAITING_PAYMENT) {

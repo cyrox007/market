@@ -38,7 +38,8 @@
 | [`market-docs/catalog-transfer-local.md`](catalog-transfer-local.md) | **ПРОВЕРИТЬ** | Точечно сверить контракт с кодом и тестами |
 | [`market-docs/collection-wide-recommendations.md`](collection-wide-recommendations.md) | **ПРОВЕРИТЬ** | Точечно сверить контракт с кодом и тестами |
 | [`market-docs/customer-locality.md`](customer-locality.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
-| [`market-docs/customer-order-notifications-contract.md`](customer-order-notifications-contract.md) | **ПРОЕКТНЫЙ КОНТРАКТ / ПРОВЕРИТЬ** | #276: сверенная карта действующих источников, будущий API и решение на ревью; маршруты ещё не реализованы |
+| [`market-docs/customer-order-notifications-contract.md`](customer-order-notifications-contract.md) | **КАРТА / MVP** | #276: сверенная карта источников и будущих сценариев, действующий MVP описан отдельно в customer-notifications-support-implementation.md |
+| [`market-docs/telegram-store-architecture.md`](telegram-store-architecture.md) | **ПРОЕКТНЫЙ КОНТРАКТ / ПРОВЕРИТЬ** | #289: аудит границ адаптера, проверенные точки переиспользования и приёмка MVP; бот ещё не реализован |
 | [`market-docs/frontend-fulfillment-contract.md`](frontend-fulfillment-contract.md) | **ПРОВЕРИТЬ** | содержит следы старых региональных правил; актуальные цены/доставку брать из новых контрактов |
 | [`market-docs/gar-coverage-audit-20261009.md`](gar-coverage-audit-20261009.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
 | [`market-docs/gar-pilot.md`](gar-pilot.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
@@ -56,7 +57,6 @@
 | [`market-docs/shipping-legacy-audit-20261021.md`](shipping-legacy-audit-20261021.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
 | [`market-docs/store-warehouse-sites.md`](store-warehouse-sites.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
 | [`market-docs/visual-price-rules-local.md`](visual-price-rules-local.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
-| [`market-docs/telegram-store-architecture.md`](telegram-store-architecture.md) | **ПРОЕКТНЫЙ КОНТРАКТ / ПРОВЕРИТЬ** | #289: аудит границ адаптера, проверенные точки переиспользования и приёмка MVP; бот ещё не реализован |
 | [`market-docs/warehouse-addresses.md`](warehouse-addresses.md) | **ПРОВЕРИТЬ** | Точечно сверить контракт с кодом и тестами |
 | [`market-docs/warehouse-coordinates-local.md`](warehouse-coordinates-local.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
 | [`market-docs/warehouse-delivery-quote.md`](warehouse-delivery-quote.md) | **НЕ ИСПОЛЬЗОВАТЬ** | Не применять команды/контракт без перепроверки |

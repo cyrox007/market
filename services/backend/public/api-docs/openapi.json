@@ -4188,6 +4188,120 @@
             "description": "Информация об исторически выбранном складе, пункте и адресе выдачи"
           }
         }
+      },
+      "CustomerNotification": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "type": {
+            "type": "string"
+          },
+          "schema_version": {
+            "type": "integer",
+            "example": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "read_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "order",
+                  "support_conversation"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "web_path": {
+                "type": "string"
+              }
+            },
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "schema_version",
+          "title",
+          "body",
+          "occurred_at",
+          "created_at",
+          "read_at",
+          "target"
+        ]
+      },
+      "SupportConversation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "new",
+              "in_progress",
+              "closed"
+            ]
+          },
+          "unread": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SupportMessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "author": {
+            "type": "string",
+            "enum": [
+              "customer",
+              "manager"
+            ]
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       }
     }
   },
@@ -4476,7 +4590,7 @@
       "post": {
         "operationId": "register",
         "summary": "Регистрация нового пользователя",
-        "description": "Создает нового пользователя и автоматически авторизует его через сессию",
+        "description": "Завершает подтверждённую регистрацию или совместимый legacy режим, если многошаговый поток отключён. В подтверждённом режиме email берётся только из проверенной попытки; email_promotions — отдельный необязательный явный выбор.",
         "tags": [
           "Auth"
         ],
@@ -4485,41 +4599,77 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "name",
-                  "email",
-                  "password",
-                  "password_confirmation"
-                ],
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "example": "Иван Иванов",
-                    "description": "Имя пользователя"
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "email",
+                      "password",
+                      "password_confirmation"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "example": "Иван Иванов",
+                        "description": "Имя пользователя"
+                      },
+                      "email": {
+                        "type": "string",
+                        "format": "email",
+                        "example": "user@example.com"
+                      },
+                      "password": {
+                        "type": "string",
+                        "format": "password",
+                        "example": "password123",
+                        "minLength": 8
+                      },
+                      "password_confirmation": {
+                        "type": "string",
+                        "format": "password",
+                        "example": "password123"
+                      },
+                      "phone": {
+                        "type": "string",
+                        "nullable": true,
+                        "example": "+7 (999) 123-45-67"
+                      }
+                    }
                   },
-                  "email": {
-                    "type": "string",
-                    "format": "email",
-                    "example": "user@example.com"
-                  },
-                  "password": {
-                    "type": "string",
-                    "format": "password",
-                    "example": "password123",
-                    "minLength": 8
-                  },
-                  "password_confirmation": {
-                    "type": "string",
-                    "format": "password",
-                    "example": "password123"
-                  },
-                  "phone": {
-                    "type": "string",
-                    "nullable": true,
-                    "example": "+7 (999) 123-45-67"
+                  {
+                    "type": "object",
+                    "required": [
+                      "registration_id",
+                      "first_name",
+                      "last_name",
+                      "phone"
+                    ],
+                    "properties": {
+                      "registration_id": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "first_name": {
+                        "type": "string"
+                      },
+                      "last_name": {
+                        "type": "string"
+                      },
+                      "patronymic": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "phone": {
+                        "type": "string"
+                      },
+                      "email_promotions": {
+                        "type": "boolean",
+                        "description": "Только после подтверждения почты: true — получать акции, false — явно отказаться, отсутствие — не менять прежнее доказательство гостя и не включать рекламу аккаунту."
+                      }
+                    }
                   }
-                }
+                ]
               }
             }
           }
@@ -4553,6 +4703,9 @@
                           "example": "+7 (999) 123-45-67"
                         }
                       }
+                    },
+                    "authenticated": {
+                      "type": "boolean"
                     }
                   }
                 }
@@ -7180,6 +7333,11 @@
                         "nullable": true
                       }
                     }
+                  },
+                  "marketing_opt_in": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Необязательное явное согласие гостя на акции, отдельное от заказа. После успешного оформления требует подтверждения email, не изменяет коммерческие данные."
                   }
                 }
               }
@@ -9682,8 +9840,24 @@
                 }
               }
             }
+          },
+          "202": {
+            "description": "Подтверждение запрошено; отправка рекламы ещё не разрешена.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
-        }
+        },
+        "description": "Для гостя не активирует рассылку до явного подтверждения по одноразовой ссылке 24 часа; авторизованный владелец управляет своей подпиской в кабинете."
       }
     },
     "/api/v1/payment/raiffeisen/config-check": {
@@ -12366,6 +12540,887 @@
           },
           "422": {
             "description": "Некорректные параметры фильтрации; Laravel JSON message и errors."
+          }
+        }
+      }
+    },
+    "/api/v1/notifications": {
+      "get": {
+        "operationId": "getCustomerNotifications",
+        "summary": "История покупательских уведомлений",
+        "tags": [
+          "Customer notifications"
+        ],
+        "description": "Только текущий владелец, сортировка id DESC, opaque cursor привязан к пользователю/фильтру, private/no-store.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerNotification"
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "next_cursor": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "has_more": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "Запись отсутствует или недоступна"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "sanctum": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          {
+            "name": "unread_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ],
+              "default": 0
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/summary": {
+      "get": {
+        "operationId": "getCustomerNotificationSummary",
+        "summary": "Количество непрочитанных",
+        "tags": [
+          "Customer notifications"
+        ],
+        "description": "Точное число доступных непрочитанных записей.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "unread_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "Запись отсутствует или недоступна"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "sanctum": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/{id}/read": {
+      "put": {
+        "operationId": "setCustomerNotificationRead",
+        "summary": "Отметить прочитанным или непрочитанным",
+        "tags": [
+          "Customer notifications"
+        ],
+        "description": "Идемпотентно; первое read=true фиксирует дату; чужая запись 404.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$"
+                    },
+                    "read_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "unread_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "Запись отсутствует или недоступна"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "sanctum": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "read": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "read"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/support/session": {
+      "post": {
+        "operationId": "openSupportSession",
+        "summary": "Открыть сессию чата",
+        "tags": [
+          "Support chat"
+        ],
+        "description": "Гость: сессионный доступ, одноразовый простой вопрос до первого обращения. При входе продолжается только собственный гостевой диалог той же сессии. CSRF хранить только в памяти.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "csrf": {
+                      "type": "string"
+                    },
+                    "authenticated": {
+                      "type": "boolean"
+                    },
+                    "challenge": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "question": {
+                          "type": "string"
+                        }
+                      },
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "Запись отсутствует или недоступна"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        }
+      }
+    },
+    "/api/v1/support/conversations": {
+      "get": {
+        "operationId": "getSupportConversations",
+        "summary": "История обращений",
+        "tags": [
+          "Support chat"
+        ],
+        "description": "Только текущий пользователь или проверенная сессия гостя; до 30.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SupportConversation"
+                      }
+                    },
+                    "next_before": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "Запись отсутствует или недоступна"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createSupportConversation",
+        "summary": "Начать обращение",
+        "tags": [
+          "Support chat"
+        ],
+        "description": "Для нового гостевого обращения обязательны имя, email и локальная проверка (если сеанс ещё не проверен); фамилия и отчество опциональны. У покупателя — данные профиля; гостевой email не подтверждён и не используется как право доступа или согласие на рекламу. nonce исключает повтор. Не хранить сторонние секреты в сообщении.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "conversation": {
+                      "$ref": "#/components/schemas/SupportConversation"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "Запись отсутствует или недоступна"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          },
+          "201": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "conversation": {
+                      "$ref": "#/components/schemas/SupportConversation"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Support-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "body": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "nonce": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "guest_contact": {
+                    "type": "object",
+                    "description": "Обязателен для нового гостевого обращения; не нужен покупателю или при повторе принятого обращения. Не возвращается в публичном ответе.",
+                    "additionalProperties": false,
+                    "required": [
+                      "first_name",
+                      "email"
+                    ],
+                    "properties": {
+                      "first_name": { "type": "string", "maxLength": 80 },
+                      "last_name": { "type": "string", "maxLength": 80, "nullable": true },
+                      "patronymic": { "type": "string", "maxLength": 80, "nullable": true },
+                      "email": { "type": "string", "format": "email", "maxLength": 254 }
+                    }
+                  },
+                  "challenge_id": {
+                    "type": "string"
+                  },
+                  "answer": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99
+                  }
+                },
+                "required": [
+                  "body",
+                  "nonce"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/support/conversations/{id}/messages": {
+      "get": {
+        "operationId": "getSupportMessages",
+        "summary": "Сообщения / Long Poll",
+        "tags": [
+          "Support chat"
+        ],
+        "description": "Без WebSocket. История точного доступного обращения до 50 сообщений, before — предыдущая страница; after — новые сообщения и ожидание до 20 секунд (штатно 15), без DB и session lock при ожидании. Общий ограниченный допуск, максимум одно ожидание на сеанс; при отсутствии места немедленный ответ с poll_after_ms.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "conversation": {
+                      "$ref": "#/components/schemas/SupportConversation",
+                      "nullable": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SupportMessage"
+                      }
+                    },
+                    "next_before": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$",
+                      "nullable": true
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "retry": {
+                      "type": "boolean"
+                    },
+                    "poll_after_ms": {
+                      "type": "integer",
+                      "example": 5000,
+                      "description": "Необязательная задержка до следующего короткого HTTP-опроса при занятом или недоступном общем допуске."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "Запись отсутствует или недоступна"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20,
+              "default": 15
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "new",
+                "in_progress",
+                "closed"
+              ]
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "sendSupportMessage",
+        "summary": "Отправить сообщение",
+        "tags": [
+          "Support chat"
+        ],
+        "description": "Повтор с тем же nonce не создаёт второе сообщение; 429 с Retry-After при ограничении.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "$ref": "#/components/schemas/SupportMessage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "Запись отсутствует или недоступна"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Support-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "body": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "nonce": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "body",
+                  "nonce"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/support/conversations/{id}/read": {
+      "post": {
+        "operationId": "markSupportMessagesRead",
+        "summary": "Подтвердить прочтение ответов",
+        "tags": [
+          "Support chat"
+        ],
+        "description": "Отметка только до указанного сообщения менеджера текущего обращения.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "Запись отсутствует или недоступна"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "X-Support-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "cursor": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "cursor"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/newsletter/confirm": {
+      "get": {
+        "operationId": "viewNewsletterConfirmation",
+        "summary": "Форма подтверждения гостевой подписки",
+        "tags": [
+          "Newsletter"
+        ],
+        "description": "Подписанная одноразовая ссылка действует 24 часа. GET ничего не изменяет; POST подтверждает согласие.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "expires",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "signature",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTML форма подтверждения"
+          },
+          "403": {
+            "description": "Недействительная подпись"
+          }
+        }
+      },
+      "post": {
+        "operationId": "confirmGuestNewsletter",
+        "summary": "Подтвердить гостевую подписку",
+        "tags": [
+          "Newsletter"
+        ],
+        "description": "Подписанная одноразовая ссылка действует 24 часа. GET ничего не изменяет; POST подтверждает согласие.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "expires",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "signature",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Просроченная/использованная ссылка либо аккаунт"
+          },
+          "403": {
+            "description": "Недействительная подпись"
           }
         }
       }

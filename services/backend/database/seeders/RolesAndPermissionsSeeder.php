@@ -64,6 +64,10 @@ class RolesAndPermissionsSeeder extends Seeder
             'guard_name' => 'web',
         ]);
 
+        foreach (['viewAny', 'view', 'update', 'moderate'] as $action) {
+            Permission::firstOrCreate(['name' => $action.' support_conversations', 'guard_name' => 'web']);
+        }
+
         // Создаем роли
         $superAdmin = Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
         $admin = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
@@ -101,6 +105,10 @@ class RolesAndPermissionsSeeder extends Seeder
 
         // Manager - управление заказами, товарами, категориями, характеристиками, блоками, почтовыми событиями
         $managerPermissions = Permission::whereIn('name', [
+            'viewAny support_conversations',
+            'view support_conversations',
+            'update support_conversations',
+            'moderate support_conversations',
             'viewAny orders',
             'view orders',
             'create orders',

@@ -308,6 +308,14 @@ class MailEventService
         }
     }
 
+    /** Подтверждение согласия не хранит секретную ссылку, адрес или тело в журнале. */
+    public function sendNewsletterConfirmation(#[\SensitiveParameter] string $email, #[\SensitiveParameter] string $url): void
+    {
+        $mailer = (string) config('mail.default');
+        if ($this->usesLogTransport($mailer)) { return; }
+        $this->sendRendered($email, 'Подтвердите подписку на акции и предложения', '<p>Если вы хотите получать акции и предложения, откройте ссылку и подтвердите подписку.</p><p><a href="'.e($url).'">Подтвердить подписку</a></p><p>Если вы не подавали заявку, ничего не делайте.</p>');
+    }
+
     private function sendRendered(
         #[\SensitiveParameter] string $recipientEmail,
         string $subject,

@@ -16,12 +16,17 @@ class OrderCreated
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 
+    // Очереди прежней версии десериализуются с false.
+    public bool $customerMailManaged = false;
+
     /**
      * Create a new event instance.
      */
     public function __construct(
-        public Order $order
+        public Order $order,
+        bool $customerMailManaged = false
     ) {
+        $this->customerMailManaged = $customerMailManaged;
     }
 
     /**

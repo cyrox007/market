@@ -5,7 +5,7 @@ import AccountNavigation from './AccountNavigation';
 
 afterEach(cleanup);
 
-it('links to the five sections and counts orders, not ordered units, including future statuses in active by the server contract', () => {
+it('links to the five ordinary sections and counts orders, not ordered units, including future statuses in active by the server contract', () => {
   render(<MemoryRouter><AccountNavigation
     orders={{ total: 6, active: 4, isLoading: false }}
     addresses={{ count: 2, isLoading: false }}
@@ -21,6 +21,7 @@ it('links to the five sections and counts orders, not ordered units, including f
   expect(within(nav).getByText('21 товар')).toBeInTheDocument();
   expect(within(nav).getByRole('link', { name: 'Адреса доставки' })).toHaveAttribute('href', '/account?section=addresses');
   expect(within(nav).getByText('2 адреса')).toBeInTheDocument();
+  expect(within(nav).queryByRole('link', { name: 'Уведомления' })).not.toBeInTheDocument();
   expect(within(nav).getByRole('link', { name: 'Настройки профиля' })).toHaveAttribute('href', '/account?section=settings');
 });
 

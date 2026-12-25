@@ -80,14 +80,17 @@ function PopoverPanel({
       panel.style.left = `${Math.max(EDGE, Math.min(left, rightmost))}px`;
     };
     place();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    if (panelRef.current) observer?.observe(panelRef.current);
     window.addEventListener('resize', place);
     // capture: прокрутка любого контейнера, в том числе ряда кнопок, сдвигает триггер
     window.addEventListener('scroll', place, true);
     return () => {
+      observer?.disconnect();
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-  }, [align, anchorRef, flip]);
+  }, [align, anchorRef, flip, className]);
 
   useEffect(() => {
     const panel = panelRef.current;

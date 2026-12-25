@@ -17,12 +17,14 @@ vi.mock('../../hooks/useCounters', () => ({ useCounters: () => ({ refreshWishlis
 vi.mock('../../hooks/usePageSeo', () => ({ usePageSeo: vi.fn() }));
 vi.mock('./AccountEmailSettings', () => ({ default: () => null }));
 vi.mock('../../lib/api', () => ({ api: {
+  customerNotifications: { summary: vi.fn().mockResolvedValue({ unread_count: 0 }) },
   orders: { summary: vi.fn() }, addresses: { list: vi.fn() },
   auth: { getNotificationSettings: vi.fn() },
 } }));
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(api.customerNotifications.summary).mockResolvedValue({ unread_count: 0 });
   region.locality = { name: 'Воронеж' };
   region.locationReady = true;
   vi.mocked(api.orders.summary).mockResolvedValue({ total: 0, active: 0, completed: 0, cancelled: 0, last_order: null });

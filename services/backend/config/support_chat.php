@@ -1,0 +1,9 @@
+<?php
+
+return [
+    'quarantine_days' => env('SUPPORT_CHAT_QUARANTINE_DAYS', 7),
+    'long_poll_seconds' => env('SUPPORT_CHAT_LONG_POLL_SECONDS', 15),
+    'long_poll_store' => env('SUPPORT_CHAT_LONG_POLL_STORE'),
+    'long_poll_worker_budget' => env('SUPPORT_CHAT_LONG_POLL_WORKER_BUDGET', 4),
+    'long_poll_max_waiters' => env('SUPPORT_CHAT_LONG_POLL_MAX_WAITERS', 1),
+];

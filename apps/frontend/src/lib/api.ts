@@ -185,7 +185,49 @@ export interface StorefrontBootstrap extends StorefrontSummary {
   compare: { products: Product[]; count: number };
 }
 
+export interface CustomerNotification {
+  id: string;
+  type: string;
+  schema_version: number;
+  title: string;
+  body: string;
+  occurred_at: string;
+  created_at: string;
+  read_at: string | null;
+  target: { type: string; id: string; web_path: string } | null;
+}
+export interface CustomerNotificationPage {
+  data: CustomerNotification[];
+  meta: { next_cursor: string | null; has_more: boolean };
+}
+
+export interface SupportConversation { id: string; state: 'new' | 'in_progress' | 'closed'; unread: boolean; updated_at: string }
+export interface SupportMessage { id: string; author: 'customer' | 'manager'; body: string; created_at: string }
+export interface SupportGuestContact { first_name: string; email: string; last_name?: string; patronymic?: string }
+export interface SupportSession { csrf: string; authenticated: boolean; challenge: { id: string; question: string } | null }
+export interface SupportMessages { conversation: SupportConversation | null; data: SupportMessage[]; next_before?: string | null; has_more?: boolean; retry?: boolean; poll_after_ms?: number }
+
 export const api = {
+  support: {
+    session: (signal?: AbortSignal) => fetchAPI<SupportSession>('/support/session', { method: 'POST', signal }),
+    list: (before?: string | null, signal?: AbortSignal) => fetchAPI<{ data: SupportConversation[]; next_before: string | null }>(`/support/conversations${before ? `?before=${encodeURIComponent(before)}` : ''}`, { signal }),
+    start: (csrf: string, data: { body: string; nonce: string; challenge_id?: string; answer?: number; guest_contact?: SupportGuestContact }, signal?: AbortSignal) => fetchAPI<{ conversation: SupportConversation }>('/support/conversations', { method: 'POST', headers: { 'X-Support-CSRF': csrf }, body: JSON.stringify(data), signal }),
+    messages: (id: string, before?: string | null, signal?: AbortSignal) => fetchAPI<SupportMessages>(`/support/conversations/${encodeURIComponent(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`, { signal }),
+    poll: (id: string, after: string, state: string, signal: AbortSignal) => fetchAPI<SupportMessages>(`/support/conversations/${encodeURIComponent(id)}/messages?${new URLSearchParams({ after, state, wait: state === 'closed' ? '0' : '15' })}`, { signal }),
+    send: (id: string, csrf: string, data: { body: string; nonce: string }, signal?: AbortSignal) => fetchAPI<{ message: SupportMessage }>(`/support/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', headers: { 'X-Support-CSRF': csrf }, body: JSON.stringify(data), signal }),
+    read: (id: string, csrf: string, cursor: string, signal?: AbortSignal) => fetchAPI<{ ok: boolean }>(`/support/conversations/${encodeURIComponent(id)}/read`, { method: 'POST', headers: { 'X-Support-CSRF': csrf }, body: JSON.stringify({ cursor }), signal }),
+  },
+  customerNotifications: {
+    list: (unread: boolean, cursor?: string | null) => {
+      const params = new URLSearchParams({ limit: '20', unread_only: unread ? '1' : '0' });
+      if (cursor) params.set('cursor', cursor);
+      return fetchAPI<CustomerNotificationPage>(`/notifications?${params}`);
+    },
+    summary: () => fetchAPI<{ unread_count: number }>('/notifications/summary'),
+    read: (id: string, read: boolean) => fetchAPI<{ id: string; read_at: string | null; unread_count: number }>(`/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PUT', body: JSON.stringify({ read }),
+    }),
+  },
   storefront: {
     bootstrap: (regionId?: number) =>
       fetchAPI<StorefrontBootstrap>(`/storefront/bootstrap${locationSearch({ region_id: regionId })}`),
@@ -1350,6 +1392,7 @@ export interface VerifiedRegistrationData {
   last_name: string;
   patronymic?: string | null;
   phone: string;
+  email_promotions?: boolean;
 }
 
 export interface ProfileUpdateData {

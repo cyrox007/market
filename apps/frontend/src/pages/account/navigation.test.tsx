@@ -17,6 +17,7 @@ vi.mock('../../hooks/usePageSeo', () => ({ usePageSeo: vi.fn() }));
 vi.mock('../../hooks/useRegion', () => ({ useRegion: () => ({ locality: null, locationReady: true }) }));
 vi.mock('./AccountEmailSettings', () => ({ default: () => null }));
 vi.mock('../../lib/api', () => ({ api: {
+  customerNotifications: { summary: vi.fn().mockResolvedValue({ unread_count: 0 }) },
   addresses: { list: vi.fn().mockResolvedValue({ data: [] }) },
   orders: { summary: vi.fn().mockResolvedValue({ total: 0, active: 0, completed: 0, cancelled: 0, last_order: null }) },
   bonuses: { balance: vi.fn().mockResolvedValue({ balance: 0 }), history: vi.fn().mockResolvedValue({ data: [] }) },
