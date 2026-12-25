@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import urllib.request
 import urllib.error
@@ -15,8 +16,10 @@ assert os.environ.get('APP_ENV') == 'testing'
 assert os.environ.get('DB_HOST') == '127.0.0.1' and os.environ.get('DB_DATABASE') == 'activity_audit_ci'
 ROOT = 'http://127.0.0.1:18766'
 BASE = ROOT + '/api/v1/support'
-with open(os.environ['SUPPORT_CHAT_HTTP_FIXTURE']) as fixture_file:
-    fixture = json.load(fixture_file)
+f02_only = '--f02-only' in sys.argv
+if not f02_only:
+    with open(os.environ['SUPPORT_CHAT_HTTP_FIXTURE']) as fixture_file:
+        fixture = json.load(fixture_file)
 jar = http.cookiejar.CookieJar()
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 
@@ -41,6 +44,24 @@ x,y = map(int,re.findall(r'\d+',other_session['challenge']['question']))
 other_conversation = req('/conversations', {'body':'Второе синтетическое обращение','nonce':str(uuid.uuid4()),'challenge_id':other_session['challenge']['id'],'answer':x+y,'guest_contact':{'first_name':'Второй гость','email':'support-http-second@example.test'}}, other_session['csrf'], other_opener)['conversation']
 other_endpoint = f"/conversations/{other_conversation['id']}/messages"
 other_after = req(other_endpoint, client=other_opener)['data'][-1]['id']
+def check_shadow_http():
+    # Два обычных HTTP сообщения независимых синтетических сессий; worker не запущен.
+    # Наблюдение не может выполняться внутри HTTP, а повторное задание коалесцируется.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        begin=time.monotonic()
+        left=pool.submit(req, endpoint, {'body':'Уточнение доставки','nonce':str(uuid.uuid4())}, csrf)
+        right=pool.submit(req, other_endpoint, {'body':'Уточнение заказа','nonce':str(uuid.uuid4())}, other_session['csrf'], other_opener)
+        assert left.result(timeout=4)['message']['id'] and right.result(timeout=4)['message']['id']
+        assert time.monotonic()-begin<4
+    probe=subprocess.run(['php','-r', r"""$pdo=new PDO('mysql:host=127.0.0.1;dbname=activity_audit_ci',getenv('DB_USERNAME'),getenv('DB_PASSWORD'));$q=$pdo->prepare('SELECT COUNT(*) FROM support_behavior_observations WHERE conversation_id IN (?,?)');$q->execute([$argv[1],$argv[2]]);$snapshots=(int)$q->fetchColumn();$q=$pdo->prepare("SELECT COUNT(*) FROM jobs WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.displayName')) = ?");$q->execute([App\Jobs\ObserveSupportBehavior::class]);echo $snapshots.':'.$q->fetchColumn();""", id_, other_conversation['id']], capture_output=True,text=True,timeout=4,check=True)
+    assert probe.stdout == '0:2', 'Only two optional pending observations, no HTTP observation'
+    print('PASS two independent HTTP sends; optional observation deferred/coalesced')
+
+if f02_only:
+    check_shadow_http()
+    print('CUSTOMER_SUPPORT_F02_HTTP_PASS')
+    sys.exit(0)
+
 admin_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 with admin_opener.open(urllib.request.Request(ROOT+'/api/v1/auth/login', data=json.dumps({'email':fixture['admin_email'],'password':fixture['admin_password']}).encode(), headers={'Content-Type':'application/json','Accept':'application/json'}), timeout=5) as response:
     assert response.status == 200 and json.load(response)['user']['email'] == fixture['admin_email']
@@ -103,4 +124,5 @@ start=time.monotonic()
 released=req(other_endpoint+f'?after={other_after}&state=new&wait=1', client=other_opener)
 assert 'poll_after_ms' not in released and time.monotonic()-start >= 0.8
 print('PASS wait admission released')
+check_shadow_http()
 print('CUSTOMER_SUPPORT_LONG_POLL_PASS')

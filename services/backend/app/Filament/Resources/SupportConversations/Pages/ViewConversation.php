@@ -57,6 +57,11 @@ final class ViewConversation extends ViewRecord
         $messages=$row->messages()->where('author','customer')->latest('id')->limit(20)->get(['risk_reasons']);
         return $messages->flatMap(fn ($message)=>$message->risk_reasons ?? [])->unique()->map(fn($reason)=>\App\Models\SupportMessage::reasonLabel($reason))->values()->all();
     }
+    public function behaviorObservation(): ?array
+    {
+        if (! config('support_chat.behavior_shadow_enabled', false)) { return null; }
+        return app(\App\Services\SupportChat\BehaviorObservation::class)->moderatorSummary($this->current(), auth()->user());
+    }
     public function moderationHistory(): array
     {
         return $this->current()->moderationActions()->latest('id')->limit(25)->get()->all();

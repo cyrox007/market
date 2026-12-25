@@ -12,7 +12,7 @@ use Illuminate\Validation\ValidationException;
 
 final class Conversations
 {
-    public function __construct(private SpamClassifier $classifier, private ModerationRouting $routing) {}
+    public function __construct(private SpamClassifier $classifier, private ModerationRouting $routing, private BehaviorObservation $behavior) {}
 
     public function creationKey(?int $owner, string $guest, string $nonce): string
     {
@@ -70,6 +70,7 @@ final class Conversations
             'risk_score' => $risk['score'], 'risk_reasons' => $risk['reasons'], 'features' => $risk['features']]);
         $conversation->update(['last_customer_id' => $message->id, 'last_message_at' => now()]);
         $this->routing->customerMessage($conversation,$message,$risk,$isNew);
+        $this->behavior->afterCustomerMessage($conversation->id, $message->id, $recent->count(), $repeats, $owner === null);
         return $message;
     }
 

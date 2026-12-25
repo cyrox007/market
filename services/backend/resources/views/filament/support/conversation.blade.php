@@ -56,6 +56,15 @@
                             @if($reasons=$this->riskReasons())<div class="flex flex-wrap gap-1 mt-2">@foreach($reasons as $reason)<x-filament::badge :color="$record->moderation_state==='quarantine' ? 'danger' : 'warning'">{{ $reason }}</x-filament::badge>@endforeach</div>@endif
                         </div>
                     @endif
+                    @can('moderate', $record)
+                        @if($observation = $this->behaviorObservation())
+                            <div class="text-xs text-gray-600 dark:text-gray-400 space-y-1" data-testid="support-behavior-observation">
+                                <p class="font-semibold">Поведенческое наблюдение · не влияет на маршрутизацию</p>
+                                <p>{{ $observation['summary'] }}. Не является доказательством спама или мошенничества.</p>
+                                @if($observation['reasons'])<p>{{ implode(' · ', $observation['reasons']) }}</p>@endif
+                            </div>
+                        @endif
+                    @endcan
                     @if($record->purged_at)<p class="text-sm text-gray-600 dark:text-gray-400">Подтверждённое спам-содержимое очищено после карантина. Разметку можно исправить, текст восстановить нельзя.</p>@endif
                     @if(in_array($record->state, ['new','in_progress'], true) && !$record->isRestricted() && !$this->canWork())<p class="text-sm text-gray-600 dark:text-gray-400">Обращение обрабатывает другой менеджер или у вас нет права ответа.</p>@endif
                 </div>
