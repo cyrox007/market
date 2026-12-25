@@ -36,6 +36,10 @@ if (isset($argv[1])) {
     if ($phase === 'reply') {
         try { $message = app(Conversations::class)->managerMessage((int)$subject, User::findOrFail((int)$actor), 'Синтетический ответ', $nonce); echo 'sent:'.$message->id; }
         catch (ValidationException) { echo 'blocked'; }
+    } elseif ($phase === 'customer-observation') {
+        config(['support_chat.behavior_shadow_enabled'=>true]);
+        $message = app(Conversations::class)->customerMessage((int)$subject,(int)$actor,'unused','Синтетическое уточнение '.substr($nonce,0,8),$nonce);
+        echo 'observed:'.$message->id;
     } elseif ($phase === 'review') {
         app(\App\Services\SupportChat\ModerationRouting::class)->requestReview((int)$subject,User::findOrFail((int)$actor));
         echo 'reviewed';
@@ -84,4 +88,28 @@ check(\App\Models\StaffNotificationEvent::where('type','support.new')->where('pa
 $order = Order::factory()->create(['user_id'=>$buyer->id,'contact_email'=>'synthetic@example.test']);
 $delivery = DB::transaction(fn()=>app(Deliveries::class)->registerMail(app(OrderFacts::class)->created($order),$order));
 race('deliver',$delivery->id,[0,0],['none','none']); check($delivery->fresh()->state === 'sent' && $delivery->fresh()->attempts === 1, 'one claim at transport');
+// F02: два независимых PHP-процесса изолированного fixture (без внешней доставки).
+config(['support_chat.behavior_shadow_enabled'=>true]);
+$shadowBuyer = User::factory()->create();
+$shadow = app(Conversations::class)->start($shadowBuyer->id,'unused','Вопрос о мебели',(string)Str::uuid());
+$out = race('customer-observation',$shadow->id,[$shadowBuyer->id,$shadowBuyer->id],[(string)Str::uuid(),(string)Str::uuid()]);
+check($out[0] !== $out[1] && str_starts_with($out[0],'observed:') && str_starts_with($out[1],'observed:'),'two independent customer messages committed');
+$shadow->refresh();
+$observation=\App\Models\SupportBehaviorObservation::whereKey($shadow->id)->sole();
+check($observation->message_id <= $shadow->last_customer_id && $shadow->messages()->count() === 3,'at most one optional snapshot under concurrent messages');
+if ($observation->message_id !== $shadow->last_customer_id) {
+    check(app(\App\Services\SupportChat\BehaviorObservation::class)->moderatorSummary($shadow,$actor[0]) === null,'busy or stale observation invisible');
+}
+// После возможного пропуска NOWAIT следующее спокойное сообщение даёт актуальный снимок.
+app(Conversations::class)->customerMessage($shadow->id,$shadowBuyer->id,'unused','Новый вопрос после параллельной проверки',(string)Str::uuid());
+$shadow->refresh(); $observation=$observation->fresh();
+check($observation->message_id === $shadow->last_customer_id && $shadow->messages()->count() === 4,'fresh observation after contention');
+$older = $shadow->messages()->oldest('id')->value('id');
+DB::transaction(fn()=>app(\App\Services\SupportChat\BehaviorObservation::class)->afterCustomerMessage($shadow->id,(int)$older,12,12,false));
+check($observation->fresh()->message_id === $shadow->last_customer_id,'delayed older observation cannot replace latest');
+$nonce=(string)Str::uuid();
+$out=race('customer-observation',$shadow->id,[$shadowBuyer->id,$shadowBuyer->id],[$nonce,$nonce]);
+check($out[0] === $out[1] && $shadow->messages()->count() === 5 && \App\Models\SupportBehaviorObservation::whereKey($shadow->id)->count() === 1,'customer replay exactly one message and at most one snapshot');
+check($shadow->fresh()->moderation_state === 'normal' && $shadow->moderationActions()->count() === 0,'shadow leaves ordinary F01 routing and decisions untouched');
+check(\App\Models\StaffNotificationEvent::where('type',\App\Services\StaffNotifications\SupportMessageEvent::CODE)->where('payload->conversation_id',$shadow->id)->count() === 4,'customer notifications exactly once despite shadow');
 echo 'CUSTOMER_SUPPORT_MYSQL_RACE_PASS'.PHP_EOL;

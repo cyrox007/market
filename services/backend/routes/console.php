@@ -39,6 +39,9 @@ Schedule::call(function (): void {
 Schedule::call(fn () => app(\App\Services\SupportChat\ModerationRouting::class)->escalateOverdue())
     ->name('support-chat:review-sla')->everyMinute()->withoutOverlapping(10);
 
+Schedule::call(fn () => app(\App\Services\SupportChat\BehaviorObservation::class)->pruneExpired())
+    ->name('support-chat:prune-behavior-shadow')->everyMinute()->withoutOverlapping(10);
+
 Schedule::call(fn () => app(\App\Services\SupportChat\SpamClassifier::class)->purge())
     ->name('support-chat:purge-confirmed-spam')->daily()->withoutOverlapping(10);
 

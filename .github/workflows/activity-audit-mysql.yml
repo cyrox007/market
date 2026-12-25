@@ -116,6 +116,7 @@ jobs:
           vendor/bin/phpunit tests/Feature/Api/SupportChatTest.php
           vendor/bin/phpunit tests/Feature/Admin/SupportConversationTest.php
           vendor/bin/phpunit tests/Feature/Services/SupportModerationRoutingTest.php
+          vendor/bin/phpunit tests/Feature/Services/SupportBehaviorObservationTest.php
           vendor/bin/phpunit tests/Feature/Services/GuestMarketingConsentTest.php
           vendor/bin/phpunit tests/Feature/Services/ExtendedCustomerOrderFactsTest.php
           vendor/bin/phpunit tests/Feature/Api/CustomerOrderPresentationTest.php
