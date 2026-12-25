@@ -149,6 +149,13 @@ describe('панель корзины', () => {
     await waitFor(() => expect(mocks.setCartLineQuantity).toHaveBeenCalledWith(2, 0, { max: undefined }));
     expect(mocks.setCartQuantity).not.toHaveBeenCalled();
   });
+  it('показывает обычную цену при отзыве персонального предложения, сохраняя отдельную строку', () => {
+    fill(line({ id: 2, price_source: 'private_link', private_offer_id: null }));
+    render(<App />);
+    open();
+    expect(screen.getByText('Предложение не действует, обычная цена')).toBeInTheDocument();
+    expect(screen.queryByText('по закрытой ссылке')).not.toBeInTheDocument();
+  });
   it('исключает недоступный товар из итогов и объясняет блокировку', () => {
     fill(line({ stock: 0 }));
     render(<App />);

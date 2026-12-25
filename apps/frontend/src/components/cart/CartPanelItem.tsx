@@ -140,7 +140,7 @@ export default function CartPanelItem({
           </p>
         )}
         {item.price_source === 'private_link' && (
-          <p className="text-12 text-ink-secondary">по закрытой ссылке</p>
+          <p className="text-12 text-ink-secondary">{item.private_offer_id === null ? 'Предложение не действует, обычная цена' : 'по закрытой ссылке'}</p>
         )}
         {unavailable && (
           <p className="text-14 text-ink-secondary">
