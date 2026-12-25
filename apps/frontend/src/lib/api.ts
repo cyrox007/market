@@ -636,6 +636,9 @@ export const api = {
   },
   documents: {
     get: () => fetchAPI<DocumentsPageResponse>('/documents'),
+    revision: (id: number) => fetchAPI<{ document: LegalDocumentRevision }>(`/documents/${id}/revision`),
+    conformity: (productId: number) => fetchAPI<{ documents: PublicDocumentFile[] }>(`/documents/products/${productId}/conformity`),
+
     fileUrl: (id: number, mode: 'view' | 'download') =>
       `${API_BASE_URL.replace(/\/$/, '')}/documents/${id}/${mode}`,
   },
@@ -1295,6 +1298,30 @@ export interface Advantage {
   priority?: number;
 }
 
+export interface PublicDocumentFile {
+  id: number;
+  name: string;
+  format: string;
+  size_bytes: number;
+  can_preview: boolean;
+  has_file?: boolean;
+  has_body?: boolean;
+  revision?: number | null;
+  published_at?: string | null;
+  archived_at?: string | null;
+  legacy?: boolean;
+  kind?: string;
+  registration_number?: string | null;
+  registry_url?: string | null;
+  valid_from?: string | null;
+  valid_until?: string | null;
+}
+
+export interface LegalDocumentRevision extends PublicDocumentFile {
+  body: string;
+  content_sha256: string;
+}
+
 export interface DocumentsPageResponse {
   page: {
     hero_title: string;
@@ -1313,13 +1340,8 @@ export interface DocumentsPageResponse {
     title: string;
     icon: string;
     color: string;
-    files: Array<{
-      id: number;
-      name: string;
-      format: string;
-      size_bytes: number;
-      can_preview: boolean;
-    }>;
+    files: PublicDocumentFile[];
+    archived_files?: PublicDocumentFile[];
   }>;
 }
 

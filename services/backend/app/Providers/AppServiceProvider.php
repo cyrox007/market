@@ -180,6 +180,7 @@ class AppServiceProvider extends ServiceProvider
         \Vanilo\Payment\Models\PaymentProxy::modelClass()::observe(\App\Observers\FiscalPaymentObserver::class);
         \App\Models\Payment\PaymentRefund::observe(\App\Observers\FiscalRefundObserver::class);
         Media::observe(ColorSolutionIconObserver::class);
+        Media::observe(\App\Observers\SiteDocumentMediaObserver::class);
 
         // Р-4: лимиты частоты на чувствительных эндпоинтах (login — по IP и email).
         RateLimiter::for('auth-strict', fn (Request $r) => Limit::perMinute(10)->by($r->ip() . '|' . mb_strtolower(trim((string) $r->input('email')))));

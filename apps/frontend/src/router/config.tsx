@@ -22,6 +22,7 @@ const Careers = lazy(() => import('../pages/careers/page'));
 const Suppliers = lazy(() => import('../pages/suppliers/page'));
 const Requisites = lazy(() => import('../pages/requisites/page'));
 const Documents = lazy(() => import('../pages/documents/page'));
+const DocumentRevision = lazy(() => import('../pages/documents/revision'));
 const Privacy = lazy(() => import('../pages/privacy/page'));
 const Oferta = lazy(() => import('../pages/oferta/page'));
 const Cookies = lazy(() => import('../pages/cookies/page'));
@@ -99,6 +100,7 @@ const routes: RouteObject[] = [
       { path: 'suppliers', element: <Suppliers /> },
       { path: 'requisites', element: <Requisites /> },
       { path: 'documents', element: <Documents /> },
+      { path: 'documents/versions/:id', element: <DocumentRevision /> },
       { path: 'privacy', element: <Privacy /> },
       { path: 'oferta', element: <Oferta /> },
       { path: 'cookies', element: <Cookies /> },
