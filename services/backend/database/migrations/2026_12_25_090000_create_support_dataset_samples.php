@@ -20,7 +20,7 @@ return new class extends Migration
             $table->json('signals')->nullable();
             $table->timestamp('expires_at')->index();
             $table->timestamps();
-            $table->index(['dataset_version', 'partition', 'expires_at']);
+            $table->index(['dataset_version', 'partition', 'expires_at'], 'support_dataset_partition_expiry_idx');
         });
     }
 

@@ -194,6 +194,9 @@ final class SupportTrainingDatasetTest extends TestCase
         $row = $this->conversation();
         $actor = $this->actor();
         $this->assertFalse(app(TrainingDataset::class)->enabled());
+        $indexes = \Illuminate\Support\Facades\Schema::getIndexes('support_dataset_samples');
+        $this->assertContains('support_dataset_partition_expiry_idx',array_column($indexes,'name'));
+        foreach ($indexes as $index) { $this->assertLessThanOrEqual(64,strlen($index['name'])); }
         $this->assertNull(app(TrainingDataset::class)->summary($row,$actor));
         try { $this->label($row,$actor); $this->fail('Disabled annotation accepted'); }
         catch (ValidationException $e) { $this->assertArrayHasKey('dataset',$e->errors()); }
@@ -224,6 +227,38 @@ final class SupportTrainingDatasetTest extends TestCase
         }
         $this->assertSame(['status'=>'limit_exceeded','limit'=>1000], app(TrainingDataset::class)->report());
         $this->artisan('support-chat:dataset-report')->assertExitCode(1);
+    }
+
+    public function test_migration_identifiers_and_full_f03_rollback_reapply_preserve_legacy(): void
+    {
+        $this->enable();
+        $row=$this->conversation();
+        $actor=$this->actor();
+        app(SpamClassifier::class)->label($row->id,$actor,false);
+        $legacy=SupportClassifierState::findOrFail(1)->statistics;
+        $this->label($row,$actor);
+        $schema=\Illuminate\Support\Facades\Schema::getFacadeRoot();
+        // Full migrated schema: database identifiers generated on SQLite must also fit MySQL's limit.
+        foreach ($schema->getTables() as $table) {
+            foreach ($schema->getIndexes($table['name']) as $index) {
+                $this->assertLessThanOrEqual(64,strlen($index['name']), $table['name'].':'.$index['name']);
+            }
+        }
+        // MySQL DDL implicitly commits; the existing real-service race fixture exercises
+        // down/up outside RefreshDatabase's transaction, after verifying concurrent labels.
+        if (\Illuminate\Support\Facades\DB::connection()->getDriverName() === 'mysql') { return; }
+        $migration=require database_path('migrations/2026_12_25_090000_create_support_dataset_samples.php');
+        $migration->down();
+        $this->assertFalse($schema->hasTable('support_dataset_samples'));
+        $this->assertNull(SupportClassifierState::find(2));
+        $this->assertSame($legacy,SupportClassifierState::findOrFail(1)->statistics);
+        $this->assertFalse($row->trainingSample()->firstOrFail()->spam);
+        $this->assertSame(1,$row->moderationActions()->where('action','not_spam')->count());
+        $this->assertSame(0,$row->moderationActions()->where('action','dataset_label')->count());
+        $migration->up();
+        $this->assertTrue($schema->hasTable('support_dataset_samples'));
+        $this->assertSame(0,SupportDatasetSample::count());
+        $this->assertContains('support_dataset_partition_expiry_idx',array_column($schema->getIndexes('support_dataset_samples'),'name'));
     }
 
     public function test_synthetic_holdout_is_pinned_and_never_part_of_runtime_selection(): void

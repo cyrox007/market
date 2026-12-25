@@ -134,4 +134,17 @@ check(count(array_filter($out,fn($value)=>$value === 'labeled')) === 1 && in_arr
 check($curated->datasetSample()->firstOrFail()->partition === $partition && $curated->fresh()->moderation_state === 'normal'
     && $curated->trainingSample()->count() === 0 && \App\Models\SupportClassifierState::find(1)?->version === $legacyVersion,
     'F03 frozen group and no change to legacy classifier/routing');
+// MySQL DDL is a real separate operation, not part of a PHPUnit rollback transaction.
+$legacyBefore = \App\Models\SupportClassifierState::findOrFail(1)->statistics;
+$legacyAuditBefore = \App\Models\SupportModerationAction::where('action','!=','dataset_label')->count();
+$migration = require database_path('migrations/2026_12_25_090000_create_support_dataset_samples.php');
+$migration->down();
+check(!\Illuminate\Support\Facades\Schema::hasTable('support_dataset_samples') && !\App\Models\SupportClassifierState::find(2)
+    && \App\Models\SupportClassifierState::findOrFail(1)->statistics === $legacyBefore
+    && \App\Models\SupportModerationAction::where('action','!=','dataset_label')->count() === $legacyAuditBefore
+    && \App\Models\SupportModerationAction::where('action','dataset_label')->count() === 0,'F03 real MySQL rollback preserves legacy');
+$migration->up();
+check(\Illuminate\Support\Facades\Schema::hasTable('support_dataset_samples') && \App\Models\SupportDatasetSample::count() === 0
+    && in_array('support_dataset_partition_expiry_idx',array_column(\Illuminate\Support\Facades\Schema::getIndexes('support_dataset_samples'),'name'),true),
+    'F03 real MySQL reapply with portable index');
 echo 'CUSTOMER_SUPPORT_MYSQL_RACE_PASS'.PHP_EOL;
