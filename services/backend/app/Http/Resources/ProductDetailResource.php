@@ -48,6 +48,7 @@ class ProductDetailResource extends JsonResource
         }
 
         $regionRuleService = app(ProductRegionRuleService::class);
+        $privateOffers = app(\App\Services\Pricing\PrivateOfferAccess::class)->grants();
         $warehouseStockResolver = app(WarehouseStockResolver::class);
 
         $isVariant = $this->isVariant();
@@ -209,7 +210,7 @@ class ProductDetailResource extends JsonResource
             app(\App\Services\Pricing\PricingEngine::class)->preload($allVariants->pluck('id')->all(), $region);
             $colorVariants = $allVariants->values()->loadMissing(ProductColors::EAGER);
 
-            $variants = $allVariants->map(function ($variant) use ($region, $regionRuleService, $warehouseStockResolver, $sourceProduct, $productColors) {
+            $variants = $allVariants->map(function ($variant) use ($region, $regionRuleService, $warehouseStockResolver, $sourceProduct, $productColors, $privateOffers) {
                 $variantPrice = $regionRuleService->getPriceForRegion($sourceProduct, $region, $variant);
 
                 $variant->setRelation('parentProduct', (clone $sourceProduct)->unsetRelation('variants'));
@@ -240,6 +241,7 @@ class ProductDetailResource extends JsonResource
                     'sku' => $variant->sku,
                     'external_id' => $variant->external_id,
                     'price' => $variantPrice,
+                    'private_offer_id' => $privateOffers->get($variant->id)?->id,
                     'old_price' => $sourceProduct->is_sellable_bundle
                         ? null : app(\App\Services\Pricing\PricingEngine::class)->oldPrice($variant, $region, $variantPrice),
                     'stock' => $variantStock,
@@ -465,6 +467,7 @@ class ProductDetailResource extends JsonResource
             'article' => $sku,
             'external_id' => $this->external_id,
             'price' => $productPrice, // ВАЖНО: Цена с применением правил корзины
+            'private_offer_id' => $privateOffers->get($this->id)?->id,
             'old_price' => $effectiveOldPrice,
             'delivery_days' => $deliveryDays,
             'delivery_days_source' => 'warehouse_fulfillment',

@@ -3,7 +3,7 @@ import Button from '../../../components/ui/primitives/Button';
 import CartLink from '../../../components/cart/CartLink';
 import SelectedColors from '../../../components/ui/composites/SelectedColors';
 import { cartQuantityLabel } from '../../../components/cart/cartPanelModel';
-import type { CheckoutState } from '../hooks/useWarehouseCheckout';
+import { matchesCartQuote, type CheckoutState } from '../hooks/useWarehouseCheckout';
 
 export type CheckoutSummaryState = Pick<
   CheckoutState,
@@ -24,22 +24,28 @@ export type CheckoutSummaryState = Pick<
   | 'hasUnavailable'
   | 'busy'
   | 'canSubmit'
->;
+> & Partial<Pick<CheckoutState, 'needsReview' | 'canConfirmPrice' | 'confirmNewPrice'>>;
 
 export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSummaryState }) {
   const hasAddress = Boolean(c.addressId || c.building);
   const deliveryUnavailable = c.mode === 'delivery' && hasAddress && c.quote?.available === false;
-  const discount = !c.direct && c.cart?.subtotal === c.subtotal ? (c.cart.discount_total ?? 0) : 0;
+  const directComponents = c.quote?.priced_components ?? c.prepared?.priced_components;
+  const cartQuoteRows = !c.direct && c.quote && matchesCartQuote(c.cart, c.quote) ? c.quote.priced_cart_items : undefined;
   const rows = !c.direct
-    ? (c.cart?.items ?? [])
-    : (c.prepared?.priced_components?.map((part) => ({
+    ? (c.cart?.items ?? []).map(item => {
+        const priced = cartQuoteRows?.find(row => row.id === item.id);
+        if (!priced) return item;
+        return {...item, ...priced, ...(priced.price !== item.price ? {old_total: null, old_price: null, discount_amount: 0} : {})};
+      })
+    : (directComponents?.map((part) => ({
         id: part.product_id,
-        colors: part.colors,
+        colors: part.colors ?? (c.prepared?.priced_components ? c.prepared.priced_components.find(row => row.product_id === part.product_id)?.colors : c.prepared?.colors),
         name: part.name,
         price: part.unit_price,
         quantity: part.quantity,
         total: part.total,
-        image: null,
+        price_allocations: part.price_allocations,
+        image: c.prepared?.priced_components ? null : c.directProduct?.thumbnail || c.directProduct?.image,
         variation_attributes: [],
         bundle_components: [],
         old_total: null,
@@ -62,6 +68,7 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
         old_total: null,
         discount_amount: 0,
       })));
+  const discount = !c.direct ? rows.reduce((sum, item) => sum + (item.discount_amount ?? 0), 0) : 0;
   const money = (value: number) => `${value.toLocaleString('ru-RU')} ₽`;
   return (
     <aside
@@ -105,7 +112,9 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
                 </p>
               )}
               <p className="text-12 text-ink-secondary">
-                {item.quantity} шт. × {money(item.price)}
+                {'price_allocations' in item && Array.isArray(item.price_allocations) && item.price_allocations.length > 1
+                  ? item.price_allocations.map(row => `${row.quantity} шт. × ${money(row.unit_price)}`).join(' + ')
+                  : `${item.quantity} шт. × ${money(item.price)}`}
               </p>
               <p className="flex flex-wrap items-baseline gap-2 text-14 font-semibold">
                 {money(item.total)}
@@ -129,7 +138,7 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
             aria-hidden="true"
             className="flex-1 border-b border-dashed border-surface-border"
           />
-          <span>{money(discount > 0 ? (c.cart?.old_subtotal ?? c.subtotal) : c.subtotal)}</span>
+          <span>{money(Math.round((c.subtotal + discount) * 100) / 100)}</span>
         </div>
         {discount > 0 && (
           <div className="flex justify-between gap-3 text-14 text-brand-red">
@@ -172,6 +181,11 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
           <p role="alert" className="text-14 text-brand-red">
             Удалите недоступные товары. <CartLink className="underline">Открыть корзину</CartLink>
           </p>
+        )}
+        {c.needsReview && (
+          <Button type="button" shape="rounded" size="lg" fullWidth disabled={!c.canConfirmPrice} onClick={c.confirmNewPrice}>
+            Подтвердить новую стоимость
+          </Button>
         )}
         <Button
           type="submit"

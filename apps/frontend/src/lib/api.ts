@@ -275,8 +275,8 @@ export const api = {
      * (`ShippingQuote`), оформлению — стоимость и услуги (`WarehouseQuote`),
      * поэтому форма ответа задаётся на месте вызова.
      */
-    quote: <T = WarehouseQuote>(data: unknown) =>
-      fetchAPI<T>('/shipping/quote', { method: 'POST', body: JSON.stringify(data) }),
+    quote: <T = WarehouseQuote>(data: unknown, privateOffer?: string | null) =>
+      fetchAPI<T>('/shipping/quote', { method: 'POST', body: JSON.stringify(data) }, privateOffer),
     pickupOptions: (items: Array<{ product_id: number; quantity: number }>, directoryExternalId: string) =>
       fetchAPI<{ pickup: PickupOption[] }>('/shipping/pickup-options', {
         method: 'POST',
@@ -295,7 +295,7 @@ export const api = {
       region_id?: number;
       color?: string;
       size?: string;
-    }) =>
+    }, privateOffer?: string | null) =>
       fetchAPI<{
         item: CartItem;
         message: string;
@@ -305,7 +305,7 @@ export const api = {
       }>('/cart', {
         method: 'POST',
         body: JSON.stringify(data),
-      }),
+      }, privateOffer),
     update: (
       itemId: number,
       data: { quantity: number; region_id?: number; color?: string; size?: string },
@@ -331,13 +331,14 @@ export const api = {
     count: () => fetchAPI<{ count: number }>('/cart/count'),
   },
   orders: {
-    prepare: (product_id: number, quantity: number) => fetchAPI<{ items: Array<{ product_id: number; quantity: number }>; subtotal: number; colors?: ProductColorRow[] }>('/orders/one-click', { method: 'POST', body: JSON.stringify({ product_id, quantity }) }),
-    prepareBundle: (bundle_id: number, primary_sku_id: number, quantity: number) => fetchAPI<{
+    prepare: (product_id: number, quantity: number, region_id?: number, privateOffer?: string | null) => fetchAPI<{ items: Array<{ product_id: number; quantity: number }>; subtotal: number; unit_price?: number; pricing_signature?: string; colors?: ProductColorRow[] }>('/orders/one-click', { method: 'POST', body: JSON.stringify({ product_id, quantity, region_id }) }, privateOffer),
+    prepareBundle: (bundle_id: number, primary_sku_id: number, quantity: number, region_id?: number, privateOffer?: string | null) => fetchAPI<{
       items: Array<{ product_id: number; quantity: number }>;
       subtotal: number;
       colors?: ProductColorRow[];
-      priced_components: Array<{ colors?: ProductColorRow[]; product_id: number; name: string; sku: string; quantity: number; unit_price: number; total: number }>;
-    }>('/orders/one-click', { method: 'POST', body: JSON.stringify({ bundle_id, primary_sku_id, quantity }) }),
+      priced_components: BundlePricedComponent[];
+      pricing_signature?: string;
+    }>('/orders/one-click', { method: 'POST', body: JSON.stringify({ bundle_id, primary_sku_id, quantity, region_id }) }, privateOffer),
     list: () => fetchAPI<{ data: Order[] }>('/orders'),
     summary: () => fetchAPI<OrderSummary>('/orders/summary'),
     listCompact: (params: { page?: number; per_page?: number; group?: CustomerOrderGroup } = {}) => {
@@ -353,13 +354,13 @@ export const api = {
         method: 'POST',
         headers: guestOrderHeaders(id),
       }),
-    create: async (data: any) => {
+    create: async (data: any, privateOffer?: string | null) => {
       const body = JSON.stringify(data);
       const response = await fetchAPI<{ order?: Order; guest_order_token?: string }>('/orders', {
         method: 'POST',
         headers: { 'Idempotency-Key': await checkoutIdempotencyKey(body) },
         body,
-      });
+      }, privateOffer);
       if (response.order && response.guest_order_token) saveGuestOrderToken(response.order.id, response.guest_order_token);
       return response;
     },
@@ -827,6 +828,7 @@ export interface Product extends WarehouseStockInfo {
   slug: string;
   sku: string;
   price: number;
+  private_offer_id?: number | null;
   old_price: number | null;
   discount_percent: number | null;
   image: string | null;
@@ -900,6 +902,7 @@ export interface ProductVariant extends WarehouseStockInfo {
   /** У предложения своя страница: каталог ведёт на неё (market-docs/catalog-individual-sku-api.md) */
   slug?: string | null;
   price: number;
+  private_offer_id?: number | null;
   old_price?: number | null;
   stock: number;
   stock_label?: string | null;
@@ -1229,6 +1232,7 @@ export interface CartItem {
   is_bundle_configured?: boolean | null;
   bundle_components?: Array<{ product_id: number; name: string; quantity: number; sku?: string; unit_price?: number; total?: number }>;
   price_source?: 'private_link' | 'catalog';
+  private_offer_id?: number | null;
   id: number;
   product_id: number;
   name: string;
@@ -1253,6 +1257,8 @@ export interface CartItem {
 }
 
 export interface Cart {
+  pricing_signature?: string | null;
+  cart_composition_signature?: string | null;
   old_subtotal?: number;
   discount_total?: number;
   items: CartItem[];
@@ -1565,7 +1571,8 @@ export interface WarehouseOption {
     additional: Array<{ id: number; name: string; price: number }>;
   };
 }
-export interface WarehouseQuote { available: boolean; subtotal: number; selected: WarehouseOption | null; options: WarehouseOption[]; reason_code?: 'address_point_unknown' | null }
+export interface BundlePricedComponent { colors?: ProductColorRow[]; product_id: number; name: string; sku: string; quantity: number; unit_price: number; total: number; price_allocations?: Array<{ quantity: number; unit_price: number }> }
+export interface WarehouseQuote { available: boolean; subtotal: number; selected: WarehouseOption | null; options: WarehouseOption[]; reason_code?: 'address_point_unknown' | null; priced_components?: BundlePricedComponent[]; pricing_signature?: string; cart_composition_signature?: string; priced_cart_items?: Array<{ id: number; product_id?: number; private_offer_id?: number | null; quantity: number; price: number; total: number }> }
 
 export interface OrderItem {
   id: number;
