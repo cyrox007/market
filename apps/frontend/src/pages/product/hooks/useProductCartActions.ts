@@ -36,7 +36,13 @@ export function useProductCartActions({
   };
 
   const cartProductId = selectedVariant?.id ?? product.id;
-  const cartItem = (cart?.items ?? []).find((item) => item.product_id === cartProductId);
+  const visibleOfferId = selectedVariant
+    ? selectedVariant.private_offer_id !== undefined
+      ? selectedVariant.private_offer_id
+      : selectedVariant.id === product.id ? product.private_offer_id : product.private_offer_id === undefined ? undefined : null
+    : product.private_offer_id;
+  const cartItem = (cart?.items ?? []).find((item) => item.product_id === cartProductId &&
+    (visibleOfferId != null ? item.private_offer_id === visibleOfferId : item.price_source !== 'private_link'));
   const availability = availabilityOf(selectedVariant ?? product);
 
   const add = async () => {
@@ -49,11 +55,12 @@ export function useProductCartActions({
       setIsBusy(true);
       setError(null);
       const hasColorSolutions = Boolean(product.color_options?.length && selectedVariant);
-      const result = await addToCart(
-        hasColorSolutions ? cartProductId : product.id,
-        1,
-        hasColorSolutions ? undefined : cartAttributes(),
-      );
+      const concrete = hasColorSolutions || !!product.is_sellable_bundle;
+      const args = [concrete ? cartProductId : product.id, 1, concrete ? undefined : cartAttributes()] as const;
+      // A settled card's explicit scope must not change while the session queue waits.
+      const result = visibleOfferId === undefined
+        ? await addToCart(...args)
+        : await addToCart(...args, undefined, visibleOfferId === null ? null : String(visibleOfferId));
       if (result.was_adjusted) showError(result.message);
     } catch (err: any) {
       console.error('Failed to add to cart:', err);
