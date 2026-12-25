@@ -57,7 +57,7 @@ export default function OneClickModal({ open, onClose, productId, quantity, bund
     setNoVariant(!productId);
     if (!productId) return;
 
-    // Закрытую цену бэк к комплекту не применяет
+    // Сервер проверяет допуск для конкретного выбранного SKU, включая весь комплект.
     const search = bundle
       ? new URLSearchParams({
           bundle_id: String(bundle.bundleId),
@@ -65,7 +65,7 @@ export default function OneClickModal({ open, onClose, productId, quantity, bund
           quantity: String(quantity),
         })
       : new URLSearchParams({ product_id: String(productId), quantity: String(quantity) });
-    if (offerParam && !bundle) search.set('offer', offerParam);
+    if (offerParam && /^\d+$/.test(offerParam)) search.set('offer', offerParam);
     navigate(`/checkout?${search}`, {
       state: { oneClick: { name: name.trim(), phone, comment: comment.trim() } },
     });

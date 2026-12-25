@@ -15,6 +15,7 @@ use App\Models\Payment\PaymentMethod;
 use App\Models\Shipping\DeliveryHandlingType;
 use App\Models\Shipping\ShippingLocation;
 use App\Services\Product\ProductRegionRuleService;
+use App\Services\Order\CheckoutPriceIdentity;
 use App\Services\Shipping\WarehousePickup;
 use App\Services\Payment\Contracts\PaymentMethodAvailabilityInterface;
 use Illuminate\Http\JsonResponse;
@@ -136,6 +137,47 @@ class OrderController extends Controller
         return response()->json($result);
     }
 
+    /** Return the same retryable price conflict before or inside order creation.
+     * Only the authoritative total and an opaque line identity are public. */
+    private function priceChanged(array $pricedItems, ?array $bundle = null, ?float $fulfillmentCost = null): JsonResponse
+    {
+        $identity = app(CheckoutPriceIdentity::class);
+
+        return response()->json([
+            'message' => 'Стоимость товаров или доставки изменилась. Обновите расчёт и подтвердите стоимость.',
+            'code' => 'price_changed',
+            'subtotal' => $identity->subtotal($pricedItems),
+            'pricing_signature' => $identity->signature($pricedItems, $bundle),
+            ...($fulfillmentCost !== null ? ['fulfillment_cost' => $fulfillmentCost] : []),
+        ], 409)->header('Cache-Control', 'no-store, private');
+    }
+
+    /** The direct quote contains Eloquent SKU instances from before the lock.
+     * Re-read those rows (and their parents) instead of repricing stale models. */
+    private function lockedDirectItems(iterable $items): \Illuminate\Support\Collection
+    {
+        $lines = collect($items);
+        $parents = Product::query()->whereIn('id', $lines->map(fn ($item) => $item->buyable->parent_product_id)->filter()->unique())
+            ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+        $products = Product::query()->whereIn('id', $lines->pluck('product_id')->unique())
+            ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+
+        return $lines->map(static function ($item) use ($parents, $products) {
+            $sku = $products->get($item->product_id);
+            if (! $sku || $sku->getRawOriginal('state') !== Product::ACTIVE
+                || (int) $sku->parent_product_id !== (int) $item->buyable->parent_product_id) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['items' => 'Товар больше недоступен.']);
+            }
+            $parent = $parents->get($sku->parent_product_id);
+            if ($sku->parent_product_id && (! $parent || $parent->getRawOriginal('state') !== Product::ACTIVE)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['items' => 'Вариант товара больше недоступен.']);
+            }
+            $sku->setRelation('parentProduct', $parent);
+
+            return (object) ['product_id' => $sku->id, 'quantity' => $item->quantity, 'buyable' => $sku];
+        });
+    }
+
     public function store(Request $request): JsonResponse
     {
         try {
@@ -178,6 +220,8 @@ class OrderController extends Controller
             $validated = $request->validate([
                 'contact_name' => 'required|string|max:255',
                 'expected_subtotal' => 'nullable|numeric|min:0',
+                'expected_pricing_signature' => ['nullable', 'string', 'regex:/^[a-f0-9]{64}$/D'],
+                'expected_fulfillment_cost' => 'nullable|numeric|min:0',
                 'contact_phone' => ['required', new PhoneNumberRule],
                 'contact_email' => 'required|email|max:255',
                 'marketing_opt_in' => 'sometimes|boolean',
@@ -299,8 +343,6 @@ class OrderController extends Controller
                     }
                 }
             }
-            $subtotal = 0;
-
             // Получаем регион для применения правил корзины
             $region = null;
             if (isset($validated['region_id'])) {
@@ -309,20 +351,17 @@ class OrderController extends Controller
                     ->first();
             }
 
-            // Проверка остатков
-            $subtotal = 0;
-            $pricedItems = app(\App\Services\Product\CartFulfillment::class)->pricedItems($cartItems, $region);
-            if ($bundleComposition !== null) {
-                $pricedItems = app(\App\Services\Product\BundlePricing::class)->apply($bundleComposition, $pricedItems);
-            }
-            foreach ($pricedItems as $pricingLine) {
-                $subtotal += $pricingLine['price'] * $pricingLine['quantity'];
-                if ($pricingLine['expired_offer'] && ! array_key_exists('expected_subtotal', $validated)) {
-                    return response()->json(['message' => 'Цена по ссылке больше недоступна. Подтвердите актуальную стоимость.', 'code' => 'price_changed'], 409);
-                }
-            }
-            if (isset($validated['expected_subtotal']) && abs((float) $validated['expected_subtotal'] - $subtotal) >= 0.005) {
-                return response()->json(['message' => 'Стоимость товаров изменилась. Обновите расчёт и подтвердите цену.', 'subtotal' => round($subtotal, 2)], 409);
+            // The browser confirms the server amount and (new clients) exact composition.
+            // Legacy clients retain the amount-only contract; NULL is not confirmation.
+            $identity = app(CheckoutPriceIdentity::class);
+            $pricedItems = app(\App\Services\Product\CartFulfillment::class)->pricedItems($cartItems, $region, $bundleComposition);
+            $subtotal = $identity->subtotal($pricedItems);
+            $pricingSignature = $identity->signature($pricedItems, $bundleComposition);
+            if ((collect($pricedItems)->contains('expired_offer', true)
+                    && ! isset($validated['expected_subtotal']) && ! isset($validated['expected_pricing_signature']))
+                || (isset($validated['expected_subtotal']) && abs((float) $validated['expected_subtotal'] - $subtotal) >= 0.005)
+                || (isset($validated['expected_pricing_signature']) && ! hash_equals($pricingSignature, $validated['expected_pricing_signature']))) {
+                return $this->priceChanged($pricedItems, $bundleComposition);
             }
             if ($directoryDelivery) {
                 $quotes = app(\App\Services\Shipping\WarehouseDeliveryQuote::class);
@@ -382,6 +421,11 @@ class OrderController extends Controller
 
             $finalDeliveryCost = $deliveryCost;
             $finalAssemblyCost = $assemblyCost;
+            $fulfillmentCost = round($finalDeliveryCost + $finalAssemblyCost
+                + (float) ($warehouseQuote['selected']['additional_services_cost'] ?? 0), 2);
+            if (isset($validated['expected_fulfillment_cost']) && abs((float) $validated['expected_fulfillment_cost'] - $fulfillmentCost) >= 0.005) {
+                return $this->priceChanged($pricedItems, $bundleComposition, $fulfillmentCost);
+            }
 
             $paymentMethodModel = PaymentMethod::where('code', $validated['payment_method'])->first();
             if (!$paymentMethodModel) {
@@ -402,29 +446,37 @@ class OrderController extends Controller
                 if ($directoryDelivery && ! $savedDestination && $user) {
                     User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
                 }
-                if ($bundleComposition !== null) {
-                    $lockedComposition = app(\App\Services\Product\SellableBundle::class)->composition(
-                        $bundleComposition['bundle_id'], $bundleComposition['primary_sku_id'], $bundleComposition['bundle_quantity']
-                    );
-                    app(\App\Services\Product\SellableBundle::class)->assertMatches($lockedComposition, $bundleComposition['items']);
-                    $lockedPrices = app(\App\Services\Product\BundlePricing::class)->apply($lockedComposition,
-                        app(\App\Services\Pricing\PrivateOfferAccess::class)->pricedItems($cartItems, $region));
-                    $priceIdentity = fn (array $lines): array => array_map(fn ($line) => [
-                        $line['product_id'], $line['quantity'], $line['price'], $line['pricing_snapshot']['bundle_pricing'] ?? null,
-                    ], $lines);
-                    if ($priceIdentity($lockedPrices) !== $priceIdentity($pricedItems)) {
-                        throw \Illuminate\Validation\ValidationException::withMessages(['expected_subtotal' => 'Цена комплекта изменилась. Пересчитайте заказ.']);
+                // CheckoutIdempotency already owns an outer transaction. The pricing
+                // service must explicitly use current reads here, not its preceding
+                // consistent snapshot under MySQL REPEATABLE READ.
+                $attributes = $request->attributes;
+                $previousLock = $attributes->get('pricing_checkout_lock');
+                $hadLock = $attributes->has('pricing_checkout_lock');
+                $attributes->set('pricing_checkout_lock', true);
+                try {
+                    $lockedComposition = $bundleComposition;
+                    if ($bundleComposition !== null) {
+                        $lockedComposition = app(\App\Services\Product\SellableBundle::class)->composition(
+                            $bundleComposition['bundle_id'], $bundleComposition['primary_sku_id'], $bundleComposition['bundle_quantity']
+                        );
+                        app(\App\Services\Product\SellableBundle::class)->assertMatches($lockedComposition, $bundleComposition['items']);
                     }
-                }
-                if (! $directCheckout) {
-                    $fresh = app(\App\Services\Product\CartFulfillment::class)->pricedItems(Cart::model()->items()->lockForUpdate()->get(), $region);
-                    $identity = fn (array $lines) => array_map(fn ($line) => [
-                        (int) $line['product_id'], (int) $line['quantity'], round((float) $line['price'], 2),
-                        $line['pricing_snapshot']['bundle'] ?? null,
-                    ], $lines);
-                    if ($identity($fresh) !== $identity($pricedItems)) {
-                        throw \Illuminate\Validation\ValidationException::withMessages(['cart' => 'Состав или цена корзины изменились. Пересчитайте заказ.']);
+                    $lockedItems = $directCheckout
+                        ? $this->lockedDirectItems($cartItems)
+                        : Cart::model()->items()->lockForUpdate()->get();
+                    $lockedPrices = app(\App\Services\Product\CartFulfillment::class)->pricedItems($lockedItems, $region, $lockedComposition);
+                    if (! hash_equals($pricingSignature, $identity->signature($lockedPrices, $lockedComposition))) {
+                        DB::rollBack();
+                        return $this->priceChanged($lockedPrices, $lockedComposition);
                     }
+                    // The monetary identities match; persist the fresh diagnostic
+                    // snapshot, not potentially outdated rule/ordinary-price details.
+                    $pricedItems = $lockedPrices;
+                    $cartItems = $lockedItems;
+                    $bundleComposition = $lockedComposition;
+                } finally {
+                    if ($hadLock) { $attributes->set('pricing_checkout_lock', $previousLock); }
+                    else { $attributes->remove('pricing_checkout_lock'); }
                 }
                 $bundleSnapshot = $bundleComposition === null ? app(\App\Services\Product\CartFulfillment::class)->snapshot($cartItems, $pricedItems) : [
                     'bundle_id' => $bundleComposition['bundle_id'],
@@ -484,7 +536,23 @@ class OrderController extends Controller
                 $order->update(['address_id' => $address->id, 'address_snapshot' => $address->full_address]);
             }
             if ($directoryDelivery || $warehousePickup) {
-                app(\App\Services\Shipping\WarehouseOrderStock::class)->reserve($order);
+                try {
+                    app(\App\Services\Shipping\WarehouseOrderStock::class)->reserve($order);
+                } catch (\Illuminate\Validation\ValidationException $error) {
+                    // Existing reservation re-checks locked warehouse and profile fingerprints.
+                    // A concurrently edited tariff invalidates the displayed quote; don't expose
+                    // the obsolete fee. Stock/invalid-selection errors retain their own contract.
+                    $staleConditions = array_intersect($error->errors()['delivery'] ?? [], [
+                        'Условия доставки изменились. Пересчитайте заказ.',
+                        'Параметры склада изменились. Пересчитайте заказ.',
+                        'Условия доставки с одного из складов изменились.',
+                    ]);
+                    if ($staleConditions !== []) {
+                        DB::rollBack();
+                        return $this->priceChanged($pricedItems, $bundleComposition);
+                    }
+                    throw $error;
+                }
             }
 
             $calculatedSubtotal = 0;
