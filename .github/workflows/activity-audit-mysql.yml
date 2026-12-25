@@ -117,6 +117,7 @@ jobs:
           vendor/bin/phpunit tests/Feature/Admin/SupportConversationTest.php
           vendor/bin/phpunit tests/Feature/Services/GuestMarketingConsentTest.php
           vendor/bin/phpunit tests/Feature/Services/ExtendedCustomerOrderFactsTest.php
+          vendor/bin/phpunit tests/Feature/Services/LegacyRaiffeisenRefundEvidenceTest.php
           vendor/bin/phpunit tests/Feature/Api/CustomerOrderPresentationTest.php
           php artisan migrate:fresh --force
           set -o pipefail

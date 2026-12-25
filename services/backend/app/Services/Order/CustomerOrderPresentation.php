@@ -18,8 +18,8 @@ class CustomerOrderPresentation
             'checkoutPaymentMethod', 'refundTask',
         ]);
         $refunds = PaymentRefund::query()->whereIn('payment_id', $orders->flatMap(fn ($o) => $o->payments->pluck('id')))
-            ->get(['payment_id', 'amount', 'status', 'meta'])
-            ->each(fn (PaymentRefund $refund) => $refund->makeHidden('meta'))->groupBy('payment_id');
+            ->get(['payment_id', 'amount', 'status', 'gateway', 'meta'])
+            ->each(fn (PaymentRefund $refund) => $refund->makeHidden(['meta','gateway']))->groupBy('payment_id');
         foreach ($orders as $order) {
             $order->setRelation('customerRefunds', $order->payments->flatMap(fn ($p) => $refunds->get($p->id, collect())));
         }
