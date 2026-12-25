@@ -38,7 +38,7 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
       })
     : (directComponents?.map((part) => ({
         id: part.product_id,
-        colors: part.colors ?? c.prepared?.priced_components?.find(row => row.product_id === part.product_id)?.colors,
+        colors: part.colors ?? (c.prepared?.priced_components ? c.prepared.priced_components.find(row => row.product_id === part.product_id)?.colors : c.prepared?.colors),
         name: part.name,
         price: part.unit_price,
         quantity: part.quantity,

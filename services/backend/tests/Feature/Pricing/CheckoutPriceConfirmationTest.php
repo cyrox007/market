@@ -105,6 +105,20 @@ final class CheckoutPriceConfirmationTest extends TestCase
         $this->assertDatabaseCount('orders', 1);
     }
 
+    public function test_ordinary_direct_price_change_in_transaction_returns_409_and_rolls_back(): void
+    {
+        [$product, , $stock, , $body] = $this->scenario();
+        $prepare = $this->postJson('/api/v1/orders/one-click', ['product_id' => $product->id, 'quantity' => 1])
+            ->assertOk()->assertJsonPath('subtotal', 1500);
+        $barrier = $this->atOrderTransaction(fn () => DB::table('products')->where('id', $product->id)->update(['price' => 1800]));
+        $this->postJson('/api/v1/orders', $body + ['expected_subtotal' => 1500,
+            'expected_pricing_signature' => $prepare->json('pricing_signature')])
+            ->assertConflict()->assertJsonPath('code', 'price_changed')->assertJsonPath('subtotal', 1800);
+        $this->assertTrue($barrier->hit);
+        $this->assertOrderNotCreated($stock);
+        $this->assertEquals(1500, $product->fresh()->price);
+    }
+
     public function test_bundle_price_change_in_transaction_rejects_order_and_returns_total(): void
     {
         [$root, $warehouse, $stock, , $body] = $this->scenario();

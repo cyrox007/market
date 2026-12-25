@@ -424,7 +424,7 @@ it('prefills the one-click form and sends its comment with the direct item', asy
       },
     ],
   });
-  vi.mocked(api.shipping.quote).mockResolvedValue(deliveryQuote(2000, undefined));
+  vi.mocked(api.shipping.quote).mockResolvedValue({...deliveryQuote(2000, undefined), priced_components: [{product_id:42,name:'Товар',sku:'TEST',quantity:2,unit_price:1000,total:2000}]});
   render(
     <MemoryRouter
       initialEntries={[
@@ -460,6 +460,7 @@ it('prefills the one-click form and sends its comment with the direct item', asy
   await waitFor(() =>
     expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/2\s500/),
   );
+  expect(screen.getByText('Прямой серый материал')).toBeInTheDocument();
   fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
   await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(1));
   expect(vi.mocked(api.orders.create).mock.calls[0][0]).toMatchObject({
