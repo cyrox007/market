@@ -234,22 +234,28 @@ class SellableBundle
     public function quote(int $bundleId, ?int $primarySkuId, int $quantity = 1, ?ShippingLocation $region = null): array
     {
         $composition = $this->composition($bundleId, $primarySkuId, $quantity);
-        $skus = Product::with('parentProduct')->whereIn('id', array_column($composition['items'], 'product_id'))->get()->keyBy('id');
-        $base = app(\App\Services\Pricing\PrivateOfferAccess::class)->pricedItems(
+        $lines = app(BundlePricing::class)->pricedItems($composition,
             app(\App\Services\Order\DirectCheckout::class)->items($composition['items']), $region);
-        $lines = app(BundlePricing::class)->apply($composition, $base);
-        $rows = collect($lines)->groupBy('product_id')->map(function ($group, $id) use ($skus): array {
+        $rows = $this->pricedComponents($lines);
+        $subtotal = round(array_sum(array_column($rows, 'total')), 2);
+        if ($subtotal <= 0) {
+            throw ValidationException::withMessages(['bundle_price' => 'Укажите положительную цену комплекта или его составляющих.']);
+        }
+        return [...$composition, 'subtotal' => $subtotal, 'priced_components' => $rows,
+            'pricing_signature' => app(\App\Services\Order\CheckoutPriceIdentity::class)->signature($lines, $composition)];
+    }
+
+    /** Public display only; never expose internal offer/line snapshots. */
+    public function pricedComponents(array $lines): array
+    {
+        $skus = Product::whereIn('id', array_column($lines, 'product_id'))->get()->keyBy('id');
+        return collect($lines)->groupBy('product_id')->map(function ($group, $id) use ($skus): array {
             $quantity = $group->sum('quantity');
             $total = round($group->sum(fn ($row) => $row['price'] * $row['quantity']), 2);
             return ['product_id' => (int) $id, 'sku' => $skus[$id]->sku, 'name' => $skus[$id]->name,
                 'quantity' => $quantity, 'unit_price' => $total / $quantity, 'total' => $total,
                 'price_allocations' => $group->map(fn ($row) => ['quantity' => $row['quantity'], 'unit_price' => $row['price']])->values()->all()];
         })->values()->all();
-        $subtotal = round(array_sum(array_column($rows, 'total')), 2);
-        if ($subtotal <= 0) {
-            throw ValidationException::withMessages(['bundle_price' => 'Укажите положительную цену комплекта или его составляющих.']);
-        }
-        return [...$composition, 'subtotal' => $subtotal, 'priced_components' => $rows];
     }
 
     /**

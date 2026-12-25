@@ -61,17 +61,34 @@ class CartFulfillment
                 $result->push((object) [
                     'product_id' => $component['product_id'], 'quantity' => $component['quantity'],
                     'buyable' => Product::findOrFail($component['product_id']),
-                    'configuration' => ['bundle_composition' => $composition, 'bundle_cart_item_id' => $item->id],
+                    'configuration' => ['bundle_composition' => $composition, 'bundle_cart_item_id' => $item->id,
+                        'private_offer_hash' => ($item->configuration ?? [])['private_offer_hash'] ?? null],
                 ]);
             }
         }
         return $result;
     }
 
-    public function pricedItems(iterable $items, ?ShippingLocation $region): array
+    public function pricedItems(iterable $items, ?ShippingLocation $region, ?array $directBundle = null): array
     {
+        if ($directBundle !== null) {
+            // Direct checkout already validated composition/items. Keep the same
+            // purchase-price checks and exact aggregate price as saved cart bundles.
+            foreach ($items as $item) {
+                \App\Services\Catalog\Transfer\OzonTransfer::requirePriceForPurchase(
+                    $item->buyable ?? Product::findOrFail($item->product_id),
+                );
+            }
+            return app(BundlePricing::class)->pricedItems($directBundle, $items, $region);
+        }
         $result = [];
-        $groups = $this->expand($items)->groupBy(fn ($item) => isset($item->configuration['bundle_composition'])
+        $expanded = $this->expand($items);
+        if (request()->attributes->get('pricing_checkout_lock') && DB::transactionLevel() > 0) {
+            // All actual physical SKU rows in a deterministic order before per-line repricing.
+            Product::query()->whereIn('id', $expanded->map(fn ($item) => $item->buyable?->id ?? $item->product_id)->unique())
+                ->orderBy('id')->lockForUpdate()->get(['id']);
+        }
+        $groups = $expanded->groupBy(fn ($item) => isset($item->configuration['bundle_composition'])
             ? 'bundle:'.$item->configuration['bundle_cart_item_id'] : 'single:'.spl_object_id($item));
         foreach ($groups as $group) {
             foreach ($group as $item) {
@@ -80,10 +97,12 @@ class CartFulfillment
                 );
             }
             $composition = $group->first()->configuration['bundle_composition'] ?? null;
-            $priced = app(PrivateOfferAccess::class)->pricedItems($group, $region);
+            $access = app(PrivateOfferAccess::class);
             if ($composition !== null) {
-                $priced = app(BundlePricing::class)->apply($composition, $priced);
+                $priced = $access->withSavedHash($group->first()->configuration['private_offer_hash'] ?? null,
+                    fn () => app(BundlePricing::class)->pricedItems($composition, $group, $region));
                 foreach ($priced as &$line) {
+                    $line['cart_item_id'] = (int) $group->first()->configuration['bundle_cart_item_id'];
                     $line['pricing_snapshot']['bundle'] = [
                         'bundle_id' => $composition['bundle_id'], 'primary_sku_id' => $composition['primary_sku_id'],
                         'bundle_quantity' => $composition['bundle_quantity'],
@@ -91,10 +110,31 @@ class CartFulfillment
                     ];
                 }
                 unset($line);
+            } else {
+                $priced = $access->pricedItems($group, $region);
+                if ($group->first() instanceof \Illuminate\Database\Eloquent\Model) {
+                    foreach ($priced as &$line) $line['cart_item_id'] = (int) $group->first()->id;
+                    unset($line);
+                }
             }
             array_push($result, ...$priced);
         }
         return $result;
+    }
+
+    /** Display prices for each saved cart row, not merged by physical SKU. */
+    public function pricedCartItems(iterable $items, array $priced): array
+    {
+        $groups = collect($priced)->groupBy('cart_item_id');
+        return collect($items)->map(function ($item) use ($groups): array {
+            $lines = $groups->get($item->id, collect());
+            $quantity = (int) $item->quantity;
+            $total = round($lines->sum(fn ($row) => $row['price'] * $row['quantity']), 2);
+            return ['id' => (int) $item->id, 'quantity' => $quantity,
+                'product_id' => (int) ($item->buyable?->id ?? $item->product_id),
+                'private_offer_id' => $lines->first()['pricing_snapshot']['private_offer_id'] ?? null,
+                'price' => round($total / $quantity, 2), 'total' => $total];
+        })->values()->all();
     }
 
     public function snapshot(iterable $items, array $priced): ?array

@@ -149,13 +149,13 @@ describe('окно «Купить в один клик»', () => {
     expect(screen.getByText(/^checkout/)).toHaveTextContent('?product_id=42&quantity=1&offer=7');
   });
 
-  it('комплект — оформление всего состава: корень, выбранное предложение, без offer', () => {
+  it('комплект — оформление всего состава сохраняет контекст закрытой цены выбранного SKU', () => {
     setup('/product/skaf?offer=7', 25814, 2, { bundleId: 25817, primarySkuId: 25814 });
     fillValid();
     fireEvent.click(submit());
 
     expect(screen.getByText(/^checkout/)).toHaveTextContent(
-      'checkout ?bundle_id=25817&primary_sku_id=25814&quantity=2 ',
+      'checkout ?bundle_id=25817&primary_sku_id=25814&quantity=2&offer=7 ',
     );
   });
 

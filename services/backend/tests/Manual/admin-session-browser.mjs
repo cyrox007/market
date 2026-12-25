@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { checkPrivatePriceClipboard } from './private-price-copy-browser.mjs';
 
 const origin = 'http://127.0.0.1:19845';
 if (process.env.ADMIN_SESSION_BROWSER_SMOKE !== '1') throw new Error('Требуется изолированный стенд.');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
 const helper = 'tests/Manual/AdminSessionBrowserFixture.php';
 const fixture = mode => JSON.parse(execFileSync('php', [helper, mode], { encoding: 'utf8' }));
-const { edit } = fixture('seed');
+const { edit, private_price_edit } = fixture('seed');
 assert.equal(new URL(edit).origin, origin);
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 let holder;
@@ -84,6 +85,7 @@ try {
   assert.equal(fixture('name'), edited);
   assert.deepEqual(await session(), initialSession);
   console.log('PASS: Filament Chromium — 503, черновик и сессия/CSRF не изменились, автоповтора нет, ручное сохранение прошло.');
+  await checkPrivatePriceClipboard(page, origin, private_price_edit, () => fixture('private-link-snapshot'));
 } finally {
   if (holder) holder.stdin.end('release\n');
   await browser.close();

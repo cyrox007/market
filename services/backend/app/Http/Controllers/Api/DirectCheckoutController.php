@@ -54,12 +54,14 @@ class DirectCheckoutController extends Controller
         if ($item->buyable->isSoldOnlyInBundle()) {
             throw \Illuminate\Validation\ValidationException::withMessages(['product_id' => 'Товар «'.$item->buyable->name.'» продаётся только в составе комплекта.']);
         }
-        $price = $pricing->explain($item->buyable, ShippingLocation::find($data['region_id'] ?? null));
+        $lines = app(\App\Services\Product\CartFulfillment::class)->pricedItems([$item], ShippingLocation::find($data['region_id'] ?? null));
+        $price = $lines[0];
 
         return response()->json([
             'mode' => 'direct_checkout',
             'items' => [['product_id' => $item->product_id, 'quantity' => $item->quantity]],
             'colors' => app(ProductColors::class)->rows($item->buyable),
+            'pricing_signature' => app(\App\Services\Order\CheckoutPriceIdentity::class)->signature($lines),
             'unit_price' => $price['price'], 'subtotal' => round($price['price'] * $item->quantity, 2),
             'submit_endpoint' => '/api/v1/orders',
             'message' => 'Перейдите к оформлению заказа. Корзина не изменена; заказ ещё не создан.',
