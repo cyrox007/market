@@ -13,6 +13,8 @@ const Sets = lazy(() => import('../pages/sets/page'));
 const SetPage = lazy(() => import('../pages/set/page'));
 const Stores = lazy(() => import('../pages/stores/page'));
 const Delivery = lazy(() => import('../pages/delivery/page'));
+const Pickup = lazy(() => import('../pages/pickup/page'));
+const Payment = lazy(() => import('../pages/payment/page'));
 const Returns = lazy(() => import('../pages/returns/page'));
 const Rental = lazy(() => import('../pages/rental/page'));
 const Careers = lazy(() => import('../pages/careers/page'));
@@ -87,6 +89,8 @@ const routes: RouteObject[] = [
       { path: 'set/:id', element: <SetPage /> },
       { path: 'stores', element: <Stores /> },
       { path: 'delivery', element: <Delivery /> },
+      { path: 'pickup', element: <Pickup /> },
+      { path: 'payment', element: <Payment /> },
       { path: 'returns', element: <Returns /> },
       { path: 'rental', element: <Rental /> },
       { path: 'careers', element: <Careers /> },
