@@ -32,6 +32,7 @@ final class TelegramCheckoutDialogueTest extends TestCase
     private const BUILDING = '11111111-2222-4333-8444-555555555555';
     private int $update = 100;
     private int $message = 1000;
+    private bool $addressUnavailable = false;
 
     protected function setUp(): void
     {
@@ -41,7 +42,7 @@ final class TelegramCheckoutDialogueTest extends TestCase
             'telegram.bots.production' => ['id' => null, 'token' => null, 'secret' => null], 'address_directory.base_url' => 'https://address.example.test']);
     }
 
-    private function fixture(bool $multi = false): array
+    private function fixture(bool $multi = false, bool $seedCart = true): array
     {
         $region = ShippingLocation::factory()->create(['name' => 'Synthetic region', 'sort_order' => 0, 'is_active' => true, 'type' => 'region', 'code' => substr(self::REGION, 0, 2)]);
         $sku = Product::factory()->create(['name' => 'Synthetic chair', 'sku' => 'SYN-CHAIR', 'price' => 1000, 'stock' => 0]);
@@ -58,7 +59,7 @@ final class TelegramCheckoutDialogueTest extends TestCase
             'https://address.example.test/api/v2/address/hierarchy/'.self::REGION => Http::response(['target' => $reg, 'path' => [], 'label' => 'Synthetic region']),
             'https://address.example.test/api/v2/address/hierarchy/'.self::LOCALITY => Http::response(['target' => $loc, 'path' => [$reg], 'label' => 'Synthetic city']),
             'https://address.example.test/api/v2/address/hierarchy/'.self::BUILDING => Http::response(['target' => $building, 'path' => [$reg,$loc,['kind'=>'street','externalId'=>'12001001000000100','name'=>'Synthetic street']], 'label' => $building['label']]),
-            'https://address.example.test/api/v2/address/search*' => Http::response(['data' => [$building]]),
+            'https://address.example.test/api/v2/address/search*' => fn () => $this->addressUnavailable ? Http::response([], 503) : Http::response(['data' => [$building]]),
             'https://address.example.test/api/v2/address/localities*' => Http::response(['data' => [$loc]]),
             'https://api.telegram.org/*' => function ($request) {
                 if (str_ends_with($request->url(), '/answerCallbackQuery')) { return Http::response(['ok' => true, 'result' => true]); }
@@ -69,6 +70,7 @@ final class TelegramCheckoutDialogueTest extends TestCase
             'service_tariffs' => ['requires_assembly' => true, 'assembly_price' => 30], 'delivery_days_min' => 1, 'delivery_days_max' => 3]);
         $cash = PaymentMethod::where('code','cash')->first() ?? new PaymentMethod(['code'=>'cash']);
         $cash->fill(['name'=>'Synthetic cash','gateway'=>'manual','is_active'=>true,'is_enabled'=>true,'is_coming_soon'=>false])->save();
+        if (! $seedCart) { return [$region, $sku, $second, $warehouse, $profile, $cash]; }
         $dialogue = TelegramDialogue::create(['bot_id'=>999123,'profile'=>'test','chat_id'=>self::CHAT,'revision'=>1,'last_update_id'=>1,'stage'=>'catalog','region_id'=>$region->id]);
         DB::transaction(function () use ($dialogue, $sku, $second, $multi): void {
             app(TelegramCart::class)->add($dialogue, $sku->id, '1000.00');
@@ -134,6 +136,50 @@ final class TelegramCheckoutDialogueTest extends TestCase
         $this->click($this->button($s,'Synthetic pickup')); return $this->show();
     }
 
+    private function openCatalogCart(Product $sku): TelegramDialogue
+    {
+        $this->command('/region'); $s=$this->show(); $this->click($this->button($s,'Synthetic region')); $this->show();
+        $this->command('/search'); $this->show(); $this->command('SYN-CHAIR'); $s=$this->show();
+        $this->click($this->button($s,'Synthetic chair')); $s=$this->show(); self::assertStringContainsString('1 000,00 ₽',$s['text']);
+        $this->click($this->button($s,'Добавить')); $s=$this->show(); self::assertStringContainsString('Корзина: 1 шт.',$s['text']);
+        $dialogue=TelegramDialogue::where('chat_id',self::CHAT)->sole();
+        self::assertSame($sku->id,(int)CartProxy::findOrFail($dialogue->cart_id)->items()->sole()->product_id);
+        return $dialogue;
+    }
+
+    public function test_pilot_catalogue_to_order_outage_resume_stop_and_metrics(): void
+    {
+        [$region,$sku,$second,$warehouse]=$this->fixture(false, false);
+        $dialogue=$this->openCatalogCart($sku);
+        $s=$this->contact(); $this->click($this->button($s,'Доставка')); $this->show();
+        $raw=DB::table('telegram_dialogues')->where('id',$dialogue->id)->value('checkout_context');
+        self::assertStringNotContainsString('guest@example.test',$raw); self::assertStringNotContainsString('79001234567',$raw);
+        $this->addressUnavailable=true; $this->command('Synthetic city, Synthetic street, 10');
+        self::assertStringContainsString('Справочник временно недоступен',$this->show()['text']); self::assertSame(0,Order::where('source','telegram')->count());
+        $this->addressUnavailable=false; $this->command('/resume'); $this->show();
+        $this->command('Synthetic city, Synthetic street, 10'); $s=$this->show(); $this->click($this->button($s,'Synthetic city')); $s=$this->show();
+        $this->click($this->button($s,'Пропустить')); $review=$this->show(); self::assertStringContainsString('1 080,00 ₽',$review['text']);
+        $this->artisan('telegram:status')->expectsOutput('new_orders_gate: open')->expectsOutput('orders_created_24h: 0')->expectsOutput('active_checkout_drafts: 1')->assertSuccessful();
+        config(['telegram.checkout_enabled'=>false]); $this->click($this->button($review,'Подтверждаю'));
+        self::assertStringContainsString('недоступно',$this->show()['text']); self::assertNull($dialogue->fresh()->checkout_context);
+        self::assertSame(0,Order::where('source','telegram')->count()); self::assertSame(1,CartProxy::findOrFail($dialogue->cart_id)->items()->count());
+        $this->artisan('telegram:status')->expectsOutput('new_orders_gate: closed')->expectsOutput('orders_created_24h: 0')->expectsOutput('active_checkout_drafts: 0')->assertSuccessful();
+        config(['telegram.checkout_enabled'=>true]); $review=$this->reviewDelivery(); $this->click($this->button($review,'Подтверждаю')); $this->show();
+        $order=Order::where('source','telegram')->sole(); self::assertEquals(1080,$order->total);
+        config(['telegram.checkout_enabled'=>false]); $this->command('/checkout'); self::assertStringContainsString($order->number,$this->show()['text']);
+        $this->command('/checkout',456788); self::assertStringNotContainsString($order->number,$this->show(456788)['text']);
+        self::assertSame(1,Order::where('source','telegram')->count()); $this->assertDatabaseCount('payments',0); Mail::assertNothingSent();
+        self::assertSame(0,\Illuminate\Support\Facades\Artisan::call('telegram:status'));
+        $output=\Illuminate\Support\Facades\Artisan::output();
+        self::assertStringContainsString('new_orders_gate: closed',$output); self::assertStringContainsString('orders_created_24h: 1',$output);
+        foreach ([$order->number,'guest@example.test','79001234567',self::SECRET,(string)self::CHAT] as $private) { self::assertStringNotContainsString($private,$output); }
+        \Spatie\Permission\Models\Role::findOrCreate('manager', 'web');
+        $manager=\App\Models\User::factory()->create(); $manager->assignRole('manager');
+        foreach (['viewAny orders','view orders','update orders'] as $permission) { $manager->givePermissionTo(\Spatie\Permission\Models\Permission::findOrCreate($permission,'web')); }
+        $this->actingAs($manager); \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin_sv'));
+        \Livewire\Livewire::test(\App\Filament\Resources\Orders\Pages\EditOrder::class,['record'=>$order->id])->assertSuccessful()->assertSee('Источник заказа')->assertSee('Telegram')->assertSee($order->number)->assertFormFieldDoesNotExist('source');
+    }
+
     public function test_delivery_multi_sku_quantity_and_shared_order_replay(): void
     {
         [$dialogue,$sku,$second,$warehouse]=$this->fixture(true); $before=Order::count();
@@ -173,8 +219,8 @@ final class TelegramCheckoutDialogueTest extends TestCase
 
     public function test_pickup_changed_price_cash_and_stock_require_new_confirmation(): void
     {
-        [$dialogue,$sku,$second,$warehouse,$profile,$cash]=$this->fixture(); $before=Order::count();
-        $review=$this->reviewPickup(); self::assertStringContainsString('1 000,00 ₽',$review['text']);
+        [$region,$sku,$second,$warehouse,$profile,$cash]=$this->fixture(false, false); $before=Order::count();
+        $dialogue=$this->openCatalogCart($sku); $review=$this->reviewPickup(); self::assertStringContainsString('1 000,00 ₽',$review['text']);
         $sku->update(['price'=>1200]); $this->click($this->button($review,'Подтверждаю')); $changed=$this->show();
         self::assertStringContainsString('Условия изменились',$changed['text']); self::assertStringContainsString('1 200,00 ₽',$changed['text']); self::assertSame($before,Order::count());
         $cash->update(['is_active'=>false]); $this->click($this->button($changed,'Подтверждаю')); $blocked=$this->show(); self::assertSame($before,Order::count());

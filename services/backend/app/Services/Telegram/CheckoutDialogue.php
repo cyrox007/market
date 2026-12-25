@@ -18,7 +18,11 @@ final class CheckoutDialogue
     public function start(TelegramDialogue $dialogue): array
     {
         $terms = $this->terms->current();
-        if (! $terms) { $this->clear($dialogue); $dialogue->stage = 'catalog'; return $this->screen('Оформление через Telegram пока недоступно.', [['Корзина', 'cart', []]]); }
+        if (! $terms) {
+            $this->clear($dialogue); $dialogue->stage = 'catalog';
+            $history = $dialogue->last_order_number ? "\nПоследний созданный в этом чате заказ: ".$dialogue->last_order_number.'.' : '';
+            return $this->screen('Оформление новых заказов через Telegram пока недоступно.'.$history, [['Корзина', 'cart', []]]);
+        }
         if ($this->cart->summary($dialogue)['count'] === 0) {
             $this->clear($dialogue); $dialogue->stage = 'catalog';
             return $this->screen($dialogue->last_order_number ? 'Последний созданный в этом чате заказ: '.$dialogue->last_order_number.'. Корзина пуста.' : 'Корзина пуста.', [['Каталог', 'categories', []]]);
