@@ -1519,6 +1519,121 @@
           }
         }
       },
+      "PublicDocumentSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "format",
+          "size_bytes",
+          "can_preview",
+          "has_file",
+          "has_body",
+          "revision",
+          "published_at",
+          "archived_at",
+          "legacy",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "can_preview": {
+            "type": "boolean"
+          },
+          "has_file": {
+            "type": "boolean"
+          },
+          "has_body": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "nullable": true
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "archived_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "legacy": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "general",
+              "offer",
+              "privacy",
+              "personal_data_consent",
+              "marketing_consent",
+              "cookies",
+              "claims",
+              "declaration",
+              "certificate"
+            ]
+          },
+          "registration_number": {
+            "type": "string",
+            "nullable": true
+          },
+          "registry_url": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "valid_from": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          }
+        }
+      },
+      "PublicLegalDocumentRevision": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PublicDocumentSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "body",
+              "content_sha256"
+            ],
+            "properties": {
+              "body": {
+                "type": "string",
+                "description": "Только явно опубликованная юридическая редакция; обычный текст, не HTML."
+              },
+              "content_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          }
+        ]
+      },
       "Contact": {
         "type": "object",
         "properties": {
@@ -9661,7 +9776,8 @@
                           "title",
                           "icon",
                           "color",
-                          "files"
+                          "files",
+                          "archived_files"
                         ],
                         "properties": {
                           "id": {
@@ -9684,32 +9800,13 @@
                           "files": {
                             "type": "array",
                             "items": {
-                              "type": "object",
-                              "required": [
-                                "id",
-                                "name",
-                                "format",
-                                "size_bytes",
-                                "can_preview"
-                              ],
-                              "properties": {
-                                "id": {
-                                  "type": "integer"
-                                },
-                                "name": {
-                                  "type": "string"
-                                },
-                                "format": {
-                                  "type": "string"
-                                },
-                                "size_bytes": {
-                                  "type": "integer",
-                                  "minimum": 0
-                                },
-                                "can_preview": {
-                                  "type": "boolean"
-                                }
-                              }
+                              "$ref": "#/components/schemas/PublicDocumentSummary"
+                            }
+                          },
+                          "archived_files": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/PublicDocumentSummary"
                             }
                           }
                         }
@@ -9719,6 +9816,95 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{document}/revision": {
+      "get": {
+        "operationId": "readSiteDocumentRevision",
+        "summary": "Чтение конкретной опубликованной юридической редакции",
+        "tags": [
+          "Content"
+        ],
+        "parameters": [
+          {
+            "name": "document",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Доступные опубликованные сведения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "document"
+                  ],
+                  "properties": {
+                    "document": {
+                      "$ref": "#/components/schemas/PublicLegalDocumentRevision"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Документ или товар не найден либо недоступен для публичного просмотра"
+          }
+        }
+      }
+    },
+    "/api/v1/documents/products/{documentProductId}/conformity": {
+      "get": {
+        "operationId": "listProductConformityDocuments",
+        "summary": "Опубликованные документы о соответствии, явно назначенные товару",
+        "tags": [
+          "Content"
+        ],
+        "parameters": [
+          {
+            "name": "documentProductId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Доступные опубликованные сведения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "documents"
+                  ],
+                  "properties": {
+                    "documents": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PublicDocumentSummary"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Документ или товар не найден либо недоступен для публичного просмотра"
           }
         }
       }
