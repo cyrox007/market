@@ -3,7 +3,9 @@
 namespace Tests\Feature\Services;
 
 use App\Filament\Resources\SupportConversations\Pages\ViewConversation;
+use App\Jobs\ObserveSupportBehavior;
 use App\Models\SupportClassifierState;
+use App\Models\SupportBehaviorObservation;
 use App\Models\SupportConversation;
 use App\Models\SupportDatasetSample;
 use App\Models\SupportModerationAction;
@@ -25,8 +27,9 @@ final class SupportTrainingDatasetTest extends TestCase
     private function enable(): void
     {
         Http::preventStrayRequests();
-        Queue::fake();
-        config(['support_chat.dataset_labeling_enabled' => true, 'support_chat.behavior_shadow_enabled' => true]);
+        Queue::fake()->except([ObserveSupportBehavior::class]);
+        config(['support_chat.dataset_labeling_enabled' => true, 'support_chat.behavior_shadow_enabled' => true,
+            'queue_workers.connection' => 'database', 'cache.default' => 'database']);
     }
 
     private function actor(bool $moderate = true): User
@@ -38,10 +41,19 @@ final class SupportTrainingDatasetTest extends TestCase
         return $user;
     }
 
-    private function conversation(?User $buyer = null): SupportConversation
+    private function drainShadowQueue(): void
     {
-        return app(Conversations::class)->start($buyer?->id, 'synthetic-only', 'Синтетический вопрос', (string) Str::uuid(),
+        // The F02 worker really executes the optional database job in the fixture; all other traffic remains fake.
+        $queue = Queue::getFacadeRoot()->queue->connection('database');
+        while ($job = $queue->pop('default')) { $job->fire(); }
+    }
+
+    private function conversation(?User $buyer = null, bool $drain = true): SupportConversation
+    {
+        $row = app(Conversations::class)->start($buyer?->id, 'synthetic-only', 'Синтетический вопрос', (string) Str::uuid(),
             ['first_name' => 'PRIVATE-FIXTURE', 'email' => 'dataset@example.test'])->fresh();
+        if ($drain && config('support_chat.behavior_shadow_enabled')) { $this->drainShadowQueue(); }
+        return $row;
     }
 
     private function label(SupportConversation $row, User $actor, string $purpose = 'product', string $safety = 'ordinary', int $revision = 0): void
@@ -112,12 +124,128 @@ final class SupportTrainingDatasetTest extends TestCase
         } catch (ValidationException $e) { $this->assertArrayHasKey('dataset', $e->errors()); }
         $this->assertSame('return', $fixed->fresh()->purpose);
         $report = app(TrainingDataset::class)->report();
-        $this->assertSame(1, $report['train']['total']);
+        $this->assertSame(0, $report['train']['total']);
         $this->assertSame(1, $report['validation']['total']);
-        $this->assertSame(1, $report['train']['purpose']['return']);
+        $this->assertSame(1, $report['excluded_temporal']);
+        $this->assertSame(0, $report['train']['purpose']['return']);
         $this->assertSame(0, $report['train']['safety']['spam']);
         $this->assertSame(1, $report['validation']['safety']['flood']);
         $this->artisan('support-chat:dataset-report')->assertExitCode(0);
+    }
+
+    public function test_temporal_group_excludes_late_messages_and_relabels_at_the_half_open_boundary(): void
+    {
+        $this->enable();
+        $this->travelTo(now()->utc()->startOfDay());
+        $actor = $this->actor();
+        $buyer = User::factory()->create();
+        $crossing = $this->conversation($buyer);
+        $this->label($crossing, $actor);
+        $original = $crossing->datasetSample()->firstOrFail();
+        $cutoff = SupportClassifierState::findOrFail(2)->statistics;
+        $this->travel(13)->days();
+        $this->label($crossing->fresh(), $actor, 'delivery', 'ordinary', 1);
+        $initialReport = app(TrainingDataset::class)->report();
+        $this->assertSame(1, $initialReport['train']['total']);
+        $this->assertSame(0, $initialReport['excluded_temporal']);
+        $isolated = $this->conversation(User::factory()->create());
+        $this->label($isolated, $actor);
+        $managerCrossing = $this->conversation(User::factory()->create());
+        $this->label($managerCrossing, $actor);
+        $lateFirstLabel = $this->conversation(User::factory()->create());
+        $this->travel(1)->days(); // Exactly cutoff at UTC midnight: validation is half-open.
+        $validation = $this->conversation(User::factory()->create());
+        $this->label($validation, $actor, 'order', 'ordinary');
+        $this->assertSame('validation', $validation->datasetSample()->firstOrFail()->partition);
+        $this->label($lateFirstLabel, $actor);
+        $this->assertSame('train', $lateFirstLabel->datasetSample()->firstOrFail()->partition);
+        $this->assertSame(3, app(TrainingDataset::class)->report()['train']['total']);
+        $this->assertSame(1, app(TrainingDataset::class)->report()['excluded_temporal']);
+
+        $message = app(Conversations::class)->customerMessage($crossing->id, $buyer->id, 'unused',
+            'SYNTHETIC-LATE-MESSAGE', (string) Str::uuid());
+        $this->drainShadowQueue();
+        // Exclude immediately, even before a moderator has updated the label.
+        $report = app(TrainingDataset::class)->report();
+        $this->assertSame(2, $report['train']['total']);
+        $this->assertSame(2, $report['excluded_temporal']);
+        $this->assertSame(1, $report['validation']['total']);
+        $this->assertTrue(app(TrainingDataset::class)->summary($crossing->fresh(), $actor)['time_excluded']);
+        $observation = SupportBehaviorObservation::findOrFail($crossing->id)->getRawOriginal();
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        $this->actingAs($actor, 'web');
+        $page = Livewire::test(ViewConversation::class, ['record' => $crossing->id])
+            ->assertSee('Исключено из сводной выборки');
+        // Opening the existing card marks messages as read; label itself must not change conversation.
+        $before = $crossing->fresh()->getRawOriginal();
+        $page->set('datasetPurpose', 'return')->set('datasetSafety', 'spam')->set('datasetReason', 'reviewed_context')
+            ->call('saveDataset')->assertHasNoErrors()->assertSee('Исключено из сводной выборки');
+        $label = $crossing->datasetSample()->firstOrFail();
+        $this->assertSame(3, $label->revision);
+        $this->assertSame($message->id, $label->source_message_id);
+        $this->assertSame('train', $label->partition);
+        $this->assertEquals($original->expires_at, $label->expires_at);
+        $this->assertSame($before, $crossing->fresh()->getRawOriginal());
+        $this->assertSame($observation, SupportBehaviorObservation::findOrFail($crossing->id)->getRawOriginal());
+        $this->assertNull(SupportClassifierState::find(1));
+        $this->assertSame($cutoff, SupportClassifierState::findOrFail(2)->statistics);
+        $page->call('saveDataset')->assertHasNoErrors(); // Exact repeat doesn't make a new version.
+        $this->assertSame(3, $crossing->datasetSample()->firstOrFail()->revision);
+        app(Conversations::class)->managerMessage($managerCrossing->id,$actor,'SYNTHETIC-LATE-REPLY',(string)Str::uuid());
+        $report = app(TrainingDataset::class)->report();
+        $this->assertSame(1, $report['train']['total']); // Isolated pre-cutoff group unaffected.
+        $this->assertSame(1, $report['validation']['total']);
+        $this->assertSame(3, $report['excluded_temporal']);
+        $this->assertSame(3, $report['excluded']);
+        $this->assertSame(0, $report['train']['safety']['spam']);
+        $this->assertSame(0, $report['validation']['purpose']['return']);
+        $encoded = json_encode($report, JSON_THROW_ON_ERROR);
+        foreach (['SYNTHETIC-LATE-MESSAGE','SYNTHETIC-LATE-REPLY','dataset@example.test','PRIVATE-FIXTURE','source_message_id'] as $private) {
+            $this->assertStringNotContainsString($private, $encoded);
+        }
+        $this->withToken($buyer->createToken('test')->plainTextToken);
+        $session=$this->postJson('/api/v1/support/session')->assertOk()->json();
+        $this->withHeader('X-Support-CSRF',$session['csrf']);
+        $response=$this->getJson('/api/v1/support/conversations/'.$crossing->id.'/messages?after=0&wait=0')->assertOk()->getContent();
+        foreach (['excluded_temporal','time_excluded','dataset_label','partition','reviewed_context'] as $private) {
+            $this->assertStringNotContainsString($private,$response);
+        }
+        $actor->revokePermissionTo('moderate support_conversations');
+        $this->assertNull(app(TrainingDataset::class)->summary($crossing,$actor));
+        $this->travel(31)->days();
+        $expired = app(TrainingDataset::class)->report();
+        $this->assertSame(0,$expired['excluded_temporal']);
+        $this->assertSame(0,$expired['train']['total']);
+        $this->assertSame(0,$expired['validation']['total']);
+        $this->assertGreaterThan(0,app(TrainingDataset::class)->pruneExpired());
+        $this->assertSame(0,SupportDatasetSample::count());
+    }
+
+    public function test_missing_or_malformed_policy_never_claims_an_eligible_split(): void
+    {
+        $this->enable();
+        $row = $this->conversation();
+        $actor = $this->actor();
+        $dataset = app(TrainingDataset::class);
+        $this->assertSame(['status'=>'policy_unavailable'],$dataset->report());
+        $this->label($row,$actor);
+        $policy = SupportClassifierState::findOrFail(2);
+        foreach ([['version'=>1,'cutoff_utc'=>'invalid'], ['version'=>1,'cutoff_utc'=>'2026-01-02T00:00:00+03:00'], ['version'=>2,'cutoff_utc'=>'2026-01-02T00:00:00+00:00']] as $invalid) {
+            $policy->update(['statistics'=>$invalid]);
+            $this->assertSame(['status'=>'policy_unavailable'],$dataset->report());
+            $this->assertTrue($dataset->summary($row,$actor)['time_excluded']);
+        }
+        $policy->delete();
+        $this->assertSame(['status'=>'policy_unavailable'],$dataset->report());
+        $this->artisan('support-chat:dataset-report')->assertExitCode(1);
+        $another = $this->conversation(User::factory()->create());
+        foreach ([[$row,1],[$another,0]] as [$group,$revision]) {
+            try { $this->label($group,$actor,'delivery','ordinary',$revision); $this->fail('Missing policy recreated or correction accepted'); }
+            catch (ValidationException $e) { $this->assertArrayHasKey('dataset',$e->errors()); }
+        }
+        $this->assertNull(SupportClassifierState::find(2));
+        $this->assertSame(1,$row->datasetSample()->firstOrFail()->revision);
+        $this->assertNull($another->datasetSample()->first());
     }
 
     public function test_expiry_purge_and_restore_are_independent_of_existing_binary_training(): void
@@ -173,6 +301,7 @@ final class SupportTrainingDatasetTest extends TestCase
         $this->assertSame(0,$row->moderationActions()->where('action','dataset_label')->count());
         $this->label($row,$actor);
         $message = app(Conversations::class)->customerMessage($row->id,$buyer->id,'unused','Синтетическое уточнение',(string)Str::uuid());
+        $this->drainShadowQueue();
         try { $this->label($row,$actor,'delivery','ordinary',1); $this->fail('Stale message accepted'); }
         catch (ValidationException $e) { $this->assertArrayHasKey('dataset',$e->errors()); }
         $this->label($row->fresh(),$actor,'product','ordinary',1);
@@ -186,6 +315,30 @@ final class SupportTrainingDatasetTest extends TestCase
         foreach (['dataset_label','dataset_version','source_message_id','reviewed_context','partition','synthetic-v1-'] as $private) {
             $this->assertStringNotContainsString($private,$response);
         }
+    }
+
+    public function test_async_shadow_pending_does_not_invent_or_update_a_confirmed_sample(): void
+    {
+        $this->enable();
+        $row=$this->conversation(User::factory()->create(),drain:false);
+        $actor=$this->actor();
+        $this->assertNull(SupportBehaviorObservation::find($row->id));
+        $this->label($row,$actor);
+        $this->assertNull($row->datasetSample()->firstOrFail()->signals);
+        $this->assertSame(1,app(TrainingDataset::class)->report()['excluded']);
+        $this->drainShadowQueue();
+        $this->assertNotNull(SupportBehaviorObservation::find($row->id));
+        $this->assertNull($row->datasetSample()->firstOrFail()->signals);
+        $this->label($row,$actor,'order','ordinary',1);
+        $this->assertNull($row->datasetSample()->firstOrFail()->signals);
+        $this->assertSame(1,app(TrainingDataset::class)->report()['excluded']);
+        $this->assertSame(0,app(TrainingDataset::class)->report()['train']['total']);
+        $message=app(Conversations::class)->customerMessage($row->id,$row->owner_id,'unused','Новый синтетический контекст',(string)Str::uuid());
+        $this->drainShadowQueue();
+        $this->label($row->fresh(),$actor,'order','ordinary',2);
+        $this->assertSame($message->id,$row->datasetSample()->firstOrFail()->source_message_id);
+        $this->assertIsArray($row->datasetSample()->firstOrFail()->signals);
+        $this->assertSame(1,app(TrainingDataset::class)->report()['train']['total']);
     }
 
     public function test_disabled_revoked_invalid_and_bounded_quality_report(): void

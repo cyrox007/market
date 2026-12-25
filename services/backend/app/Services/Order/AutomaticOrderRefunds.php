@@ -40,7 +40,15 @@ class AutomaticOrderRefunds
                 foreach ((clone $existing)->whereIn('status', ['pending', 'in_progress'])->get() as $pending) {
                     $state = $client->getRefundStatus($order->number, $pending->refund_id);
                     $bankStatus = strtoupper((string) ($state['refundStatus'] ?? $state['status'] ?? ''));
-                    if ($bankStatus === 'COMPLETED') { app(\App\Services\CustomerNotifications\ConfirmedRefund::class)->persist($order, $pending); }
+                    if ($bankStatus === 'COMPLETED') {
+                        // Only the actual status GET can establish this provenance. Preserve earlier response metadata.
+                        app(\App\Services\CustomerNotifications\ConfirmedRefund::class)->persist($order, $pending, ['meta' => [
+                            'bank_status'=>$bankStatus, 'customer_refund_confirmation'=>[
+                                'version'=>1, 'source'=>'raiffeisen_status_api', 'bank_status'=>$bankStatus,
+                                'observed_at'=>now()->toISOString(),
+                            ],
+                        ]]);
+                    }
                     elseif (in_array($bankStatus, ['FAILED', 'DECLINED', 'CANCELLED'], true)) { $pending->update(['status' => 'failed']); }
                     Log::channel('payments')->info('Проверен статус возврата Райффайзена', ['order_id' => $order->id, 'refund_id' => $pending->refund_id, 'bank_status' => $bankStatus]);
                 }

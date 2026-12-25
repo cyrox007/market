@@ -96,6 +96,7 @@
                 <x-filament::section heading="Ручная разметка выборки" compact collapsible collapsed>
                     <p class="text-xs text-gray-500">Не изменяет очередь, назначение менеджера или решение о карантине. Хранится до {{ $dataset['expires_at'] }}.</p>
                     @if($dataset['revision'])<p class="text-xs text-gray-500">Метка версии {{ $dataset['revision'] }} · {{ $dataset['partition'] === 'train' ? 'Обучающая часть' : 'Проверочная часть' }}</p>@endif
+                    @if($dataset['time_excluded'])<p class="text-xs text-warning-600">Исключено из сводной выборки: временная граница или политика выборки не подтверждена. Метка и её исходная часть сохраняются.</p>@endif
                     <form wire:submit="saveDataset" class="space-y-2" data-testid="support-dataset-label">
                         @foreach(['datasetPurpose'=>['Назначение', \App\Services\SupportChat\TrainingDataset::PURPOSES], 'datasetSafety'=>['Безопасность', \App\Services\SupportChat\TrainingDataset::SAFETY], 'datasetReason'=>['Основание', \App\Services\SupportChat\TrainingDataset::REASONS]] as $field => [$title, $options])
                             <label for="{{ $field }}" class="block text-sm font-medium">{{ $title }}</label>

@@ -54,13 +54,15 @@ final class TrainingDataset
     public function summary(SupportConversation $row, User $actor): ?array
     {
         if (! $this->enabled()) { return null; }
-        $current = SupportConversation::query()->select(['id','moderation_state','purged_at','last_customer_id','created_at'])->find($row->id);
+        $current = SupportConversation::query()->select(['id','moderation_state','purged_at','last_customer_id','created_at','last_message_at'])->find($row->id);
         $user = $actor->fresh();
         if (! $current || ! $user || $current->purged_at || $this->expires($current)->lte(now())
             || Gate::forUser($user)->denies('moderate', $current)) { return null; }
         $sample = $current->datasetSample()->where('expires_at', '>', now())->first();
 
+        $cutoff = $sample ? $this->cutoff(SupportClassifierState::query()->find(self::POLICY_ID)) : null;
         return [
+            'time_excluded' => $sample !== null && ! $this->eligiblePeriod($sample, $current->created_at, $current->last_message_at, $cutoff),
             'purpose' => $sample?->purpose ?? '',
             'safety' => $sample?->safety ?? '',
             'reason' => $sample?->reason ?? '',
@@ -95,6 +97,9 @@ final class TrainingDataset
             if ($revision !== ($sample?->revision ?? 0) || $message !== $row->last_customer_id) {
                 $this->reject('Обращение или разметка изменились. Обновите карточку.');
             }
+            if ($sample && ! $this->cutoff(SupportClassifierState::query()->lockForUpdate()->find(self::POLICY_ID))) {
+                $this->reject('Политика выборки недоступна.');
+            }
             $partition = $sample?->partition ?? $this->assignPartition($row);
             $version = ($sample?->revision ?? 0) + 1;
             if ($version > self::MAX_REVISIONS) { $this->reject('Достигнут предел корректировок разметки.'); }
@@ -116,21 +121,51 @@ final class TrainingDataset
     {
         // Persist the boundary once. Group is the whole conversation, including every message and correction.
         // UTC, half-open split; never regenerate from a changing ID, random seed or rolling clock.
+        // A missing policy with existing labels is a broken dataset, never a new rolling boundary.
+        // On concurrent first labels, insertOrIgnore serializes the singleton policy creation.
+        if (! SupportClassifierState::query()->whereKey(self::POLICY_ID)->exists()
+            && SupportDatasetSample::query()->exists()) {
+            $this->reject('Политика выборки недоступна.');
+        }
         $initial = ['version' => self::VERSION, 'cutoff_utc' => now()->utc()->startOfDay()->addDays(14)->toIso8601String()];
         SupportClassifierState::query()->insertOrIgnore([
             'id' => self::POLICY_ID, 'statistics' => json_encode($initial, JSON_THROW_ON_ERROR),
             'version' => self::VERSION, 'created_at' => now(), 'updated_at' => now(),
         ]);
         $state = SupportClassifierState::query()->lockForUpdate()->findOrFail(self::POLICY_ID);
-        $policy = $state->statistics;
-        if ($state->version != self::VERSION || ($policy['version'] ?? null) !== self::VERSION
-            || ! is_string($policy['cutoff_utc'] ?? null)) {
-            $this->reject('Политика выборки недоступна.');
-        }
-        $cutoff = Carbon::createFromFormat('Y-m-d\TH:i:sP', $policy['cutoff_utc']);
-        if (! $cutoff || $cutoff->toIso8601String() !== $policy['cutoff_utc']) { $this->reject('Политика выборки недоступна.'); }
+        $cutoff = $this->cutoff($state);
+        if (! $cutoff) { $this->reject('Политика выборки недоступна.'); }
 
         return $row->created_at->lt($cutoff) ? 'train' : 'validation';
+    }
+
+    private function cutoff(?SupportClassifierState $state): ?Carbon
+    {
+        $policy = $state?->statistics;
+        if ($state?->version != self::VERSION || ($policy['version'] ?? null) !== self::VERSION
+            || ! is_string($policy['cutoff_utc'] ?? null)) { return null; }
+        try {
+            $cutoff = Carbon::createFromFormat('Y-m-d\TH:i:sP', $policy['cutoff_utc']);
+        } catch (\InvalidArgumentException) {
+            return null;
+        }
+
+        return $cutoff && $cutoff->toIso8601String() === $policy['cutoff_utc'] && $cutoff->offset === 0 ? $cutoff : null;
+    }
+
+    private function eligiblePeriod(SupportDatasetSample $sample, ?Carbon $opened, ?Carbon $lastMessage, ?Carbon $cutoff): bool
+    {
+        // Whole immutable group; no relocation between partitions or post-cutoff label/signal leakage.
+        // Timestamps and label snapshot are read in one report query, not separate identity/contact reads.
+        if (! $cutoff || ! $opened || ! $lastMessage || ! $sample->created_at || ! $sample->updated_at
+            || $lastMessage->lt($opened) || $sample->created_at->lt($opened) || $sample->updated_at->lt($sample->created_at)) {
+            return false;
+        }
+        if ($sample->partition === 'train') {
+            return $opened->lt($cutoff) && $lastMessage->lt($cutoff)
+                && $sample->created_at->lt($cutoff) && $sample->updated_at->lt($cutoff);
+        }
+        return $sample->partition === 'validation' && $opened->gte($cutoff);
     }
 
     private function capture(SupportConversation $row): ?array
@@ -150,15 +185,29 @@ final class TrainingDataset
     /** Counts only; no export of actual chat rows. Refuse truncation rather than misrepresent quality. */
     public function report(): array
     {
-        $rows = SupportDatasetSample::query()->where('dataset_version', self::VERSION)->where('expires_at', '>', now())
-            ->whereHas('conversation', fn ($query) => $query->whereNull('purged_at'))
-            ->limit(self::REPORT_LIMIT + 1)->get(['partition','purpose','safety','reason','signals']);
+        $rows = SupportDatasetSample::query()
+            ->join('support_conversations', 'support_conversations.id', '=', 'support_dataset_samples.conversation_id')
+            ->where('support_dataset_samples.dataset_version', self::VERSION)
+            ->where('support_dataset_samples.expires_at', '>', now())->whereNull('support_conversations.purged_at')
+            ->withCasts(['opened_at' => 'datetime', 'last_message_at' => 'datetime'])
+            ->limit(self::REPORT_LIMIT + 1)->get([
+                'partition','purpose','safety','reason','signals',
+                'support_dataset_samples.created_at','support_dataset_samples.updated_at',
+                'support_conversations.created_at as opened_at','support_conversations.last_message_at',
+            ]);
         if ($rows->count() > self::REPORT_LIMIT) {
             return ['status' => 'limit_exceeded', 'limit' => self::REPORT_LIMIT];
         }
+        $cutoff = $this->cutoff(SupportClassifierState::query()->find(self::POLICY_ID));
+        if (! $cutoff) { return ['status' => 'policy_unavailable']; }
         $bucket = ['total' => 0, 'purpose' => array_fill_keys(array_keys(self::PURPOSES), 0), 'safety' => array_fill_keys(array_keys(self::SAFETY), 0), 'repetition_signal' => 0];
-        $result = ['status' => 'ok', 'train' => $bucket, 'validation' => $bucket, 'excluded' => 0];
+        $result = ['status' => 'ok', 'train' => $bucket, 'validation' => $bucket, 'excluded' => 0, 'excluded_temporal' => 0];
         foreach ($rows as $sample) {
+            if (! $this->eligiblePeriod($sample, $sample->opened_at, $sample->last_message_at, $cutoff)) {
+                $result['excluded']++;
+                $result['excluded_temporal']++;
+                continue;
+            }
             if (! in_array($sample->partition, ['train','validation'], true) || ! isset(self::PURPOSES[$sample->purpose], self::SAFETY[$sample->safety])
                 || $sample->purpose === 'uncertain' || $sample->safety === 'uncertain'
                 || $sample->reason !== 'reviewed_context' || ! is_array($sample->signals) || ! array_is_list($sample->signals)
