@@ -6,16 +6,13 @@ use App\Models\CustomerNotificationEvent;
 use App\Models\SupportConversation;
 use App\Models\SupportMessage;
 use App\Models\User;
-use App\Services\StaffNotifications\StaffNotifications;
-use App\Services\StaffNotifications\SupportNewEvent;
-use App\Services\StaffNotifications\SupportMessageEvent;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
 final class Conversations
 {
-    public function __construct(private SpamClassifier $classifier, private StaffNotifications $staff) {}
+    public function __construct(private SpamClassifier $classifier, private ModerationRouting $routing) {}
 
     public function creationKey(?int $owner, string $guest, string $nonce): string
     {
@@ -52,7 +49,7 @@ final class Conversations
         return DB::transaction(function () use ($id, $owner, $guest, $body, $nonce): SupportMessage {
             $conversation = SupportConversation::query()->customer($owner, $guest)->whereKey($id)->lockForUpdate()->firstOrFail();
             if ($previous = $this->sameMessage($conversation, $nonce, 'customer', $body)) { return $previous; }
-            if (! in_array($conversation->state, ['new', 'in_progress'], true)) {
+            if (! in_array($conversation->state, ['new', 'in_progress'], true) || $conversation->moderation_state === SupportConversation::MODERATION_QUARANTINE) {
                 throw ValidationException::withMessages(['body' => 'Обращение обработано. При необходимости создайте новое.']);
             }
             return $this->appendCustomer($conversation, $owner, $body, $nonce, false);
@@ -71,12 +68,8 @@ final class Conversations
         }
         $message = $conversation->messages()->create(['author' => 'customer', 'sender_id' => $owner, 'nonce' => $nonce, 'body' => $body,
             'risk_score' => $risk['score'], 'risk_reasons' => $risk['reasons'], 'features' => $risk['features']]);
-        $conversation->update(['last_customer_id' => $message->id, 'last_message_at' => now(),
-            'review_required' => $conversation->review_required || $risk['score'] >= 35 || in_array('fraud_warning', $risk['reasons'], true)]);
-        // Совершившийся факт и служебное событие атомарны. В payload нет текста обращения.
-        $event = $this->staff->register($isNew ? SupportNewEvent::CODE : SupportMessageEvent::CODE,
-            (string) $message->id, ['conversation_id' => (int) $conversation->id]);
-        $this->staff->dispatchAfterCommit((int) $event->id);
+        $conversation->update(['last_customer_id' => $message->id, 'last_message_at' => now()]);
+        $this->routing->customerMessage($conversation,$message,$risk,$isNew);
         return $message;
     }
 
@@ -87,7 +80,7 @@ final class Conversations
             Gate::forUser($manager->fresh())->authorize('update', $conversation);
             if ($previous = $this->sameMessage($conversation, $nonce, 'manager', $body, $manager->id)) { return $previous; }
             $this->assertAssignable($conversation, $manager);
-            if (! in_array($conversation->state, ['new', 'in_progress'], true)) {
+            if (! in_array($conversation->state, ['new', 'in_progress'], true) || $conversation->isRestricted()) {
                 throw ValidationException::withMessages(['body' => 'Обращение закрыто или находится в карантине.']);
             }
             $message = $conversation->messages()->create(['author' => 'manager', 'sender_id' => $manager->id, 'body' => $body, 'nonce' => $nonce]);
@@ -132,6 +125,8 @@ final class Conversations
         DB::transaction(function () use ($id, $manager, $cursor): void {
             $conversation = SupportConversation::query()->lockForUpdate()->findOrFail($id);
             Gate::forUser($manager->fresh())->authorize('view', $conversation);
+            // Прочтение модератором не поглощает непрочитанное для обычной очереди.
+            if ($conversation->isRestricted()) { return; }
             $target = $conversation->messages()->where('author', 'customer')->where('id', '<=', $cursor)->max('id');
             if ($target && $target > $conversation->manager_read_id) { $conversation->update(['manager_read_id' => $target]); }
         });

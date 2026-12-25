@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\Gate;
 /** Небольшой локальный Bernoulli Naive Bayes: только хеш-бакеты и счётчики классов. */
 final class SpamClassifier
 {
+    public function __construct(private ModerationRouting $routing) {}
+
     private const WIDTH = 128;
     private const MIN_CLASS = 20;
 
@@ -31,19 +33,30 @@ final class SpamClassifier
             $score += 20;
         }
         $features = $this->features($body, $reasons);
-        $stats = SupportClassifierState::find(1)?->statistics ?? $this->emptyStatistics();
-        $trained = min($stats['spam']['total'], $stats['ham']['total']) >= self::MIN_CLASS;
-        if ($trained && $features) {
-            $logOdds = log(($stats['spam']['total'] + 1) / ($stats['ham']['total'] + 1));
-            // Сглаживание Лапласа; ограничиваем влияние небольшого числа признаков.
-            foreach ($features as $bucket) {
-                $p = ($stats['spam']['buckets'][$bucket] ?? 0) + 1;
-                $q = ($stats['ham']['buckets'][$bucket] ?? 0) + 1;
-                $logOdds += max(-1.5, min(1.5, log(($p / ($stats['spam']['total'] + 2)) / ($q / ($stats['ham']['total'] + 2)))));
+        try {
+            $stats = SupportClassifierState::find(1)?->statistics ?? $this->emptyStatistics();
+            if (! is_int($stats['spam']['total'] ?? null) || ! is_int($stats['ham']['total'] ?? null)
+                || $stats['spam']['total'] < 0 || $stats['ham']['total'] < 0
+                || ! is_array($stats['spam']['buckets'] ?? null) || ! is_array($stats['ham']['buckets'] ?? null)) {
+                throw new \UnexpectedValueException('Invalid classifier state');
             }
-            $probability = 1 / (1 + exp(-max(-20, min(20, $logOdds))));
-            // Один статистический сигнал сам по себе никогда не блокирует обычный текст.
-            if ($probability >= .9 && $score >= 20) { $score += 20; $reasons[] = 'learned_risk'; }
+            $trained = min($stats['spam']['total'], $stats['ham']['total']) >= self::MIN_CLASS;
+            if ($trained && $features) {
+                $logOdds = log(($stats['spam']['total'] + 1) / ($stats['ham']['total'] + 1));
+                // Сглаживание Лапласа; ограничиваем влияние небольшого числа признаков.
+                foreach ($features as $bucket) {
+                    $p = ($stats['spam']['buckets'][$bucket] ?? 0) + 1;
+                    $q = ($stats['ham']['buckets'][$bucket] ?? 0) + 1;
+                    $logOdds += max(-1.5, min(1.5, log(($p / ($stats['spam']['total'] + 2)) / ($q / ($stats['ham']['total'] + 2)))));
+                }
+                $probability = 1 / (1 + exp(-max(-20, min(20, $logOdds))));
+                // Один статистический сигнал сам по себе никогда не блокирует обычный текст.
+                if ($probability >= .9 && $score >= 20) { $score += 20; $reasons[] = 'learned_risk'; }
+            }
+        } catch (\Throwable $failure) {
+            // Сбой статистической части не останавливает детерминированную проверку и прием сообщения.
+            logger()->warning('Статистическая проверка обращения недоступна',['failure_type'=>$failure::class]);
+            return ['score'=>$score,'reasons'=>[...$reasons,'classifier_unavailable'],'features'=>$features,'trained'=>false];
         }
         return ['score' => min(100, $score), 'reasons' => $reasons, 'features' => $features, 'trained' => $trained];
     }
@@ -79,7 +92,10 @@ final class SpamClassifier
             $conversation = SupportConversation::query()->lockForUpdate()->findOrFail($id);
             Gate::forUser($actor->fresh())->authorize('moderate', $conversation);
             $sample = $conversation->trainingSample()->first();
-            if ($sample && $sample->spam === $spam) { return $conversation; }
+            if ($sample && $sample->spam === $spam) {
+                $this->routing->applyLabel($conversation,$actor,$spam,(int)$sample->version,false);
+                return $conversation;
+            }
             if ($sample && $conversation->purged_at) { $features = $sample->features; }
             else {
                 $vectors = $conversation->messages()->where('author', 'customer')->latest('id')->limit(20)->get(['features'])->flatMap(fn ($message) => $message->features ?? []);
@@ -94,13 +110,7 @@ final class SpamClassifier
             $version = ($sample?->version ?? 0) + 1;
             $trainedAt = now();
             SupportTrainingSample::query()->updateOrCreate(['conversation_id' => $id], ['spam' => $spam, 'features' => $features, 'version' => $version, 'trained_at' => $trainedAt]);
-            if ($spam && ! $conversation->purged_at) {
-                $conversation->update(['previous_state' => $conversation->state, 'state' => 'spam', 'spam_at' => $trainedAt, 'review_required' => false]);
-            } elseif (! $spam && ! $conversation->purged_at) {
-                $conversation->update(['state' => $conversation->state === 'spam' ? ($conversation->previous_state ?? 'new') : $conversation->state,
-                    'previous_state' => null, 'spam_at' => null, 'review_required' => false]);
-            }
-            SupportModerationAction::create(['conversation_id' => $id, 'actor_id' => $actor->id, 'action' => $spam ? 'spam' : 'not_spam', 'label_version' => $version]);
+            $this->routing->applyLabel($conversation,$actor,$spam,$version,true);
             return $conversation;
         });
     }
@@ -117,14 +127,14 @@ final class SpamClassifier
     public function purge(int $limit = 100): int
     {
         $cutoff = now()->subDays(max(1, (int) config('support_chat.quarantine_days', 7)));
-        $ids = SupportConversation::where('state', 'spam')->whereNull('purged_at')->where('spam_at', '<=', $cutoff)
+        $ids = SupportConversation::where('moderation_state',SupportConversation::MODERATION_QUARANTINE)->whereNull('purged_at')->where('spam_at', '<=', $cutoff)
             ->orderBy('id')->limit(min(500, max(1, $limit)))->pluck('id');
         $count = 0;
         foreach ($ids as $id) {
             $count += DB::transaction(function () use ($id, $cutoff): int {
                 $conversation = SupportConversation::query()->lockForUpdate()->findOrFail($id);
                 $sample = $conversation->trainingSample()->first();
-                if ($conversation->state !== 'spam' || $conversation->purged_at || ! $conversation->spam_at || $conversation->spam_at->gt($cutoff)
+                if ($conversation->moderation_state !== SupportConversation::MODERATION_QUARANTINE || $conversation->purged_at || ! $conversation->spam_at || $conversation->spam_at->gt($cutoff)
                     || ! $sample?->spam || ! $sample->trained_at || $sample->trained_at->lt($conversation->spam_at)) { return 0; }
                 $conversation->messages()->delete();
                 \App\Models\CustomerNotificationEvent::where('support_conversation_id', $id)->delete();

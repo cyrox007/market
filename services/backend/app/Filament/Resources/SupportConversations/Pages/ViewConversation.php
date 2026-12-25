@@ -6,6 +6,7 @@ use App\Filament\Resources\SupportConversations\SupportConversationResource;
 use App\Models\SupportConversation;
 use App\Services\SupportChat\Conversations;
 use App\Services\SupportChat\SpamClassifier;
+use App\Services\SupportChat\ModerationRouting;
 use Filament\Resources\Pages\ViewRecord;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
@@ -42,6 +43,29 @@ final class ViewConversation extends ViewRecord
         return ['type'=>$row->customerType(),'name'=>implode(' ', array_filter([$guest['last_name'] ?? null, $guest['first_name'] ?? null, $guest['patronymic'] ?? null])),
             'email'=>$guest['email'] ?? null,'email_verified'=>false,'phone'=>null,'account_id'=>null];
     }
+    public function queueContext(): array
+    {
+        $row=$this->current();
+        return ['active'=>$row->queueName(),'tabs'=>SupportConversationResource::queueTabs(),'counts'=>SupportConversationResource::queueCounts(),
+            'rows'=>SupportConversationResource::getEloquentQuery()->queue($row->queueName())
+                ->with(['owner:id,name','lastCustomerMessage:id,body'])->latest('last_message_at')->latest('id')->limit(20)->get()];
+    }
+    public function riskReasons(): array
+    {
+        $row=$this->current();
+        if ($row->moderation_reason_codes) { return array_map(fn($reason)=>\App\Models\SupportMessage::reasonLabel($reason),$row->moderation_reason_codes); }
+        $messages=$row->messages()->where('author','customer')->latest('id')->limit(20)->get(['risk_reasons']);
+        return $messages->flatMap(fn ($message)=>$message->risk_reasons ?? [])->unique()->map(fn($reason)=>\App\Models\SupportMessage::reasonLabel($reason))->values()->all();
+    }
+    public function moderationHistory(): array
+    {
+        return $this->current()->moderationActions()->latest('id')->limit(25)->get()->all();
+    }
+    public function reviewDeadline(): ?\Illuminate\Support\Carbon
+    {
+        return $this->current()->review_started_at?->copy()->addMinutes(app(ModerationRouting::class)->reviewDeadlineMinutes());
+    }
+    public function requestReview(): void { app(ModerationRouting::class)->requestReview($this->current()->id,auth()->user()); $this->refreshMessages(); }
     public function messages(): array
     {
         return $this->current()->messages()->when($this->before, fn ($q) => $q->where('id', '<', $this->before))->latest('id')->limit(50)->get()->reverse()->values()->all();
@@ -50,7 +74,7 @@ final class ViewConversation extends ViewRecord
     {
         $row = $this->current();
         $this->record = $row;
-        if (!$this->before) app(Conversations::class)->markManagerRead($row->id, auth()->user(), (int) $row->last_customer_id);
+        if (!$this->before && !$row->isRestricted()) app(Conversations::class)->markManagerRead($row->id, auth()->user(), (int) $row->last_customer_id);
     }
     public function more(): void {
         $current = $this->messages();

@@ -36,6 +36,12 @@ if (isset($argv[1])) {
     if ($phase === 'reply') {
         try { $message = app(Conversations::class)->managerMessage((int)$subject, User::findOrFail((int)$actor), 'Синтетический ответ', $nonce); echo 'sent:'.$message->id; }
         catch (ValidationException) { echo 'blocked'; }
+    } elseif ($phase === 'review') {
+        app(\App\Services\SupportChat\ModerationRouting::class)->requestReview((int)$subject,User::findOrFail((int)$actor));
+        echo 'reviewed';
+    } elseif ($phase === 'release') {
+        app(\App\Services\SupportChat\SpamClassifier::class)->label((int)$subject,User::findOrFail((int)$actor),false);
+        echo 'released';
     } else {
         $sender = new class($barrier) implements CustomerMailSender {
             public function __construct(private string $path) {}
@@ -68,6 +74,13 @@ $winner = $conversation->fresh()->assigned_to; $nonce = (string)Str::uuid();
 $out = race('reply',$conversation->id,[$winner,$winner],[$nonce,$nonce]);
 check($out[0] === $out[1] && str_starts_with($out[0], 'sent:'), 'same nonce one reply');
 check($conversation->messages()->count() === 3 && CustomerNotificationEvent::where('support_conversation_id',$conversation->id)->count() === 2, 'two manager facts exactly');
+$moderation = app(Conversations::class)->start($buyer->id,'synthetic','Дополнительное обращение',(string)Str::uuid());
+race('review',$moderation->id,[$actor[0]->id,$actor[1]->id],['none','none']);
+check($moderation->fresh()->moderation_state === 'review' && $moderation->moderationActions()->where('action','review')->count() === 1, 'one moderation review transition');
+check(\App\Models\StaffNotificationEvent::where('type','support.review')->where('payload->conversation_id',$moderation->id)->count() === 1,'one review notification');
+race('release',$moderation->id,[$actor[0]->id,$actor[1]->id],['none','none']);
+check($moderation->fresh()->moderation_state === 'normal' && $moderation->moderationActions()->where('action','not_spam')->count() === 1, 'one moderation restore transition');
+check(\App\Models\StaffNotificationEvent::where('type','support.new')->where('payload->conversation_id',$moderation->id)->where('event_key','like','support.new:restored-%')->count() === 1,'one restore notification');
 $order = Order::factory()->create(['user_id'=>$buyer->id,'contact_email'=>'synthetic@example.test']);
 $delivery = DB::transaction(fn()=>app(Deliveries::class)->registerMail(app(OrderFacts::class)->created($order),$order));
 race('deliver',$delivery->id,[0,0],['none','none']); check($delivery->fresh()->state === 'sent' && $delivery->fresh()->attempts === 1, 'one claim at transport');

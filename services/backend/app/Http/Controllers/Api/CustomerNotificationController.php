@@ -56,7 +56,7 @@ final class CustomerNotificationController extends Controller
             if ($snapshot->order_id) {
                 Order::query()->whereKey($snapshot->order_id)->where('user_id', $owner)->lockForUpdate()->firstOrFail();
             } elseif ($snapshot->support_conversation_id) {
-                \App\Models\SupportConversation::query()->customer($owner, null)->where('state', '!=', 'spam')->whereKey($snapshot->support_conversation_id)->lockForUpdate()->firstOrFail();
+                \App\Models\SupportConversation::query()->customer($owner, null)->where('moderation_state', '!=', \App\Models\SupportConversation::MODERATION_QUARANTINE)->whereKey($snapshot->support_conversation_id)->lockForUpdate()->firstOrFail();
             }
             $row = CustomerNotificationEvent::visibleTo($owner)->lockForUpdate()->findOrFail($id);
             $next = $input['read'] ? ($row->read_at ?? now()) : null;

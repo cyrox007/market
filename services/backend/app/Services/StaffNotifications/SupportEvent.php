@@ -28,7 +28,9 @@ abstract class SupportEvent implements BatchAuthorizesStaffNotifications, LinksS
     {
         $id = $input['conversation_id'] ?? null;
         if (! is_int($id) || $id <= 0) { throw new InvalidArgumentException('Некорректный идентификатор обращения.'); }
-        return ['conversation_id' => $id];
+        $generation = $input['generation'] ?? 0;
+        if (! is_int($generation) || $generation < 0) { throw new InvalidArgumentException('Некорректный цикл обработки обращения.'); }
+        return ['conversation_id' => $id, 'generation' => $generation];
     }
     public function recipients(array $payload): iterable
     {
@@ -38,7 +40,7 @@ abstract class SupportEvent implements BatchAuthorizesStaffNotifications, LinksS
     {
         if (! $this->allowsPreferences($user)) { return false; }
         $conversation = $this->scope()->find($payload['conversation_id'] ?? 0);
-        return $conversation && Gate::forUser($user)->allows('view', $conversation) && Gate::forUser($user)->allows('update', $conversation);
+        return $conversation && $this->matchesGeneration($conversation,$payload) && $this->allowsConversation($user,$conversation);
     }
     public function allowedEventIds(User $user, Collection $events): array
     {
@@ -47,7 +49,7 @@ abstract class SupportEvent implements BatchAuthorizesStaffNotifications, LinksS
         $visible = $this->scope()->whereKey($ids->all())->get()->keyBy('id');
         return $user->withPermissionDefinitions(fn () => $events->filter(function ($event) use ($visible, $user): bool {
             $row = $visible->get($event->payload['conversation_id'] ?? null);
-            return $row && Gate::forUser($user)->allows('view', $row) && Gate::forUser($user)->allows('update', $row);
+            return $row && $this->matchesGeneration($row,$event->payload) && $this->allowsConversation($user,$row);
         })->keys()->all());
     }
     public function message(array $payload): array
@@ -62,7 +64,9 @@ abstract class SupportEvent implements BatchAuthorizesStaffNotifications, LinksS
     {
         $id = $payload['conversation_id'] ?? null;
         return is_int($id) && $id > 0 ? new StaffNotificationTarget(SupportConversationResource::class, $id, 'view', [],
-            recipientQuery: fn (User $recipient): Builder => $this->scope()) : null;
+            recipientQuery: fn (User $recipient): Builder => $this->scope()->where('moderation_generation',(int)($payload['generation'] ?? 0))) : null;
     }
-    private function scope(): Builder { return SupportConversation::query()->whereNull('purged_at')->where('state', '!=', 'spam'); }
+    protected function scope(): Builder { return SupportConversation::query()->ordinaryQueue(); }
+    protected function allowsConversation(User $user,SupportConversation $row): bool { return Gate::forUser($user)->allows('view',$row) && Gate::forUser($user)->allows('update',$row); }
+    private function matchesGeneration(SupportConversation $row,array $payload): bool { return (int)$row->moderation_generation === (int)($payload['generation'] ?? 0); }
 }

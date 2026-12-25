@@ -36,7 +36,7 @@ final class CustomerNotificationEvent extends Model
     {
         return $query->where('owner_id', $owner)
             ->where(fn (Builder $q) => $q->whereHas('order', fn (Builder $order) => $order->where('user_id', $owner))
-                ->orWhereHas('supportConversation', fn (Builder $conversation) => $conversation->customer($owner, null)->where('state', '!=', 'spam'))
+                ->orWhereHas('supportConversation', fn (Builder $conversation) => $conversation->customer($owner, null)->where('moderation_state', '!=', \App\Models\SupportConversation::MODERATION_QUARANTINE))
                 ->orWhere('type', 'promotion.offer'));
     }
 }

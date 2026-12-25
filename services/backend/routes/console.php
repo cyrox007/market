@@ -36,6 +36,9 @@ Schedule::call(function (): void {
         ->each(fn ($id) => \App\Jobs\ProcessFiscalReceipt::dispatch($id)->onConnection(config('queue_workers.connection', 'database')));
 })->name('fiscalization:dispatch')->everyMinute()->withoutOverlapping(5);
 
+Schedule::call(fn () => app(\App\Services\SupportChat\ModerationRouting::class)->escalateOverdue())
+    ->name('support-chat:review-sla')->everyMinute()->withoutOverlapping(10);
+
 Schedule::call(fn () => app(\App\Services\SupportChat\SpamClassifier::class)->purge())
     ->name('support-chat:purge-confirmed-spam')->daily()->withoutOverlapping(10);
 

@@ -40,7 +40,10 @@ class SupportConversationTest extends TestCase
         Livewire::test(ViewConversation::class,['record'=>$customer->id])->assertSee('Покупатель')->assertSee('Тестовый покупатель')->assertSee('buyer-profile@example.test')->assertDontSee('guest-profile@example.test');
         Livewire::test(ViewConversation::class,['record'=>$legacy->id])->assertSee('Гость')->assertSee('Имя не указано')->assertSee('Email не указан');
         Livewire::test(\App\Filament\Resources\SupportConversations\Pages\ListConversations::class)
-            ->filterTable('customer_type','guest')->assertCanSeeTableRecords([$guest,$legacy])->assertCanNotSeeTableRecords([$customer]);
+            ->filterTable('customer_type','guest')->assertCanSeeTableRecords([$legacy])->assertCanNotSeeTableRecords([$customer,$guest])
+            ->set('activeTab','review')->filterTable('risk_reason','many_links')->assertCanSeeTableRecords([$guest])->assertCanNotSeeTableRecords([$legacy,$customer]);
+        Livewire::test(ViewConversation::class,['record'=>$guest->id])->assertSee('Передать менеджеру')->assertSee('На проверке')->call('notSpam')->assertHasNoErrors();
+        $this->assertSame('normal',$guest->fresh()->moderation_state);
     }
 
     public function test_manager_resource_access_staff_event_and_reply(): void
