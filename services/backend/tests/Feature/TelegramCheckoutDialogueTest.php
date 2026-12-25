@@ -43,7 +43,7 @@ final class TelegramCheckoutDialogueTest extends TestCase
 
     private function fixture(bool $multi = false): array
     {
-        $region = ShippingLocation::factory()->create(['name' => 'Synthetic region', 'sort_order' => 0, 'is_active' => true, 'type' => 'region', 'code' => self::REGION]);
+        $region = ShippingLocation::factory()->create(['name' => 'Synthetic region', 'sort_order' => 0, 'is_active' => true, 'type' => 'region', 'code' => substr(self::REGION, 0, 2)]);
         $sku = Product::factory()->create(['name' => 'Synthetic chair', 'sku' => 'SYN-CHAIR', 'price' => 1000, 'stock' => 0]);
         $second = Product::factory()->create(['name' => 'Synthetic table', 'sku' => 'SYN-TABLE', 'price' => 1500, 'stock' => 0]);
         $warehouse = Warehouse::create(['name' => 'Synthetic pickup', 'source_type' => 'physical', 'stock_mode' => 'quantity', 'is_active' => true,
@@ -215,7 +215,7 @@ final class TelegramCheckoutDialogueTest extends TestCase
     public function test_region_mismatch_and_cancel_cannot_create_order_or_retain_draft(): void
     {
         [$dialogue]=$this->fixture();
-        $other=ShippingLocation::factory()->create(['type'=>'region','is_active'=>true,'code'=>'1300000000000']);
+        $other=ShippingLocation::factory()->create(['type'=>'region','is_active'=>true,'code'=>'13']);
         $dialogue->update(['region_id'=>$other->id]);
         $s=$this->contact(); $this->click($this->button($s,'Доставка')); $this->show();
         $this->command('Synthetic city, Synthetic street, 10'); $s=$this->show(); $this->click($this->button($s,'Synthetic city'));

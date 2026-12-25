@@ -69,7 +69,7 @@ function race(int $chat, string $token): array {
     } finally { foreach ($workers as $p) { if ($p->isRunning()) $p->stop(); } foreach (glob($barrier.'*') as $file) unlink($file); }
 }
 $before = Order::count(); $payments = DB::table('payments')->count();
-$region = ShippingLocation::factory()->create(['type'=>'region','is_active'=>true,'code'=>REGION_ID]);
+$region = ShippingLocation::factory()->create(['type'=>'region','is_active'=>true,'code'=>substr(REGION_ID, 0, 2)]);
 $warehouse = Warehouse::create(['name'=>'Synthetic checkout warehouse','source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true]);
 $warehouse->deliveryProfiles()->create(['name'=>'Synthetic delivery','coverage_type'=>'locations','directory_territories'=>[['kind'=>'region','externalId'=>REGION_ID]],'base_price'=>50,'service_tariffs'=>[],'delivery_days_min'=>1,'delivery_days_max'=>3]);
 $sku = Product::factory()->create(['name'=>'Synthetic checkout SKU','price'=>1000,'stock'=>0]);
