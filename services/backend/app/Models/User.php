@@ -182,12 +182,11 @@ class User extends Authenticatable implements FilamentUser
     {
         static::saved(function (self $user): void {
             if ($user->wasChanged('email')) {
-                \App\Models\Newsletter\NewsletterSubscriber::where('email', $user->getRawOriginal('email'))->update(['is_active' => false]);
+                \App\Models\Newsletter\NewsletterSubscriber::where('email', $user->getRawOriginal('email'))
+                    ->update(['is_active' => false, 'confirmation_id' => null, 'confirmation_expires_at' => null]);
             }
             if ($user->wasRecentlyCreated || $user->wasChanged(['email', 'email_promotions'])) {
-                \App\Models\Newsletter\NewsletterSubscriber::updateOrCreate(
-                    ['email' => strtolower(trim($user->email))], ['is_active' => (bool) $user->email_promotions],
-                );
+                app(\App\Services\Newsletter\GuestConsent::class)->syncAccount($user, $user->wasRecentlyCreated);
             }
         });
         static::saving(function (self $user): void {

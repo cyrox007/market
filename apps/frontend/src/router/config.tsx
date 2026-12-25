@@ -22,6 +22,7 @@ const Oferta = lazy(() => import('../pages/oferta/page'));
 const Cookies = lazy(() => import('../pages/cookies/page'));
 const About = lazy(() => import('../pages/about/page'));
 const Contacts = lazy(() => import('../pages/contacts/page'));
+const Support = lazy(() => import('../pages/support/page'));
 const Checkout = lazy(() => import('../pages/checkout/warehouse-page'));
 const Account = lazy(() => import('../pages/account/page'));
 const Login = lazy(() => import('../pages/login/page'));
@@ -93,6 +94,7 @@ const routes: RouteObject[] = [
       { path: 'cookies', element: <Cookies /> },
       { path: 'about', element: <About /> },
       { path: 'contacts', element: <Contacts /> },
+      { path: 'support', element: <Support /> },
       { path: 'cart', element: <Navigate to="/checkout" replace /> },
       { path: 'checkout', element: <Checkout /> },
       { path: 'login', element: <Login /> },

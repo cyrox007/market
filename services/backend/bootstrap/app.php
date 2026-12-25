@@ -61,12 +61,15 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         // Единый JSON-формат ошибок API; CORS-заголовки навешивает HandleCors (config/cors.php).
         $exceptions->render(function (\Throwable $e, $request) {
+            $privateCustomerApi = $request->is('api/v1/notifications', 'api/v1/notifications/*', 'api/v1/support/*', 'api/v1/newsletter/confirm');
             $isProductExportValidation = $e instanceof ValidationException
                 && $request->is('api/v1/integration/1c/products');
 
             if ($request->is('api/*') && ($request->expectsJson() || $isProductExportValidation)) {
                 if ($e instanceof \Illuminate\Http\Exceptions\HttpResponseException) {
-                    return $e->getResponse();
+                    $response = $e->getResponse();
+                    if ($privateCustomerApi) { $response->headers->set('Cache-Control', 'private, no-store'); $response->headers->set('Vary', 'Cookie, Authorization'); }
+                    return $response;
                 }
                 $status = 500;
                 $payload = [
@@ -85,7 +88,17 @@ return Application::configure(basePath: dirname(__DIR__))
                     $status = $e->getStatusCode();
                 }
 
-                return response()->json($payload, $status, $e instanceof HttpExceptionInterface ? $e->getHeaders() : []);
+                if ($privateCustomerApi) {
+                    $payload['message'] = match (true) {
+                        $status === 401 => 'Требуется вход в аккаунт.',
+                        $status === 404 => 'Запись отсутствует или недоступна.',
+                        $status >= 500 => 'Сервис временно недоступен. Повторите позже.',
+                        default => $payload['message'],
+                    };
+                }
+                $response = response()->json($payload, $status, $e instanceof HttpExceptionInterface ? $e->getHeaders() : []);
+                if ($privateCustomerApi) { $response->headers->set('Cache-Control', 'private, no-store'); $response->headers->set('Vary', 'Cookie, Authorization'); }
+                return $response;
             }
         });
     })->create();

@@ -44,6 +44,11 @@ final class StaffNotificationDiagnostics extends Page
     #[Locked]
     public int $deliveriesPage = 1;
     #[Locked]
+    public int $customerDeliveriesPage = 1;
+    #[Locked]
+    public string $customerState = 'attention';
+
+    #[Locked]
     public ?int $eventId = null;
     #[Locked]
     public ?int $deliveryId = null;
@@ -95,13 +100,23 @@ final class StaffNotificationDiagnostics extends Page
     public function paginateRows(mixed $kind, mixed $number): void
     {
         $this->actor();
-        abort_unless(func_num_args() === 2 && in_array($kind, ['events', 'deliveries'], true)
+        abort_unless(func_num_args() === 2 && in_array($kind, ['events', 'deliveries', 'customer'], true)
             && is_int($number) && $number >= 1 && $number <= 10000, 422);
         if ($kind === 'events') {
             $this->eventsPage = $number;
-        } else {
+        } elseif ($kind === 'deliveries') {
             $this->deliveriesPage = $number;
+        } else {
+            $this->customerDeliveriesPage = $number;
         }
+    }
+
+    public function setCustomerState(mixed $state): void
+    {
+        $this->actor();
+        abort_unless(is_string($state) && in_array($state, Diagnostics::CUSTOMER_STATES, true), 422);
+        $this->customerState = $state;
+        $this->customerDeliveriesPage = 1;
     }
 
     public function showEvent(mixed $id): void
@@ -147,6 +162,8 @@ final class StaffNotificationDiagnostics extends Page
             'configuration' => $diagnostics->configuration(),
             'events' => $diagnostics->events($this->filters, self::LIMIT, $this->eventsPage, $includeQuarantine),
             'deliveries' => $diagnostics->deliveries($this->filters, self::LIMIT, $this->deliveriesPage, $includeQuarantine),
+            'customerSummary' => $diagnostics->customerDeliverySummary(),
+            'customerDeliveries' => $diagnostics->customerDeliveries($this->customerState, self::LIMIT, $this->customerDeliveriesPage, $includeQuarantine),
             'detail' => $detail,
             'includeQuarantine' => $includeQuarantine,
             'statuses' => self::STATUSES,

@@ -28,8 +28,17 @@ class NewsletterController extends Controller
         if ($user && $request->user('web')?->id !== $user->id) {
             return response()->json(['message' => 'Управляйте подпиской в личном кабинете.', 'errors' => ['email' => ['Войдите в аккаунт для изменения подписки.']]], 422);
         }
+        if (! $user) {
+            app(\App\Services\Newsletter\GuestConsent::class)->request($email, 'newsletter_form');
+            return response()->json(['message' => 'Если адрес доступен, проверьте почту и подтвердите подписку.'], 202);
+        }
+
         if ($user) {
+            if (! $user->email_verified_at) {
+                return response()->json(['message' => 'Сначала подтвердите адрес электронной почты.'], 422);
+            }
             $user->update(['email_promotions' => true]);
+            app(\App\Services\Newsletter\GuestConsent::class)->syncAccount($user);
         }
 
         // Проверяем, существует ли уже подписчик
@@ -62,6 +71,18 @@ class NewsletterController extends Controller
         ], 201);
     }
 
+    public function confirmForm(Request $request): \Illuminate\Http\Response
+    {
+        return response()->view('newsletter.confirm', ['action' => $request->fullUrl()])->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
+    }
+
+    public function confirm(Request $request): JsonResponse
+    {
+        $confirmed = app(\App\Services\Newsletter\GuestConsent::class)->confirm((string) $request->query('id'));
+        return response()->json(['message' => $confirmed ? 'Подписка подтверждена.' : 'Ссылка недействительна. Для аккаунта используйте настройки профиля.'], $confirmed ? 200 : 422)
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     public function unsubscribeForm(Request $request): \Illuminate\Contracts\View\View
     {
         return view('newsletter.unsubscribe', ['action' => $request->fullUrl()]);
@@ -71,8 +92,8 @@ class NewsletterController extends Controller
     {
         $email = strtolower(trim((string) $request->query('email')));
         \Illuminate\Support\Facades\DB::transaction(function () use ($email): void {
-            NewsletterSubscriber::where('email', $email)->update(['is_active' => false]);
             \App\Models\User::where('email', $email)->update(['email_promotions' => false]);
+            NewsletterSubscriber::where('email', $email)->update(['is_active' => false, 'confirmation_id' => null, 'confirmation_expires_at' => null]);
         });
         return response()->json(['message' => 'Вы отписались от акций и скидок.']);
     }

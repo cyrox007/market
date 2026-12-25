@@ -41,11 +41,12 @@ export default function Account() {
   const navigate = useNavigate();
   const { user, logout, updateProfile } = useAuth();
   const { wishlistCount, compareCount, isLoading: isLoadingCounters, error: countersError, hasLoaded: hasCounters, refreshAllCounts } = useCounters();
-  const { section: activeSection, selectSection: setActiveSection } = useAccountSection();
+  const { section: requestedSection, selectSection: setActiveSection } = useAccountSection();
+  const activeSection = requestedSection === 'notifications' ? 'profile' : requestedSection;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const authenticatedUserId = user?.id;
   useEffect(() => {
-    if (activeSection === 'settings' && authenticatedUserId) headingRef.current?.focus();
+    if ((activeSection === 'settings') && authenticatedUserId) headingRef.current?.focus();
   }, [activeSection, authenticatedUserId]);
   const {
     orderSummary, hasOrders, isLoadingOrders, ordersError, reloadOrders,

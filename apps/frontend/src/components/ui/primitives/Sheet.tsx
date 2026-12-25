@@ -6,7 +6,7 @@ import { transitionMs, useCloseUnlessLeaving } from './usePresence';
 import { useDialog } from './useDialog';
 
 /** center — окно посередине; его выбирает Modal по ширине экрана */
-export type SheetSide = 'left' | 'right' | 'bottom' | 'center';
+export type SheetSide = 'left' | 'right' | 'bottom' | 'center' | 'chat';
 
 interface SheetProps {
   open: boolean;
@@ -26,6 +26,7 @@ interface SheetProps {
   contentPadding?: number;
   /** Корзина: компактная шапка, отступы 24/16 и шторка не выше 85dvh. */
   appearance?: 'default' | 'cart';
+  nonModal?: boolean; // Только компактная панель чата на широком экране.
   children: ReactNode;
 }
 
@@ -61,6 +62,7 @@ function SheetPanel({
   headerClassName,
   contentPadding,
   appearance = 'default',
+  nonModal = false,
   children,
 }: SheetPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -76,11 +78,12 @@ function SheetPanel({
   const isBottom = side === 'bottom';
   const isCenter = side === 'center';
   const isRight = side === 'right';
+  const isChat = side === 'chat';
   const isCart = appearance === 'cart';
-  const padX = contentPadding ?? (isBottom ? 16 : isCenter ? 24 : 32);
+  const padX = contentPadding ?? (isBottom || isChat ? 16 : isCenter ? 24 : 32);
   const onCloseRef = useCloseUnlessLeaving(onClose, leaving);
 
-  const trapTab = useDialog(panelRef, onCloseRef);
+  const trapTab = useDialog(panelRef, onCloseRef, { modal: !nonModal, enabled: !isChat || !leaving, restoreOutside: !isChat });
 
   const setPull = (dy: number) => {
     const panel = panelRef.current;
@@ -112,33 +115,36 @@ function SheetPanel({
   return (
     <div
       className={cn(
-        'fixed inset-0 z-50',
+        'fixed inset-0',
+        nonModal ? 'z-40 pointer-events-none' : 'z-50',
         isCenter && 'flex items-center justify-center p-4',
         leaving && 'pointer-events-none',
       )}
     >
-      <div
+      {!nonModal && <div
         data-testid="sheet-backdrop"
         aria-hidden="true"
         onClick={() => onCloseRef.current()}
         className={cn(
           // Затемнение и размытие «стекло» (макеты 08–09.10)
-          'absolute inset-0 bg-ink/40 backdrop-blur transition-opacity motion-reduce:transition-none',
+          'absolute inset-0 transition-opacity motion-reduce:transition-none',
+          isChat ? 'bg-ink/15' : 'bg-ink/40 backdrop-blur',
           leaving ? 'ease-in' : 'ease-out',
           shown ? 'opacity-100' : 'opacity-0',
         )}
         style={transitionMs(MOTION, leaving)}
-      />
+      />}
       <div
         ref={panelRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal={nonModal ? undefined : true}
         aria-labelledby={titleId}
         data-variant={side}
         tabIndex={-1}
         onKeyDown={trapTab}
         className={cn(
           'flex flex-col bg-surface outline-none',
+          nonModal && 'pointer-events-auto',
           'motion-reduce:transition-none',
           isCenter ? 'relative transition-[opacity,transform]' : 'absolute transition-transform',
           leaving ? 'ease-in' : 'ease-out',
@@ -147,6 +153,8 @@ function SheetPanel({
                 'max-h-[90vh] w-[534px] max-w-full rounded-card shadow-card',
                 shown ? 'scale-100 opacity-100' : 'scale-95 opacity-0',
               )
+            : isChat
+              ? cn('right-6 bottom-6 h-[min(680px,calc(100dvh-48px))] w-[440px] max-w-full rounded-card shadow-card max-md:inset-0 max-md:h-[100dvh] max-md:w-full max-md:rounded-none max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]', shown ? 'translate-y-0' : 'translate-y-full')
             : isBottom
               ? cn(
                   'inset-x-0 bottom-0 rounded-t-card',
@@ -184,7 +192,9 @@ function SheetPanel({
             'flex shrink-0 items-center justify-between gap-4',
             isCart
               ? 'bg-surface-grey/50 px-6 py-6 max-vsm:px-4 max-vsm:py-4'
-              : isBottom
+              : isChat
+                ? 'border-b border-surface-border bg-surface-grey/50 px-4 py-4'
+                : isBottom
                 ? 'px-4 pb-4'
                 : isCenter
                   ? 'px-6 pb-4 pt-6'
@@ -201,7 +211,7 @@ function SheetPanel({
                 : isCenter
                   ? 'text-20 font-semibold leading-none'
                   : 'font-bold',
-              !isCart && (isBottom ? 'text-20' : !isCenter && 'text-24'),
+              !isCart && (isBottom || isChat ? 'text-20' : !isCenter && 'text-24'),
             )}
           >
             {title}
@@ -218,7 +228,9 @@ function SheetPanel({
             'scroll-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain',
             isCart
               ? 'flex flex-col pl-6 pr-[max(0px,calc(24px-var(--sheet-gutter)))] pt-6 max-vsm:pl-4 max-vsm:pr-[max(0px,calc(16px-var(--sheet-gutter)))]'
-              : headerDivider
+              : isChat
+                ? 'flex flex-col pt-3'
+                : headerDivider
                 ? 'pt-6'
                 : 'pt-2',
             'pb-6',

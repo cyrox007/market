@@ -123,6 +123,7 @@ export function useWarehouseCheckout() {
     if (user && !editedContact.current && !oneClick)
       setContact(contactFrom(user, user.phone || '', user.email || ''));
   }, [user, oneClick]);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [comment, setComment] = useState(oneClick?.comment || '');
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
@@ -353,6 +354,7 @@ export function useWarehouseCheckout() {
             : {}),
           accept_offer: true,
           accept_personal_data: true,
+          ...(!user && marketingOptIn ? { marketing_opt_in: true } : {}),
           ...(mode === 'delivery'
             ? {
                 ...destination,
@@ -454,6 +456,8 @@ export function useWarehouseCheckout() {
     setContact: updateContact,
     comment,
     setComment,
+    marketingOptIn,
+    setMarketingOptIn,
     details,
     setDetails,
     busy,

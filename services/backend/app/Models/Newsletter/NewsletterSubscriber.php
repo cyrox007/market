@@ -23,8 +23,13 @@ class NewsletterSubscriber extends Model
         });
     }
 
+    protected $hidden = ['confirmation_id'];
+
     protected $casts = [
         'is_active' => 'boolean',
+        'consent_requested_at' => 'datetime',
+        'consent_confirmed_at' => 'datetime',
+        'confirmation_expires_at' => 'datetime',
     ];
 
 }

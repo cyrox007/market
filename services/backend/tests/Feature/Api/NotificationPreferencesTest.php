@@ -92,8 +92,17 @@ class NotificationPreferencesTest extends TestCase
     public function test_guest_subscription_and_unsubscribe_require_a_valid_link_and_explicit_confirmation(): void
     {
         $event = $this->event();
-        $this->postJson('/api/v1/newsletter/subscribe', ['email' => 'guest@example.test'])->assertCreated();
+        $this->postJson('/api/v1/newsletter/subscribe', ['email' => 'guest@example.test'])->assertStatus(202);
         $mail = app(MailEventService::class);
+        $this->assertFalse($mail->send($event->code, 'guest@example.test'));
+        $subscriber = NewsletterSubscriber::where('email', 'guest@example.test')->firstOrFail();
+        $this->assertFalse($subscriber->is_active);
+        $confirm = URL::temporarySignedRoute('newsletter.confirm', $subscriber->confirmation_expires_at, ['id' => $subscriber->confirmation_id]);
+        $this->get($confirm)->assertOk();
+        $this->assertFalse($subscriber->fresh()->is_active);
+        $this->postJson($confirm)->assertOk();
+        $this->assertNotNull($subscriber->fresh()->consent_confirmed_at);
+        $this->postJson($confirm)->assertUnprocessable();
         $this->assertTrue($mail->send($event->code, 'guest@example.test'));
         $url = URL::signedRoute('newsletter.unsubscribe', ['email' => 'guest@example.test']);
         $this->get($url)->assertOk();

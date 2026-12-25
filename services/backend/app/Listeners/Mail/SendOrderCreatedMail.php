@@ -24,6 +24,7 @@ class SendOrderCreatedMail implements ShouldQueue
      */
     public function handle(OrderCreated $event): void
     {
+        if ($event->customerMailManaged) { return; }
         try {
             $order = $event->getOrder();
 
@@ -79,33 +80,6 @@ class SendOrderCreatedMail implements ShouldQueue
      */
     protected function prepareVariables($order): array
     {
-        return [
-            'order_number' => $order->number,
-            'order_id' => $order->id,
-            'order_total' => number_format((float) $order->total, 2, '.', ' ') . ' ₽',
-            'order_subtotal' => number_format((float) $order->subtotal, 2, '.', ' ') . ' ₽',
-            'order_delivery_cost' => number_format((float) $order->delivery_cost, 2, '.', ' ') . ' ₽',
-            'order_assembly_cost' => number_format((float) $order->assembly_cost, 2, '.', ' ') . ' ₽',
-            'order_status' => $order->getStatusLabel(),
-            'contact_name' => $order->contact_name,
-            'contact_phone' => $order->contact_phone,
-            'contact_email' => $order->contact_email,
-            'delivery_type' => $order->delivery_type === 'delivery' ? 'Доставка' : 'Самовывоз',
-            'payment_method' => $this->getPaymentMethodLabel($order->payment_method),
-            'order_date' => $order->created_at->format('d.m.Y H:i'),
-        ];
-    }
-
-    /**
-     * Get payment method label.
-     */
-    protected function getPaymentMethodLabel(?string $method): string
-    {
-        return match ($method) {
-            'card' => 'Карта',
-            'cash' => 'Наличные',
-            'installment' => 'Рассрочка',
-            default => $method ?? 'Не указано',
-        };
+        return \App\Services\CustomerNotifications\OrderMailContent::created($order);
     }
 }

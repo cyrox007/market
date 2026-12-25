@@ -24,6 +24,7 @@ class SendOrderCancelledMail implements ShouldQueue
      */
     public function handle(OrderCancelled $event): void
     {
+        if ($event->customerMailManaged) { return; }
         try {
             $order = $event->getOrder();
 
@@ -74,12 +75,6 @@ class SendOrderCancelledMail implements ShouldQueue
      */
     protected function prepareVariables($order): array
     {
-        return [
-            'order_number' => $order->number,
-            'order_id' => $order->id,
-            'order_total' => number_format((float) $order->total, 2, '.', ' ') . ' ₽',
-            'contact_name' => $order->contact_name,
-            'order_date' => $order->created_at->format('d.m.Y H:i'),
-        ];
+        return \App\Services\CustomerNotifications\OrderMailContent::cancelled($order);
     }
 }

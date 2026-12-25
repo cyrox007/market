@@ -19,6 +19,11 @@ if (config('local_sber.enabled')) {
     return;
 }
 
+if (config('customer_notifications.recovery_enabled')) {
+    Schedule::call(fn () => app(\App\Services\CustomerNotifications\Deliveries::class)->recover())
+        ->name('customer-notifications:recover')->everyMinute()->withoutOverlapping(10);
+}
+
 if (config('staff_notifications.recovery_enabled')) {
     Schedule::command('staff-notifications:recover', ['--scheduled'])->everyMinute()->withoutOverlapping(10)->runInBackground();
 }
@@ -30,6 +35,12 @@ Schedule::call(function (): void {
         ->where('next_check_at', '<=', now())->orderBy('next_check_at')->limit(100)->pluck('id')
         ->each(fn ($id) => \App\Jobs\ProcessFiscalReceipt::dispatch($id)->onConnection(config('queue_workers.connection', 'database')));
 })->name('fiscalization:dispatch')->everyMinute()->withoutOverlapping(5);
+
+Schedule::call(fn () => app(\App\Services\SupportChat\SpamClassifier::class)->purge())
+    ->name('support-chat:purge-confirmed-spam')->daily()->withoutOverlapping(10);
+
+Schedule::call(fn () => app(\App\Services\Newsletter\GuestConsent::class)->pruneExpired())
+    ->name('newsletter:prune-unconfirmed')->daily()->withoutOverlapping(10);
 
 Schedule::command('audit:prune-activity')->hourly()->withoutOverlapping(10);
 Schedule::call(fn () => app(OneCOrdersAccessTokens::class)->pruneRevoked())

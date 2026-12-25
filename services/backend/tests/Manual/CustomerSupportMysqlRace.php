@@ -1,0 +1,74 @@
+<?php
+
+use App\Models\SupportConversation;
+use App\Models\User;
+use App\Models\Order\Order;
+use App\Models\CustomerNotificationEvent;
+use App\Services\CustomerNotifications\CustomerMailSender;
+use App\Services\CustomerNotifications\Deliveries;
+use App\Services\CustomerNotifications\OrderFacts;
+use App\Services\SupportChat\Conversations;
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Spatie\Permission\Models\Role;
+use Symfony\Component\Process\Process;
+
+require __DIR__.'/../../vendor/autoload.php';
+$app = require __DIR__.'/../../bootstrap/app.php';
+$app->make(Kernel::class)->bootstrap();
+set_exception_handler(static function (Throwable $e): never { fwrite(STDERR, 'CUSTOMER_SUPPORT_RACE_FAIL '.$e::class.' '.$e->getLine().PHP_EOL); exit(1); });
+if (! app()->environment('testing') || DB::connection()->getDriverName() !== 'mysql'
+    || DB::connection()->getDatabaseName() !== 'activity_audit_ci' || (string) config('database.connections.mysql.host') !== '127.0.0.1') { throw new RuntimeException('Требуется изолированная локальная MySQL CI.'); }
+Http::preventStrayRequests(); Queue::fake();
+function check(bool $ok, string $test): void { if (!$ok) throw new RuntimeException($test); echo 'PASS '.$test.PHP_EOL; }
+function awaitFiles(array $files): void {
+    $deadline = microtime(true) + 10;
+    do { clearstatcache(); if (count(array_filter($files, 'is_file')) === count($files)) return; usleep(10000); } while (microtime(true) < $deadline);
+    throw new RuntimeException('Барьер не открыт.');
+}
+if (isset($argv[1])) {
+    [, $phase, $subject, $actor, $nonce, $barrier, $index] = $argv;
+    touch($barrier.'.'.$index.'.ready'); awaitFiles([$barrier.'.go']);
+    if ($phase === 'reply') {
+        try { $message = app(Conversations::class)->managerMessage((int)$subject, User::findOrFail((int)$actor), 'Синтетический ответ', $nonce); echo 'sent:'.$message->id; }
+        catch (ValidationException) { echo 'blocked'; }
+    } else {
+        $sender = new class($barrier) implements CustomerMailSender {
+            public function __construct(private string $path) {}
+            public function prepare(CustomerNotificationEvent $event, Order $order): ?object { return new stdClass; }
+            public function send(object $prepared): void {
+                if (DB::transactionLevel() !== 0) { throw new RuntimeException('Транспорт под транзакцией'); }
+                file_put_contents($this->path.'.capture', "sent\n", FILE_APPEND | LOCK_EX); usleep(200000);
+            }
+        };
+        app(Deliveries::class)->process((int)$subject, $sender);
+    }
+    exit(0);
+}
+function race(string $phase, int $subject, array $actors, array $nonces): array {
+    $barrier = tempnam(sys_get_temp_dir(), 'customer-race-'); $workers = [];
+    try {
+        foreach ([0,1] as $i) { $p = new Process([PHP_BINARY, __FILE__, $phase, (string)$subject, (string)$actors[$i], $nonces[$i], $barrier, (string)$i]); $p->setTimeout(20)->start(); $workers[] = $p; }
+        awaitFiles([$barrier.'.0.ready', $barrier.'.1.ready']); touch($barrier.'.go');
+        $out = []; foreach ($workers as $p) { $p->wait(); if (!$p->isSuccessful()) throw new RuntimeException('worker failed '.$p->getErrorOutput()); $out[] = $p->getOutput(); }
+        if ($phase === 'deliver') { check(file($barrier.'.capture', FILE_IGNORE_NEW_LINES) === ['sent'], 'SMTP fixture exactly once'); }
+        return $out;
+    } finally { foreach ($workers as $p) { if ($p->isRunning()) $p->stop(); } foreach (glob($barrier.'*') as $file) unlink($file); }
+}
+$buyer = User::factory()->create(); $actor = [];
+foreach ([0,1] as $i) { $manager = User::factory()->create(); $manager->assignRole(Role::findOrCreate('manager', 'web')); $manager->givePermissionTo(['viewAny support_conversations','view support_conversations','update support_conversations','moderate support_conversations']); $actor[] = $manager; }
+$conversation = app(Conversations::class)->start($buyer->id, 'synthetic', 'Где товар?', (string)Str::uuid());
+$out = race('reply', $conversation->id, [$actor[0]->id,$actor[1]->id], [(string)Str::uuid(),(string)Str::uuid()]);
+check(count(array_filter($out, fn($s)=>str_starts_with($s,'sent:'))) === 1 && in_array('blocked',$out,true), 'two independent managers one claimant');
+$winner = $conversation->fresh()->assigned_to; $nonce = (string)Str::uuid();
+$out = race('reply',$conversation->id,[$winner,$winner],[$nonce,$nonce]);
+check($out[0] === $out[1] && str_starts_with($out[0], 'sent:'), 'same nonce one reply');
+check($conversation->messages()->count() === 3 && CustomerNotificationEvent::where('support_conversation_id',$conversation->id)->count() === 2, 'two manager facts exactly');
+$order = Order::factory()->create(['user_id'=>$buyer->id,'contact_email'=>'synthetic@example.test']);
+$delivery = DB::transaction(fn()=>app(Deliveries::class)->registerMail(app(OrderFacts::class)->created($order),$order));
+race('deliver',$delivery->id,[0,0],['none','none']); check($delivery->fresh()->state === 'sent' && $delivery->fresh()->attempts === 1, 'one claim at transport');
+echo 'CUSTOMER_SUPPORT_MYSQL_RACE_PASS'.PHP_EOL;

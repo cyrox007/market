@@ -51,6 +51,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->bind(\App\Services\CustomerNotifications\CustomerMailSender::class, \App\Services\CustomerNotifications\OrderMailSender::class);
         // Регистрируем сервис синхронизации с 1С, если включен
         if (config('services.integration_1c.enabled', false)) {
             $this->app->singleton(InventorySyncInterface::class, function ($app) {
@@ -134,6 +135,7 @@ class AppServiceProvider extends ServiceProvider
         foreach ([\App\Models\Pricing\PricingRule::class, \App\Models\Pricing\PricingProductGroup::class, \App\Models\Pricing\PricingCustomerGroup::class] as $pricingModel) {
             \Illuminate\Support\Facades\Gate::policy($pricingModel, \App\Policies\PricingRulePolicy::class);
         }
+        Gate::policy(\App\Models\SupportConversation::class, \App\Policies\SupportConversationPolicy::class);
         Gate::policy(Order::class, \App\Policies\OrderPolicy::class);
         Gate::policy(\App\Models\Order\OneClickLead::class, \App\Policies\OneClickLeadPolicy::class);
         foreach ([BaseColor::class, ColorSolution::class, ColorElement::class] as $colorModel) {

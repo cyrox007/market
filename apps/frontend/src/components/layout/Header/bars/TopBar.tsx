@@ -1,8 +1,9 @@
 import { Link } from 'react-router-dom';
-import { ChevronDown, Clock, MapPin, Phone } from 'lucide-react';
+import { ChevronDown, Clock, MapPin, MessageCircle, Phone } from 'lucide-react';
 import { cn } from '../../../../lib/cn';
 import { DISABLED_LINK } from '../lib/container';
 import { STOREFRONT_CONTAINER } from '../../../../lib/layout';
+import { SupportLauncher } from '../../../support/SupportLauncher';
 
 interface TopBarLink {
   to: string;
@@ -71,7 +72,7 @@ export default function TopBar({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-6">
+        <div className="flex shrink-0 items-center gap-6 max-md:gap-3">
           <a
             href={`tel:${phone.replace(/[^\d+]/g, '')}`}
             className="inline-flex items-center gap-2 outline-none transition-colors hover:text-ink-secondary focus-visible:text-ink-secondary"
@@ -79,6 +80,7 @@ export default function TopBar({
             <Phone className="size-4" aria-hidden="true" />
             {phone}
           </a>
+          <SupportLauncher className="inline-flex items-center gap-2 outline-none transition-colors hover:text-ink-secondary focus-visible:text-ink-secondary"><MessageCircle aria-hidden="true" className="size-5" /><span className="max-md:hidden">Написать менеджеру</span></SupportLauncher>
           {/* Режим работы пропадает раньше остального — уже ниже 1280 */}
           <span className="inline-flex items-center gap-2 text-ink-secondary max-xl:hidden">
             <Clock className="size-4" aria-hidden="true" />
