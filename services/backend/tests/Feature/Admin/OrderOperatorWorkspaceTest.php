@@ -141,6 +141,19 @@ class OrderOperatorWorkspaceTest extends TestCase
             ->assertHasNoFormErrors()->assertActionHidden('review_cancellation');
         $this->assertSame('resolved', $order->cancellationRequest()->first()->status);
         $this->assertSame('assembling', $order->fresh()->status);
+        $this->assertDatabaseHas('customer_notification_events', ['order_id' => $order->id, 'type' => 'order.cancellation_reviewed']);
+    }
+
+    public function test_cancellation_request_resource_uses_the_same_fact_transaction(): void
+    {
+        $this->operator();
+        $order = Order::factory()->create(['status' => 'assembling']);
+        $request = $order->cancellationRequest()->create(['reason' => 'Тестовая заявка', 'status' => 'new']);
+        $page = Livewire::test(\App\Filament\Resources\CancellationRequests\Pages\ListCancellationRequests::class);
+        $page->callTableAction('edit', $request, data: ['status' => 'resolved', 'resolution' => 'Тестовое решение'])->assertHasNoTableActionErrors();
+        $this->assertSame('resolved', $request->fresh()->status);
+        $this->assertSame('assembling', $order->fresh()->status);
+        $this->assertSame(1, \App\Models\CustomerNotificationEvent::where('order_id', $order->id)->where('type', 'order.cancellation_reviewed')->count());
     }
 
     public function test_card_shows_term_promised_at_checkout(): void

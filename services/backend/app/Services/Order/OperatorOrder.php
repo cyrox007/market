@@ -115,9 +115,11 @@ class OperatorOrder
             }
             $order->changeStatus(OrderStatus::CANCELLED, $reason, auth()->id());
             if ($afterDeadline) {
-                $order->cancellationRequest()->where('status', '!=', 'resolved')->update([
-                    'status' => 'resolved', 'resolution' => 'Заказ отменён: '.$reason,
-                ]);
+                $request = $order->cancellationRequest()->where('status', '!=', 'resolved')->first();
+                if ($request) {
+                    $request->update(['status' => 'resolved', 'resolution' => 'Заказ отменён: '.$reason]);
+                    app(\App\Services\CustomerNotifications\OrderFacts::class)->cancellationReviewed($order, (int) $request->id, true);
+                }
             }
         });
     }
@@ -154,7 +156,12 @@ class OperatorOrder
         DB::transaction(function () use ($id, $data): void {
             $order = Order::lockForUpdate()->findOrFail($id);
             Gate::authorize('update', $order);
-            $order->cancellationRequest()->firstOrFail()->update(Arr::only($data, ['status', 'resolution']));
+            $request = $order->cancellationRequest()->firstOrFail();
+            $previous = $request->status;
+            $request->update(Arr::only($data, ['status', 'resolution']));
+            if ($previous !== 'resolved' && $request->status === 'resolved') {
+                app(\App\Services\CustomerNotifications\OrderFacts::class)->cancellationReviewed($order, (int) $request->id);
+            }
         });
     }
 }
