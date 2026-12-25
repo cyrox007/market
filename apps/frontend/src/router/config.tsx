@@ -16,6 +16,8 @@ const Delivery = lazy(() => import('../pages/delivery/page'));
 const Returns = lazy(() => import('../pages/returns/page'));
 const Rental = lazy(() => import('../pages/rental/page'));
 const Careers = lazy(() => import('../pages/careers/page'));
+const Suppliers = lazy(() => import('../pages/suppliers/page'));
+const Requisites = lazy(() => import('../pages/requisites/page'));
 const Documents = lazy(() => import('../pages/documents/page'));
 const Privacy = lazy(() => import('../pages/privacy/page'));
 const Oferta = lazy(() => import('../pages/oferta/page'));
@@ -88,6 +90,8 @@ const routes: RouteObject[] = [
       { path: 'returns', element: <Returns /> },
       { path: 'rental', element: <Rental /> },
       { path: 'careers', element: <Careers /> },
+      { path: 'suppliers', element: <Suppliers /> },
+      { path: 'requisites', element: <Requisites /> },
       { path: 'documents', element: <Documents /> },
       { path: 'privacy', element: <Privacy /> },
       { path: 'oferta', element: <Oferta /> },

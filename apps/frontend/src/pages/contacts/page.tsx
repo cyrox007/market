@@ -1,26 +1,30 @@
 import InfoPage from '../../components/layout/InfoPage';
-import { Link } from 'react-router-dom';
+import OrganizationDetails from '../../components/info/OrganizationDetails';
+import {
+  INFO_BODY,
+  INFO_CARD,
+  InfoCard,
+  InfoGrid,
+  InfoHelp,
+  InfoRelated,
+  InfoSection,
+} from '../../components/info/InfoSections';
+import { Button } from '../../components/ui/primitives';
+import EmptyState from '../../components/catalog/EmptyState';
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
-import Icon from '../../components/ui/icons/Icon';
+import { usePublicContact } from '../../hooks/usePublicContact';
 import {
-  Bus,
-  Calculator,
-  Car,
-  ChevronRight,
-  Headset,
-  Mail,
-  MapPin,
-  Phone,
-  ShoppingBag,
-  TrainFront,
-  Truck,
-  Undo2,
-  Users,
-} from 'lucide-react';
+  resolvePublicContact,
+  resolvePurposeContact,
+  publicSocialLinks,
+} from '../../lib/public-contact';
+import { Phone, Mail, Store } from 'lucide-react';
 import { VkIcon, WhatsAppIcon } from '../../components/ui/icons/brands';
 
 export default function Contacts() {
+  const { contact, error, mutate } = usePublicContact();
+  const details = resolvePublicContact(contact);
   usePageSeo({
     title: buildTitle('Контакты'),
     description:
@@ -30,220 +34,126 @@ export default function Contacts() {
     open_graph_title: buildTitle('Контакты'),
     locale: 'ru_RU',
   });
+  const departments = [
+    ['general', 'Общие вопросы'],
+    ['delivery', 'Доставка и сервис'],
+    ['claims', 'Возвраты и претензии интернет-заказов'],
+    ['hr', 'Кадры и вакансии'],
+    ['purchasing', 'Поставщики'],
+    ['rental', 'Аренда'],
+  ] as const;
+  const socials = publicSocialLinks(contact);
   return (
-    <InfoPage title="Контакты" description="Мы всегда рады помочь вам">
-      <div>
-        {/* Breadcrumbs */}
-        <div className="flex items-center gap-2 text-xs sm:text-sm mb-6">
-          <Link to="/" className="text-ink-secondary hover:text-red-600">
-            Главная
-          </Link>
-          <ChevronRight className="size-[1em] text-gray-400" />
-          <span className="text-gray-900">Контакты</span>
-        </div>
-
-        {/* Contact Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mb-16">
-          <div className="bg-red-50 rounded-card p-8 text-center">
-            <div className="w-20 h-20 bg-red-600 rounded-full flex items-center justify-center mx-auto mb-6">
-              <Phone className="size-[1em] text-4xl text-white" />
-            </div>
-            <h3 className="text-2xl font-bold mb-4">Телефон</h3>
-            <p className="text-ink-secondary mb-4">Звоните нам ежедневно</p>
-            <a
-              href="tel:+78001234567"
-              className="text-2xl font-bold text-red-600 hover:underline block mb-2"
-            >
-              +7 (800) 123-45-67
-            </a>
-            <p className="text-sm text-gray-500">Бесплатно по России</p>
-            <p className="text-ink mt-4">Пн-Вс: 9:00 - 21:00</p>
-          </div>
-
-          <div className="bg-yellow-50 rounded-card p-8 text-center">
-            <div className="w-20 h-20 bg-yellow-600 rounded-full flex items-center justify-center mx-auto mb-6">
-              <Mail className="size-[1em] text-4xl text-white" />
-            </div>
-            <h3 className="text-2xl font-bold mb-4">Email</h3>
-            <p className="text-ink-secondary mb-4">Напишите нам</p>
-            <a
-              href="mailto:info@svetofor-mebel.ru"
-              className="text-xl font-bold text-yellow-600 hover:underline block mb-2"
-            >
-              info@svetofor-mebel.ru
-            </a>
-            <a
-              href="mailto:support@svetofor-mebel.ru"
-              className="text-xl font-bold text-yellow-600 hover:underline block"
-            >
-              support@svetofor-mebel.ru
-            </a>
-            <p className="text-ink mt-4">Ответим в течение 1 часа</p>
-          </div>
-
-          <div className="bg-green-50 rounded-card p-8 text-center">
-            <div className="w-20 h-20 bg-green-600 rounded-full flex items-center justify-center mx-auto mb-6">
-              <MapPin className="size-[1em] text-4xl text-white" />
-            </div>
-            <h3 className="text-2xl font-bold mb-4">Адрес офиса</h3>
-            <p className="text-ink-secondary mb-4">Главный офис</p>
-            <p className="text-lg font-semibold text-gray-900 mb-2">г. Москва, ул. Ленина, 123</p>
-            <p className="text-ink">БЦ "Светофор", 5 этаж</p>
-            <p className="text-ink mt-4">Пн-Пт: 9:00 - 18:00</p>
-          </div>
-        </div>
-
-        {/* Map and Form */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 mb-16">
-          {/* Map */}
-          <div>
-            <h2 className="text-3xl font-bold mb-6">Как нас найти</h2>
-            <div className="bg-gray-100 rounded-card overflow-hidden h-96 mb-6">
-              <iframe
-                src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d2245.4926492354165!2d37.61842315!3d55.75124425!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x46b54a50b315e573%3A0xa886bf5a3d9b2e68!2z0JzQvtGB0LrQstCw!5e0!3m2!1sru!2sru!4v1234567890"
-                width="100%"
-                height="100%"
-                style={{ border: 0 }}
-                allowFullScreen
-                loading="lazy"
-              ></iframe>
-            </div>
-            <div className="space-y-4">
-              <div className="flex items-start gap-3">
-                <TrainFront className="size-[1em] text-red-600 text-xl flex-shrink-0 mt-1" />
-                <div>
-                  <p className="font-semibold">Метро</p>
-                  <p className="text-ink-secondary">Станция "Площадь Революции", 5 минут пешком</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <Car className="size-[1em] text-red-600 text-xl flex-shrink-0 mt-1" />
-                <div>
-                  <p className="font-semibold">Парковка</p>
-                  <p className="text-ink-secondary">Подземная парковка, первые 2 часа бесплатно</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <Bus className="size-[1em] text-red-600 text-xl flex-shrink-0 mt-1" />
-                <div>
-                  <p className="font-semibold">Общественный транспорт</p>
-                  <p className="text-ink-secondary">Автобусы: 12, 25, 45. Остановка "Центральная"</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Contact Form */}
-          <div>
-            <h2 className="text-3xl font-bold mb-6">Напишите нам</h2>
-            <p className="text-14 text-ink-secondary">
-              Форма обращения пока недоступна.
-            </p>
-          </div>
-        </div>
-
-        {/* Social Media */}
-        <div className="bg-gray-50 rounded-card p-12 text-center">
-          <h2 className="text-3xl font-bold mb-6">Мы в социальных сетях</h2>
-          <p className="text-ink-secondary mb-8">Следите за новостями и акциями</p>
-          <div className="flex justify-center gap-4">
-            {[
-              { Logo: VkIcon, color: 'text-blue-600', name: 'ВКонтакте' },
-              { Logo: WhatsAppIcon, color: 'text-green-600', name: 'WhatsApp' },
-              /* Telegram, Instagram и YouTube убраны: логотипов нет ни в Lucide,
-							   ни в макете. Вернуть вместе с SVG:
-							{ Logo: TelegramIcon, color: 'text-sky-500', name: 'Telegram' },
-							{ Logo: InstagramIcon, color: 'text-pink-600', name: 'Instagram' },
-							{ Logo: YoutubeIcon, color: 'text-red-600', name: 'YouTube' },
-							*/
-            ].map(({ Logo, color, name }) => (
-              <a
-                key={name}
-                href="#"
-                className={`w-14 h-14 ${color} hover:opacity-80 transition-opacity cursor-pointer`}
-                title={name}
-              >
-                <Logo className="w-full h-full" />
-              </a>
-            ))}
-          </div>
-        </div>
-
-        {/* Departments */}
-        <div className="mt-16">
-          <h2 className="text-3xl font-bold mb-8 text-center">Отделы компании</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {[
-              {
-                title: 'Отдел продаж',
-                phone: '+7 (800) 123-45-67',
-                email: 'sales@svetofor-mebel.ru',
-                icon: ShoppingBag,
-                color: 'red',
-              },
-              {
-                title: 'Служба поддержки',
-                phone: '+7 (800) 123-45-68',
-                email: 'support@svetofor-mebel.ru',
-                icon: Headset,
-                color: 'yellow',
-              },
-              {
-                title: 'Отдел доставки',
-                phone: '+7 (800) 123-45-69',
-                email: 'delivery@svetofor-mebel.ru',
-                icon: Truck,
-                color: 'green',
-              },
-              {
-                title: 'Отдел возвратов',
-                phone: '+7 (800) 123-45-70',
-                email: 'returns@svetofor-mebel.ru',
-                icon: Undo2,
-                color: 'red',
-              },
-              {
-                title: 'Отдел кадров',
-                phone: '+7 (800) 123-45-71',
-                email: 'hr@svetofor-mebel.ru',
-                icon: Users,
-                color: 'yellow',
-              },
-              {
-                title: 'Бухгалтерия',
-                phone: '+7 (800) 123-45-72',
-                email: 'accounting@svetofor-mebel.ru',
-                icon: Calculator,
-                color: 'green',
-              },
-            ].map((dept, idx) => (
-              <div key={idx} className={`bg-${dept.color}-50 rounded-xl p-6`}>
-                <div
-                  className={`w-12 h-12 bg-${dept.color}-600 rounded-full flex items-center justify-center mb-4`}
-                >
-                  <Icon name={dept.icon} className="size-[1em] text-2xl text-white" />
-                </div>
-                <h3 className="font-bold text-lg mb-3">{dept.title}</h3>
-                <div className="space-y-2">
-                  <a
-                    href={`tel:${dept.phone}`}
-                    className="flex items-center gap-2 text-ink hover:text-red-600"
-                  >
-                    <Phone className="size-[1em]" />
-                    <span>{dept.phone}</span>
+    <InfoPage title="Контакты" description="Информация о продавце и доступные способы связи.">
+      <div className="space-y-8">
+        {error ? (
+          <EmptyState
+            title="Не удалось загрузить контактные данные"
+            action={<Button onClick={() => void mutate()}>Попробовать снова</Button>}
+          />
+        ) : !contact ? (
+          <p role="status" className={INFO_BODY}>
+            Загрузка контактных данных…
+          </p>
+        ) : (
+          <>
+            <InfoGrid>
+              <InfoCard icon={Phone} title="Телефон">
+                {details.phone && details.phoneHref ? (
+                  <a href={details.phoneHref} className="font-semibold text-ink hover:underline">
+                    {details.phone}
                   </a>
+                ) : (
+                  <p>Телефон уточняется.</p>
+                )}
+                {details.hours.length > 0 && (
+                  <div className="mt-2">
+                    <p>Интернет-магазин</p>
+                    {details.hours.map((line) => (
+                      <p key={line}>{line}</p>
+                    ))}
+                  </div>
+                )}
+              </InfoCard>
+              <InfoCard icon={Mail} title="Электронная почта">
+                {details.email ? (
                   <a
-                    href={`mailto:${dept.email}`}
-                    className="flex items-center gap-2 text-ink hover:text-red-600"
+                    href={`mailto:${details.email}`}
+                    className="break-all font-semibold text-ink hover:underline"
                   >
-                    <Mail className="size-[1em]" />
-                    <span className="text-sm">{dept.email}</span>
+                    {details.email}
                   </a>
-                </div>
+                ) : (
+                  'Адрес уточняется.'
+                )}
+              </InfoCard>
+              <InfoCard icon={Store} title="Магазины" to="/stores">
+                Адреса, графики и контакты по городам.
+              </InfoCard>
+            </InfoGrid>
+            <InfoSection title="Куда обратиться">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {departments.map(([purpose, title]) => {
+                  const row = resolvePurposeContact(contact, purpose);
+                  return (
+                    <div key={purpose} className={INFO_CARD}>
+                      <h3 className="font-semibold">{title}</h3>
+                      <div className={INFO_BODY}>
+                        {row.phone && row.phoneHref && (
+                          <a className="block hover:underline" href={row.phoneHref}>
+                            {row.phone}
+                          </a>
+                        )}
+                        {row.email && (
+                          <a
+                            className="block break-all hover:underline"
+                            href={`mailto:${row.email}`}
+                          >
+                            {row.email}
+                          </a>
+                        )}
+                        {!row.phone && !row.email && <p>Выделенный контакт уточняется.</p>}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
-        </div>
+            </InfoSection>
+            {socials.length > 0 && (
+              <InfoSection title="Социальные сети">
+                <div className="flex flex-wrap gap-3">
+                  {socials.map(({ kind, url }) => {
+                    const Icon = kind === 'vk' ? VkIcon : WhatsAppIcon;
+                    const label = kind === 'vk' ? 'ВКонтакте' : 'WhatsApp';
+                    return (
+                      <a
+                        key={kind}
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-2 rounded-btn border border-surface-border px-4 py-3 hover:bg-surface-grey"
+                      >
+                        <Icon className="size-6" />
+                        {label}
+                      </a>
+                    );
+                  })}
+                </div>
+              </InfoSection>
+            )}
+            <InfoSection title="Организация">
+              <OrganizationDetails organization={contact.organization} />
+            </InfoSection>
+          </>
+        )}
+        <InfoHelp />
+        <InfoRelated
+          links={[
+            { label: 'Магазины', to: '/stores' },
+            { label: 'Реквизиты', to: '/requisites' },
+            { label: 'Документы', to: '/documents' },
+          ]}
+        />
       </div>
     </InfoPage>
   );

@@ -13,32 +13,33 @@ export const FOOTER_COLUMNS: FooterColumn[] = [
   {
     title: 'Компания',
     links: [
-      { label: 'О нас', to: '/about' },
+      { label: 'О компании', to: '/about' },
       { label: 'Магазины', to: '/stores' },
-      { label: 'Документы', to: '/documents' },
+      { label: 'Контакты', to: '/contacts' },
+      { label: 'Аренда', to: '/rental' },
+      { label: 'Вакансии', to: '/careers' },
+      { label: 'Поставщикам', to: '/suppliers' },
     ],
   },
   {
     title: 'Клиентам',
     links: [
+      { label: 'Доставка и сборка', to: '/delivery' },
+      { label: 'Самовывоз', to: '/pickup' },
+      { label: 'Оплата', to: '/payment' },
       { label: 'Возврат товара', to: '/returns' },
+      { label: 'Гарантия', to: '/guarantee' },
     ],
   },
   {
-    title: 'Дополнительно',
+    title: 'Документы',
     links: [
-      { label: 'Производители' },
-      { label: 'Подарочные сертификаты' },
-      { label: 'Партнерская программа' },
-      { label: 'Акции', to: '/collections/sale' },
-    ],
-  },
-  {
-    title: 'Конфиденциальность',
-    links: [
+      { label: 'Реквизиты', to: '/requisites' },
+      { label: 'Документы', to: '/documents' },
+      { label: 'Публичная оферта', to: '/oferta' },
       { label: 'Политика конфиденциальности', to: '/privacy' },
+      { label: 'Согласие на обработку данных', to: '/consent' },
       { label: 'Обработка cookie-файлов', to: '/cookies' },
-      { label: 'Договор оферты', to: '/oferta' },
     ],
   },
 ];
@@ -46,7 +47,7 @@ export const FOOTER_COLUMNS: FooterColumn[] = [
 export const FOOTER_CONTACTS = {
   phone: '8 (800) 222-85-86',
   email: 'info@svetofor-mebel.ru',
-  hours: ['c 09.00 до 21.00', '(Без перерыва и выходных)'],
+  hours: ['Пн–Пт 9:00–18:00'],
   vk: 'https://vk.com',
   whatsapp: 'https://wa.me/78002228586',
 };
