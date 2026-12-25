@@ -131,6 +131,7 @@ final class ReplyDelivery
     /** Bounded retention; accepted update ids outlive Telegram's 24-hour delivery window. */
     public function prune(): void
     {
+        app(TelegramOrderChannel::class)->pruneOrphans();
         TelegramCallback::query()->where('expires_at', '<=', now())->orderBy('id')->limit(500)->pluck('id')->each(fn ($id) => TelegramCallback::query()->whereKey($id)->where('expires_at', '<=', now())->delete());
         TelegramUpdate::query()->where('received_at', '<', now()->subDays(7))->orderBy('id')->limit(500)->pluck('id')->each(fn ($id) => TelegramUpdate::query()->whereKey($id)->where('received_at', '<', now()->subDays(7))->delete());
         TelegramDialogue::query()->where('updated_at', '<', now()->subDays(7))->orderBy('id')->limit(500)->pluck('id')->each(function ($id): void {

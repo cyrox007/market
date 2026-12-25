@@ -236,14 +236,14 @@ class OrderController extends Controller
             }
             $evidence = $current + ['personal_data_accepted_at' => $consents['personal_data_accepted_at'], 'accepted_at' => $consents['accepted_at'], 'offer' => true, 'personal_data' => true];
 
-            return $this->storeOrder($request, $freshCart, $evidence, $fulfillmentSignature);
+            return $this->storeOrder($request, $freshCart, $evidence, $fulfillmentSignature, $locked);
         } catch (\Throwable $failure) {
             Log::warning('Telegram checkout context rejected.', ['failure_type' => $failure::class]);
             return response()->json(['message' => 'Не удалось подтвердить корзину и условия заказа.'], 422);
         }
     }
 
-    private function storeOrder(Request $request, ?\Vanilo\Cart\Contracts\Cart $telegramCart = null, ?array $telegramConsents = null, ?string $telegramFulfillmentSignature = null): JsonResponse
+    private function storeOrder(Request $request, ?\Vanilo\Cart\Contracts\Cart $telegramCart = null, ?array $telegramConsents = null, ?string $telegramFulfillmentSignature = null, ?\App\Models\TelegramDialogue $telegramDialogue = null): JsonResponse
     {
         $telegram = $telegramCart !== null;
         try {
@@ -724,6 +724,7 @@ class OrderController extends Controller
                 throw new \RuntimeException('payment_init_failed');
             }
 
+            if ($telegram) { app(\App\Services\Telegram\TelegramOrderChannel::class)->bind($order, $telegramDialogue); }
             $customerFacts = app(\App\Services\CustomerNotifications\OrderFacts::class);
             $customerMailManaged = $customerFacts->manageMail($customerFacts->created($order), $order, 'created');
             $orderIdForSession = (int) $order->id;

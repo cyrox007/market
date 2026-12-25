@@ -45,6 +45,9 @@ final class DialogueProcessor
                 $screen = $command === 'query' ? $checkout->input($dialogue, $update->query) : $checkout->start($dialogue);
                 $dialogue->save(); $this->render($record, $dialogue, $screen); return;
             }
+            if (in_array($command, ['/orders','/notifications'],true)) {
+                $screen=app(OrderDialogue::class)->command($dialogue,$command); $dialogue->save(); $this->render($record,$dialogue,$screen); return;
+            }
             if ($command === 'query' && $dialogue->stage === 'cart_quantity') { $command = 'quantity'; }
             if (in_array($command, ['/catalog', '/search', '/region', '/cart', 'query', 'quantity'], true)) {
                 $screen = app(CatalogDialogue::class)->command($dialogue, $command, $update->query);
@@ -58,8 +61,8 @@ final class DialogueProcessor
             $dialogue->save();
             $text = match ($command) {
                 '/cancel' => 'Диалог завершён. Начать снова: /start.',
-                '/help' => 'Команды: /start, /resume, /catalog, /search, /region, /cart, /checkout, /cancel.',
-                default => 'Диалог с магазином готов. Каталог: /catalog, поиск: /search, регион: /region, корзина: /cart, оформление: /checkout.',
+                '/help' => 'Команды: /start, /resume, /catalog, /search, /region, /cart, /checkout, /orders, /notifications, /cancel.',
+                default => 'Диалог с магазином готов. Каталог: /catalog, поиск: /search, регион: /region, корзина: /cart, оформление: /checkout, заказы: /orders, уведомления: /notifications.',
             };
             $this->render($record, $dialogue, ['text' => $text, 'photo' => null, 'buttons' => $dialogue->stage === 'ready' ? [['Продолжить', 'resume', []]] : []]);
         }, 3);
@@ -73,7 +76,7 @@ final class DialogueProcessor
                 ->where('message_id', $update->messageId)
                 ->where('expires_at', '>', now())->first()
             : null;
-        $valid = $callback && ($callback->action === 'resume' ? $dialogue->stage === 'ready' : (in_array($dialogue->stage, ['catalog', 'search', 'cart_quantity'], true) || str_starts_with($dialogue->stage, 'checkout_')));
+        $valid = $callback && ($callback->action === 'resume' ? $dialogue->stage === 'ready' : (in_array($dialogue->stage, ['catalog', 'search', 'cart_quantity', 'orders'], true) || str_starts_with($dialogue->stage, 'checkout_')));
         if (! $valid) {
             $this->reply($record, $dialogue, 'ack', ['callback_id' => $update->callbackId, 'text' => 'Кнопка устарела. Используйте /resume.']);
             return;
@@ -84,14 +87,16 @@ final class DialogueProcessor
         if ($callback->action === 'resume') {
             $dialogue->save();
             $this->reply($record, $dialogue, 'ack', ['callback_id' => $update->callbackId, 'text' => 'Диалог восстановлен.']);
-            $this->reply($record, $dialogue, 'edit', ['message_id' => $update->messageId, 'text' => 'Диалог восстановлен. Каталог: /catalog, поиск: /search, регион: /region, корзина: /cart, оформление: /checkout.', 'keyboard' => ['inline_keyboard' => []]]);
+            $this->reply($record, $dialogue, 'edit', ['message_id' => $update->messageId, 'text' => 'Диалог восстановлен. Каталог: /catalog, поиск: /search, регион: /region, корзина: /cart, оформление: /checkout, заказы: /orders, уведомления: /notifications.', 'keyboard' => ['inline_keyboard' => []]]);
             return;
         }
         // Persist the consumed callback revision inside the same outer transaction before shared checkout validates its subject.
         $dialogue->save();
-        $screen = str_starts_with($callback->action, 'co_')
-            ? app(CheckoutDialogue::class)->action($dialogue, $callback->action, $callback->arguments ?? [])
-            : app(CatalogDialogue::class)->action($dialogue, $callback->action, $callback->arguments ?? []);
+        $screen = match (true) {
+            str_starts_with($callback->action, 'co_') => app(CheckoutDialogue::class)->action($dialogue,$callback->action,$callback->arguments??[]),
+            str_starts_with($callback->action, 'ord_') => app(OrderDialogue::class)->action($dialogue,$callback->action,$callback->arguments??[]),
+            default => app(CatalogDialogue::class)->action($dialogue,$callback->action,$callback->arguments??[]),
+        };
         $dialogue->save();
         $this->reply($record, $dialogue, 'ack', ['callback_id' => $update->callbackId]);
         $this->render($record, $dialogue, $screen, $update->photoMessage ? null : $update->messageId);
