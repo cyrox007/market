@@ -73,6 +73,9 @@ class WarehouseDeliveryQuoteController extends Controller
                     'allow_multi_warehouse' => true,
                     'allow_component_backorder' => $isBundle,
                 ]));
+            if ($isBundle) {
+                $result['priced_components'] = app(\App\Services\Product\SellableBundle::class)->pricedComponents($pricedItems);
+            }
         } catch (\Illuminate\Validation\ValidationException $error) {
             throw $error;
         } catch (\RuntimeException $error) {

@@ -565,6 +565,11 @@
           "price": {
             "type": "number"
           },
+          "private_offer_id": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Идентификатор действующего закрытого предложения для именно этого SKU в текущем сессионном контексте. null для обычной цены; не токен и не хеш."
+          },
           "old_price": {
             "type": "number",
             "nullable": true
@@ -651,6 +656,11 @@
           },
           "price": {
             "type": "number"
+          },
+          "private_offer_id": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Идентификатор действующего закрытого предложения для именно этого SKU в текущем сессионном контексте. null для обычной цены; не токен и не хеш."
           },
           "old_price": {
             "type": "number",
@@ -1631,6 +1641,11 @@
               "private_link"
             ]
           },
+          "private_offer_id": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Идентификатор действующего закрытого предложения, сохранённого в этой строке корзины. null для обычной или утратившей доступ строки; не зависит от заголовка текущей страницы."
+          },
           "colors": {
             "type": "array",
             "items": {
@@ -2380,6 +2395,29 @@
           "subtotal": {
             "type": "number",
             "description": "Стоимость выбранных товаров по региональным правилам, рубли"
+          },
+          "priced_components": {
+            "type": "array",
+            "description": "Только при явном bundle_id: распределённые цены физических компонентов этого расчёта. Сумма total равна subtotal; услуги доставки не включены. Не содержит внутреннего ценового снимка, токена или хеша.",
+            "items": {
+              "type": "object",
+              "required": ["product_id", "sku", "name", "quantity", "unit_price", "total", "price_allocations"],
+              "properties": {
+                "product_id": { "type": "integer" },
+                "sku": { "type": "string" },
+                "name": { "type": "string" },
+                "quantity": { "type": "integer", "minimum": 1 },
+                "unit_price": { "type": "number", "description": "Средняя цена единицы; для точного распределения по копейкам использовать price_allocations" },
+                "total": { "type": "number" },
+                "price_allocations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": { "quantity": { "type": "integer" }, "unit_price": { "type": "number" } }
+                  }
+                }
+              }
+            }
           },
           "estimate": {
             "type": "boolean",

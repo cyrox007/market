@@ -7,7 +7,7 @@ import { api } from '../../lib/api';
 import { deferred } from '../../test/deferred';
 import type { User } from '../../lib/api';
 
-function Checkout() {
+function Checkout({ regionId = null }: { regionId?: number | null } = {}) {
   return (
     <RegionContext.Provider value={{
       locality: { externalId: 'city48', name: 'Липецк', label: 'Липецк', source: 'gar', regionExternalId: 'region48' },
@@ -15,7 +15,7 @@ function Checkout() {
       region: null,
       selectLocality: vi.fn(),
       selectRegion: vi.fn(),
-      getRegionId: () => null,
+      getRegionId: () => regionId,
     }}>
       <WarehouseCheckout />
     </RegionContext.Provider>
@@ -50,7 +50,7 @@ vi.mock('../../lib/api', () => ({
   api: {
     addresses: { list: vi.fn() },
     paymentMethods: { list: vi.fn() },
-    orders: { create: vi.fn(), prepare: vi.fn() },
+    orders: { create: vi.fn(), prepare: vi.fn(), prepareBundle: vi.fn() },
     shipping: { quote: vi.fn(), pickupOptions: vi.fn() },
   },
 }));
@@ -540,4 +540,30 @@ it('offers only online and cash, with a gateway list only for online payment', a
   expect(screen.getByRole('combobox', { name: 'Способ оплаты' })).toHaveTextContent('Сбербанк');
   fireEvent.click(screen.getByRole('radio', { name: 'Наличными при получении' }));
   expect(screen.queryByRole('combobox', { name: 'Способ оплаты' })).not.toBeInTheDocument();
+});
+
+
+it('direct private bundle keeps the selected SKU, region and quote component totals through checkout', async () => {
+  const items = [{product_id: 11, quantity: 1}, {product_id: 12, quantity: 1}];
+  vi.mocked(api.orders.prepareBundle).mockResolvedValue({items, subtotal:19230, priced_components:[
+    {product_id:11,name:'Шкаф',sku:'TEST-11',quantity:1,unit_price:14802.04,total:14802.04},
+    {product_id:12,name:'Антресоль',sku:'TEST-12',quantity:1,unit_price:4427.96,total:4427.96},
+  ]});
+  vi.mocked(api.shipping.quote).mockResolvedValue({available:true,subtotal:16130,options:[],selected:{
+    warehouse_id:4,warehouse_name:'Центральный',delivery_cost:3100,assembly_cost:0,total_fulfillment_cost:3100,
+    service_options:{assembly:{available:false,required:false,price:null},handling:[],additional:[]},
+  },priced_components:[
+    {product_id:11,name:'Шкаф',sku:'TEST-11',quantity:1,unit_price:12415.86,total:12415.86},
+    {product_id:12,name:'Антресоль',sku:'TEST-12',quantity:1,unit_price:3714.14,total:3714.14},
+  ]} as Awaited<ReturnType<typeof api.shipping.quote>>);
+  render(<MemoryRouter initialEntries={['/checkout?bundle_id=77&primary_sku_id=78&quantity=1&offer=2']}><Checkout regionId={57}/></MemoryRouter>);
+  await contacts();
+  await waitFor(()=>expect(api.orders.prepareBundle).toHaveBeenCalledWith(77,78,1,57,'2'));
+  fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(()=>expect(api.shipping.quote).toHaveBeenCalledWith(expect.objectContaining({bundle_id:77,primary_sku_id:78,bundle_quantity:1,region_id:57,items}),'2'));
+  await waitFor(()=>expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/19\s230/));
+  expect(screen.getAllByText(/12\s415,86/).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/14\s802,04/)).not.toBeInTheDocument();
+  fireEvent.submit(screen.getByRole('button',{name:'Оформить заказ'}).closest('form')!);
+  await waitFor(()=>expect(api.orders.create).toHaveBeenCalledWith(expect.objectContaining({bundle_id:77,primary_sku_id:78,bundle_quantity:1,region_id:57,expected_subtotal:16130}),'2'));
 });

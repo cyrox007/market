@@ -242,20 +242,24 @@ export function useCart() {
       quantity: number = 1,
       variationAttributes?: { attribute_slug: string; value_slug: string }[],
       preview?: Partial<CartItem>,
+      privateOffer?: string | null,
     ) =>
       runSessionTask(async () => {
-        await applyCartToCache((current) =>
-          patchCartQuantity(current ?? null, productId, quantity, preview),
-        );
+        await applyCartToCache((current) => {
+          // A product-only optimistic lookup cannot distinguish saved offer lines.
+          if (privateOffer || current?.items.some(item => item.product_id === productId && item.price_source === 'private_link')) return current;
+          return patchCartQuantity(current ?? null, productId, quantity, preview);
+        });
 
         try {
           const rid = regionIdRef.current;
-          const result = await api.cart.add({
+          const data = {
             product_id: productId,
             quantity,
             region_id: rid ?? undefined,
             ...(variationAttributes?.length ? { variation_attributes: variationAttributes } : {}),
-          });
+          };
+          const result = privateOffer === undefined ? await api.cart.add(data) : await api.cart.add(data, privateOffer);
 
           await applyCartToCache((current) => mergeCartItem(current ?? null, result.item));
           await syncCartFromServer();

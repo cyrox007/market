@@ -30,15 +30,17 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
   const hasAddress = Boolean(c.addressId || c.building);
   const deliveryUnavailable = c.mode === 'delivery' && hasAddress && c.quote?.available === false;
   const discount = !c.direct && c.cart?.subtotal === c.subtotal ? (c.cart.discount_total ?? 0) : 0;
+  const directComponents = c.quote?.priced_components ?? c.prepared?.priced_components;
   const rows = !c.direct
     ? (c.cart?.items ?? [])
-    : (c.prepared?.priced_components?.map((part) => ({
+    : (directComponents?.map((part) => ({
         id: part.product_id,
-        colors: part.colors,
+        colors: part.colors ?? c.prepared?.priced_components?.find(row => row.product_id === part.product_id)?.colors,
         name: part.name,
         price: part.unit_price,
         quantity: part.quantity,
         total: part.total,
+        price_allocations: part.price_allocations,
         image: null,
         variation_attributes: [],
         bundle_components: [],
@@ -105,7 +107,9 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
                 </p>
               )}
               <p className="text-12 text-ink-secondary">
-                {item.quantity} шт. × {money(item.price)}
+                {'price_allocations' in item && Array.isArray(item.price_allocations) && item.price_allocations.length > 1
+                  ? item.price_allocations.map(row => `${row.quantity} шт. × ${money(row.unit_price)}`).join(' + ')
+                  : `${item.quantity} шт. × ${money(item.price)}`}
               </p>
               <p className="flex flex-wrap items-baseline gap-2 text-14 font-semibold">
                 {money(item.total)}

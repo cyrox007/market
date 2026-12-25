@@ -5,6 +5,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   api,
   type Address,
+  type BundlePricedComponent,
   type PaymentMethod,
   type PickupOption,
   type ProductDetail,
@@ -26,15 +27,7 @@ type Prepared = {
   items: Array<{ product_id: number; quantity: number }>;
   subtotal: number;
   unit_price?: number;
-  priced_components?: Array<{
-    colors?: ProductColorRow[];
-    product_id: number;
-    name: string;
-    sku: string;
-    quantity: number;
-    unit_price: number;
-    total: number;
-  }>;
+  priced_components?: BundlePricedComponent[];
 };
 const contactFrom = (user: User | null | undefined, phone: string, email: string): CheckoutContact => {
   return {
@@ -52,23 +45,27 @@ export function useWarehouseCheckout() {
   const [search] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const locality = useContext(RegionContext)?.locality;
+  const regionContext = useContext(RegionContext);
+  const locality = regionContext?.locality;
+  const regionId = regionContext?.getRegionId() ?? undefined;
+  const rawOffer = search.get('offer');
+  const offerContext = rawOffer && /^\d+$/.test(rawOffer) ? rawOffer : null;
   const product = Number(search.get('product_id'));
   const bundleId = Number(search.get('bundle_id'));
   const primarySkuId = Number(search.get('primary_sku_id'));
   const quantity = Number(search.get('quantity') || 1);
   const isBundle = Number.isSafeInteger(bundleId) && bundleId > 0;
   const direct = isBundle || (Number.isSafeInteger(product) && product > 0);
-  const directKey = `${product}:${bundleId}:${primarySkuId}:${quantity}:${search.get('offer') || ''}`;
+  const directKey = `${product}:${bundleId}:${primarySkuId}:${quantity}:${offerContext || ''}:${regionId ?? ''}`;
   const [preparation, setPreparation] = useState<{ key: string; data: Prepared } | null>(null);
   const prepared = preparation?.key === directKey ? preparation.data : null;
   const setPrepared = (data: Prepared) => setPreparation({ key: directKey, data });
   const prepare = useCallback(
     () =>
       isBundle
-        ? api.orders.prepareBundle(bundleId, primarySkuId, quantity)
-        : api.orders.prepare(product, quantity),
-    [isBundle, bundleId, primarySkuId, product, quantity],
+        ? api.orders.prepareBundle(bundleId, primarySkuId, quantity, regionId, offerContext)
+        : api.orders.prepare(product, quantity, regionId, offerContext),
+    [isBundle, bundleId, primarySkuId, product, quantity, regionId, offerContext],
   );
   const [directProduct, setDirectProduct] = useState<ProductDetail | null>(null);
   const items = useMemo(
@@ -141,6 +138,8 @@ export function useWarehouseCheckout() {
     addressId,
     building,
     direct,
+    direct ? directKey : null,
+    regionId,
     itemsKey,
     warehouse,
     assembly,
@@ -237,17 +236,18 @@ export function useWarehouseCheckout() {
     setCalculatingKey(quoteKey);
     setCalculation(null);
     setFailedQuoteKey(null);
-    runSessionRead(() =>
-      api.shipping.quote({
+    const quoteRequest = {
         ...destination,
+        region_id: regionId,
         ...(direct ? { items } : {}),
+        ...(isBundle ? { bundle_id: bundleId, primary_sku_id: primarySkuId, bundle_quantity: quantity } : {}),
         warehouse_id: warehouse,
         requires_assembly: assembly,
         delivery_handling_type_id: handling,
         delivery_floor: floor,
         additional_services: additional.map((id) => ({ id })),
-      }),
-    )
+    };
+    runSessionRead(() => isBundle ? api.shipping.quote(quoteRequest, offerContext) : api.shipping.quote(quoteRequest))
       .then((response) => {
         if (active) {
           setCalculation({ key: quoteKey, data: response });
@@ -283,6 +283,12 @@ export function useWarehouseCheckout() {
     items,
     destination,
     direct,
+    isBundle,
+    bundleId,
+    primarySkuId,
+    quantity,
+    regionId,
+    offerContext,
     warehouse,
     assembly,
     handling,
@@ -336,8 +342,7 @@ export function useWarehouseCheckout() {
     setError('');
     setConfirmation('');
     try {
-      const response = await runSessionTask(() =>
-        api.orders.create({
+      const payload = {
           contact_name: [contact.lastName, contact.firstName, contact.middleName]
             .map((part) => part.trim())
             .filter(Boolean)
@@ -346,7 +351,8 @@ export function useWarehouseCheckout() {
           contact_email: contact.email.trim(),
           payment_method: payment,
           delivery_type: mode,
-          expected_subtotal: isBundle ? subtotal : effectiveSubtotal,
+          expected_subtotal: effectiveSubtotal,
+          region_id: regionId,
           ...(comment.trim() ? { comment: comment.trim() } : {}),
           ...(direct ? { items } : {}),
           ...(isBundle
@@ -366,8 +372,8 @@ export function useWarehouseCheckout() {
                 additional_services: additional.map((id) => ({ id })),
               }
             : { warehouse_id: pickupPoint!.warehouse_id, store_id: pickupPoint!.store_id, pickup_directory_external_id: pickupFrom! }),
-        }),
-      );
+      };
+      const response = await runSessionTask(() => isBundle ? api.orders.create(payload, offerContext) : api.orders.create(payload));
       if (!response.order) throw new Error('Заказ не получен.');
       navigate(`/orders/${response.order.id}${response.order.can_pay ? '?openPayment=1' : ''}`);
       if (!direct) void reloadCart().catch(() => {});

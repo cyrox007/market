@@ -65,10 +65,10 @@ class PrivateOfferBundleTest extends TestCase
     {
         [$root, [$sku], [$other]] = $this->virtualKit();
         $this->getJson('/api/v1/products/'.$sku->slug)->assertOk()->assertJsonPath('product.price', 25840);
-        $this->activate($sku);
-        $detail = $this->getJson('/api/v1/products/'.$sku->slug)->assertOk()->assertJsonPath('product.price', 19230);
+        $link = $this->activate($sku);
+        $detail = $this->getJson('/api/v1/products/'.$sku->slug)->assertOk()->assertJsonPath('product.price', 19230)->assertJsonPath('product.private_offer_id', $link->id);
         $this->assertSame(1923000, (int) round(array_sum(array_column($detail->json('product.sellable_bundle_components'), 'total')) * 100));
-        $this->getJson('/api/v1/products/'.$other->slug)->assertOk()->assertJsonPath('product.price', 25840);
+        $this->getJson('/api/v1/products/'.$other->slug)->assertOk()->assertJsonPath('product.price', 25840)->assertJsonPath('product.private_offer_id', null);
         $region = ShippingLocation::factory()->create(['name' => 'Орёл', 'type' => 'locality']);
         $this->getJson('/api/v1/products/'.$sku->slug.'?region_id='.$region->id)->assertOk()->assertJsonPath('product.price', 19230);
         $this->getJson('/api/v1/products/'.$sku->slug)->assertOk()->assertJsonPath('product.price', 19230);
@@ -99,9 +99,9 @@ class PrivateOfferBundleTest extends TestCase
         $warehouse = Warehouse::create(['name' => 'Test warehouse', 'is_active' => true]);
         foreach ([$wardrobe, $mezz] as $part) { $warehouse->productStocks()->create(['product_id' => $part->id, 'quantity' => 20]); }
         $link = $this->activate($sku);
-        $private = $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 2])->assertCreated()->assertJsonPath('item.price', 19230);
+        $private = $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 2])->assertCreated()->assertJsonPath('item.price', 19230)->assertJsonPath('item.private_offer_id', $link->id);
         $this->withHeader('X-Private-Price-Context', '');
-        $public = $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 1])->assertCreated()->assertJsonPath('item.price', 25840);
+        $public = $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 1])->assertCreated()->assertJsonPath('item.price', 25840)->assertJsonPath('item.private_offer_id', null);
         $this->assertNotSame($private->json('item.id'), $public->json('item.id'));
         $this->getJson('/api/v1/cart')->assertOk()->assertJsonCount(2, 'items')->assertJsonPath('subtotal', 64300);
         $priced = app(CartFulfillment::class)->pricedItems(Cart::getItems(), null);
@@ -155,7 +155,8 @@ class PrivateOfferBundleTest extends TestCase
             'directory_external_id' => 'house', 'delivery_type' => 'delivery', 'warehouse_id' => $warehouse->id,
             'payment_method' => 'cash', 'expected_subtotal' => 16130,
             'contact_name' => 'Тест', 'contact_phone' => '+79001234567', 'contact_email' => 'test@example.test', 'accept_offer' => true, 'accept_personal_data' => true];
-        $this->postJson('/api/v1/shipping/quote', $body)->assertOk()->assertJsonPath('subtotal', 16130);
+        $quote = $this->postJson('/api/v1/shipping/quote', $body)->assertOk()->assertJsonPath('subtotal', 16130);
+        $this->assertSame(1613000, (int) round(array_sum(array_column($quote->json('priced_components'), 'total')) * 100));
         $created = $this->postJson('/api/v1/orders', $body)->assertCreated();
         $order = Order::findOrFail($created->json('order.id'));
         $this->assertEquals(16130, $order->subtotal);
@@ -206,7 +207,9 @@ class PrivateOfferBundleTest extends TestCase
             'directory_external_id' => 'house', 'delivery_type' => 'delivery', 'warehouse_id' => $warehouse->id,
             'payment_method' => 'cash', 'expected_subtotal' => 38460.02,
             'contact_name' => 'Тест', 'contact_phone' => '+79001234567', 'contact_email' => 'test@example.test', 'accept_offer' => true, 'accept_personal_data' => true];
-        $this->postJson('/api/v1/shipping/quote', $body)->assertOk()->assertJsonPath('subtotal', 38460.02);
+        $quote = $this->postJson('/api/v1/shipping/quote', $body)->assertOk()->assertJsonPath('subtotal', 38460.02);
+        $this->assertSame(3846002, (int) round(array_sum(array_column($quote->json('priced_components'), 'total')) * 100));
+        foreach ($quote->json('priced_components') as $component) { $this->assertCount(2, $component['price_allocations']); }
         $created = $this->postJson('/api/v1/orders', $body)->assertCreated();
         $order = Order::findOrFail($created->json('order.id'));
         $this->assertCount(4, $order->items, 'Both component allocations need two distinct unit prices.');

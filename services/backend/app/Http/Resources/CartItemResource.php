@@ -117,6 +117,8 @@ class CartItemResource extends JsonResource
         // Same comparison rule as catalogue: no invented strike-through
         // for fixed-price bundles or private price links.
         $privateOfferLine = filled(($this->configuration ?? [])['private_offer_hash'] ?? null);
+        $privateOfferId = $privateOfferLine ? app(\App\Services\Pricing\PrivateOfferAccess::class)->withItem($this->resource,
+            fn () => app(\App\Services\Pricing\PrivateOfferAccess::class)->grants()->get($product->id)?->id) : null;
         $oldPrice = ($isBundle || $privateOfferLine) ? null : app(\App\Services\Pricing\PricingEngine::class)
             ->oldPrice($product, $region, (float) $regionalPrice);
         $oldPrice = $oldPrice !== null && $oldPrice > $regionalPrice ? round((float) $oldPrice, 2) : null;
@@ -139,7 +141,8 @@ class CartItemResource extends JsonResource
                 : ($product ? $warehouseStockResolver->availableToOrder($product, $region) : false),
             'bundle_components' => $bundleQuote['priced_components'] ?? [],
             'quantity' => $quantity,
-            'price_source' => filled(($this->configuration ?? [])['private_offer_hash'] ?? null) ? 'private_link' : 'catalog',
+            'price_source' => $privateOfferLine ? 'private_link' : 'catalog',
+            'private_offer_id' => $privateOfferId,
             'reservation' => $product ? app(\App\Services\Inventory\CartStockReservations::class)->forProduct($product->id) : null,
             'total' => $total,
             // В корзине используем миниатюру, чтобы не тянуть большие изображения
