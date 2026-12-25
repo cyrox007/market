@@ -40,6 +40,14 @@ if (isset($argv[1])) {
         config(['support_chat.behavior_shadow_enabled'=>true]);
         $message = app(Conversations::class)->customerMessage((int)$subject,(int)$actor,'unused','Синтетическое уточнение '.substr($nonce,0,8),$nonce);
         echo 'observed:'.$message->id;
+    } elseif (in_array($phase, ['dataset-label','dataset-correct'], true)) {
+        config(['support_chat.dataset_labeling_enabled'=>true]);
+        $row = SupportConversation::findOrFail((int)$subject);
+        try {
+            app(\App\Services\SupportChat\TrainingDataset::class)->label($row->id, User::findOrFail((int)$actor),
+                $nonce, 'ordinary', 'reviewed_context', $phase === 'dataset-label' ? 0 : 1, $row->last_customer_id);
+            echo 'labeled';
+        } catch (ValidationException) { echo 'stale'; }
     } elseif ($phase === 'review') {
         app(\App\Services\SupportChat\ModerationRouting::class)->requestReview((int)$subject,User::findOrFail((int)$actor));
         echo 'reviewed';
@@ -112,4 +120,18 @@ $out=race('customer-observation',$shadow->id,[$shadowBuyer->id,$shadowBuyer->id]
 check($out[0] === $out[1] && $shadow->messages()->count() === 5 && \App\Models\SupportBehaviorObservation::whereKey($shadow->id)->count() === 1,'customer replay exactly one message and at most one snapshot');
 check($shadow->fresh()->moderation_state === 'normal' && $shadow->moderationActions()->count() === 0,'shadow leaves ordinary F01 routing and decisions untouched');
 check(\App\Models\StaffNotificationEvent::where('type',\App\Services\StaffNotifications\SupportMessageEvent::CODE)->where('payload->conversation_id',$shadow->id)->count() === 4,'customer notifications exactly once despite shadow');
+// F03: same and conflicting confirmed labels; ordinary state and legacy statistics remain unchanged.
+$curated = app(Conversations::class)->start($shadowBuyer->id,'unused','Синтетическая консультация',(string)Str::uuid())->fresh();
+$legacyVersion = \App\Models\SupportClassifierState::find(1)?->version;
+$out = race('dataset-label',$curated->id,[$actor[0]->id,$actor[1]->id],['product','product']);
+check($out === ['labeled','labeled'] && $curated->datasetSample()->count() === 1
+    && $curated->moderationActions()->where('action','dataset_label')->count() === 1,'F03 same manual annotation exactly once');
+$partition = $curated->datasetSample()->firstOrFail()->partition;
+$out = race('dataset-correct',$curated->id,[$actor[0]->id,$actor[1]->id],['order','delivery']);
+check(count(array_filter($out,fn($value)=>$value === 'labeled')) === 1 && in_array('stale',$out,true)
+    && $curated->datasetSample()->firstOrFail()->revision === 2 && $curated->moderationActions()->where('action','dataset_label')->count() === 2,
+    'F03 simultaneous conflicting correction one accepted');
+check($curated->datasetSample()->firstOrFail()->partition === $partition && $curated->fresh()->moderation_state === 'normal'
+    && $curated->trainingSample()->count() === 0 && \App\Models\SupportClassifierState::find(1)?->version === $legacyVersion,
+    'F03 frozen group and no change to legacy classifier/routing');
 echo 'CUSTOMER_SUPPORT_MYSQL_RACE_PASS'.PHP_EOL;

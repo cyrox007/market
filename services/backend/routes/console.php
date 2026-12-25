@@ -42,6 +42,15 @@ Schedule::call(fn () => app(\App\Services\SupportChat\ModerationRouting::class)-
 Schedule::call(fn () => app(\App\Services\SupportChat\BehaviorObservation::class)->pruneExpired())
     ->name('support-chat:prune-behavior-shadow')->everyMinute()->withoutOverlapping(10);
 
+Schedule::call(fn () => app(\App\Services\SupportChat\TrainingDataset::class)->pruneExpired())
+    ->name('support-chat:prune-dataset')->everyMinute()->withoutOverlapping(10);
+
+Artisan::command('support-chat:dataset-report', function (): int {
+    $report = app(\App\Services\SupportChat\TrainingDataset::class)->report();
+    $this->line(json_encode($report, JSON_THROW_ON_ERROR));
+    return $report['status'] === 'ok' ? 0 : 1;
+})->purpose('Сводные показатели размеченной выборки без содержимого обращений');
+
 Schedule::call(fn () => app(\App\Services\SupportChat\SpamClassifier::class)->purge())
     ->name('support-chat:purge-confirmed-spam')->daily()->withoutOverlapping(10);
 

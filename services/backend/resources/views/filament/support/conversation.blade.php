@@ -91,6 +91,28 @@
             </div>
             @error('state') <p role="alert" class="mt-2 text-sm text-danger-600">{{ $message }}</p> @enderror
         </x-filament::section>
+        @can('moderate', $record)
+            @if($dataset = $this->datasetSummary())
+                <x-filament::section heading="Ручная разметка выборки" compact collapsible collapsed>
+                    <p class="text-xs text-gray-500">Не изменяет очередь, назначение менеджера или решение о карантине. Хранится до {{ $dataset['expires_at'] }}.</p>
+                    @if($dataset['revision'])<p class="text-xs text-gray-500">Метка версии {{ $dataset['revision'] }} · {{ $dataset['partition'] === 'train' ? 'Обучающая часть' : 'Проверочная часть' }}</p>@endif
+                    <form wire:submit="saveDataset" class="space-y-2" data-testid="support-dataset-label">
+                        @foreach(['datasetPurpose'=>['Назначение', \App\Services\SupportChat\TrainingDataset::PURPOSES], 'datasetSafety'=>['Безопасность', \App\Services\SupportChat\TrainingDataset::SAFETY], 'datasetReason'=>['Основание', \App\Services\SupportChat\TrainingDataset::REASONS]] as $field => [$title, $options])
+                            <label for="{{ $field }}" class="block text-sm font-medium">{{ $title }}</label>
+                            <x-filament::input.wrapper>
+                                <x-filament::input.select id="{{ $field }}" wire:model="{{ $field }}">
+                                    <option value="">Выберите</option>
+                                    @foreach($options as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach
+                                </x-filament::input.select>
+                            </x-filament::input.wrapper>
+                        @endforeach
+                        @error('dataset')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                        <div class="flex flex-wrap gap-2"><x-filament::button type="submit" size="sm" wire:loading.attr="disabled">Подтвердить разметку</x-filament::button>
+                            <x-filament::button type="button" wire:click="reloadDataset" size="sm" color="gray" outlined>Обновить метки</x-filament::button></div>
+                    </form>
+                </x-filament::section>
+            @endif
+        @endcan
         <x-filament::section heading="Переписка">
             @php($threadMessages = $this->messages())
             @if(count($threadMessages) === 50 || $before)
@@ -128,7 +150,7 @@
             <div class="space-y-2">
                 @forelse($this->moderationHistory() as $action)
                     <div class="flex items-start gap-2 border-b border-gray-200 pb-2 dark:border-white/10">
-                        <span class="text-gray-400">●</span><div class="flex-1"><p class="font-medium text-sm">{{ ['warning'=>'Предупреждение фильтра','review'=>'Направлено на проверку','review_overdue'=>'Срок проверки истёк','spam'=>'Подтверждён спам','not_spam'=>'Подтверждено обычное обращение / восстановлено','purge'=>'Подтверждённый спам очищен'][$action->action] ?? 'Решение модерации' }}</p><p class="text-xs text-gray-500">{{ $action->actor_id ? 'Сотрудник №'.$action->actor_id : 'Система' }} @if($action->label_version) · метка версии {{ $action->label_version }} @endif</p>@if($action->reason_codes)<p class="text-xs text-gray-500">{{ implode(', ',array_map(fn($reason)=>\App\Models\SupportMessage::reasonLabel($reason),$action->reason_codes)) }}</p>@endif</div><time class="text-xs text-gray-500">{{ $action->created_at->format('d.m.Y H:i') }}</time>
+                        <span class="text-gray-400">●</span><div class="flex-1"><p class="font-medium text-sm">{{ ['warning'=>'Предупреждение фильтра','review'=>'Направлено на проверку','review_overdue'=>'Срок проверки истёк','spam'=>'Подтверждён спам','not_spam'=>'Подтверждено обычное обращение / восстановлено','purge'=>'Подтверждённый спам очищен','dataset_label'=>'Ручная разметка выборки'][$action->action] ?? 'Решение модерации' }}</p><p class="text-xs text-gray-500">{{ $action->actor_id ? 'Сотрудник №'.$action->actor_id : 'Система' }} @if($action->label_version) · метка версии {{ $action->label_version }} @endif</p>@if($action->reason_codes)<p class="text-xs text-gray-500">{{ $action->action === 'dataset_label' ? \App\Services\SupportChat\TrainingDataset::auditSummary($action->reason_codes) : implode(', ',array_map(fn($reason)=>\App\Models\SupportMessage::reasonLabel($reason),$action->reason_codes)) }}</p>@endif</div><time class="text-xs text-gray-500">{{ $action->created_at->format('d.m.Y H:i') }}</time>
                     </div>
                 @empty
                     <p class="text-sm text-gray-500">Решений модерации пока нет.</p>
