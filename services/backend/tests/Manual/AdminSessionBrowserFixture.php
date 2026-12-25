@@ -1,6 +1,8 @@
 <?php
 
 use App\Filament\Resources\Products\ProductResource;
+use App\Filament\Resources\PrivatePriceLinks\PrivatePriceLinkResource;
+use App\Models\Pricing\PrivatePriceLink;
 use App\Models\Product\Product;
 use App\Models\User;
 use Illuminate\Contracts\Console\Kernel;
@@ -49,11 +51,21 @@ if ($operation === 'seed') {
     $user = User::factory()->create(['email' => $email, 'password' => 'browser-smoke-only']);
     $user->assignRole(Role::findOrCreate('super_admin', 'web'));
     $product = Product::factory()->create(['name' => 'Исходная тестовая карточка', 'sku' => $sku]);
-    echo json_encode(['edit' => ProductResource::getUrl('edit', ['record' => $product], panel: 'admin_sv')], JSON_THROW_ON_ERROR);
+    $privateLink = PrivatePriceLink::create(['name' => 'Тестовая ссылка для копирования', 'product_id' => $product->id,
+        'price' => 27123, 'is_active' => true, 'starts_at' => now(), 'expires_at' => now()->addDay()]);
+    $privateLink->rotateToken();
+    echo json_encode(['edit' => ProductResource::getUrl('edit', ['record' => $product], panel: 'admin_sv'),
+        'private_price_edit' => PrivatePriceLinkResource::getUrl('edit', ['record' => $privateLink], panel: 'admin_sv')], JSON_THROW_ON_ERROR);
     exit(0);
 }
 
 $product = Product::query()->where('sku', $sku)->sole();
+if ($operation === 'private-link-snapshot') {
+    $link = PrivatePriceLink::query()->where('product_id', $product->id)->sole();
+    // Compare the entire synthetic record without printing the link or token.
+    echo json_encode(hash('sha256', json_encode($link->getRawOriginal(), JSON_THROW_ON_ERROR)), JSON_THROW_ON_ERROR);
+    exit(0);
+}
 if ($operation === 'name') {
     echo json_encode($product->name, JSON_THROW_ON_ERROR);
     exit(0);
