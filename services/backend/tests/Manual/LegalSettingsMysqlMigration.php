@@ -12,7 +12,27 @@ $connection=DB::connection();
 checkLegal(getenv('CI')==='true'&&app()->environment('testing')&&$connection->getDriverName()==='mysql'
     &&$connection->getConfig('host')==='127.0.0.1'&&in_array($connection->getDatabaseName(),['activity_audit_ci','legal_settings_ci'],true)
     &&(string)DB::selectOne('SELECT DATABASE() AS db')->db===$connection->getDatabaseName(), 'Isolated CI database required');
+if (($argv[1]??null)==='--singleton-worker') {
+    $settings=ContactSettings::getInstance();
+    checkLegal((int)$settings->id===1,'Worker did not resolve singleton ID 1');
+    echo "LEGAL_SINGLETON_WORKER_PASS\n";
+    exit(0);
+}
+checkLegal(count($argv)===1,'Unexpected fixture arguments');
 checkLegal(ContactSettings::count()===0,'Fresh, empty contact settings required');
+DB::table('contact_settings')->insert(['id'=>42,'company_name'=>'SYNTHETIC-SEQUENCE','created_at'=>now(),'updated_at'=>now()]);
+DB::table('contact_settings')->where('id',42)->delete();
+// Two independent processes race to create the missing singleton after AUTO_INCREMENT advanced.
+$workers=[];
+for ($i=0;$i<2;$i++) {
+    $worker=new \Symfony\Component\Process\Process([PHP_BINARY,__FILE__,'--singleton-worker']);
+    $worker->setTimeout(12); $worker->start(); $workers[]=$worker;
+}
+foreach ($workers as $worker) {
+    checkLegal($worker->wait()===0&&str_contains($worker->getOutput(),'LEGAL_SINGLETON_WORKER_PASS'),'Concurrent singleton worker failed');
+}
+checkLegal(ContactSettings::count()===1&&ContactSettings::find(1)!==null,'Multiple or wrong singleton rows created');
+echo "LEGAL_SETTINGS_SINGLETON_CONCURRENCY_PASS\n";
 $row=ContactSettings::getInstance();
 $row->update(['company_name'=>'SYNTHETIC-CI','address'=>'SYNTHETIC-ADDRESS','phones'=>[],
     'emails'=>['legacy@example.test'],'working_hours'=>[['day'=>'FIXTURE','hours'=>'10–17']]]);

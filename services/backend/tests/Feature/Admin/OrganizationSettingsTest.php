@@ -58,6 +58,46 @@ final class OrganizationSettingsTest extends TestCase
         $this->assertSame('+79000000002',$settings->primaryContact('phones'));
     }
 
+    public function test_singleton_id_is_fixed_even_after_sequence_has_advanced(): void
+    {
+        Http::preventStrayRequests();
+        // MySQL AUTO_INCREMENT does not roll back. SQLite also advances the
+        // sequence after an explicit high ID in this synthetic test transaction.
+        \Illuminate\Support\Facades\DB::table('contact_settings')->insert(['id'=>42,'company_name'=>'SYNTHETIC-SEQUENCE','created_at'=>now(),'updated_at'=>now()]);
+        \Illuminate\Support\Facades\DB::table('contact_settings')->where('id',42)->delete();
+        $settings=ContactSettings::getInstance();
+        $this->assertSame(1,$settings->id);
+        $settings->update(['phones'=>[],'emails'=>['sequence@example.test']]);
+        $this->assertSame(1,ContactSettings::getInstance()->id);
+        $this->assertSame(1,ContactSettings::count());
+        $this->getJson('/api/v1/contact')->assertOk()->assertJsonPath('contact.phones_configured',true)->assertJsonPath('contact.primary_email','sequence@example.test');
+    }
+
+    public function test_noncanonical_rows_require_operator_reconciliation_without_data_loss(): void
+    {
+        Http::preventStrayRequests();
+        \Illuminate\Support\Facades\DB::table('contact_settings')->insert(['id'=>42,'company_name'=>'UNRECONCILED-FIXTURE','created_at'=>now(),'updated_at'=>now()]);
+        $this->getJson('/api/v1/contact')->assertStatus(503)->assertJsonPath('code','contact_settings_reconciliation_required')
+            ->assertJsonMissingPath('contact');
+        $this->assertNull(ContactSettings::find(1));
+        $this->assertSame('UNRECONCILED-FIXTURE',ContactSettings::find(42)->company_name);
+        $this->assertSame(1,ContactSettings::count());
+        $this->actingAs($this->actor('admin')); Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        Livewire::test(ContactSettingsPage::class)->assertStatus(409);
+        $category=\App\Models\Page\DocumentCategory::query()->create(['title'=>'SYNTHETIC-CATEGORY','is_published'=>true]);
+        $draft=$category->documents()->create(['title'=>'SYNTHETIC-DRAFT','document_kind'=>'offer','body'=>'Учебный текст']);
+        try {
+            app(\App\Services\Documents\DocumentRevisions::class)->publish($draft,auth()->user());
+            $this->fail('Publication with unresolved seller settings was permitted');
+        } catch (\Illuminate\Validation\ValidationException) {}
+        $this->assertFalse($draft->fresh()->sealed);
+        $this->assertFalse($draft->fresh()->is_published);
+        // If a canonical row is explicitly present, other rows are ignored, never rewritten.
+        \Illuminate\Support\Facades\DB::table('contact_settings')->insert(['id'=>1,'company_name'=>'CANONICAL-FIXTURE','created_at'=>now(),'updated_at'=>now()]);
+        $this->getJson('/api/v1/contact')->assertOk()->assertJsonPath('contact.company_name','CANONICAL-FIXTURE');
+        $this->assertSame('UNRECONCILED-FIXTURE',ContactSettings::find(42)->company_name);
+    }
+
     public function test_invalid_primary_and_stale_saves_are_rejected(): void
     {
         Http::preventStrayRequests(); $settings=ContactSettings::getInstance();

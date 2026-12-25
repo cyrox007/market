@@ -12,7 +12,7 @@ class ContactControllerTest extends TestCase
 
     public function test_can_get_contact_settings(): void
     {
-        ContactSettings::create([
+        ContactSettings::getInstance()->update([
             'company_name' => 'Test Company',
             'address' => 'Test Address',
             'phones' => ['+7 (999) 123-45-67'],

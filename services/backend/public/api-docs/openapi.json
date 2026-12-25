@@ -10053,6 +10053,31 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Требуется сверка глобальных настроек администратором",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "message",
+                    "code"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "contact_settings_reconciliation_required"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

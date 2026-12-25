@@ -5,6 +5,8 @@ namespace App\Models\Settings;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use App\Support\PhoneNumber;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 
 class ContactSettings extends Model
 {
@@ -114,7 +116,25 @@ class ContactSettings extends Model
      */
     public static function getInstance(): self
     {
-        return static::firstOrCreate(['id' => 1], [...self::PUBLISHED_SELLER,'working_hours'=>self::ONLINE_STORE_HOURS]);
+        if ($existing=static::query()->useWritePdo()->find(1)) { return $existing; }
+        if (static::query()->useWritePdo()->where('id','<>',1)->exists()) {
+            // Legacy rows may contain real administrator settings. Never infer which is canonical.
+            if ($existing=static::query()->useWritePdo()->find(1)) { return $existing; }
+            throw new ContactSettingsReconciliationRequired('Contact settings require operator reconciliation.');
+        }
+        // id is intentionally not fillable. firstOrCreate would discard id=1 and
+        // allocate the next auto-increment value (especially after MySQL rollback).
+        try {
+            return DB::transaction(function (): self {
+                $settings=new static([...self::PUBLISHED_SELLER,'working_hours'=>self::ONLINE_STORE_HOURS]);
+                $settings->setAttribute($settings->getKeyName(),1);
+                $settings->save();
+                return $settings;
+            });
+        } catch (UniqueConstraintViolationException $error) {
+            // Another request created the same singleton; the explicit PK is the concurrency fence.
+            return static::query()->useWritePdo()->lockForUpdate()->find(1) ?? throw $error;
+        }
     }
 
     /**

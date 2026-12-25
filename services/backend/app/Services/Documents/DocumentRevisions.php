@@ -5,6 +5,7 @@ namespace App\Services\Documents;
 use App\Models\Page\DocumentCategory;
 use App\Models\Page\SiteDocument;
 use App\Models\Settings\ContactSettings;
+use App\Models\Settings\ContactSettingsReconciliationRequired;
 use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -201,7 +202,8 @@ final class DocumentRevisions
 
     private function organizationSnapshot(): array
     {
-        $settings = ContactSettings::getInstance();
+        try { $settings = ContactSettings::getInstance(); }
+        catch (ContactSettingsReconciliationRequired) { $this->reject('Требуется сверка реквизитов продавца перед публикацией.'); }
         return ['company_name' => $settings->company_name, ...$settings->publicOrganization()];
     }
 

@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Models\Settings\ContactSettings;
+use App\Models\Settings\ContactSettingsReconciliationRequired;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -59,7 +60,10 @@ class ContactSettingsPage extends Page implements HasForms
     public function mount(): void
     {
         abort_unless(auth()->user()?->isStaff(),403);
-        $settings = ContactSettings::getInstance()->refresh();
+        try { $settings = ContactSettings::getInstance()->refresh(); }
+        catch (ContactSettingsReconciliationRequired) {
+            abort(409,'Требуется сверка существующих глобальных настроек администратором перед внесением изменений.');
+        }
         $this->loadedHash=$this->snapshot($settings);
 
         $phones = $settings->phones ?? [];
@@ -225,7 +229,8 @@ class ContactSettingsPage extends Page implements HasForms
         try {
             $data=$this->form->getState();
             DB::transaction(function () use ($data): void {
-                $settings=ContactSettings::query()->lockForUpdate()->findOrFail(1);
+                $settings=ContactSettings::query()->lockForUpdate()->find(1);
+                if (!$settings) { throw ValidationException::withMessages(['data'=>'Настройки изменились. Обновите страницу.']); }
                 $actor=auth()->user()?->fresh();
                 abort_unless($actor?->isStaff(),403);
                 if (! hash_equals($this->loadedHash,$this->snapshot($settings))) {
@@ -295,7 +300,7 @@ class ContactSettingsPage extends Page implements HasForms
                 $next=is_array($previous)?$previous:[$key=>$value];
                 $next[$key]=$value;
                 if ($admin) {
-                    $label=trim((string)($item['label']??'')); $purpose=$item['purpose']??null; $primary=($item['is_primary']??false)===true;
+                    $label=trim((string)($item['label']??'')); $purpose=$item['purpose']??null; $primary=filter_var($item['is_primary']??false,FILTER_VALIDATE_BOOLEAN);
                     if ($purpose!==null && $purpose!=='' && ! isset(ContactSettings::CONTACT_PURPOSES[$purpose])) {
                         throw ValidationException::withMessages(["data.$field"=>'Выберите допустимое назначение.']);
                     }
