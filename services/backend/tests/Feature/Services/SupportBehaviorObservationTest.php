@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Services;
 
+use App\Jobs\ObserveSupportBehavior;
 use App\Filament\Resources\SupportConversations\Pages\ViewConversation;
 use App\Models\StaffNotificationEvent;
 use App\Models\SupportBehaviorObservation;
@@ -26,8 +27,8 @@ final class SupportBehaviorObservationTest extends TestCase
     private function enable(): void
     {
         Http::preventStrayRequests();
-        Queue::fake();
-        config(['support_chat.behavior_shadow_enabled' => true]);
+        Queue::fake()->except([ObserveSupportBehavior::class]);
+        config(['support_chat.behavior_shadow_enabled' => true, 'queue_workers.connection' => 'database', 'cache.default' => 'database']);
     }
 
     private function actor(bool $moderate = true): User
@@ -42,8 +43,18 @@ final class SupportBehaviorObservationTest extends TestCase
         return $user;
     }
 
+    private function drain(): void
+    {
+        // Реальная Laravel database queue, включая сериализацию и обработчик; остальные доставки fake.
+        $queue = Queue::getFacadeRoot()->queue->connection('database');
+        while ($job = $queue->pop('default')) {
+            $job->fire();
+        }
+    }
+
     private function observation(SupportConversation $row): SupportBehaviorObservation
     {
+        $this->drain();
         return SupportBehaviorObservation::query()->whereKey($row->id)->sole();
     }
 
@@ -63,6 +74,7 @@ final class SupportBehaviorObservationTest extends TestCase
         }
         $this->assertSame([], array_values(array_filter($disabledQueries, fn ($q) => str_contains($q['query'], 'support_behavior_observations') || str_contains($q['query'], 'recent_support_starts'))));
         $this->assertSame(0, SupportBehaviorObservation::count());
+        Queue::assertNotPushed(ObserveSupportBehavior::class);
         $this->enable();
 
         // Только синтетика; одинаковые активности разных типов клиентов.
@@ -71,6 +83,7 @@ final class SupportBehaviorObservationTest extends TestCase
             $guest = $chat->start(null, 'guest-f02-fixture', 'Уточняю условия заказа '.$i, (string) Str::uuid(),
                 ['first_name' => 'PRIVATE-FIXTURE', 'email' => 'guest-f02@example.test']);
             $member = $chat->start($buyer->id, 'unused', 'Уточняю условия заказа '.$i, (string) Str::uuid());
+            $this->drain();
         }
         $this->assertSame('guest', $this->observation($guest)->source_type);
         $this->assertSame('buyer', $this->observation($member)->source_type);
@@ -98,11 +111,13 @@ final class SupportBehaviorObservationTest extends TestCase
         $this->enable();
         $chat = app(Conversations::class);
         $on = $chat->start(null, 'synthetic-frequency-on', 'Первый вопрос', (string) Str::uuid());
+        $this->drain();
         config(['support_chat.behavior_shadow_enabled' => false]);
         $off = $chat->start(null, 'synthetic-frequency-off', 'Первый вопрос', (string) Str::uuid());
         foreach (['Срок доставки?', 'Какие есть варианты?', 'Уточняю цвет', 'Уточняю цвет'] as $text) {
             config(['support_chat.behavior_shadow_enabled' => true]);
             $shadow = $chat->customerMessage($on->id, null, 'synthetic-frequency-on', $text, (string) Str::uuid());
+            $this->drain();
             config(['support_chat.behavior_shadow_enabled' => false]);
             $baseline = $chat->customerMessage($off->id, null, 'synthetic-frequency-off', $text, (string) Str::uuid());
             $this->assertSame($baseline->risk_score, $shadow->risk_score);
@@ -177,6 +192,7 @@ final class SupportBehaviorObservationTest extends TestCase
         $buyer = User::factory()->create();
         app(Conversations::class)->claimGuest($buyer->id, $row->guest_digest);
         $this->assertSame('guest', $this->observation($row)->source_type); // История не переписывается при входе.
+        $this->assertNull(app(BehaviorObservation::class)->moderatorSummary($row, $this->actor())); // Снимок прежнего контекста не отображается.
         app(Conversations::class)->customerMessage($row->id, $buyer->id, 'unused', 'Уточнение после входа', (string) Str::uuid());
         $this->assertSame('buyer', $this->observation($row)->source_type);
         $this->assertSame(1, SupportBehaviorObservation::whereKey($row->id)->count());
@@ -188,6 +204,7 @@ final class SupportBehaviorObservationTest extends TestCase
         $row = app(Conversations::class)->start(null, 'synthetic-expiry', 'Уточняю заказ', (string) Str::uuid());
         $other = app(Conversations::class)->start(null, 'synthetic-expiry-2', 'Уточняю заказ', (string) Str::uuid());
         $old = app(Conversations::class)->start(null, 'synthetic-expiry-old', 'Другой вопрос', (string) Str::uuid());
+        $this->drain();
         $service = app(BehaviorObservation::class);
         $moderator = $this->actor();
         $ordinary = $this->actor(false);
@@ -212,6 +229,7 @@ final class SupportBehaviorObservationTest extends TestCase
         // Свежее наблюдение второго диалога должно пережить очистку старого.
         app(Conversations::class)->customerMessage($other->id, null, 'synthetic-expiry-2', 'Повторный вопрос', (string) Str::uuid());
         $third = app(Conversations::class)->start(null, 'synthetic-expiry-3', 'Вопрос', (string) Str::uuid());
+        $this->drain();
         $this->travel(1)->days();
         $this->assertNull($service->moderatorSummary($row, $moderator));
         $this->assertNotNull($service->moderatorSummary($other, $moderator));
@@ -245,6 +263,7 @@ final class SupportBehaviorObservationTest extends TestCase
         $this->assertSame(0, SupportConversation::count());
 
         $row = $chat->start(null, 'synthetic-purge', 'Вопрос', (string) Str::uuid());
+        $this->drain();
         $this->assertNotNull(app(BehaviorObservation::class)->moderatorSummary($row, $moderator));
         $moderator->revokePermissionTo('moderate support_conversations');
         $this->assertNull(app(BehaviorObservation::class)->moderatorSummary($row, $moderator));
@@ -269,6 +288,7 @@ final class SupportBehaviorObservationTest extends TestCase
         });
         try {
             $failed = $chat->start(null, 'synthetic-store-unavailable', 'Уточняю доставку', (string) Str::uuid());
+            $this->drain();
         } finally {
             $failWrite = false;
         }
@@ -278,6 +298,89 @@ final class SupportBehaviorObservationTest extends TestCase
         $this->assertSame('normal', $failed->fresh()->moderation_state);
         $this->assertSame(1, StaffNotificationEvent::where('type', SupportNewEvent::CODE)
             ->where('payload->conversation_id', $failed->id)->count());
+    }
+
+    public function test_async_queue_coalesces_pending_work_and_never_uses_sync_fallback(): void
+    {
+        $this->enable();
+        $chat = app(Conversations::class);
+        $row = $chat->start(null, 'synthetic-async-queue', 'Вопрос', (string) Str::uuid());
+        $this->assertSame(0, SupportBehaviorObservation::count());
+        $this->assertSame(1, DB::table('jobs')->count());
+        $payload = (string) DB::table('jobs')->value('payload');
+        $this->assertStringNotContainsString('synthetic-async-queue', $payload);
+        $this->assertStringNotContainsString('Вопрос', $payload);
+        $chat->customerMessage($row->id, null, 'synthetic-async-queue', 'Доставка?', (string) Str::uuid());
+        $this->assertSame(1, DB::table('jobs')->count());
+        $this->drain();
+        $this->assertSame(0, SupportBehaviorObservation::count()); // Устаревший снимок не выдаём за текущий.
+        $chat->customerMessage($row->id, null, 'synthetic-async-queue', 'Срок?', (string) Str::uuid());
+        $this->drain();
+        $this->assertSame($row->fresh()->last_customer_id, $this->observation($row)->message_id);
+        config(['queue_workers.connection' => 'sync']);
+        $chat->customerMessage($row->id, null, 'synthetic-async-queue', 'Спасибо', (string) Str::uuid());
+        $this->assertSame(0, DB::table('jobs')->count());
+        $this->assertNull(app(BehaviorObservation::class)->moderatorSummary($row, $this->actor()));
+        $this->assertSame(4, $row->messages()->count());
+    }
+
+    public function test_optional_ingress_skips_full_existing_queue_without_changing_chat(): void
+    {
+        $this->enable();
+        for ($i = 0; $i < BehaviorObservation::MAX_QUEUE_DEPTH; $i++) {
+            DB::table('jobs')->insert(['queue' => 'default', 'payload' => '{}', 'attempts' => 0,
+                'available_at' => now()->timestamp, 'created_at' => now()->timestamp]);
+        }
+        DB::enableQueryLog();
+        try {
+            $row = app(Conversations::class)->start(null, 'synthetic-overloaded-shadow', 'Вопрос', (string) Str::uuid());
+            $queries = DB::getQueryLog();
+        } finally { DB::disableQueryLog(); DB::flushQueryLog(); }
+        $probe = array_values(array_filter($queries, fn ($q) => str_contains($q['query'], 'jobs') && str_starts_with(strtolower($q['query']), 'select')));
+        $this->assertCount(1, $probe);
+        $this->assertStringContainsString('limit', strtolower($probe[0]['query']));
+        $this->assertStringNotContainsString('payload', strtolower($probe[0]['query']));
+        $this->assertSame(0, SupportBehaviorObservation::count());
+        $this->assertSame(0, DB::table('jobs')->where('payload', 'like', '%ObserveSupportBehavior%')->count());
+        $this->assertSame('normal', $row->fresh()->moderation_state);
+        $this->assertSame(1, $row->messages()->count());
+        $this->assertSame(1, StaffNotificationEvent::where('type', SupportNewEvent::CODE)->where('payload->conversation_id', $row->id)->count());
+    }
+
+    public function test_queue_failure_and_unshared_cache_do_not_abort_messages(): void
+    {
+        $this->enable();
+        $chat = app(Conversations::class);
+        Log::spy();
+        config(['queue.connections.database.table' => 'absent_synthetic_jobs']);
+        $row = $chat->start(null, 'synthetic-queue-unavailable', 'Вопрос', (string) Str::uuid());
+        $this->assertSame(1, $row->messages()->count());
+        $this->assertSame('normal', $row->fresh()->moderation_state);
+        $this->assertSame(0, SupportBehaviorObservation::count());
+        Log::shouldHaveReceived('warning')->with('Поведенческое наблюдение обращений недоступно', ['failure_type' => \Illuminate\Database\QueryException::class])->once();
+        config(['queue.connections.database.table' => 'jobs', 'cache.default' => 'array']);
+        $chat->customerMessage($row->id, null, 'synthetic-queue-unavailable', 'Уточнение', (string) Str::uuid());
+        $this->assertSame(0, DB::table('jobs')->count());
+        $this->assertSame(2, $row->messages()->count());
+    }
+
+    public function test_expired_job_cannot_release_newer_lease_or_write_observation(): void
+    {
+        $this->enable();
+        $chat = app(Conversations::class);
+        $row = $chat->start(null, 'synthetic-async-expiry', 'Вопрос', (string) Str::uuid());
+        $this->travel(BehaviorObservation::JOB_TTL_SECONDS + 1)->seconds();
+        $chat->customerMessage($row->id, null, 'synthetic-async-expiry', 'Новый вопрос', (string) Str::uuid());
+        $this->assertSame(2, DB::table('jobs')->count());
+        $queue = Queue::getFacadeRoot()->queue->connection('database');
+        $queue->pop('default')->fire();
+        $this->assertSame(0, SupportBehaviorObservation::count());
+        $chat->customerMessage($row->id, null, 'synthetic-async-expiry', 'Уточнение', (string) Str::uuid());
+        $this->assertSame(1, DB::table('jobs')->count()); // Старое задание не сняло новую аренду.
+        $this->drain();
+        $this->assertSame(0, SupportBehaviorObservation::count());
+        $chat->customerMessage($row->id, null, 'synthetic-async-expiry', 'Следующий вопрос', (string) Str::uuid());
+        $this->assertSame($row->fresh()->last_customer_id, $this->observation($row)->message_id);
     }
 
     public function test_large_history_from_other_contexts_does_not_increase_observation_query_budget(): void
@@ -302,12 +405,16 @@ final class SupportBehaviorObservationTest extends TestCase
         DB::enableQueryLog();
         try {
             $row = $chat->start($buyer->id, 'unused', 'Тестовый запрос', (string) Str::uuid());
+            $httpQueries = DB::getQueryLog();
+            DB::flushQueryLog();
+            $this->drain();
             $queries = DB::getQueryLog();
         } finally {
             DB::disableQueryLog();
             DB::flushQueryLog();
         }
         $this->assertSame([], $this->observation($row)->signals);
+        $this->assertSame([], array_values(array_filter($httpQueries, fn ($q) => str_contains($q['query'], 'support_behavior_observations') || str_contains($q['query'], 'recent_support_starts'))));
         $specific = array_values(array_filter($queries, fn ($q) => str_contains($q['query'], 'recent_support_starts') || str_contains($q['query'], 'support_behavior_observations')));
         $this->assertCount(2, $specific);
         $reads = array_values(array_filter($queries, fn ($q) => str_starts_with(strtolower($q['query']), 'select')

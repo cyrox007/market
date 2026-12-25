@@ -1,0 +1,104 @@
+name: Support behavior MySQL 5.7 compatibility
+
+on:
+  pull_request:
+    paths:
+      - 'services/backend/app/Services/SupportChat/**'
+      - 'services/backend/app/Jobs/ObserveSupportBehavior.php'
+      - 'services/backend/app/Models/SupportBehaviorObservation.php'
+      - 'services/backend/config/support_chat.php'
+      - 'services/backend/database/migrations/2026_12_25_080000_create_support_behavior_observations.php'
+      - 'services/backend/tests/Feature/Services/SupportBehaviorObservationTest.php'
+      - 'services/backend/tests/Manual/CustomerSupportMysqlRace.php'
+      - 'services/backend/tests/Manual/CustomerSupportHttpRouter.php'
+      - 'services/backend/tests/Manual/customer-support-long-poll.py'
+      - '.github/workflows/support-behavior-mysql57.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'services/backend/app/Services/SupportChat/**'
+      - 'services/backend/app/Jobs/ObserveSupportBehavior.php'
+      - 'services/backend/app/Models/SupportBehaviorObservation.php'
+      - 'services/backend/config/support_chat.php'
+      - 'services/backend/database/migrations/2026_12_25_080000_create_support_behavior_observations.php'
+      - 'services/backend/tests/Feature/Services/SupportBehaviorObservationTest.php'
+      - 'services/backend/tests/Manual/CustomerSupportMysqlRace.php'
+      - 'services/backend/tests/Manual/CustomerSupportHttpRouter.php'
+      - 'services/backend/tests/Manual/customer-support-long-poll.py'
+      - '.github/workflows/support-behavior-mysql57.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  f02-mysql57:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:5.7.44
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+      ADDRESS_DIRECTORY_BASE_URL: http://127.0.0.1:9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Verify isolated MySQL 5.7.44 and real schema
+        run: |
+          test "$APP_ENV" = testing && test "$DB_HOST" = 127.0.0.1 && test "$DB_DATABASE" = activity_audit_ci
+          php -r '$pdo=new PDO("mysql:host=127.0.0.1;dbname=activity_audit_ci",getenv("DB_USERNAME"),getenv("DB_PASSWORD")); $version=$pdo->query("SELECT VERSION()")->fetchColumn(); echo $version, PHP_EOL; if (!str_starts_with($version,"5.7.44")) exit(1);'
+          php artisan migrate:fresh --force
+      - name: F02 feature and independent transaction worker
+        run: |
+          vendor/bin/phpunit tests/Feature/Services/SupportBehaviorObservationTest.php
+          php artisan migrate:fresh --force
+          set -o pipefail
+          php tests/Manual/CustomerSupportMysqlRace.php --f02-only | tee /tmp/support-f02-mysql57-worker.log
+          grep -Fxq CUSTOMER_SUPPORT_F02_MYSQL_PASS /tmp/support-f02-mysql57-worker.log
+      - name: F02 real independent HTTP and bounded enqueue (no external traffic)
+        run: |
+          set -o pipefail
+          export SESSION_DRIVER=file CACHE_STORE=database QUEUE_CONNECTION=database APP_DEBUG=false APP_URL=http://127.0.0.1:18766 SUPPORT_CHAT_LONG_POLL_STORE=database SUPPORT_CHAT_LONG_POLL_WORKER_BUDGET=4 SUPPORT_CHAT_LONG_POLL_MAX_WAITERS=1 SUPPORT_CHAT_BEHAVIOR_SHADOW_ENABLED=true
+          setsid env PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:18766 -t public tests/Manual/CustomerSupportHttpRouter.php >/tmp/support-f02-mysql57-http.log 2>&1 &
+          chat_pid=$!
+          trap 'kill -- -"$chat_pid" 2>/dev/null || true' EXIT
+          for i in {1..50}; do
+            if curl -s -o /dev/null http://127.0.0.1:18766/api/v1/support/session; then break; fi
+            sleep 0.1
+          done
+          if ! python3 -u tests/Manual/customer-support-long-poll.py --f02-only | tee /tmp/support-f02-mysql57-result.log; then
+            grep -F 'SUPPORT_FIXTURE_EXCEPTION ' /tmp/support-f02-mysql57-http.log || true
+            exit 1
+          fi
+          grep -Fxq CUSTOMER_SUPPORT_F02_HTTP_PASS /tmp/support-f02-mysql57-result.log

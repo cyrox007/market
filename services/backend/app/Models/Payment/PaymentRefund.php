@@ -67,7 +67,14 @@ class PaymentRefund extends Model
     {
         if (! $this->isCompleted() || (float) $this->amount <= 0) { return false; }
         $meta = $this->meta ?? [];
-        return isset($meta['customer_notice_confirmed_at']) || isset($meta['verified_at'])
+        $legacy = $meta['customer_refund_confirmation'] ?? null;
+        $legacyConfirmed = $this->gateway === 'raiffeisen_ecom' && is_array($legacy)
+            && ($legacy['version'] ?? null) === 1 && ($legacy['source'] ?? null) === 'legacy_raiffeisen_reconcile_log'
+            && ($legacy['bank_status'] ?? null) === 'COMPLETED'
+            && is_string($legacy['observed_at'] ?? null)
+            && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/D', $legacy['observed_at'])
+            && is_string($legacy['log_line_sha256'] ?? null) && preg_match('/^[a-f0-9]{64}$/D', $legacy['log_line_sha256']);
+        return $legacyConfirmed || isset($meta['customer_notice_confirmed_at']) || isset($meta['verified_at'])
             || strtoupper((string) ($meta['bank_status'] ?? '')) === 'COMPLETED'
             || strtoupper((string) (data_get($meta, 'api_response.refundStatus') ?? data_get($meta, 'api_response.status') ?? '')) === 'COMPLETED';
     }

@@ -119,6 +119,7 @@ jobs:
           vendor/bin/phpunit tests/Feature/Services/SupportBehaviorObservationTest.php
           vendor/bin/phpunit tests/Feature/Services/GuestMarketingConsentTest.php
           vendor/bin/phpunit tests/Feature/Services/ExtendedCustomerOrderFactsTest.php
+          vendor/bin/phpunit tests/Feature/Services/LegacyRaiffeisenRefundEvidenceTest.php
           vendor/bin/phpunit tests/Feature/Api/CustomerOrderPresentationTest.php
           php artisan migrate:fresh --force
           set -o pipefail
@@ -126,7 +127,7 @@ jobs:
           grep -Fxq CUSTOMER_SUPPORT_MYSQL_RACE_PASS /tmp/customer-support-mysql.log
           php tests/Manual/ExtendedCustomerOrderFactsMysqlRace.php | tee /tmp/extended-customer-facts-mysql.log
           grep -Fxq EXTENDED_CUSTOMER_FACTS_MYSQL_RACE_PASS /tmp/extended-customer-facts-mysql.log
-          export SESSION_DRIVER=file CACHE_STORE=file QUEUE_CONNECTION=database APP_DEBUG=false APP_URL=http://127.0.0.1:18766 SUPPORT_CHAT_LONG_POLL_STORE=database SUPPORT_CHAT_LONG_POLL_WORKER_BUDGET=4 SUPPORT_CHAT_LONG_POLL_MAX_WAITERS=1
+          export SESSION_DRIVER=file CACHE_STORE=database QUEUE_CONNECTION=database APP_DEBUG=false APP_URL=http://127.0.0.1:18766 SUPPORT_CHAT_LONG_POLL_STORE=database SUPPORT_CHAT_LONG_POLL_WORKER_BUDGET=4 SUPPORT_CHAT_LONG_POLL_MAX_WAITERS=1 SUPPORT_CHAT_BEHAVIOR_SHADOW_ENABLED=true
           export SUPPORT_CHAT_HTTP_FIXTURE=/tmp/customer-support-http-fixture.json
           php tests/Manual/CustomerSupportHttpFixture.php > "$SUPPORT_CHAT_HTTP_FIXTURE"
           setsid env PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:18766 -t public tests/Manual/CustomerSupportHttpRouter.php >/tmp/customer-support-http.log 2>&1 &
