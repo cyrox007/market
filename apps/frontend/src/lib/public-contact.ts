@@ -47,6 +47,19 @@ export function resolvePublicContact(contact: ContactInfo | null) {
   return { phone, phoneHref: phone ? `tel:${canonicalPhone(phone)}` : null, email, hours: hours.length ? hours : contact?.working_hours_configured===false ? ['Пн–Пт 9:00–18:00'] : [] };
 }
 
+/** Only a confirmed global configured number may initiate a call. Unlike the
+ * legacy storefront display resolver, this never uses its static fallback. */
+export function resolveConfiguredPhoneHref(contact: ContactInfo | null): string | null {
+  if (!contact || contact.phones_configured === false) return null;
+  if (Object.prototype.hasOwnProperty.call(contact, 'primary_phone_e164') || Object.prototype.hasOwnProperty.call(contact, 'primary_phone')) {
+    const value = Object.prototype.hasOwnProperty.call(contact, 'primary_phone_e164') ? contact.primary_phone_e164 : contact.primary_phone;
+    const number = canonicalPhone(value);
+    return number ? `tel:${number}` : null;
+  }
+  // Older API responses contained only the configured list, in administrator order.
+  return resolvePublicContact(contact).phoneHref;
+}
+
 export type ContactPurpose = 'general' | 'orders' | 'delivery' | 'claims' | 'privacy' | 'hr' | 'purchasing' | 'rental';
 /** Do not infer appointment of an email/phone from a generic contact. */
 export function resolvePurposeContact(contact: ContactInfo | null, purpose: ContactPurpose) {

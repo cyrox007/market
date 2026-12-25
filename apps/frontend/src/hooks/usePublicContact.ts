@@ -10,9 +10,9 @@ function reconciliationBlocked(error: unknown): boolean {
 }
 
 /** One shared key. SSR snapshot avoids duplicate hydration requests; focus/reconnect refresh. */
-export function usePublicContact() {
+export function usePublicContact(enabled = true) {
   const initial = useSSR()?.home?.contact;
-  const { data, error, mutate } = useSWR('/contact', () => api.contact.get(), {
+  const { data, error, mutate } = useSWR(enabled ? '/contact' : null, () => api.contact.get(), {
     revalidateIfStale: initial === undefined,
     revalidateOnFocus: true,
     revalidateOnReconnect: true,
