@@ -9,6 +9,8 @@ use App\Models\Payment\PaymentMethod;
 use App\Models\Pricing\PricingRule;
 use App\Models\Pricing\PrivatePriceLink;
 use App\Models\Product\Product;
+use App\Models\Shipping\AdditionalService;
+use App\Models\Shipping\DeliveryHandlingType;
 use App\Models\Shipping\ShippingLocation;
 use App\Services\Product\SellableBundle;
 use App\Services\Shipping\WarehouseOrderStock;
@@ -48,12 +50,13 @@ class PrivateOfferBundleFulfillmentTest extends TestCase
         return [$root, $offer, $wardrobe, $mezzanine];
     }
 
-    private function activate(Product $offer, float $cap = 19230): void
+    private function activate(Product $offer, float $managerPrice = 19230): PrivatePriceLink
     {
         $link = PrivatePriceLink::create(['name' => 'Synthetic private offer', 'product_id' => $offer->id,
-            'price' => $cap, 'expires_at' => now()->addDay()]);
+            'price' => $managerPrice, 'expires_at' => now()->addDay()]);
         $this->postJson('/api/v1/private-offers/activate', ['token' => $link->rotateToken()])->assertOk();
         $this->withHeader('X-Private-Price-Context', (string) $link->id);
+        return $link;
     }
 
     private function cents(array $rows, string $unit = 'price'): int
@@ -101,7 +104,7 @@ class PrivateOfferBundleFulfillmentTest extends TestCase
         return $warehouse;
     }
 
-    public function test_private_bundle_pickup_uses_cap_without_any_delivery_charge_and_preserves_physical_stock(): void
+    public function test_private_bundle_pickup_uses_exact_manager_price_without_delivery_charge_and_preserves_physical_stock(): void
     {
         $this->fakeAddress();
         [$root, $offer, $wardrobe, $mezzanine] = $this->kit();
@@ -143,7 +146,7 @@ class PrivateOfferBundleFulfillmentTest extends TestCase
         }
     }
 
-    public function test_lower_public_regional_promotion_wins_and_region_switch_preserves_private_cap(): void
+    public function test_exact_manager_price_overrides_lower_regional_promotion_and_survives_city_switch(): void
     {
         [$root, $offer, $wardrobe, $mezzanine] = $this->kit();
         $orel = ShippingLocation::factory()->create(['name' => 'Орёл', 'type' => 'locality', 'is_active' => true]);
@@ -153,12 +156,13 @@ class PrivateOfferBundleFulfillmentTest extends TestCase
             'location_ids' => [$orel->id], 'adjustment_type' => 'discount_percent', 'amount' => 30, 'priority' => 100]);
         $this->getJson('/api/v1/products/'.$offer->slug.'?region_id='.$orel->id)->assertOk()->assertJsonPath('product.price', 18088);
         $this->activate($offer);
-        $this->getJson('/api/v1/products/'.$offer->slug.'?region_id='.$orel->id)->assertOk()->assertJsonPath('product.price', 18088);
+        $this->getJson('/api/v1/products/'.$offer->slug.'?region_id='.$orel->id)->assertOk()->assertJsonPath('product.price', 19230);
         $this->postJson('/api/v1/orders/one-click', ['bundle_id' => $root->id, 'primary_sku_id' => $offer->id,
-            'quantity' => 1, 'region_id' => $orel->id])->assertOk()->assertJsonPath('subtotal', 18088);
+            'quantity' => 1, 'region_id' => $orel->id])->assertOk()->assertJsonPath('subtotal', 19230);
         $this->getJson('/api/v1/products/'.$offer->slug.'?region_id='.$other->id)->assertOk()->assertJsonPath('product.price', 19230);
-        $this->getJson('/api/v1/products/'.$offer->slug.'?region_id='.$orel->id)->assertOk()->assertJsonPath('product.price', 18088);
+        $this->getJson('/api/v1/products/'.$offer->slug.'?region_id='.$orel->id)->assertOk()->assertJsonPath('product.price', 19230);
         $this->withHeader('X-Private-Price-Context', '');
+        $this->getJson('/api/v1/products/'.$offer->slug.'?region_id='.$orel->id)->assertOk()->assertJsonPath('product.price', 18088);
         $this->getJson('/api/v1/products/'.$offer->slug.'?region_id='.$other->id)->assertOk()->assertJsonPath('product.price', 25840);
         $this->assertEquals(19890, $wardrobe->fresh()->price);
         $this->assertEquals(5950, $mezzanine->fresh()->price);
@@ -206,6 +210,52 @@ class PrivateOfferBundleFulfillmentTest extends TestCase
         $this->assertEquals(0, $second->productStocks()->first()->reserved_quantity);
     }
 
+    public function test_shipping_threshold_and_independent_service_tariffs_use_exact_manager_price(): void
+    {
+        $this->fakeAddress();
+        [$root, $offer, $wardrobe, $mezzanine] = $this->kit();
+        $warehouse = $this->warehouse($wardrobe, 4, 3100, 'Threshold');
+        $warehouse->productStocks()->create(['product_id' => $mezzanine->id, 'quantity' => 4]);
+        $handling = DeliveryHandlingType::factory()->create(['requires_floor' => false, 'is_active' => true]);
+        $additional = AdditionalService::create(['name' => 'Тестовая упаковка', 'slug' => 'test-packaging', 'code' => 'test-packaging',
+            'price_type' => 'fixed', 'is_active' => true]);
+        $profile = $warehouse->deliveryProfiles()->firstOrFail();
+        $profile->update(['free_delivery_threshold' => 20000, 'service_tariffs' => [
+            'assembly_price' => 500, 'handling' => [['id' => $handling->id, 'base_price' => 300]],
+            'additional' => [['id' => $additional->id, 'price' => 150]],
+        ]]);
+        $link = $this->activate($offer, 16130);
+        $result = $this->postJson('/api/v1/orders/one-click', ['bundle_id' => $root->id,
+            'primary_sku_id' => $offer->id, 'quantity' => 1])->assertOk()->assertJsonPath('subtotal', 16130);
+        $body = ['bundle_id' => $root->id, 'primary_sku_id' => $offer->id, 'bundle_quantity' => 1,
+            'items' => $result->json('items'), 'directory_external_id' => 'house', 'warehouse_id' => $warehouse->id,
+            'requires_assembly' => true, 'delivery_handling_type_id' => $handling->id,
+            'additional_services' => [['id' => $additional->id]]];
+        $this->postJson('/api/v1/shipping/quote', $body)->assertOk()->assertJsonPath('subtotal', 16130)
+            ->assertJsonPath('selected.transport_cost', 3100)->assertJsonPath('selected.delivery_cost', 3400)
+            ->assertJsonPath('selected.assembly_cost', 500)->assertJsonPath('selected.additional_services_cost', 150)
+            ->assertJsonPath('selected.total_fulfillment_cost', 4050);
+        // Ordinary goods would not meet the higher threshold; the manager's exact price does.
+        $profile->update(['free_delivery_threshold' => 26000]);
+        $link->update(['price' => 27000]);
+        $this->postJson('/api/v1/shipping/quote', $body)->assertOk()->assertJsonPath('subtotal', 27000)
+            ->assertJsonPath('selected.transport_cost', 0)->assertJsonPath('selected.delivery_cost', 300)
+            ->assertJsonPath('selected.assembly_cost', 500)->assertJsonPath('selected.additional_services_cost', 150)
+            ->assertJsonPath('selected.total_fulfillment_cost', 950);
+        $response = $this->postJson('/api/v1/orders', $body + $this->contact() + [
+            'delivery_type' => 'delivery', 'expected_subtotal' => 27000,
+        ])->assertCreated();
+        $order = Order::findOrFail($response->json('order.id'));
+        $this->assertEquals(27000, $order->subtotal);
+        $this->assertEquals(300, $order->delivery_cost);
+        $this->assertEquals(500, $order->assembly_cost);
+        $this->assertEquals(27950, $order->total);
+        $this->assertSame(2700000, $this->cents($order->items->toArray()));
+        $this->withHeader('X-Private-Price-Context', '');
+        $this->postJson('/api/v1/shipping/quote', $body)->assertOk()->assertJsonPath('subtotal', 25840)
+            ->assertJsonPath('selected.transport_cost', 3100)->assertJsonPath('selected.total_fulfillment_cost', 4050);
+    }
+
     public function test_expired_direct_offer_requires_price_confirmation_before_reserving_or_creating_order(): void
     {
         $this->fakeAddress();
@@ -233,7 +283,7 @@ class PrivateOfferBundleFulfillmentTest extends TestCase
         $this->assertEquals(2, $warehouse->productStocks()->sum('reserved_quantity'));
     }
 
-    public function test_private_cap_below_fixed_price_splits_exact_kopecks_and_lower_fixed_price_is_retained(): void
+    public function test_exact_private_price_splits_kopecks_even_after_ordinary_fixed_price_drops_below_it(): void
     {
         [$root, $offer, $wardrobe, $mezzanine] = $this->kit();
         $offer->update(['bundle_price' => 20000.01]);
@@ -247,6 +297,9 @@ class PrivateOfferBundleFulfillmentTest extends TestCase
         $this->assertSame(5769003, array_sum(array_map(fn ($row) => $this->cents($row['price_allocations'], 'unit_price'), $components)));
         $this->assertGreaterThan(2, array_sum(array_map(fn ($row) => count($row['price_allocations']), $components)));
         $offer->update(['bundle_price' => 19000.01]);
+        $this->postJson('/api/v1/orders/one-click', ['bundle_id' => $root->id, 'primary_sku_id' => $offer->id,
+            'quantity' => 3])->assertOk()->assertJsonPath('subtotal', 57690.03);
+        $this->withHeader('X-Private-Price-Context', '');
         $this->postJson('/api/v1/orders/one-click', ['bundle_id' => $root->id, 'primary_sku_id' => $offer->id,
             'quantity' => 3])->assertOk()->assertJsonPath('subtotal', 57000.03);
         $this->assertEquals(19890, $wardrobe->fresh()->price);

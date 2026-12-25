@@ -28,6 +28,7 @@ const { navigate, reload, cart, auth } = vi.hoisted(() => ({
   auth: { user: null as User | null },
   cart: {
     subtotal: 1000,
+    pricing_signature: undefined as string | undefined,
     items: [
       { id: 1, product_id: 17, name: 'Стол', price: 1000, total: 1000, stock: 3, quantity: 1 },
     ],
@@ -61,6 +62,10 @@ beforeEach(() => {
     .fn()
     .mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
   auth.user = null;
+  cart.subtotal = 1000;
+  cart.pricing_signature = undefined;
+  cart.items = [{ id: 1, product_id: 17, name: 'Стол', price: 1000, total: 1000, stock: 3, quantity: 1 }];
+  reload.mockResolvedValue(undefined);
   vi.mocked(api.addresses.list).mockResolvedValue({ data: [] });
   vi.mocked(api.paymentMethods.list).mockResolvedValue({
     data: [{ id: 1, code: 'cash', name: 'Наличные', is_active: true, sort_order: 0 }],
@@ -360,23 +365,47 @@ it('submits pickup store and warehouse without a customer delivery address', asy
   expect(body).toMatchObject({ delivery_type: 'pickup', warehouse_id: 4, store_id: 2 });
   expect(body).not.toHaveProperty('directory_external_id');
 });
-it('does not silently resubmit after a changed price', async () => {
-  vi.mocked(api.orders.create).mockRejectedValueOnce({ status: 409 });
-  render(
-    <MemoryRouter>
-      <Checkout />
-    </MemoryRouter>,
-  );
+it('refreshes a 409 price change and requires explicit confirmation of the newly displayed quote', async () => {
+  const oldSignature = 'a'.repeat(64);
+  const nextSignature = 'b'.repeat(64);
+  cart.pricing_signature = oldSignature;
+  const initialQuote = deliveryQuote(1000, oldSignature, [{ id: 1, price: 1000, total: 1000, quantity: 1 }]);
+  const refreshed = deferred<Awaited<ReturnType<typeof api.shipping.quote>>>();
+  vi.mocked(api.shipping.quote).mockResolvedValueOnce(initialQuote).mockReturnValueOnce(refreshed.promise);
+  reload.mockImplementationOnce(async () => {
+    cart.subtotal = 1200;
+    cart.pricing_signature = nextSignature;
+    cart.items = [{ ...cart.items[0], price: 1200, total: 1200 }];
+  });
+  vi.mocked(api.orders.create).mockRejectedValueOnce({ status: 409, data: { message: 'Цена изменилась' } });
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
   await contacts();
   fireEvent.click(screen.getByText('Выбрать дом'));
-  await waitFor(() =>
-    expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/1\s500/),
-  );
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeEnabled());
   fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
   await waitFor(() => expect(reload).toHaveBeenCalled());
+  await waitFor(() => expect(api.shipping.quote).toHaveBeenCalledTimes(2));
   expect(api.orders.create).toHaveBeenCalledTimes(1);
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeEnabled());
+  expect(vi.mocked(api.orders.create).mock.calls[0][0]).toMatchObject({ expected_subtotal: 1000, expected_pricing_signature: oldSignature, expected_fulfillment_cost: 500 });
+  expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeDisabled();
+  expectConfirmationUnavailable();
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  expect(api.orders.create).toHaveBeenCalledTimes(1);
+
+  await act(async () => refreshed.resolve(deliveryQuote(1200, nextSignature, [{ id: 1, price: 1200, total: 1200, quantity: 1 }])));
+  expect(await screen.findByRole('button', { name: 'Подтвердить новую стоимость' })).toBeEnabled();
   expect(screen.getByRole('alert')).toHaveTextContent('Цена изменилась');
+  expect(screen.getByText('Стол').parentElement).toHaveTextContent(/1 шт\. × 1\s200/);
+  expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/1\s700/);
+  expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeDisabled();
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  expect(api.orders.create).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить новую стоимость' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeEnabled());
+  expect(api.orders.create).toHaveBeenCalledTimes(1);
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.orders.create).mock.calls[1][0]).toMatchObject({ expected_subtotal: 1200, expected_pricing_signature: nextSignature, expected_fulfillment_cost: 500 });
 });
 it('prefills the one-click form and sends its comment with the direct item', async () => {
   vi.mocked(api.orders.prepare).mockResolvedValue({
@@ -395,6 +424,7 @@ it('prefills the one-click form and sends its comment with the direct item', asy
       },
     ],
   });
+  vi.mocked(api.shipping.quote).mockResolvedValue(deliveryQuote(2000, undefined));
   render(
     <MemoryRouter
       initialEntries={[
@@ -428,7 +458,7 @@ it('prefills the one-click form and sends its comment with the direct item', asy
   );
   fireEvent.click(screen.getByText('Выбрать дом'));
   await waitFor(() =>
-    expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/1\s500/),
+    expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/2\s500/),
   );
   fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
   await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(1));
@@ -564,6 +594,130 @@ it('direct private bundle keeps the selected SKU, region and quote component tot
   await waitFor(()=>expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/19\s230/));
   expect(screen.getAllByText(/12\s415,86/).length).toBeGreaterThan(0);
   expect(screen.queryByText(/14\s802,04/)).not.toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeDisabled();
+  fireEvent.submit(screen.getByRole('button',{name:'Оформить заказ'}).closest('form')!);
+  expect(api.orders.create).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button',{name:'Подтвердить новую стоимость'}));
+  expect(api.orders.create).not.toHaveBeenCalled();
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeEnabled());
   fireEvent.submit(screen.getByRole('button',{name:'Оформить заказ'}).closest('form')!);
   await waitFor(()=>expect(api.orders.create).toHaveBeenCalledWith(expect.objectContaining({bundle_id:77,primary_sku_id:78,bundle_quantity:1,region_id:57,expected_subtotal:16130}),'2'));
+});
+
+
+function expectConfirmationUnavailable() {
+  const button = screen.queryByRole('button', { name: 'Подтвердить новую стоимость' });
+  if (button) expect(button).toBeDisabled();
+}
+
+// Synthetic authoritative calculations. The total and line signature are server facts,
+// not prices assembled from stale prepared/cart rows by the checkout UI.
+const deliveryWarehouse = { warehouse_id: 4, warehouse_name: 'Центральный', delivery_cost: 500, assembly_cost: 0, total_fulfillment_cost: 500 };
+const alternateWarehouse = { warehouse_id: 8, warehouse_name: 'Другой', delivery_cost: 900, assembly_cost: 0, total_fulfillment_cost: 900 };
+function deliveryQuote(
+  subtotal: number,
+  pricing_signature?: string,
+  priced_cart_items?: Array<{ id: number; price: number; total: number; quantity: number }>,
+  selected = deliveryWarehouse,
+  options: typeof deliveryWarehouse[] = [],
+): Awaited<ReturnType<typeof api.shipping.quote>> {
+  return { available: true, subtotal, pricing_signature, priced_cart_items, selected, options } as Awaited<ReturnType<typeof api.shipping.quote>>;
+}
+
+it('direct private nonbundle adopts authoritative rows and requires confirmation before posting the exact price signature', async () => {
+  const preparedSignature = 'a'.repeat(64);
+  const quoteSignature = 'b'.repeat(64);
+  vi.mocked(api.orders.prepare).mockResolvedValue({ items: [{ product_id: 42, quantity: 2 }], subtotal: 2000, unit_price: 1000, pricing_signature: preparedSignature } as Awaited<ReturnType<typeof api.orders.prepare>>);
+  const pending = deferred<Awaited<ReturnType<typeof api.shipping.quote>>>();
+  vi.mocked(api.shipping.quote).mockReturnValueOnce(pending.promise);
+  render(<MemoryRouter initialEntries={['/checkout?product_id=42&quantity=2&offer=2']}><Checkout regionId={57}/></MemoryRouter>);
+  await contacts();
+  await waitFor(() => expect(api.orders.prepare).toHaveBeenCalledWith(42, 2, 57, '2'));
+  expect(await screen.findByText('Товар № 42')).toBeInTheDocument();
+  expect(screen.getByText('Товар № 42').parentElement).toHaveTextContent(/2 шт\. × 1\s000/);
+  fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(() => expect(api.shipping.quote).toHaveBeenCalled());
+  expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeDisabled();
+  expectConfirmationUnavailable();
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  expect(api.orders.create).not.toHaveBeenCalled();
+
+  await act(async () => pending.resolve({ ...deliveryQuote(1800, quoteSignature), priced_components: [
+    { product_id: 42, name: 'Тестовый товар', sku: 'TEST-42', quantity: 2, unit_price: 900, total: 1800 },
+  ] }));
+  const row = (await screen.findByText('Тестовый товар')).parentElement;
+  expect(row).toHaveTextContent(/2 шт\. × 900/);
+  expect(row).toHaveTextContent(/1\s800 ₽/);
+  expect(row).not.toHaveTextContent(/1\s000 ₽|2\s000 ₽/);
+  expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/2\s300/);
+  expect(screen.getByRole('alert')).toHaveTextContent('Цена изменилась');
+  expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeDisabled();
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  expect(api.orders.create).not.toHaveBeenCalled();
+  const confirm = screen.getByRole('button', { name: 'Подтвердить новую стоимость' });
+  expect(confirm).toBeEnabled();
+  fireEvent.click(confirm);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeEnabled());
+  expect(api.orders.create).not.toHaveBeenCalled();
+  expect(api.shipping.quote).toHaveBeenCalledWith(expect.objectContaining({ region_id: 57, items: [{ product_id: 42, quantity: 2 }] }), '2');
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(1));
+  expect(api.orders.create).toHaveBeenCalledWith(expect.objectContaining({ region_id: 57, items: [{ product_id: 42, quantity: 2 }], expected_subtotal: 1800, expected_pricing_signature: quoteSignature, expected_fulfillment_cost: 500 }), '2');
+});
+
+it('cart recognizes an equal-subtotal line signature change and invalidates confirmation on a later quote', async () => {
+  const cartSignature = 'a'.repeat(64);
+  const firstSignature = 'b'.repeat(64);
+  const secondSignature = 'c'.repeat(64);
+  cart.subtotal = 2000;
+  cart.pricing_signature = cartSignature;
+  cart.items = [
+    { id: 1, product_id: 17, name: 'Стол', price: 1000, total: 1000, stock: 3, quantity: 1 },
+    { id: 2, product_id: 21, name: 'Стул', price: 1000, total: 1000, stock: 3, quantity: 1 },
+  ];
+  const first = deliveryQuote(2000, firstSignature, [
+    { id: 1, price: 800, total: 800, quantity: 1 }, { id: 2, price: 1200, total: 1200, quantity: 1 },
+  ], deliveryWarehouse, [deliveryWarehouse, alternateWarehouse]);
+  const pending = deferred<Awaited<ReturnType<typeof api.shipping.quote>>>();
+  vi.mocked(api.shipping.quote).mockResolvedValueOnce(first).mockReturnValueOnce(pending.promise);
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  await contacts();
+  fireEvent.click(screen.getByText('Выбрать дом'));
+  expect(await screen.findByRole('button', { name: 'Подтвердить новую стоимость' })).toBeEnabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Цена изменилась');
+  expect(screen.getByText('Стол').parentElement).toHaveTextContent(/1 шт\. × 800/);
+  expect(screen.getByText('Стул').parentElement).toHaveTextContent(/1 шт\. × 1\s200/);
+  expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/2\s500/);
+  expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeDisabled();
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  expect(api.orders.create).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить новую стоимость' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeEnabled());
+  expect(api.orders.create).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('combobox', { name: 'Вариант доставки' }));
+  fireEvent.click(screen.getByRole('option', { name: /Другой.*900/ }));
+  await waitFor(() => expect(api.shipping.quote).toHaveBeenLastCalledWith(expect.objectContaining({ warehouse_id: 8 })));
+  expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeDisabled();
+  expectConfirmationUnavailable();
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  expect(api.orders.create).not.toHaveBeenCalled();
+
+  await act(async () => pending.resolve(deliveryQuote(2200, secondSignature, [
+    { id: 1, price: 950, total: 950, quantity: 1 }, { id: 2, price: 1250, total: 1250, quantity: 1 },
+  ], alternateWarehouse, [deliveryWarehouse, alternateWarehouse])));
+  expect(await screen.findByRole('button', { name: 'Подтвердить новую стоимость' })).toBeEnabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Цена изменилась');
+  expect(screen.getByText('Стол').parentElement).toHaveTextContent(/1 шт\. × 950/);
+  expect(screen.getByText('Стул').parentElement).toHaveTextContent(/1 шт\. × 1\s250/);
+  expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/3\s100/);
+  expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeDisabled();
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  expect(api.orders.create).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить новую стоимость' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeEnabled());
+  expect(api.orders.create).not.toHaveBeenCalled();
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(api.orders.create).mock.calls[0][0]).toMatchObject({ warehouse_id: 8, expected_subtotal: 2200, expected_pricing_signature: secondSignature, expected_fulfillment_cost: 900 });
 });

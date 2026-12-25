@@ -79,17 +79,21 @@ class PrivateOfferBundleTest extends TestCase
         $this->assertSame(25840.0, (float) $sku->fresh()->price);
     }
 
-    public function test_simple_kit_applies_cap_to_total_not_physical_root_and_preserves_a_lower_ordinary_price(): void
+    public function test_simple_kit_uses_exact_manager_price_even_when_ordinary_price_is_lower(): void
     {
         [$root, $part] = $this->simpleKit();
         $this->activate($root);
         $this->getJson('/api/v1/products/'.$root->slug)->assertOk()->assertJsonPath('product.price', 19230);
         $this->postJson('/api/v1/orders/one-click', ['bundle_id' => $root->id, 'quantity' => 1])->assertOk()->assertJsonPath('subtotal', 19230);
         $root->update(['bundle_price' => 18000]);
-        $this->getJson('/api/v1/products/'.$root->slug)->assertOk()->assertJsonPath('product.price', 18000);
+        $this->getJson('/api/v1/products/'.$root->slug)->assertOk()->assertJsonPath('product.price', 19230);
         $root->update(['bundle_price' => null, 'price' => 10000]);
-        $this->getJson('/api/v1/products/'.$root->slug)->assertOk()->assertJsonPath('product.price', 15950);
+        $this->getJson('/api/v1/products/'.$root->slug)->assertOk()->assertJsonPath('product.price', 19230);
         $this->assertEquals(5950, $part->fresh()->price);
+        $this->withHeader('X-Private-Price-Context', '');
+        $this->getJson('/api/v1/products/'.$root->slug)->assertOk()->assertJsonPath('product.price', 15950);
+        $this->activate($root, 27000);
+        $this->getJson('/api/v1/products/'.$root->slug)->assertOk()->assertJsonPath('product.price', 27000);
     }
 
     public function test_cart_stores_bundle_offer_per_line_and_reprices_after_expiry_without_leaking_to_plain_line(): void
@@ -176,7 +180,16 @@ class PrivateOfferBundleTest extends TestCase
         $this->assertSame(1613000, array_sum(array_column(array_filter($receipt['lines'], fn ($line) => $line['type'] === 1), 'total')));
         foreach ([$wardrobe, $mezz] as $part) { $this->assertEquals(1, $warehouse->productStocks()->where('product_id', $part->id)->first()->reserved_quantity); }
         $this->assertSame([$link->id], $order->items->map(fn ($item) => $item->pricing_snapshot['private_offer_id'])->unique()->values()->all());
-        $this->assertSame(['private_cap'], $order->items->map(fn ($item) => $item->pricing_snapshot['bundle_pricing']['mode'])->unique()->values()->all());
+        foreach ($order->items as $item) {
+            $snapshot = $item->pricing_snapshot;
+            $this->assertEquals(16130, $snapshot['private_offer_price']);
+            $this->assertTrue($snapshot['private_offer_applied']);
+            $this->assertEquals(1, $snapshot['private_offer_quantity']);
+            $this->assertEquals($item->price, $snapshot['price']);
+            $this->assertEquals(1, $snapshot['bundle_pricing']['bundle_quantity']);
+            $this->assertEquals(25840, $snapshot['bundle_pricing']['ordinary_price_per_bundle']);
+        }
+        $this->assertSame(['private_exact'], $order->items->map(fn ($item) => $item->pricing_snapshot['bundle_pricing']['mode'])->unique()->values()->all());
         // Expiry must not silently submit today's catalogue price under yesterday's offer.
         $this->travel(2)->days();
         $this->postJson('/api/v1/orders', $body)->assertConflict()->assertJsonPath('subtotal', 25840);

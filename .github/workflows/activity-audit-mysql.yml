@@ -88,6 +88,10 @@ jobs:
           vendor/bin/phpunit tests/Feature/Shipping/BundlePricingTest.php
           vendor/bin/phpunit tests/Feature/Pricing/PrivateOfferBundleTest.php
           vendor/bin/phpunit tests/Feature/Pricing/PrivateOfferBundleFulfillmentTest.php
+          vendor/bin/phpunit tests/Feature/Pricing/PrivateOfferPriorityTest.php
+          vendor/bin/phpunit tests/Feature/Pricing/CheckoutPriceConfirmationTest.php
+          php artisan migrate:fresh --force
+          vendor/bin/phpunit tests/Manual/CheckoutPriceRaceMysqlTest.php
           vendor/bin/phpunit tests/Feature/Admin/PrivatePriceLinkFormTest.php
       - name: Upload aggregate MySQL evidence
         if: always()

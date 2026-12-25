@@ -78,7 +78,7 @@ class PrivatePriceLinkResource extends Resource
                 })
                 ->required(),
             TextInput::make('price')->label('Цена товара по ссылке, ₽')->numeric()->minValue(0.01)->required()->prefix('₽')
-                ->helperText('Укажите стоимость товара или всего комплекта без учёта доставки, подъёма и сборки. Дополнительные услуги рассчитываются отдельно при оформлении заказа.')
+                ->helperText('Укажите стоимость товара или всего комплекта без учёта доставки, подъёма и сборки. Дополнительные услуги рассчитываются отдельно при оформлении заказа. При действующей ссылке указанная цена окончательная, даже если обычная цена ниже.')
                 ->live(debounce: 400),
             View::make('filament.forms.private-price-preview')
                 ->visible(fn (Get $get): bool => filled($get('product_id')))
@@ -143,10 +143,10 @@ class PrivatePriceLinkResource extends Resource
         if ($entered === 0) {
             $entered = null; // A closed-link price must be positive.
         }
-        $discount = $ordinary !== null && $entered !== null ? max(0, $ordinary - $entered) : null;
+        $difference = $ordinary !== null && $entered !== null ? $entered - $ordinary : null;
 
-        return [...$preview, 'ordinary' => $ordinary, 'entered' => $entered, 'discount' => $discount,
-            'aboveOrdinary' => $ordinary !== null && $entered !== null && $entered > $ordinary];
+        return [...$preview, 'ordinary' => $ordinary, 'entered' => $entered, 'difference' => $difference,
+            'aboveOrdinary' => $difference !== null && $difference > 0];
     }
 
     private static function kopecks(mixed $value): ?int

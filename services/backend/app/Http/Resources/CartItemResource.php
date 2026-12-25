@@ -119,8 +119,8 @@ class CartItemResource extends JsonResource
         $privateOfferLine = filled(($this->configuration ?? [])['private_offer_hash'] ?? null);
         $privateOfferId = $privateOfferLine ? app(\App\Services\Pricing\PrivateOfferAccess::class)->withItem($this->resource,
             fn () => app(\App\Services\Pricing\PrivateOfferAccess::class)->grants()->get($product->id)?->id) : null;
-        $oldPrice = ($isBundle || $privateOfferLine) ? null : app(\App\Services\Pricing\PricingEngine::class)
-            ->oldPrice($product, $region, (float) $regionalPrice);
+        $oldPrice = ($isBundle || $privateOfferId !== null) ? null : app(\App\Services\Pricing\PrivateOfferAccess::class)->withItem($this->resource,
+            fn () => app(\App\Services\Pricing\PricingEngine::class)->oldPrice($product, $region, (float) $regionalPrice));
         $oldPrice = $oldPrice !== null && $oldPrice > $regionalPrice ? round((float) $oldPrice, 2) : null;
         $oldTotal = $oldPrice === null ? null : round($oldPrice * $quantity, 2);
         $discountAmount = $oldTotal === null ? 0.0 : max(0.0, round($oldTotal - $total, 2));

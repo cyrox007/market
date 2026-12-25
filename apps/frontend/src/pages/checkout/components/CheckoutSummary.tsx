@@ -24,15 +24,18 @@ export type CheckoutSummaryState = Pick<
   | 'hasUnavailable'
   | 'busy'
   | 'canSubmit'
->;
+> & Partial<Pick<CheckoutState, 'needsReview' | 'canConfirmPrice' | 'confirmNewPrice'>>;
 
 export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSummaryState }) {
   const hasAddress = Boolean(c.addressId || c.building);
   const deliveryUnavailable = c.mode === 'delivery' && hasAddress && c.quote?.available === false;
-  const discount = !c.direct && c.cart?.subtotal === c.subtotal ? (c.cart.discount_total ?? 0) : 0;
   const directComponents = c.quote?.priced_components ?? c.prepared?.priced_components;
   const rows = !c.direct
-    ? (c.cart?.items ?? [])
+    ? (c.cart?.items ?? []).map(item => {
+        const priced = c.quote?.priced_cart_items?.find(row => row.id === item.id);
+        if (!priced) return item;
+        return {...item, ...priced, ...(priced.price !== item.price ? {old_total: null, old_price: null, discount_amount: 0} : {})};
+      })
     : (directComponents?.map((part) => ({
         id: part.product_id,
         colors: part.colors ?? c.prepared?.priced_components?.find(row => row.product_id === part.product_id)?.colors,
@@ -41,7 +44,7 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
         quantity: part.quantity,
         total: part.total,
         price_allocations: part.price_allocations,
-        image: null,
+        image: c.prepared?.priced_components ? null : c.directProduct?.thumbnail || c.directProduct?.image,
         variation_attributes: [],
         bundle_components: [],
         old_total: null,
@@ -64,6 +67,7 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
         old_total: null,
         discount_amount: 0,
       })));
+  const discount = !c.direct ? rows.reduce((sum, item) => sum + (item.discount_amount ?? 0), 0) : 0;
   const money = (value: number) => `${value.toLocaleString('ru-RU')} ₽`;
   return (
     <aside
@@ -133,7 +137,7 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
             aria-hidden="true"
             className="flex-1 border-b border-dashed border-surface-border"
           />
-          <span>{money(discount > 0 ? (c.cart?.old_subtotal ?? c.subtotal) : c.subtotal)}</span>
+          <span>{money(Math.round((c.subtotal + discount) * 100) / 100)}</span>
         </div>
         {discount > 0 && (
           <div className="flex justify-between gap-3 text-14 text-brand-red">
@@ -176,6 +180,11 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
           <p role="alert" className="text-14 text-brand-red">
             Удалите недоступные товары. <CartLink className="underline">Открыть корзину</CartLink>
           </p>
+        )}
+        {c.needsReview && (
+          <Button type="button" shape="rounded" size="lg" fullWidth disabled={!c.canConfirmPrice} onClick={c.confirmNewPrice}>
+            Подтвердить новую стоимость
+          </Button>
         )}
         <Button
           type="submit"

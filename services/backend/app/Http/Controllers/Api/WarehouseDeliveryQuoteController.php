@@ -73,9 +73,12 @@ class WarehouseDeliveryQuoteController extends Controller
                     'allow_multi_warehouse' => true,
                     'allow_component_backorder' => $isBundle,
                 ]));
-            if ($isBundle) {
+            if (isset($data['items'])) {
                 $result['priced_components'] = app(\App\Services\Product\SellableBundle::class)->pricedComponents($pricedItems);
+            } else {
+                $result['priced_cart_items'] = app(\App\Services\Product\CartFulfillment::class)->pricedCartItems($pricingItems, $pricedItems);
             }
+            $result['pricing_signature'] = app(\App\Services\Order\CheckoutPriceIdentity::class)->signature($pricedItems, $isBundle ? $composition : null);
         } catch (\Illuminate\Validation\ValidationException $error) {
             throw $error;
         } catch (\RuntimeException $error) {

@@ -241,7 +241,8 @@ class SellableBundle
         if ($subtotal <= 0) {
             throw ValidationException::withMessages(['bundle_price' => 'Укажите положительную цену комплекта или его составляющих.']);
         }
-        return [...$composition, 'subtotal' => $subtotal, 'priced_components' => $rows];
+        return [...$composition, 'subtotal' => $subtotal, 'priced_components' => $rows,
+            'pricing_signature' => app(\App\Services\Order\CheckoutPriceIdentity::class)->signature($lines, $composition)];
     }
 
     /** Public display only; never expose internal offer/line snapshots. */

@@ -28,6 +28,7 @@ type Prepared = {
   subtotal: number;
   unit_price?: number;
   priced_components?: BundlePricedComponent[];
+  pricing_signature?: string;
 };
 const contactFrom = (user: User | null | undefined, phone: string, email: string): CheckoutContact => {
   return {
@@ -128,7 +129,8 @@ export function useWarehouseCheckout() {
   const [failedQuoteKey, setFailedQuoteKey] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [error, setError] = useState('');
-  const [confirmation, setConfirmation] = useState('');
+  const [acceptedPrice, setAcceptedPrice] = useState<string | null>(null);
+  const [forcedReview, setForcedReview] = useState(false);
   const destination = useMemo(
     () => (addressId ? { address_id: addressId } : { directory_external_id: building }),
     [addressId, building],
@@ -161,6 +163,22 @@ export function useWarehouseCheckout() {
   const fulfillment =
     mode === 'delivery' ? (selected?.total_fulfillment_cost ?? null) : pickupPoint ? 0 : null;
   const total = effectiveSubtotal + (fulfillment ?? 0);
+  const baseSignature = direct ? prepared?.pricing_signature : cart?.pricing_signature;
+  const effectiveSignature = quote?.pricing_signature ?? baseSignature;
+  // Signature covers line identities/unit prices, not just subtotal.
+  const basePriceKey = items.length ? `${subtotal}:${baseSignature ?? ''}` : null;
+  const effectivePriceKey = items.length ? `${effectiveSubtotal}:${effectiveSignature ?? ''}` : null;
+  useEffect(() => {
+    if (basePriceKey !== null) setAcceptedPrice(previous => previous ?? basePriceKey);
+  }, [basePriceKey]);
+  const priceReady = !!effectivePriceKey && !calculating && !busy && !refreshFailed
+    && (mode === 'delivery' ? !!selected : !!pickupPoint);
+  const needsReview = forcedReview || (acceptedPrice !== null && effectivePriceKey !== null && acceptedPrice !== effectivePriceKey);
+  function confirmNewPrice() {
+    if (!priceReady || !needsReview || !effectivePriceKey) return;
+    setAcceptedPrice(effectivePriceKey);
+    setForcedReview(false);
+  }
   const hasUnavailable = !direct && cartPanelTotals(cart?.items ?? []).hasUnavailable;
 
   useEffect(() => {
@@ -247,7 +265,7 @@ export function useWarehouseCheckout() {
         delivery_floor: floor,
         additional_services: additional.map((id) => ({ id })),
     };
-    runSessionRead(() => isBundle ? api.shipping.quote(quoteRequest, offerContext) : api.shipping.quote(quoteRequest))
+    runSessionRead(() => direct && offerContext ? api.shipping.quote(quoteRequest, offerContext) : api.shipping.quote(quoteRequest))
       .then((response) => {
         if (active) {
           setCalculation({ key: quoteKey, data: response });
@@ -320,6 +338,8 @@ export function useWarehouseCheckout() {
   }
   const canSubmit =
     !refreshFailed &&
+    !needsReview &&
+    acceptedPrice !== null &&
     (direct || !cartError) &&
     !busy &&
     !calculating &&
@@ -340,7 +360,6 @@ export function useWarehouseCheckout() {
     submitting.current = true;
     setBusy(true);
     setError('');
-    setConfirmation('');
     try {
       const payload = {
           contact_name: [contact.lastName, contact.firstName, contact.middleName]
@@ -352,6 +371,7 @@ export function useWarehouseCheckout() {
           payment_method: payment,
           delivery_type: mode,
           expected_subtotal: effectiveSubtotal,
+          ...(effectiveSignature ? { expected_pricing_signature: effectiveSignature, expected_fulfillment_cost: fulfillment ?? 0 } : {}),
           region_id: regionId,
           ...(comment.trim() ? { comment: comment.trim() } : {}),
           ...(direct ? { items } : {}),
@@ -373,7 +393,7 @@ export function useWarehouseCheckout() {
               }
             : { warehouse_id: pickupPoint!.warehouse_id, store_id: pickupPoint!.store_id, pickup_directory_external_id: pickupFrom! }),
       };
-      const response = await runSessionTask(() => isBundle ? api.orders.create(payload, offerContext) : api.orders.create(payload));
+      const response = await runSessionTask(() => direct && offerContext ? api.orders.create(payload, offerContext) : api.orders.create(payload));
       if (!response.order) throw new Error('Заказ не получен.');
       navigate(`/orders/${response.order.id}${response.order.can_pay ? '?openPayment=1' : ''}`);
       if (!direct) void reloadCart().catch(() => {});
@@ -383,17 +403,19 @@ export function useWarehouseCheckout() {
         data?: { message?: string; errors?: Record<string, string[]> };
       };
       if (p.status === 409) {
+        setForcedReview(true);
         setCalculation(null);
         try {
           if (direct) setPrepared(await runSessionTask(prepare));
           else await reloadCart();
+          setRefreshFailed(false);
         } catch {
           setPreparation(null);
           setRefreshFailed(true);
         }
         setWarehouse(null);
         setQuoteRevision((revision) => revision + 1);
-        setConfirmation('Цена изменилась. Проверьте сумму и подтвердите заказ повторно.');
+
       } else {
         if (p.status === 503) {
           setCalculation(null);
@@ -468,7 +490,10 @@ export function useWarehouseCheckout() {
     setDetails,
     busy,
     calculating,
-    error: [!direct && cartError, error, confirmation].filter(Boolean).join(' '),
+    error: [!direct && cartError, error, needsReview ? 'Цена изменилась. Проверьте сумму и подтвердите заказ повторно.' : ''].filter(Boolean).join(' '),
+    needsReview,
+    canConfirmPrice: priceReady,
+    confirmNewPrice,
     quoteFailed: mode === 'delivery' && failedQuoteKey === quoteKey,
     retryQuote: () => { setQuoteRevision((revision) => revision + 1); },
     hasUnavailable,

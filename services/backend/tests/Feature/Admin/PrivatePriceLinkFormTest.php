@@ -28,6 +28,7 @@ class PrivatePriceLinkFormTest extends TestCase
         $page = Livewire::test(CreatePrivatePriceLink::class)
             ->assertSee('Цена товара по ссылке, ₽')
             ->assertSee('Укажите стоимость товара или всего комплекта без учёта доставки, подъёма и сборки.')
+            ->assertSee('При действующей ссылке указанная цена окончательная, даже если обычная цена ниже.')
             ->set('data.product_id', $root->id)
             ->assertSee('Базовая стоимость комплекта')
             ->assertSee('25 840,00 ₽')
@@ -40,12 +41,17 @@ class PrivatePriceLinkFormTest extends TestCase
         $this->assertStringContainsString('Комплект · полная стоимость после выбора', $option);
         $this->assertStringNotContainsString('Базовая цена', $option);
 
+        $page->assertSee('Совпадает с обычной стоимостью');
         $page->set('data.price', '19230.00')
             ->assertSee('19 230,00 ₽')
-            ->assertSee('6 610,00 ₽')
+            ->assertSee('На 6 610,00 ₽ ниже')
             ->assertDontSee('Цена по ссылке выше обычной стоимости');
-        $page->set('data.price', '30000.00')
-            ->assertSee('Цена по ссылке выше обычной стоимости');
+        $page->set('data.price', '27000.00')
+            ->assertSee('27 000,00 ₽')
+            ->assertSee('На 1 160,00 ₽ выше')
+            ->assertSee('Цена по ссылке выше обычной стоимости. Покупатель заплатит указанную персональную цену при действующей ссылке.')
+            ->assertDontSee('Покупатель получит меньшую цену.')
+            ->assertDontSee('Скидка относительно обычной стоимости');
 
         // The preview itself must not persist a quote, alter component prices or create a private link.
         $this->assertSame(0, PrivatePriceLink::query()->count());
@@ -53,7 +59,7 @@ class PrivatePriceLinkFormTest extends TestCase
         $this->assertEquals(5950, $extra->fresh()->price);
     }
 
-    public function test_edit_virtual_kit_shows_fixed_ordinary_total_and_preserves_saved_cap(): void
+    public function test_edit_virtual_kit_shows_fixed_ordinary_total_and_preserves_saved_personal_price(): void
     {
         $this->authenticate();
         $root = Product::factory()->create(['is_variable' => true, 'is_sellable_bundle' => true]);
@@ -77,7 +83,7 @@ class PrivatePriceLinkFormTest extends TestCase
             ->assertSee('Тестовый корпус');
         $this->assertEquals(19230, $page->get('data.price'));
         $page->set('data.product_id', $component->id);
-        $this->assertEquals(19230, $page->get('data.price'), 'Changing SKU in edit must not overwrite the saved cap silently');
+        $this->assertEquals(19230, $page->get('data.price'), 'Changing SKU in edit must not overwrite the saved personal price silently');
         $this->assertEquals(19230, $link->fresh()->price);
         $this->assertSame((int) $offer->id, (int) $link->fresh()->product_id);
     }
@@ -93,7 +99,7 @@ class PrivatePriceLinkFormTest extends TestCase
         $this->assertSame(0, PrivatePriceLink::query()->count());
     }
 
-    public function test_preview_uses_guest_public_price_not_staff_rule_or_private_cap(): void
+    public function test_preview_uses_guest_public_price_not_staff_rule_or_private_offer(): void
     {
         $staff = $this->authenticate();
         $product = Product::factory()->create(['price' => 10000, 'is_variable' => false]);
@@ -107,11 +113,17 @@ class PrivatePriceLinkFormTest extends TestCase
             'price' => 2000, 'is_active' => true, 'starts_at' => now(), 'expires_at' => now()->addDay()]);
         // A synthetic session grant is intentionally present; the admin preview does not use it.
         $this->withSession(['private_offer_grants' => [$product->id => $link->token_hash]]);
-        Livewire::test(EditPrivatePriceLink::class, ['record' => $link->id])
+        $page = Livewire::test(EditPrivatePriceLink::class, ['record' => $link->id])
             ->assertSee('9 000,00 ₽')
             ->assertSee('2 000,00 ₽')
-            ->assertSee('7 000,00 ₽')
+            ->assertSee('На 7 000,00 ₽ ниже')
             ->assertDontSee('Состав комплекта');
+        $page->set('data.price', '9500.00')
+            ->assertSee('9 500,00 ₽')
+            ->assertSee('На 500,00 ₽ выше')
+            ->assertSee('При действующем персональном предложении указанная цена товара или комплекта применяется без изменений независимо от региона, акций и иных ценовых правил.')
+            ->assertDontSee('Покупатель получит меньшую цену.');
+        $this->assertEquals(2000, $link->fresh()->price, 'Preview must not persist the edited price');
     }
 
     private function authenticate(): User

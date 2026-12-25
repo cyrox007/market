@@ -10,17 +10,25 @@
                 <dd class="font-semibold tabular-nums">{{ number_format($ordinary / 100, 2, ',', ' ') }} ₽</dd>
             </div>
             <div>
-                <dt class="text-gray-500 dark:text-gray-400">Цена товара по ссылке</dt>
+                <dt class="text-gray-500 dark:text-gray-400">Итоговая персональная цена</dt>
                 <dd class="font-semibold tabular-nums">{{ $entered === null ? '—' : number_format($entered / 100, 2, ',', ' ').' ₽' }}</dd>
             </div>
             <div>
-                <dt class="text-gray-500 dark:text-gray-400">Скидка относительно обычной стоимости</dt>
-                <dd class="font-semibold tabular-nums">{{ $discount === null ? '—' : number_format($discount / 100, 2, ',', ' ').' ₽' }}</dd>
+                <dt class="text-gray-500 dark:text-gray-400">Разница с обычной стоимостью</dt>
+                <dd class="font-semibold tabular-nums">
+                    @if ($difference === null)
+                        —
+                    @elseif ($difference === 0)
+                        Совпадает с обычной стоимостью
+                    @else
+                        На {{ number_format(abs($difference) / 100, 2, ',', ' ') }} ₽ {{ $difference > 0 ? 'выше' : 'ниже' }}
+                    @endif
+                </dd>
             </div>
         </dl>
         @if ($aboveOrdinary)
             <p class="mt-3 text-sm text-warning-700 dark:text-warning-400" role="status">
-                Цена по ссылке выше обычной стоимости. Покупатель получит меньшую цену.
+                Цена по ссылке выше обычной стоимости. Покупатель заплатит указанную персональную цену при действующей ссылке.
             </p>
         @endif
         @if ($isBundle)
@@ -38,7 +46,7 @@
             </div>
         @endif
         <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
-            Обычная стоимость для гостя без выбранного города и закрытой ссылки; публичные акции учтены. При оформлении учитываются актуальный регион и условия покупки, доставка и дополнительные услуги рассчитываются отдельно.
+            Справочная обычная стоимость для гостя без выбранного города и закрытой ссылки; публичные акции учтены. При действующем персональном предложении указанная цена товара или комплекта применяется без изменений независимо от региона, акций и иных ценовых правил. Доставка и дополнительные услуги рассчитываются отдельно.
         </p>
     @endif
 </x-filament::section>

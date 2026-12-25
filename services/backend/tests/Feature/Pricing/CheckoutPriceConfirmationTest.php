@@ -1,0 +1,156 @@
+<?php
+
+namespace Tests\Feature\Pricing;
+
+use App\Models\Inventory\Warehouse;
+use App\Models\Payment\PaymentMethod;
+use App\Models\Pricing\PrivatePriceLink;
+use App\Models\Product\Product;
+use App\Services\Order\CheckoutPriceIdentity;
+use App\Services\Product\CartFulfillment;
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Tests\TestCase;
+use Vanilo\Cart\Facades\Cart;
+
+final class CheckoutPriceConfirmationTest extends TestCase
+{
+    private function scenario(): array
+    {
+        Queue::fake();
+        Http::preventStrayRequests();
+        Http::fake(function ($request) {
+            $id = basename(parse_url($request->url(), PHP_URL_PATH));
+            $region = ['kind' => 'region', 'externalId' => 'checkout-test-region', 'name' => 'Тестовая область'];
+            if ($request->method() !== 'GET' || ! in_array($id, ['checkout-test-region', 'checkout-test-house'], true)) {
+                throw new \RuntimeException('Unexpected request in synthetic checkout test');
+            }
+            $target = $id === 'checkout-test-region' ? $region : ['kind' => 'building', 'externalId' => $id, 'name' => '1'];
+            return Http::response(['target' => $target, 'path' => [$region, ['kind' => 'locality', 'externalId' => 'test-city', 'name' => 'Тестовый город']], 'label' => 'Тестовый адрес']);
+        });
+        $product = Product::factory()->create(['name' => 'Synthetic item', 'price' => 1500, 'stock' => 10]);
+        $warehouse = Warehouse::create(['name' => 'Synthetic warehouse', 'is_active' => true]);
+        $stock = $warehouse->productStocks()->create(['product_id' => $product->id, 'quantity' => 10]);
+        $profile = $warehouse->deliveryProfiles()->create(['name' => 'Synthetic delivery', 'coverage_type' => 'locations', 'directory_territories' => [['region_id' => 'checkout-test-region']], 'base_price' => 3100, 'service_tariffs' => []]);
+        PaymentMethod::updateOrCreate(['code' => 'cash'], ['name' => 'Synthetic cash', 'gateway' => 'manual', 'is_active' => true, 'is_enabled' => true]);
+        $body = ['items' => [['product_id' => $product->id, 'quantity' => 1]], 'directory_external_id' => 'checkout-test-house', 'delivery_type' => 'delivery', 'warehouse_id' => $warehouse->id,
+            'payment_method' => 'cash', 'contact_name' => 'Тест', 'contact_phone' => '+79001234567', 'contact_email' => 'test@example.test', 'accept_offer' => true, 'accept_personal_data' => true];
+        return [$product, $warehouse, $stock, $profile, $body];
+    }
+
+    private function activate(Product $product): PrivatePriceLink
+    {
+        $offer = PrivatePriceLink::create(['name' => 'Synthetic private offer', 'product_id' => $product->id, 'price' => 1000, 'expires_at' => now()->addDay()]);
+        $this->postJson('/api/v1/private-offers/activate', ['token' => $offer->rotateToken()])->assertOk();
+        $this->withHeader('X-Private-Price-Context', (string) $offer->id);
+        return $offer;
+    }
+
+    private function atOrderTransaction(callable $change): object
+    {
+        $state = (object) ['armed' => true, 'hit' => false];
+        $depth = DB::transactionLevel();
+        app('events')->listen(TransactionBeginning::class, function (TransactionBeginning $event) use ($change, $state, $depth): void {
+            // Test outer transaction, checkout idempotency transaction, then the order savepoint.
+            if ($state->armed && $event->connection === DB::connection() && $event->connection->transactionLevel() === $depth + 2) {
+                $state->armed = false;
+                $state->hit = true;
+                $change();
+            }
+        });
+        return $state;
+    }
+
+    private function assertOrderNotCreated($stock): void
+    {
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('order_items', 0);
+        $this->assertDatabaseCount('checkout_attempts', 0);
+        $this->assertDatabaseCount('staff_notification_events', 0);
+        $this->assertEquals(0, $stock->fresh()->reserved_quantity);
+    }
+
+    public function test_line_identity_is_order_independent_but_detects_equal_total_reallocation_and_offer_expiry(): void
+    {
+        $identity = app(CheckoutPriceIdentity::class);
+        $one = ['product_id' => 1, 'quantity' => 2, 'price' => 100, 'cart_item_id' => 11, 'expired_offer' => false, 'pricing_snapshot' => ['private_offer_id' => 9, 'ordinary_price' => 500, 'calculated_at' => 'first']];
+        $two = ['product_id' => 2, 'quantity' => 1, 'price' => 300, 'cart_item_id' => 12, 'expired_offer' => false, 'pricing_snapshot' => []];
+        $original = $identity->signature([$one, $two]);
+        $this->assertSame($original, $identity->signature([$two, [...$one, 'pricing_snapshot' => ['calculated_at' => 'second', 'private_offer_id' => 9, 'ordinary_price' => 250]]]));
+        $reallocated = [[...$one, 'price' => 200], [...$two, 'price' => 100]];
+        $this->assertSame($identity->subtotal([$one, $two]), $identity->subtotal($reallocated));
+        $this->assertNotSame($original, $identity->signature($reallocated));
+        $this->assertNotSame($original, $identity->signature([[...$one, 'expired_offer' => true], $two]));
+        $this->assertNotSame($original, $identity->signature([[...$one, 'cart_item_id' => 13], $two]));
+    }
+
+    public function test_expired_offer_between_precheck_and_order_savepoint_is_409_for_direct_single_sku(): void
+    {
+        [$product, , $stock, , $body] = $this->scenario();
+        $offer = $this->activate($product);
+        $identity = app(CheckoutPriceIdentity::class);
+        $old = $identity->signature([['product_id' => $product->id, 'quantity' => 1, 'price' => 1000, 'pricing_snapshot' => ['private_offer_id' => $offer->id], 'expired_offer' => false]]);
+        $barrier = $this->atOrderTransaction(fn () => DB::table('private_price_links')->where('id', $offer->id)->update(['is_active' => false]));
+        $response = $this->withHeader('Idempotency-Key', 'r01-transaction-price-retry')->postJson('/api/v1/orders', $body + ['expected_subtotal' => 1000, 'expected_pricing_signature' => $old])
+            ->assertConflict()->assertJsonPath('code', 'price_changed')->assertJsonPath('subtotal', 1500);
+        $this->assertTrue($barrier->hit);
+        $this->assertNotSame($old, $response->json('pricing_signature'));
+        $this->assertOrderNotCreated($stock);
+        // The deterministic in-transaction edit was rolled back together with checkout.
+        $offer->update(['is_active' => false]);
+        $this->postJson('/api/v1/orders', $body + ['expected_subtotal' => 1500, 'expected_pricing_signature' => $response->json('pricing_signature')])
+            ->assertCreated()->assertJsonPath('order.subtotal', 1500);
+        $this->assertDatabaseCount('orders', 1);
+    }
+
+    public function test_bundle_price_change_in_transaction_rejects_order_and_returns_total(): void
+    {
+        [$root, $warehouse, $stock, , $body] = $this->scenario();
+        $root->update(['is_sellable_bundle' => true]);
+        $part = Product::factory()->create(['name' => 'Synthetic part', 'price' => 500, 'stock' => 10]);
+        $root->sellableBundleComponents()->attach($part->id, ['sort_order' => 1, 'quantity' => 1]);
+        $warehouse->productStocks()->create(['product_id' => $part->id, 'quantity' => 10]);
+        $offer = $this->activate($root);
+        $body['items'] = [['product_id' => $root->id, 'quantity' => 1], ['product_id' => $part->id, 'quantity' => 1]];
+        $body += ['bundle_id' => $root->id, 'bundle_quantity' => 1];
+        $barrier = $this->atOrderTransaction(fn () => DB::table('private_price_links')->where('id', $offer->id)->update(['price' => 1200]));
+        $this->postJson('/api/v1/orders', $body + ['expected_subtotal' => 1000])->assertConflict()->assertJsonPath('code', 'price_changed')->assertJsonPath('subtotal', 1200);
+        $this->assertTrue($barrier->hit);
+        $this->assertOrderNotCreated($stock);
+    }
+
+    public function test_cart_stale_signature_with_same_subtotal_and_changed_lines_is_409(): void
+    {
+        [$product, $warehouse, $stock, , $body] = $this->scenario();
+        $other = Product::factory()->create(['price' => 2500, 'stock' => 10]);
+        $warehouse->productStocks()->create(['product_id' => $other->id, 'quantity' => 10]);
+        $this->postJson('/api/v1/cart', ['product_id' => $product->id, 'quantity' => 1])->assertCreated();
+        $this->postJson('/api/v1/cart', ['product_id' => $other->id, 'quantity' => 1])->assertCreated();
+        $old = app(CheckoutPriceIdentity::class)->signature(app(CartFulfillment::class)->pricedItems(Cart::getItems(), null));
+        $product->update(['price' => 1600]);
+        $other->update(['price' => 2400]);
+        unset($body['items']);
+        $response = $this->postJson('/api/v1/orders', $body + ['expected_subtotal' => 4000, 'expected_pricing_signature' => $old])->assertConflict()
+            ->assertJsonPath('code', 'price_changed')->assertJsonPath('subtotal', 4000);
+        $this->assertNotSame($old, $response->json('pricing_signature'));
+        $this->assertOrderNotCreated($stock);
+        $this->assertDatabaseCount('cart_items', 2);
+    }
+
+    public function test_fulfillment_cost_is_confirmed_and_changed_profile_in_transaction_is_409(): void
+    {
+        [, , $stock, $profile, $body] = $this->scenario();
+        $profile->update(['base_price' => 3500]);
+        $this->postJson('/api/v1/orders', $body + ['expected_subtotal' => 1500, 'expected_fulfillment_cost' => 3100])->assertConflict()
+            ->assertJsonPath('code', 'price_changed')->assertJsonPath('subtotal', 1500)->assertJsonPath('fulfillment_cost', 3500);
+        $this->assertOrderNotCreated($stock);
+        $barrier = $this->atOrderTransaction(fn () => DB::table('warehouse_delivery_profiles')->where('id', $profile->id)->update(['base_price' => 4000]));
+        $response = $this->postJson('/api/v1/orders', $body + ['expected_subtotal' => 1500, 'expected_fulfillment_cost' => 3500])->assertConflict()
+            ->assertJsonPath('code', 'price_changed')->assertJsonPath('subtotal', 1500);
+        $this->assertTrue($barrier->hit);
+        $response->assertJsonMissingPath('fulfillment_cost');
+        $this->assertOrderNotCreated($stock);
+    }
+}

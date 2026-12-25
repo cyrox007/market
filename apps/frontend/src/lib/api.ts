@@ -331,12 +331,13 @@ export const api = {
     count: () => fetchAPI<{ count: number }>('/cart/count'),
   },
   orders: {
-    prepare: (product_id: number, quantity: number, region_id?: number, privateOffer?: string | null) => fetchAPI<{ items: Array<{ product_id: number; quantity: number }>; subtotal: number; colors?: ProductColorRow[] }>('/orders/one-click', { method: 'POST', body: JSON.stringify({ product_id, quantity, region_id }) }, privateOffer),
+    prepare: (product_id: number, quantity: number, region_id?: number, privateOffer?: string | null) => fetchAPI<{ items: Array<{ product_id: number; quantity: number }>; subtotal: number; unit_price?: number; pricing_signature?: string; colors?: ProductColorRow[] }>('/orders/one-click', { method: 'POST', body: JSON.stringify({ product_id, quantity, region_id }) }, privateOffer),
     prepareBundle: (bundle_id: number, primary_sku_id: number, quantity: number, region_id?: number, privateOffer?: string | null) => fetchAPI<{
       items: Array<{ product_id: number; quantity: number }>;
       subtotal: number;
       colors?: ProductColorRow[];
       priced_components: BundlePricedComponent[];
+      pricing_signature?: string;
     }>('/orders/one-click', { method: 'POST', body: JSON.stringify({ bundle_id, primary_sku_id, quantity, region_id }) }, privateOffer),
     list: () => fetchAPI<{ data: Order[] }>('/orders'),
     summary: () => fetchAPI<OrderSummary>('/orders/summary'),
@@ -1228,6 +1229,7 @@ export interface CartItem {
 }
 
 export interface Cart {
+  pricing_signature?: string | null;
   old_subtotal?: number;
   discount_total?: number;
   items: CartItem[];
@@ -1522,7 +1524,7 @@ export interface WarehouseOption {
   };
 }
 export interface BundlePricedComponent { colors?: ProductColorRow[]; product_id: number; name: string; sku: string; quantity: number; unit_price: number; total: number; price_allocations?: Array<{ quantity: number; unit_price: number }> }
-export interface WarehouseQuote { available: boolean; subtotal: number; selected: WarehouseOption | null; options: WarehouseOption[]; reason_code?: 'address_point_unknown' | null; priced_components?: BundlePricedComponent[] }
+export interface WarehouseQuote { available: boolean; subtotal: number; selected: WarehouseOption | null; options: WarehouseOption[]; reason_code?: 'address_point_unknown' | null; priced_components?: BundlePricedComponent[]; pricing_signature?: string; priced_cart_items?: Array<{ id: number; quantity: number; price: number; total: number }> }
 
 export interface OrderItem {
   id: number;
