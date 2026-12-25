@@ -1,4 +1,4 @@
-name: Support behavior MySQL 5.7 compatibility
+name: Support behavior MySQL 5.7 (explicit timestamp defaults)
 
 on:
   pull_request:
@@ -35,24 +35,12 @@ jobs:
   f02-mysql57:
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    services:
-      mysql:
-        image: mysql:5.7.44
-        env:
-          MYSQL_ROOT_PASSWORD: audit_test_root
-          MYSQL_DATABASE: activity_audit_ci
-          MYSQL_USER: audit_test
-          MYSQL_PASSWORD: audit_test
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
-          --health-interval=10s --health-timeout=5s --health-retries=12
     defaults:
       run:
         working-directory: services/backend
     env:
       APP_ENV: testing
+      MYSQL57_CONTAINER: support-f02-mysql57-${{ github.run_id }}-${{ github.run_attempt }}
       DB_CONNECTION: mysql
       DB_HOST: 127.0.0.1
       DB_PORT: 3306
@@ -67,6 +55,23 @@ jobs:
       ADDRESS_DIRECTORY_BASE_URL: http://127.0.0.1:9
     steps:
       - uses: actions/checkout@v4
+      # Docker service options cannot pass mysqld arguments. Use a single private synthetic container instead.
+      # Modern timestamp semantics are an explicit prerequisite, not a workaround applied to any live server.
+      - name: Start isolated MySQL 5.7.44 with explicit timestamp defaults
+        run: |
+          docker run -d --name "$MYSQL57_CONTAINER" \
+            -e MYSQL_ROOT_PASSWORD=audit_test_root -e MYSQL_DATABASE=activity_audit_ci \
+            -e MYSQL_USER=audit_test -e MYSQL_PASSWORD=audit_test \
+            -p 127.0.0.1:3306:3306 \
+            --health-cmd='mysqladmin ping -h 127.0.0.1 --silent' \
+            --health-interval=2s --health-timeout=5s --health-retries=60 \
+            mysql:5.7.44 --explicit-defaults-for-timestamp=ON >/dev/null
+          for i in {1..60}; do
+            if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$MYSQL57_CONTAINER")" = healthy ]]; then exit 0; fi
+            sleep 2
+          done
+          echo 'Isolated MySQL 5.7 service did not become ready' >&2
+          exit 1
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -74,11 +79,31 @@ jobs:
           coverage: none
       - run: composer install --no-interaction --prefer-dist --no-progress
       - run: cp .env.example .env && php artisan key:generate
-      - name: Verify isolated MySQL 5.7.44 and real schema
+      - name: Verify isolated MySQL 5.7.44 prerequisite and real schema
         run: |
-          test "$APP_ENV" = testing && test "$DB_HOST" = 127.0.0.1 && test "$DB_DATABASE" = activity_audit_ci
-          php -r '$pdo=new PDO("mysql:host=127.0.0.1;dbname=activity_audit_ci",getenv("DB_USERNAME"),getenv("DB_PASSWORD")); $version=$pdo->query("SELECT VERSION()")->fetchColumn(); echo $version, PHP_EOL; if (!str_starts_with($version,"5.7.44")) exit(1);'
+          if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != activity_audit_ci ]]; then exit 1; fi
+          read_mode() {
+            php -r 'require "vendor/autoload.php"; $app=require "bootstrap/app.php"; $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap(); $r=Illuminate\Support\Facades\DB::selectOne("SELECT VERSION() AS version, @@SESSION.explicit_defaults_for_timestamp AS explicit_defaults, @@SESSION.sql_mode AS sql_mode"); if (!str_starts_with($r->version,"5.7.44") || (int)$r->explicit_defaults!==1 || !preg_match("/(^|,)STRICT_(ALL|TRANS)_TABLES(,|$)/",$r->sql_mode)) exit(1); echo $r->sql_mode;'
+          }
+          mode_before=$(read_mode)
+          echo "MySQL 5.7.44 with explicit_defaults_for_timestamp=ON and strict SQL mode: $mode_before"
           php artisan migrate:fresh --force
+          test "$mode_before" = "$(read_mode)"
+          php <<'PHP'
+          <?php
+          require 'vendor/autoload.php';
+          $app=require 'bootstrap/app.php';
+          $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+          $keys=['support_conversations.last_message_at','support_training_samples.trained_at','support_behavior_observations.expires_at'];
+          foreach ($keys as $key) {
+              [$table,$column]=explode('.',$key);
+              $row=Illuminate\Support\Facades\DB::selectOne('SELECT DATA_TYPE AS field_type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS field_default, EXTRA AS extra FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?',[$table,$column]);
+              if (!$row || $row->field_type!=='timestamp' || $row->nullable!=='NO' || $row->field_default!==null || str_contains(strtolower($row->extra),'on update')) {
+                  fwrite(STDERR,"Invalid required timestamp schema: $key\n"); exit(1);
+              }
+              echo "PASS $key TIMESTAMP NOT NULL no default/auto-update\n";
+          }
+          PHP
       - name: F02 feature and independent transaction worker
         run: |
           vendor/bin/phpunit tests/Feature/Services/SupportBehaviorObservationTest.php
@@ -102,3 +127,6 @@ jobs:
             exit 1
           fi
           grep -Fxq CUSTOMER_SUPPORT_F02_HTTP_PASS /tmp/support-f02-mysql57-result.log
+      - name: Stop only isolated MySQL 5.7 test container
+        if: always()
+        run: docker rm -f "$MYSQL57_CONTAINER" >/dev/null 2>&1 || true
