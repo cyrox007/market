@@ -1151,18 +1151,43 @@ export interface Article {
 }
 
 /** `GET /contact` — настройки «Контакты» из админки; поля, которые не заполнены, — пустые массивы и null */
+export interface PublicOrganization {
+  full_name: string | null;
+  short_name: string | null;
+  inn: string | null;
+  kpp: string | null;
+  ogrn: string | null;
+  okpo: string | null;
+  legal_address: string | null;
+  factual_address: string | null;
+  postal_address: string | null;
+  director: string | null;
+}
+
 export interface ContactInfo {
+  organization?: PublicOrganization;
+  primary_phone?: string | null;
+  primary_phone_e164?: string | null;
+  primary_email?: string | null;
+  phones_configured?: boolean;
+  emails_configured?: boolean;
+  working_hours_configured?: boolean;
   home_meta_title?: string | null;
   company_name: string | null;
   address: string | null;
-  phones: { phone?: string | null }[];
-  emails: { email?: string | null }[];
+  phones: { phone?: string | null; label?: string | null; purpose?: string | null; is_primary?: boolean }[];
+  emails: { email?: string | null; label?: string | null; purpose?: string | null; is_primary?: boolean }[];
   social_networks: { name?: string | null; url?: string | null }[];
   map_embed: string | null;
   working_hours: { day?: string | null; hours?: string | null }[];
 }
 
 export interface Store {
+  email?: string | null;
+  opening_hours?: { day: number; is_closed: boolean; intervals: { opens: string; closes: string }[] }[] | null;
+  timezone?: string | null;
+  has_own_stock?: boolean;
+  pickup_enabled?: boolean;
   id: number;
   name: string;
   slug: string;

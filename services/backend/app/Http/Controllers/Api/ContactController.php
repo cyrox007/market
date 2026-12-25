@@ -15,7 +15,7 @@ class ContactController extends Controller
 
         return response()->json([
             'contact' => new ContactResource($settings),
-        ]);
+        ])->header('Cache-Control', 'no-store');
     }
 }
 

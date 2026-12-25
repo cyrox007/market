@@ -10,6 +10,8 @@ import { useRoomTree } from '../../../hooks/useRoomTree';
 import { useCounters } from '../../../hooks/useCounters';
 import ProfileMenu, { type AccountMenuLevel } from './menu/ProfileMenu';
 import { useRegion } from '../../../hooks/useRegion';
+import { usePublicContact } from '../../../hooks/usePublicContact';
+import { resolvePublicContact } from '../../../lib/public-contact';
 import type { Category } from '../../../lib/api';
 import type { AuthMode } from '../../auth/AuthSheet';
 
@@ -31,6 +33,8 @@ export default function HeaderConnected({ onAuth, accountLevel, onAccountLevel, 
   const { rooms } = useRoomTree();
   const { cartCount, wishlistCount, compareCount } = useCounters();
   const { locality } = useRegion();
+  const { contact } = usePublicContact();
+  const publicContact = resolvePublicContact(contact);
   const [isCityModalOpen, setCityModalOpen] = useState(false);
 
   const categoryBar = useMemo<HeaderCategory[]>(
@@ -49,6 +53,9 @@ export default function HeaderConnected({ onAuth, accountLevel, onAccountLevel, 
   return (
     <>
       <Header
+        phone={publicContact.phone}
+        phoneHref={publicContact.phoneHref}
+        schedule={publicContact.hours.join(' · ') || null}
         city={locality?.name ?? 'Выберите город'}
         onCityClick={() => { onAccountLevel?.(null); setCityModalOpen(true); }}
         categories={categoryBar}

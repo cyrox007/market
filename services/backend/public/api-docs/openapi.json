@@ -1533,13 +1533,61 @@
           "phones": {
             "type": "array",
             "items": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "phone": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "label": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "purpose": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "is_primary": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              ]
             }
           },
           "emails": {
             "type": "array",
             "items": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "email": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "label": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "purpose": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "is_primary": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              ]
             }
           },
           "social_networks": {
@@ -1553,9 +1601,85 @@
             "nullable": true
           },
           "working_hours": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "hours": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          },
+          "home_meta_title": {
             "type": "string",
             "nullable": true
-          }
+          },
+          "organization": {
+            "type": "object",
+            "properties": {
+              "full_name": {
+                "type": "string",
+                "nullable": true
+              },
+              "short_name": {
+                "type": "string",
+                "nullable": true
+              },
+              "inn": {
+                "type": "string",
+                "nullable": true
+              },
+              "kpp": {
+                "type": "string",
+                "nullable": true
+              },
+              "ogrn": {
+                "type": "string",
+                "nullable": true
+              },
+              "okpo": {
+                "type": "string",
+                "nullable": true
+              },
+              "legal_address": {
+                "type": "string",
+                "nullable": true
+              },
+              "factual_address": {
+                "type": "string",
+                "nullable": true
+              },
+              "postal_address": {
+                "type": "string",
+                "nullable": true
+              },
+              "director": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          },
+          "primary_phone": {
+            "type": "string",
+            "nullable": true
+          },
+          "primary_phone_e164": {
+            "type": "string",
+            "nullable": true
+          },
+          "primary_email": {
+            "type": "string",
+            "nullable": true
+          },
+          "phones_configured": {"type": "boolean"},
+          "emails_configured": {"type": "boolean"},
+          "working_hours_configured": {"type": "boolean"}
         }
       },
       "CartItem": {

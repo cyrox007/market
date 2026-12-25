@@ -6,6 +6,8 @@ use App\Models\Settings\ContactSettings;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Toggle;
 use Filament\Forms\Concerns\InteractsWithForms;
 use Filament\Forms\Contracts\HasForms;
 use Filament\Schemas\Components\Section;
@@ -15,6 +17,9 @@ use Filament\Actions\Action;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Arr;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 use UnitEnum;
 
 class ContactSettingsPage extends Page implements HasForms
@@ -33,9 +38,29 @@ class ContactSettingsPage extends Page implements HasForms
 
     public ?array $data = [];
 
+    #[Locked]
+    public string $loadedHash = '';
+
+    private function canEditOrganization(): bool
+    {
+        return auth()->user()?->hasAnyRole(['super_admin','admin']) ?? false;
+    }
+
+    private function snapshot(ContactSettings $settings): string
+    {
+        return hash('sha256',json_encode($settings->getRawOriginal(),JSON_THROW_ON_ERROR));
+    }
+
+    private function formRows(array $rows,string $key): array
+    {
+        return array_values(array_map(fn($row)=>is_string($row)?[$key=>$row]:(is_array($row)?$row:[]),$rows));
+    }
+
     public function mount(): void
     {
-        $settings = ContactSettings::getInstance();
+        abort_unless(auth()->user()?->isStaff(),403);
+        $settings = ContactSettings::getInstance()->refresh();
+        $this->loadedHash=$this->snapshot($settings);
 
         $phones = $settings->phones ?? [];
         $emails = $settings->emails ?? [];
@@ -55,8 +80,8 @@ class ContactSettingsPage extends Page implements HasForms
             $workingHours = [];
         }
 
-        $phones = array_values($phones);
-        $emails = array_values($emails);
+        $phones = $this->formRows($phones,'phone');
+        $emails = $this->formRows($emails,'email');
         $socialNetworks = array_values($socialNetworks);
         $workingHours = array_values($workingHours);
 
@@ -69,6 +94,7 @@ class ContactSettingsPage extends Page implements HasForms
             'social_networks' => $socialNetworks,
             'map_embed' => $settings->map_embed ?? null,
             'working_hours' => $workingHours,
+            ...($this->canEditOrganization() ? Arr::only($settings->getAttributes(),ContactSettings::ORGANIZATION_FIELDS) : []),
         ]);
     }
 
@@ -85,6 +111,30 @@ class ContactSettingsPage extends Page implements HasForms
                             ->label(__('filament/admin_sv/contact_settings_page.адрес'))
                             ->rows(3),
                     ])->columns(1),
+                Section::make('Организация')
+                    ->description('Юридические реквизиты продавца. Не изменяют ранее опубликованные редакции документов.')
+                    ->visible(fn()=> $this->canEditOrganization())
+                    ->schema([
+                        TextInput::make('organization_full_name')->label('Полное наименование')->maxLength(255),
+                        TextInput::make('organization_short_name')->label('Краткое наименование')->maxLength(255),
+                        TextInput::make('organization_inn')->label('ИНН организации')->maxLength(10)->rule('regex:/^\d{10}$/D'),
+                        TextInput::make('organization_kpp')->label('КПП')->maxLength(9)->rule('regex:/^\d{4}[0-9A-Z]{2}\d{3}$/D'),
+                        TextInput::make('organization_ogrn')->label('ОГРН')->maxLength(13)->rule('regex:/^\d{13}$/D'),
+                        TextInput::make('organization_okpo')->label('ОКПО')->maxLength(8)->rule('regex:/^\d{8}$/D'),
+                        Textarea::make('organization_legal_address')->label('Юридический адрес')->maxLength(500)->rows(2),
+                        Textarea::make('organization_factual_address')->label('Фактический адрес')->maxLength(500)->rows(2),
+                        Textarea::make('organization_postal_address')->label('Почтовый адрес')->maxLength(500)->rows(2),
+                        TextInput::make('organization_director')->label('Руководитель')->maxLength(255),
+                    ])->columns(2),
+                Section::make('Банковские реквизиты')
+                    ->description('Сведения организации, не параметры подключения эквайринга. Не публикуются новым API.')
+                    ->visible(fn()=> $this->canEditOrganization())
+                    ->schema([
+                        TextInput::make('organization_bank_name')->label('Наименование банка')->maxLength(255),
+                        TextInput::make('organization_bank_bik')->label('БИК')->maxLength(9)->rule('regex:/^\d{9}$/D'),
+                        TextInput::make('organization_bank_account')->label('Расчётный счёт')->maxLength(20)->rule('regex:/^\d{20}$/D'),
+                        TextInput::make('organization_bank_correspondent_account')->label('Корреспондентский счёт')->maxLength(20)->rule('regex:/^\d{20}$/D'),
+                    ])->columns(2),
                 Section::make('SEO главной страницы')
                     ->schema([
                         TextInput::make('home_meta_title')
@@ -100,7 +150,8 @@ class ContactSettingsPage extends Page implements HasForms
                                 TextInput::make('phone')
                                     ->label(__('filament/admin_sv/contact_settings_page.телефон'))
                                     ->maxLength(255),
-                            ])
+                                ...$this->contactMetadataFields(),
+                            ])->columns(2)
                             ->reorderable(false)
                             ->defaultItems(0)
                             ->itemLabel(fn(array $state): ?string => $state['phone'] ?? null),
@@ -111,7 +162,8 @@ class ContactSettingsPage extends Page implements HasForms
                                     ->label(__('filament/admin_sv/contact_settings_page.email'))
                                     ->email()
                                     ->maxLength(255),
-                            ])
+                                ...$this->contactMetadataFields(),
+                            ])->columns(2)
                             ->reorderable(false)
                             ->defaultItems(0)
                             ->itemLabel(fn(array $state): ?string => $state['email'] ?? null),
@@ -158,47 +210,115 @@ class ContactSettingsPage extends Page implements HasForms
             ->statePath('data');
     }
 
+    private function contactMetadataFields(): array
+    {
+        return [
+            TextInput::make('label')->label('Подпись')->maxLength(100)->visible(fn()=> $this->canEditOrganization()),
+            Select::make('purpose')->label('Назначение')->options(ContactSettings::CONTACT_PURPOSES)->visible(fn()=> $this->canEditOrganization()),
+            Toggle::make('is_primary')->label('Основной контакт')->visible(fn()=> $this->canEditOrganization()),
+        ];
+    }
+
     public function save(): void
     {
+        abort_unless(auth()->user()?->isStaff(),403);
         try {
-            $data = $this->form->getState();
-            $data = $this->normalizeRepeaterData($data);
-
-            DB::transaction(function () use ($data) {
-                $settings = ContactSettings::getInstance();
+            $data=$this->form->getState();
+            DB::transaction(function () use ($data): void {
+                $settings=ContactSettings::query()->lockForUpdate()->findOrFail(1);
+                $actor=auth()->user()?->fresh();
+                abort_unless($actor?->isStaff(),403);
+                if (! hash_equals($this->loadedHash,$this->snapshot($settings))) {
+                    throw ValidationException::withMessages(['data'=>'Настройки изменились. Обновите страницу.']);
+                }
+                $admin=$actor->hasAnyRole(['super_admin','admin']);
+                $allowed=['company_name','home_meta_title','address','phones','emails','social_networks','map_embed','working_hours'];
+                if ($admin) { $allowed=[...$allowed,...ContactSettings::ORGANIZATION_FIELDS]; }
+                $data=Arr::only($data,$allowed);
+                if ($admin) { $this->validateOrganization($data); }
+                $data=$this->normalizeRepeaterData($data,$settings,$admin);
                 $settings->update($data);
             });
 
             \Filament\Notifications\Notification::make()
-                ->title(__('filament/admin_sv/contact_settings_page.настройкисохранены'))
-                ->success()
-                ->send();
-
+                ->title(__('filament/admin_sv/contact_settings_page.настройкисохранены'))->success()->send();
             $this->mount();
-        } catch (\Throwable $e) {
+        } catch (ValidationException $e) { throw $e; }
+        catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) { throw $e; }
+        catch (\Throwable) {
             \Filament\Notifications\Notification::make()
-                ->title(__('filament/admin_sv/contact_settings_page.ошибкасохранения'))
-                ->body($e->getMessage())
-                ->danger()
-                ->send();
+                ->title(__('filament/admin_sv/contact_settings_page.ошибкасохранения'))->danger()->send();
         }
     }
 
-    protected function normalizeRepeaterData(array $data): array
+    private function validateOrganization(array $data): void
     {
-        $repeaterFields = ['phones', 'emails', 'social_networks', 'working_hours'];
-
-        foreach ($repeaterFields as $field) {
-            if (!isset($data[$field]) || !is_array($data[$field])) {
-                $data[$field] = [];
-                continue;
+        $inn=$data['organization_inn']??null;
+        if (is_string($inn)&&$inn!=='') {
+            $weights=[2,4,10,3,5,9,4,6,8]; $sum=0;
+            foreach ($weights as $i=>$weight) { $sum+=(int)($inn[$i]??0)*$weight; }
+            if (!preg_match('/^\d{10}$/D',$inn)||$sum%11%10!==(int)substr($inn,-1)) {
+                throw ValidationException::withMessages(['data.organization_inn'=>'Проверьте контрольную цифру ИНН.']);
             }
-
-            $data[$field] = array_values(array_filter($data[$field], function ($item) {
-                return is_array($item) && !empty(array_filter($item, fn($value) => $value !== null && $value !== ''));
-            }));
         }
+        $ogrn=$data['organization_ogrn']??null;
+        if (is_string($ogrn)&&$ogrn!==''&&(!preg_match('/^\d{13}$/D',$ogrn)||((int)substr($ogrn,0,12))%11%10!==(int)substr($ogrn,-1))) {
+            throw ValidationException::withMessages(['data.organization_ogrn'=>'Проверьте контрольную цифру ОГРН.']);
+        }
+    }
 
+    private function normalizeRepeaterData(array $data,ContactSettings $settings,bool $admin): array
+    {
+        foreach (['phones'=>'phone','emails'=>'email'] as $field=>$key) {
+            if (! array_key_exists($field,$data)) { continue; }
+            $old=$settings->{$field}??[];
+            $rows=[]; $countPrimary=0;
+            foreach (array_values($data[$field]??[]) as $index=>$item) {
+                if (! is_array($item)) { continue; }
+                $raw=$item[$key]??null;
+                $value=is_string($raw)?trim($raw):'';
+                if ($value==='') {
+                    if ($admin && (filled($item['label']??null)||filled($item['purpose']??null)||($item['is_primary']??false))) {
+                        throw ValidationException::withMessages(["data.$field"=>'Укажите контакт для его назначения.']);
+                    }
+                    continue;
+                }
+                // Match unchanged legacy entries by value; preserve extra stored metadata without taking arbitrary form keys.
+                $previous=null;
+                foreach ($old as $i=>$row) {
+                    $oldValue=is_array($row)?($row[$key]??null):$row;
+                    if (is_string($oldValue)&&trim($oldValue)===$value) { $previous=$row; unset($old[$i]); break; }
+                }
+                if (! ContactSettings::validContact($key,$value) && $previous===null) {
+                    throw ValidationException::withMessages(["data.$field"=>'Укажите корректный контакт.']);
+                }
+                $next=is_array($previous)?$previous:[$key=>$value];
+                $next[$key]=$value;
+                if ($admin) {
+                    $label=trim((string)($item['label']??'')); $purpose=$item['purpose']??null; $primary=($item['is_primary']??false)===true;
+                    if ($purpose!==null && $purpose!=='' && ! isset(ContactSettings::CONTACT_PURPOSES[$purpose])) {
+                        throw ValidationException::withMessages(["data.$field"=>'Выберите допустимое назначение.']);
+                    }
+                    foreach (['label'=>$label,'purpose'=>$purpose,'is_primary'=>$primary] as $meta=>$metaValue) {
+                        if ($metaValue===null||$metaValue===''||$metaValue===false) { unset($next[$meta]); }
+                        else { $next[$meta]=$metaValue; }
+                    }
+                }
+                if (($next['is_primary']??false)===true && ++$countPrimary>1) {
+                    throw ValidationException::withMessages(["data.$field"=>'Можно выбрать только один основной контакт.']);
+                }
+                if (($next['is_primary']??false)===true && ! ContactSettings::validContact($key,$value)) {
+                    throw ValidationException::withMessages(["data.$field"=>'Основной контакт должен быть корректным.']);
+                }
+                $rows[]=is_string($previous)&&count($next)===1?$previous:$next;
+            }
+            $data[$field]=$rows===[]&&$settings->{$field}===null?null:$rows;
+        }
+        foreach (['social_networks','working_hours'] as $field) {
+            if (! array_key_exists($field,$data)) { continue; }
+            $rows=array_values(array_filter($data[$field]??[],fn($item)=>is_array($item)&&!empty(array_filter($item,fn($value)=>$value!==null&&$value!==''))));
+            $data[$field]=$rows===[]&&$settings->{$field}===null?null:$rows;
+        }
         return $data;
     }
 
