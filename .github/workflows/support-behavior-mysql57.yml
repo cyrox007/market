@@ -112,6 +112,7 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/Services/SupportBehaviorObservationTest.php
           vendor/bin/phpunit tests/Feature/Services/SupportTrainingDatasetTest.php
+          vendor/bin/phpunit tests/Feature/Services/SupportSyntheticExperimentTest.php
           php artisan migrate:fresh --force
           set -o pipefail
           php tests/Manual/CustomerSupportMysqlRace.php --f02-only | tee /tmp/support-f02-mysql57-worker.log

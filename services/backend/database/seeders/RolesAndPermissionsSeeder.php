@@ -68,6 +68,10 @@ class RolesAndPermissionsSeeder extends Seeder
             Permission::firstOrCreate(['name' => $action.' support_conversations', 'guard_name' => 'web']);
         }
 
+        foreach (['train support_experiments','switch support_experiments'] as $permission) {
+            Permission::firstOrCreate(['name'=>$permission,'guard_name'=>'web']);
+        }
+
         // Создаем роли
         $superAdmin = Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
         $admin = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);

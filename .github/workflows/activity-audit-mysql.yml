@@ -118,6 +118,7 @@ jobs:
           vendor/bin/phpunit tests/Feature/Services/SupportModerationRoutingTest.php
           vendor/bin/phpunit tests/Feature/Services/SupportBehaviorObservationTest.php
           vendor/bin/phpunit tests/Feature/Services/SupportTrainingDatasetTest.php
+          vendor/bin/phpunit tests/Feature/Services/SupportSyntheticExperimentTest.php
           vendor/bin/phpunit tests/Feature/Services/GuestMarketingConsentTest.php
           vendor/bin/phpunit tests/Feature/Services/ExtendedCustomerOrderFactsTest.php
           vendor/bin/phpunit tests/Feature/Services/LegacyRaiffeisenRefundEvidenceTest.php
