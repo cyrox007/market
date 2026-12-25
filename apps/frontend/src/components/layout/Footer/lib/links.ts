@@ -39,7 +39,6 @@ export const FOOTER_COLUMNS: FooterColumn[] = [
       { label: 'Документы', to: '/documents' },
       { label: 'Публичная оферта', to: '/oferta' },
       { label: 'Политика конфиденциальности', to: '/privacy' },
-      { label: 'Согласие на обработку данных', to: '/consent' },
       { label: 'Обработка cookie-файлов', to: '/cookies' },
     ],
   },

@@ -18,6 +18,7 @@ import { applyProductJsonLd, applySeoToHead } from '../src/lib/seo-head';
 import { hasAuthSession as requestHasAuthSession } from '../src/lib/ssr-session-cookies';
 import { PRODUCT_CORE_PARAMS, toProductDetailSearch } from '../src/lib/product-list-search';
 import { SEARCH_SEO } from '../src/pages/search/seo';
+import { infoPageSeo } from '../src/lib/info-page-seo';
 
 const isNotFound = (reason: unknown) => (reason as { status?: number } | null)?.status === 404;
 
@@ -147,6 +148,9 @@ export async function createServer() {
     try {
       // Создаем SSR контекст с данными пользователя и счетчиков
       const ssrContext: SSRContext = { privateOfferContext: originalRequest.searchParams.get('offer') };
+      const infoSeo=infoPageSeo(new URL(url,'http://ssr.local').pathname);
+      if (infoSeo) ssrContext.seo=infoSeo;
+      if (infoSeo?.robots?.startsWith('noindex') && !privateOffer) res.setHeader('X-Robots-Tag', 'noindex, follow');
 
       let sharedData: Promise<void> | undefined;
       let pageStart: number | undefined;
