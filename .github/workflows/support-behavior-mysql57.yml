@@ -8,6 +8,8 @@ on:
       - 'services/backend/app/Models/SupportBehaviorObservation.php'
       - 'services/backend/config/support_chat.php'
       - 'services/backend/database/migrations/2026_12_25_080000_create_support_behavior_observations.php'
+      - 'services/backend/database/migrations/2026_12_25_090000_create_support_dataset_samples.php'
+      - 'services/backend/tests/Feature/Services/SupportTrainingDatasetTest.php'
       - 'services/backend/tests/Feature/Services/SupportBehaviorObservationTest.php'
       - 'services/backend/tests/Manual/CustomerSupportMysqlRace.php'
       - 'services/backend/tests/Manual/CustomerSupportHttpRouter.php'
@@ -21,6 +23,8 @@ on:
       - 'services/backend/app/Models/SupportBehaviorObservation.php'
       - 'services/backend/config/support_chat.php'
       - 'services/backend/database/migrations/2026_12_25_080000_create_support_behavior_observations.php'
+      - 'services/backend/database/migrations/2026_12_25_090000_create_support_dataset_samples.php'
+      - 'services/backend/tests/Feature/Services/SupportTrainingDatasetTest.php'
       - 'services/backend/tests/Feature/Services/SupportBehaviorObservationTest.php'
       - 'services/backend/tests/Manual/CustomerSupportMysqlRace.php'
       - 'services/backend/tests/Manual/CustomerSupportHttpRouter.php'
@@ -94,7 +98,7 @@ jobs:
           require 'vendor/autoload.php';
           $app=require 'bootstrap/app.php';
           $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-          $keys=['support_conversations.last_message_at','support_training_samples.trained_at','support_behavior_observations.expires_at'];
+          $keys=['support_conversations.last_message_at','support_training_samples.trained_at','support_behavior_observations.expires_at','support_dataset_samples.expires_at'];
           foreach ($keys as $key) {
               [$table,$column]=explode('.',$key);
               $row=Illuminate\Support\Facades\DB::selectOne('SELECT DATA_TYPE AS field_type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS field_default, EXTRA AS extra FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?',[$table,$column]);
@@ -104,9 +108,10 @@ jobs:
               echo "PASS $key TIMESTAMP NOT NULL no default/auto-update\n";
           }
           PHP
-      - name: F02 feature and independent transaction worker
+      - name: F02/F03 feature and independent F02 transaction worker
         run: |
           vendor/bin/phpunit tests/Feature/Services/SupportBehaviorObservationTest.php
+          vendor/bin/phpunit tests/Feature/Services/SupportTrainingDatasetTest.php
           php artisan migrate:fresh --force
           set -o pipefail
           php tests/Manual/CustomerSupportMysqlRace.php --f02-only | tee /tmp/support-f02-mysql57-worker.log

@@ -63,5 +63,6 @@ final class SupportConversation extends Model
         if ($owner !== null) { return $q->where('owner_id', $owner); }
         return $guest !== null ? $q->whereNull('owner_id')->where('guest_digest', $guest) : $q->whereRaw('1 = 0');
     }
+    public function datasetSample(): \Illuminate\Database\Eloquent\Relations\HasOne { return $this->hasOne(SupportDatasetSample::class, 'conversation_id'); }
     public function trainingSample(): \Illuminate\Database\Eloquent\Relations\HasOne { return $this->hasOne(SupportTrainingSample::class, 'conversation_id'); }
 }

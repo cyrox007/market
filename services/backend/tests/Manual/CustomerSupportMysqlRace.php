@@ -57,6 +57,14 @@ if (isset($argv[1]) && ! $f02Only) {
         $timeouts=DB::selectOne('SELECT @@SESSION.innodb_lock_wait_timeout AS row_wait, @@SESSION.lock_wait_timeout AS metadata_wait');
         if ((int)$timeouts->row_wait!==7 || (int)$timeouts->metadata_wait!==9 || microtime(true)-$start>4) { throw new RuntimeException('worker timeout/restoration'); }
         echo 'bounded';
+    } elseif (in_array($phase, ['dataset-label','dataset-correct'], true)) {
+        config(['support_chat.dataset_labeling_enabled'=>true]);
+        $row = SupportConversation::findOrFail((int)$subject);
+        try {
+            app(\App\Services\SupportChat\TrainingDataset::class)->label($row->id, User::findOrFail((int)$actor),
+                $nonce, 'ordinary', 'reviewed_context', $phase === 'dataset-label' ? 0 : 1, $row->last_customer_id);
+            echo 'labeled';
+        } catch (ValidationException) { echo 'stale'; }
     } elseif ($phase === 'review') {
         app(\App\Services\SupportChat\ModerationRouting::class)->requestReview((int)$subject,User::findOrFail((int)$actor));
         echo 'reviewed';
@@ -154,4 +162,34 @@ app(Conversations::class)->customerMessage($shadow->id,$shadowBuyer->id,'unused'
 drainShadowQueue();
 check(\App\Models\SupportBehaviorObservation::whereKey($shadow->id)->sole()->message_id===$shadow->fresh()->last_customer_id,'observation recovers after busy worker');
 echo 'CUSTOMER_SUPPORT_F02_MYSQL_PASS'.PHP_EOL;
-if (! $f02Only) { echo 'CUSTOMER_SUPPORT_MYSQL_RACE_PASS'.PHP_EOL; }
+if (! $f02Only) {
+    // F03: same and conflicting confirmed labels; ordinary state and legacy statistics remain unchanged.
+    $curated = app(Conversations::class)->start($shadowBuyer->id,'unused','Синтетическая консультация',(string)Str::uuid())->fresh();
+    drainShadowQueue();
+    $legacyVersion = \App\Models\SupportClassifierState::find(1)?->version;
+    $out = race('dataset-label',$curated->id,[$actor[0]->id,$actor[1]->id],['product','product']);
+    check($out === ['labeled','labeled'] && $curated->datasetSample()->count() === 1
+        && $curated->moderationActions()->where('action','dataset_label')->count() === 1,'F03 same manual annotation exactly once');
+    $partition = $curated->datasetSample()->firstOrFail()->partition;
+    $out = race('dataset-correct',$curated->id,[$actor[0]->id,$actor[1]->id],['order','delivery']);
+    check(count(array_filter($out,fn($value)=>$value === 'labeled')) === 1 && in_array('stale',$out,true)
+        && $curated->datasetSample()->firstOrFail()->revision === 2 && $curated->moderationActions()->where('action','dataset_label')->count() === 2,
+        'F03 simultaneous conflicting correction one accepted');
+    check($curated->datasetSample()->firstOrFail()->partition === $partition && $curated->fresh()->moderation_state === 'normal'
+        && $curated->trainingSample()->count() === 0 && \App\Models\SupportClassifierState::find(1)?->version === $legacyVersion,
+        'F03 frozen group and no change to legacy classifier/routing');
+    // MySQL DDL is a real separate operation, not part of a PHPUnit rollback transaction.
+    $legacyBefore = \App\Models\SupportClassifierState::findOrFail(1)->statistics;
+    $legacyAuditBefore = \App\Models\SupportModerationAction::where('action','!=','dataset_label')->count();
+    $migration = require database_path('migrations/2026_12_25_090000_create_support_dataset_samples.php');
+    $migration->down();
+    check(!\Illuminate\Support\Facades\Schema::hasTable('support_dataset_samples') && !\App\Models\SupportClassifierState::find(2)
+        && \App\Models\SupportClassifierState::findOrFail(1)->statistics === $legacyBefore
+        && \App\Models\SupportModerationAction::where('action','!=','dataset_label')->count() === $legacyAuditBefore
+        && \App\Models\SupportModerationAction::where('action','dataset_label')->count() === 0,'F03 real MySQL rollback preserves legacy');
+    $migration->up();
+    check(\Illuminate\Support\Facades\Schema::hasTable('support_dataset_samples') && \App\Models\SupportDatasetSample::count() === 0
+        && in_array('support_dataset_partition_expiry_idx',array_column(\Illuminate\Support\Facades\Schema::getIndexes('support_dataset_samples'),'name'),true),
+        'F03 real MySQL reapply with portable index');
+    echo 'CUSTOMER_SUPPORT_MYSQL_RACE_PASS'.PHP_EOL;
+}

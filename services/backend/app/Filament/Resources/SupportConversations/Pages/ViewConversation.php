@@ -17,6 +17,11 @@ final class ViewConversation extends ViewRecord
     protected static string $resource = SupportConversationResource::class;
     protected string $view = 'filament.support.conversation';
     public string $body = '';
+    public string $datasetPurpose = '';
+    public string $datasetSafety = '';
+    public string $datasetReason = '';
+    #[Locked] public int $datasetRevision = 0;
+    #[Locked] public int $datasetMessage = 0;
     #[Locked] public string $nonce = '';
     #[Locked] public ?int $before = null;
     public function mount(int|string $record): void
@@ -24,6 +29,7 @@ final class ViewConversation extends ViewRecord
         parent::mount($record);
         $this->nonce = (string) Str::uuid();
         $this->refreshMessages();
+        $this->reloadDataset();
     }
     private function current(): SupportConversation
     {
@@ -62,9 +68,36 @@ final class ViewConversation extends ViewRecord
         if (! config('support_chat.behavior_shadow_enabled', false)) { return null; }
         return app(\App\Services\SupportChat\BehaviorObservation::class)->moderatorSummary($this->current(), auth()->user());
     }
+    public function datasetSummary(): ?array
+    {
+        $dataset = app(\App\Services\SupportChat\TrainingDataset::class);
+        return $dataset->enabled() ? $dataset->summary($this->current(), auth()->user()) : null;
+    }
+
+    public function reloadDataset(): void
+    {
+        if ($sample = $this->datasetSummary()) {
+            $this->datasetPurpose = $sample['purpose'];
+            $this->datasetSafety = $sample['safety'];
+            $this->datasetReason = $sample['reason'];
+            $this->datasetRevision = $sample['revision'];
+            $this->datasetMessage = $sample['message'];
+        }
+    }
+
+    public function saveDataset(): void
+    {
+        app(\App\Services\SupportChat\TrainingDataset::class)->label($this->current()->id, auth()->user(),
+            $this->datasetPurpose, $this->datasetSafety, $this->datasetReason, $this->datasetRevision, $this->datasetMessage);
+        $this->reloadDataset();
+    }
+
     public function moderationHistory(): array
     {
-        return $this->current()->moderationActions()->latest('id')->limit(25)->get()->all();
+        $row = $this->current();
+        $showDataset = $this->datasetSummary() !== null;
+        return $row->moderationActions()->when(! $showDataset, fn ($query) => $query->where('action', '!=', 'dataset_label'))
+            ->latest('id')->limit(25)->get()->all();
     }
     public function reviewDeadline(): ?\Illuminate\Support\Carbon
     {
