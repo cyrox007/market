@@ -28,3 +28,21 @@ checkLegal($row->fresh()->organization_postal_address===null,'Unknown address po
 // Only the synthetic row created above is removed; the schema stays current for additional CI tests.
 $row->delete();
 echo "LEGAL_SETTINGS_MYSQL_MIGRATION_PASS\n";
+
+// Real document migration rollback and reapply: a legacy-only synthetic record
+// survives, with no fabricated approval date/version. No public activation.
+$documents=require database_path('migrations/2026_12_25_120000_extend_site_document_revisions.php');
+checkLegal(DB::table('legal_document_acceptances')->count()===0&&DB::table('site_documents')->whereNotNull('published_at')->count()===0,'Fresh legal evidence tables required');
+$documents->down();
+checkLegal(!Schema::hasTable('legal_document_acceptances')&&!Schema::hasColumn('site_documents','revision'),'Document schema did not rollback');
+$category=DB::table('document_categories')->insertGetId(['title'=>'SYNTHETIC-CI-CATEGORY','created_at'=>now(),'updated_at'=>now()]);
+$document=DB::table('site_documents')->insertGetId(['document_category_id'=>$category,'title'=>'SYNTHETIC-CI-LEGACY','is_published'=>true,'created_at'=>now(),'updated_at'=>now()]);
+$documents->up();
+$legacyDocument=DB::table('site_documents')->where('id',$document)->first();
+checkLegal($legacyDocument->title==='SYNTHETIC-CI-LEGACY'&&(bool)$legacyDocument->is_published&&(bool)$legacyDocument->sealed,'Legacy publication changed');
+checkLegal($legacyDocument->current_key==='document:'.$document&&$legacyDocument->revision===null&&$legacyDocument->published_at===null,'Fabricated legal version or date');
+$documents->down(); $documents->up();
+checkLegal(DB::table('site_documents')->where('id',$document)->value('title')==='SYNTHETIC-CI-LEGACY','Second rollback did not preserve legacy row');
+DB::table('site_documents')->where('id',$document)->delete();
+DB::table('document_categories')->where('id',$category)->delete();
+echo "LEGAL_DOCUMENTS_MYSQL_MIGRATION_PASS\n";
