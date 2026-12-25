@@ -29,6 +29,7 @@ export const FOOTER_COLUMNS: FooterColumn[] = [
       { label: 'Оплата', to: '/payment' },
       { label: 'Возврат товара', to: '/returns' },
       { label: 'Гарантия', to: '/guarantee' },
+      { label: 'Акции', to: '/collections/sale' },
     ],
   },
   {
