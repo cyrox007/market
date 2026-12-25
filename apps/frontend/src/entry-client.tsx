@@ -3,6 +3,8 @@ import { createRoot, hydrateRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import './index.css';
 import App from './App.tsx';
+import OfflineBoundary from './components/pwa/OfflineBoundary';
+import { initStorefrontPwa } from './lib/pwa-client';
 import { isChunkLoadError, reloadAfterChunkError } from './lib/chunk-reload';
 import type { SSRContext } from './types/ssr';
 
@@ -12,6 +14,7 @@ declare global {
   }
 }
 
+initStorefrontPwa();
 const rootElement = document.getElementById('root')!;
 const initialState = window.__INITIAL_STATE__;
 
@@ -33,7 +36,9 @@ const hasRenderedContent = rootElement.children.length > 0;
 
 const app = (
   <StrictMode>
-    <App ssrContext={initialState} Router={BrowserRouter} />
+    <OfflineBoundary enabled={import.meta.env.PROD && __MARKET_PWA_ENABLED__}>
+      <App ssrContext={initialState} Router={BrowserRouter} />
+    </OfflineBoundary>
   </StrictMode>
 );
 

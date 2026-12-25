@@ -3,9 +3,12 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react-swc';
 import { resolve } from 'node:path';
 import AutoImport from 'unplugin-auto-import/vite';
+import { marketPwaPlugin } from './build/market-pwa';
 
 const base = process.env.BASE_PATH || '/';
 const isPreview = process.env.IS_PREVIEW ? true : false;
+const pwaRootBuild = base === '/' && !isPreview;
+const pwaEnabled = pwaRootBuild && process.env.MARKET_PWA_ENABLED === '1';
 const apiProxyTarget = process.env.API_PROXY || 'http://localhost:8000';
 
 /** В проде убираем ранний link на /src/index.css — в сборке CSS инжектится из бандла */
@@ -24,9 +27,11 @@ export default defineConfig({
   define: {
     __BASE_PATH__: JSON.stringify(base),
     __IS_PREVIEW__: JSON.stringify(isPreview),
+    __MARKET_PWA_ENABLED__: JSON.stringify(pwaEnabled),
   },
   plugins: [
     earlyCssPlugin(),
+    marketPwaPlugin(pwaEnabled, pwaRootBuild),
     react(),
     AutoImport({
       imports: [

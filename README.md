@@ -11,7 +11,7 @@
 | Компонент | Где находится | Источник контракта |
 | --- | --- | --- |
 | API, админка, заказы, цены и склады | `services/backend/` | `routes/api.php`, контроллеры, сервисы, тесты |
-| Витрина React + Vite + SSR | `apps/frontend/` | `package.json`, `server/`, клиентские API-типы |
+| Витрина React + Vite + SSR | `apps/frontend/` | `package.json`, `server/`, клиентские API-типы; [PWA и безопасный offline](market-docs/pwa-safe-offline.md) |
 | Доставка по складам и адресам ГАР | `services/backend/app/Services/Shipping/` и `Address/` | [складской checkout](market-docs/warehouse-only-fulfillment.md) |
 | Справочник адресов | **отдельный** upstream `api.svetofor-mebel.ru` | [адресный контракт](market-docs/address-directory-frontend-launch.md) |
 | Сквозные процессы | `market-docs/` | [карта системы](market-docs/system-overview.md) |

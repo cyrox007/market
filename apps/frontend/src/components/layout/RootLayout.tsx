@@ -17,6 +17,7 @@ import BottomBar from './BottomBar/BottomBarConnected';
 import CookieConsentBanner from '../CookieConsentBanner';
 import CartPanel from '../cart/CartPanel';
 import AuthSheet, { type AuthMode } from '../auth/AuthSheet';
+import { PwaUpdateNotice } from '../pwa/PwaControls';
 import SupportChatPopup from '../support/SupportChatPopup';
 import { SupportLauncherContext } from '../support/SupportLauncher';
 
@@ -92,6 +93,7 @@ export default function RootLayout() {
     <SupportLauncherContext.Provider value={() => { if (pathname === '/support') { document.getElementById('support-message')?.focus(); return; } closeAuth(); setAccountLevel(null); setSupportOpen(true); }}>
     <div className="min-h-screen bg-white flex flex-col max-vsm:pb-[calc(68px+env(safe-area-inset-bottom))]">
       <Header onAuth={openAuth} accountLevel={accountLevel} onAccountLevel={changeAccountLevel} unreadCount={notificationSummary.data?.unread_count} />
+      <PwaUpdateNotice />
       <main className="flex-1">
         <StorefrontContent pathname={pathname} />
       </main>

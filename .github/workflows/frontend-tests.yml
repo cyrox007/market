@@ -121,3 +121,59 @@ jobs:
         with:
           name: market-a08-browser
           path: ${{ runner.temp }}/a08-evidence
+
+  market-pwa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - name: Install isolated browsers
+        run: |
+          npm install --prefix "$RUNNER_TEMP/market-pwa-browser" --no-audit --no-fund --save-exact playwright@1.58.2
+          "$RUNNER_TEMP/market-pwa-browser/node_modules/.bin/playwright" install --with-deps chromium firefox
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/market-pwa-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Check disabled and preview builds
+        working-directory: apps/frontend
+        run: |
+          MARKET_PWA_ENABLED=0 npm exec -- vite build --outDir dist/pwa-disabled
+          test ! -f dist/pwa-disabled/market.webmanifest
+          grep -Fq 'Market PWA disabled' dist/pwa-disabled/market-sw.js
+          MARKET_PWA_ENABLED=1 BASE_PATH=/preview/ IS_PREVIEW=1 npm exec -- vite build --outDir dist/pwa-preview
+          test ! -f dist/pwa-preview/market.webmanifest
+          test ! -f dist/pwa-preview/market-sw.js
+      - name: Build enabled PWA and real SSR
+        working-directory: apps/frontend
+        env:
+          MARKET_PWA_ENABLED: '1'
+          VITE_API_BASE_URL: /api/v1
+        run: |
+          npm exec -- vite build --outDir dist/client --manifest
+          npm exec -- vite build --ssr src/entry-server.tsx --outDir dist/server
+          npm exec -- vite build --ssr src/lib/api-ssr.ts --outDir dist/server/lib
+      - name: Chromium PWA acceptance on isolated local SSR
+        env:
+          PWA_ENGINE: chromium
+          PWA_API_PORT: '19840'
+          PWA_OUTPUT: ${{ runner.temp }}/market-pwa-evidence
+        run: node apps/frontend/scripts/check-market-pwa-browser.mjs
+      - name: Firefox PWA acceptance on isolated local SSR
+        env:
+          PWA_ENGINE: firefox
+          PWA_API_PORT: '19850'
+          PWA_OUTPUT: ${{ runner.temp }}/market-pwa-evidence
+        run: node apps/frontend/scripts/check-market-pwa-browser.mjs
+      - name: Upload PWA browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-pwa-browser
+          path: ${{ runner.temp }}/market-pwa-evidence
