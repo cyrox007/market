@@ -42,6 +42,11 @@ Schedule::call(fn () => app(\App\Services\SupportChat\ModerationRouting::class)-
 Schedule::call(fn () => app(\App\Services\SupportChat\BehaviorObservation::class)->pruneExpired())
     ->name('support-chat:prune-behavior-shadow')->everyMinute()->withoutOverlapping(10);
 
+if (\App\Services\SupportChat\SyntheticExperimentRegistry::enabled()) {
+    Schedule::command('queue:work', ['database','--queue=support-experiment','--once','--tries=1','--timeout=15','--memory=128'])
+        ->name('support-chat:synthetic-experiment')->everyMinute()->withoutOverlapping(2)->runInBackground();
+}
+
 Schedule::call(fn () => app(\App\Services\SupportChat\TrainingDataset::class)->pruneExpired())
     ->name('support-chat:prune-dataset')->everyMinute()->withoutOverlapping(10);
 

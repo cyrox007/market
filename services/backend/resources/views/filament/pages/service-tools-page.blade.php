@@ -38,6 +38,56 @@
         </div>
     </x-filament::section>
 
+    @php($experiment = $this->experimentSummary())
+    @if($experiment !== null)
+        <x-filament::section heading="Лаборатория обращений" description="Только синтетические данные. Не влияет на чат, доставку и модерацию. Не является проверкой качества на реальных обращениях.">
+            <div class="space-y-3">
+                <p>Версия: {{ $experiment['active'] ?? 'Не выбрана' }}. {{ $experiment['usable'] ? 'Артефакт доступен' : 'Наблюдение неактивно' }}.</p>
+                <p>{{ $experiment['pending'] ? 'Проверка ожидает выполнения или выполняется' : 'Нет ожидающей проверки' }}.</p>
+                @error('experiment') <p role="alert" class="text-danger-600">{{ $message }}</p> @enderror
+                <div class="flex flex-wrap gap-2 items-center">
+                    @if(auth()->user()->can('train support_experiments'))
+                        <x-filament::input.wrapper>
+                            <x-filament::input.select wire:model="experimentCandidate" aria-label="Синтетический кандидат">
+                                @foreach(\App\Services\SupportChat\SyntheticExperimentEvaluator::CANDIDATES as $candidate)
+                                    <option value="{{ $candidate }}">{{ $candidate }}</option>
+                                @endforeach
+                            </x-filament::input.select>
+                        </x-filament::input.wrapper>
+                        <x-filament::button wire:click="requestExperiment({{ $experiment['revision'] }})" :disabled="$experiment['pending']">Проверить синтетическую версию</x-filament::button>
+                    @endif
+                    <x-filament::button color="gray" wire:click="$refresh">Обновить</x-filament::button>
+                </div>
+                @foreach($experiment['versions'] as $name => $version)
+                    <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-3 space-y-2">
+                        <p class="font-medium">{{ $name }} · {{ $version['duration_ms'] }} мс · синтетический holdout</p>
+                        @foreach(['purpose'=>'Назначение','safety'=>'Риск'] as $axis=>$label)
+                            @foreach(['guest'=>'Гость','buyer'=>'Покупатель'] as $source=>$sourceLabel)
+                                <p>{{ $label }} / {{ $sourceLabel }}: baseline P/R {{ $version['metrics'][$axis]['baseline'][$source]['precision'] }}/{{ $version['metrics'][$axis]['baseline'][$source]['recall'] }}; кандидат P/R {{ $version['metrics'][$axis]['candidate'][$source]['precision'] }}/{{ $version['metrics'][$axis]['candidate'][$source]['recall'] }}, F1 {{ $version['metrics'][$axis]['candidate'][$source]['macro_f1'] }}. @if($axis==='safety') Обычных, предсказанных как риск: {{ $version['metrics'][$axis]['candidate'][$source]['ordinary_predicted_risk'] }} (синтетика). @endif</p>
+                            @endforeach
+                        @endforeach
+                        @if(auth()->user()->can('switch support_experiments'))
+                            <x-filament::button size="sm" color="gray" wire:click="switchExperiment('{{ $name }}', {{ $experiment['revision'] }})">Выбрать для лабораторного наблюдения</x-filament::button>
+                        @endif
+                    </div>
+                @endforeach
+                @if(auth()->user()->can('switch support_experiments'))
+                    <div class="flex flex-wrap gap-2">
+                        <x-filament::button color="gray" wire:click="switchExperiment(null, {{ $experiment['revision'] }})">Отключить эксперимент</x-filament::button>
+                        <x-filament::button color="gray" wire:click="rollbackExperiment({{ $experiment['revision'] }})">Вернуть прежний выбор</x-filament::button>
+                    </div>
+                @endif
+                @if($experiment['history'])
+                    <p class="font-medium">Последние действия (лаборатория)</p>
+                    @foreach(array_reverse(array_slice($experiment['history'], -5)) as $event)
+                        <p class="text-sm">{{ $event['at'] }} · {{ ['requested'=>'Запрошена проверка','running'=>'Проверка начата','evaluated'=>'Проверка завершена','failed'=>'Проверка отклонена','switch'=>'Версия изменена','rollback'=>'Выбор восстановлен'][$event['action']] ?? 'Событие' }} · сотрудник №{{ $event['actor_id'] }}</p>
+                    @endforeach
+                @endif
+                <p>Фактическая ошибочная изоляция и восстановление: не измерены (реальных решений нет).</p>
+            </div>
+        </x-filament::section>
+    @endif
+
     <x-filament::section
         heading="Кэш"
         description="Очистка кэша приложения, конфигурации, скомпилированных представлений и маршрутов."
