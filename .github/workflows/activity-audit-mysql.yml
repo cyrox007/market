@@ -70,6 +70,13 @@ jobs:
       - run: cp .env.example .env && php artisan key:generate
       - name: Verify isolated database
         run: php -r '$pdo=new PDO("mysql:host=127.0.0.1;dbname=activity_audit_ci","audit_test","audit_test"); echo $pdo->query("SELECT VERSION()")->fetchColumn(), PHP_EOL;'
+      - name: Telegram adapter on isolated MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/TelegramAdapterTest.php
+          php artisan migrate:fresh --force
+          set -o pipefail
+          php tests/Manual/TelegramAdapterMysqlRace.php | tee /tmp/telegram-adapter-mysql.log
+          grep -Fxq TELEGRAM_ADAPTER_MYSQL_RACE_PASS /tmp/telegram-adapter-mysql.log
       - name: Audit feature tests on MySQL
         run: vendor/bin/phpunit tests/Feature/Admin/ActivityAuditTest.php
       - name: Цены каталога и оформления заказа на MySQL

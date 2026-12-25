@@ -37,6 +37,12 @@
         "bearerFormat": "Laravel Sanctum token",
         "description": "Альтернатива сессионной авторизации. Для SPA используется сессионная cookie; Bearer-токен должен принадлежать пользователю и иметь нужные права."
       },
+      "telegramWebhookSecret": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Telegram-Bot-Api-Secret-Token",
+        "description": "Отдельный secret_token выбранного профиля Telegram Bot API. Не является клиентской авторизацией."
+      },
       "oneCOrdersToken": {
         "type": "apiKey",
         "in": "header",
@@ -4428,6 +4434,26 @@
     }
   ],
   "paths": {
+    "/api/v1/integration/telegram/{telegramProfile}/webhook": {
+      "post": {
+        "tags": ["Integration Telegram"],
+        "operationId": "receiveTelegramUpdate",
+        "summary": "Принять обновление Telegram-магазина (технический адаптер)",
+        "description": "По умолчанию выключено. Только личный чат, команды и callback_query. Нет каталога, создания заказа и оплаты. Повтор update_id безопасен.",
+        "security": [{"telegramWebhookSecret": []}],
+        "parameters": [{"name": "telegramProfile", "in": "path", "required": true, "schema": {"type": "string", "enum": ["test", "production"]}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["update_id"], "properties": {"update_id": {"type": "integer", "format": "int64"}, "message": {"type": "object"}, "callback_query": {"type": "object"}}}}}},
+        "responses": {
+          "204": {"description": "Принято, повтор или не поддерживаемый тип обновления"},
+          "400": {"description": "Некорректный JSON или идентификатор"},
+          "404": {"description": "Профиль недоступен либо неверный secret_token"},
+          "413": {"description": "Размер тела превышает установленный предел"},
+          "415": {"description": "Требуется JSON"},
+          "429": {"description": "Превышено ограничение частоты"},
+          "503": {"description": "Транзакция временно недоступна, повтор допустим"}
+        }
+      }
+    },
     "/api/v1/auth/register/start": {
       "post": {
         "summary": "Начать пошаговую регистрацию",
