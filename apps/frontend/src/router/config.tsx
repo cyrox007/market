@@ -16,6 +16,7 @@ const Delivery = lazy(() => import('../pages/delivery/page'));
 const Pickup = lazy(() => import('../pages/pickup/page'));
 const Payment = lazy(() => import('../pages/payment/page'));
 const Returns = lazy(() => import('../pages/returns/page'));
+const Guarantee = lazy(() => import('../pages/guarantee/page'));
 const Rental = lazy(() => import('../pages/rental/page'));
 const Careers = lazy(() => import('../pages/careers/page'));
 const Suppliers = lazy(() => import('../pages/suppliers/page'));
@@ -92,6 +93,7 @@ const routes: RouteObject[] = [
       { path: 'pickup', element: <Pickup /> },
       { path: 'payment', element: <Payment /> },
       { path: 'returns', element: <Returns /> },
+      { path: 'guarantee', element: <Guarantee /> },
       { path: 'rental', element: <Rental /> },
       { path: 'careers', element: <Careers /> },
       { path: 'suppliers', element: <Suppliers /> },
