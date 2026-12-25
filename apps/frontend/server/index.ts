@@ -133,6 +133,8 @@ export async function createServer() {
     const ssrStart = performance.now();
     const serverTiming: string[] = [];
     let productNotFound = false;
+    let documentRevisionNotFound = false;
+    let documentRevisionUnavailable = false;
     let apiRequests = 0;
     let firstPageRequest: number | undefined;
     const countApiRequest = () => { apiRequests += 1; };
@@ -153,6 +155,7 @@ export async function createServer() {
       if (infoSeo?.robots?.startsWith('noindex') && !privateOffer) res.setHeader('X-Robots-Tag', 'noindex, follow');
 
       let sharedData: Promise<void> | undefined;
+      let publicInfoContact: Promise<void> | undefined;
       let pageStart: number | undefined;
       try {
         // И общие, и страничные загрузчики используют тот же клиент и общий счётчик.
@@ -214,6 +217,13 @@ export async function createServer() {
         }).catch((error) => console.error('SSR shared data loading error:', error));
 
         pageStart = performance.now();
+        // Information pages need actual global contacts/requisites on the first HTML response.
+        // Reuse the pre-existing contact fallback key, make exactly one uncached read per info request.
+        if (infoSeo?.robots==='index, follow') {
+          publicInfoContact=ssrApi.contact.get().then(contact=>{
+            ssrContext.home={...ssrContext.home,contact};
+          }).catch(()=>{ /* existing client SWR can retry; no fabricated data */ });
+        }
         const regionId = ssrContext.region?.id;
 
         // Загружаем данные в зависимости от URL
@@ -411,6 +421,24 @@ export async function createServer() {
           }
         }
 
+        // Archive versions remain noindex. Prove the version is public on every request;
+        // never serialize the revision body into SSR context or infer publication from an ID.
+        const infoPath=new URL(url,'http://ssr.local').pathname;
+        if (/^\/documents\/versions(?:\/|$)/.test(infoPath)) {
+          const match=infoPath.match(/^\/documents\/versions\/([1-9]\d*)\/?$/);
+          const id=match?Number(match[1]):NaN;
+          if (!Number.isSafeInteger(id)) documentRevisionNotFound=true;
+          else {
+            try {
+              const response=await ssrApi.documents.revision(id);
+              if (response?.document?.id!==id) documentRevisionUnavailable=true;
+            } catch (error) {
+              if (isNotFound(error)) documentRevisionNotFound=true;
+              else documentRevisionUnavailable=true;
+            }
+          }
+        }
+
         // Документы запрашиваем без общего кеша, чтобы снятие публикации вступало в силу сразу.
         if (new URL(url, 'http://ssr.local').pathname.replace(/\/$/, '') === '/documents') {
           try {
@@ -499,6 +527,7 @@ export async function createServer() {
         // Игнорируем ошибки загрузки данных - приложение все равно должно работать
         console.error('SSR data loading error:', error);
       } finally {
+        await publicInfoContact;
         if (pageStart !== undefined) {
           serverTiming.push(`ssr_page;dur=${(performance.now() - pageStart).toFixed(1)}`);
         }
@@ -583,7 +612,7 @@ export async function createServer() {
       serverTiming.push(`ssr_api_requests;desc="${apiRequests}"`);
       serverTiming.push(`ssr_total;dur=${(performance.now() - ssrStart).toFixed(1)}`);
       res
-        .status(unknownRoute || productNotFound || ssrContext.category?.notFoundSlug ? 404 : 200)
+        .status(unknownRoute || productNotFound || documentRevisionNotFound || ssrContext.category?.notFoundSlug ? 404 : documentRevisionUnavailable ? 503 : 200)
         .set({
           'Content-Type': 'text/html; charset=utf-8',
           'Server-Timing': serverTiming.join(', '),

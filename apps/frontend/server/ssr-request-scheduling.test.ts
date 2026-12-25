@@ -128,6 +128,8 @@ async function apiReply(req: IncomingMessage) {
     } } } };
   }
   if (hit.path === '/categories/missing' || hit.path === '/products/missing') return { status: 404, body: {} };
+  if (hit.path === '/documents/123/revision') return { status: 200, body: { document: { id:123, body:'SYNTHETIC-ARCHIVE-BODY' } } };
+  if (hit.path === '/documents/124/revision') return { status: 404, body: {} };
   if (hit.path === '/contact') {
     return { status: 200, body: { contact: { home_meta_title: 'Market', social_networks: [] } } };
   }
@@ -166,6 +168,41 @@ afterAll(async () => {
 });
 
 describe('SSR request scheduling', () => {
+  it('returns noindex for all archive URLs and real 404 for unpublished revisions without embedding body',async()=>{
+    const valid=await fetch(origin+'/documents/versions/123');
+    expect(valid.status).toBe(200);
+    expect(valid.headers.get('x-robots-tag')).toBe('noindex, follow');
+    const html=await valid.text();
+    expect(html).toContain('name="robots" content="noindex, follow"');
+    expect(html).not.toContain('SYNTHETIC-ARCHIVE-BODY');
+    expect(received.filter(request=>request.path==='/documents/123/revision')).toHaveLength(1);
+    received=[];
+    await (await fetch(origin+'/documents/versions/123')).text();
+    expect(received.filter(request=>request.path==='/documents/123/revision')).toHaveLength(1);
+    const missing=await fetch(origin+'/documents/versions/124');
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get('x-robots-tag')).toBe('noindex, follow');
+    expect((await missing.text())).not.toContain('SYNTHETIC-ARCHIVE-BODY');
+    const invalid=await fetch(origin+'/documents/versions/not-an-id');
+    expect(invalid.status).toBe(404);
+    publicApiError='/documents/125/revision';
+    const outage=await fetch(origin+'/documents/versions/125');
+    expect(outage.status).toBe(503);
+    expect(outage.headers.get('x-robots-tag')).toBe('noindex, follow');
+  });
+
+  it('uses the active information route title and reads global contacts directly on every request', async () => {
+    for (const route of ['/contacts','/requisites','/pickup','/payment','/suppliers','/guarantee']) {
+      received=[];
+      const response=await fetch(origin+route);
+      expect(response.status).toBe(200);
+      const html=await response.text();
+      expect(readInitialState(html).seo?.title).toBeTruthy();
+      expect(readInitialState(html).home?.contact?.contact.home_meta_title).toBe('Market');
+      expect(received.filter(request=>request.path==='/contact')).toHaveLength(1);
+    }
+  });
+
   it.each([
     { route: '/', endpoint: '/products/featured', stateKey: 'home' },
     { route: '/search?q=chair&page=2', endpoint: '/products/search', stateKey: 'search' },
