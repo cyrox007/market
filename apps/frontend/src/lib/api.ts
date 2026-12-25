@@ -1230,6 +1230,7 @@ export interface CartItem {
 
 export interface Cart {
   pricing_signature?: string | null;
+  cart_composition_signature?: string | null;
   old_subtotal?: number;
   discount_total?: number;
   items: CartItem[];
@@ -1524,7 +1525,7 @@ export interface WarehouseOption {
   };
 }
 export interface BundlePricedComponent { colors?: ProductColorRow[]; product_id: number; name: string; sku: string; quantity: number; unit_price: number; total: number; price_allocations?: Array<{ quantity: number; unit_price: number }> }
-export interface WarehouseQuote { available: boolean; subtotal: number; selected: WarehouseOption | null; options: WarehouseOption[]; reason_code?: 'address_point_unknown' | null; priced_components?: BundlePricedComponent[]; pricing_signature?: string; priced_cart_items?: Array<{ id: number; quantity: number; price: number; total: number }> }
+export interface WarehouseQuote { available: boolean; subtotal: number; selected: WarehouseOption | null; options: WarehouseOption[]; reason_code?: 'address_point_unknown' | null; priced_components?: BundlePricedComponent[]; pricing_signature?: string; cart_composition_signature?: string; priced_cart_items?: Array<{ id: number; product_id?: number; private_offer_id?: number | null; quantity: number; price: number; total: number }> }
 
 export interface OrderItem {
   id: number;

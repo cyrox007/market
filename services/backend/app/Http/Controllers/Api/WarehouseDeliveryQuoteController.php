@@ -55,13 +55,19 @@ class WarehouseDeliveryQuoteController extends Controller
                 );
                 app(\App\Services\Product\SellableBundle::class)->assertMatches($composition, $data['items'] ?? []);
             }
-            $lines = isset($data['items']) ? app(\App\Services\Shipping\FulfillmentLines::class)->resolve($data['items']) : $quotes->cartLines(Cart::getItems());
+            $cartItems = isset($data['items']) ? null : Cart::getItems();
+            if ($cartItems !== null && $cartItems->isEmpty()) {
+                return response()->json(['available' => false, 'subtotal' => 0, 'selected' => null, 'options' => [],
+                    'priced_cart_items' => [], 'cart_composition_signature' => app(\App\Services\Order\CheckoutPriceIdentity::class)->compositionSignature([]),
+                    'message' => 'Корзина пуста.', 'errors' => ['cart' => ['Корзина пуста.']]], 422);
+            }
+            $lines = isset($data['items']) ? app(\App\Services\Shipping\FulfillmentLines::class)->resolve($data['items']) : $quotes->cartLines($cartItems);
             // Direct checkout and the cart must use the same PricingEngine as final order creation.
             // Never trust client totals; price the resolved concrete SKU lines on the server.
             $region = isset($data['region_id']) ? ShippingLocation::find($data['region_id']) : null;
             $pricingItems = isset($data['items'])
                 ? app(\App\Services\Order\DirectCheckout::class)->items($lines)
-                : Cart::getItems();
+                : $cartItems;
             $pricedItems = app(\App\Services\Product\CartFulfillment::class)->pricedItems($pricingItems, $region, $isBundle ? $composition : null);
             $data['_cart_subtotal'] = collect($pricedItems)->sum(fn ($line) => $line['price'] * $line['quantity']);
             $data['_priced_unit_prices'] = app(\App\Services\Product\BundlePricing::class)->unitPrices($pricedItems);
@@ -77,6 +83,7 @@ class WarehouseDeliveryQuoteController extends Controller
                 $result['priced_components'] = app(\App\Services\Product\SellableBundle::class)->pricedComponents($pricedItems);
             } else {
                 $result['priced_cart_items'] = app(\App\Services\Product\CartFulfillment::class)->pricedCartItems($pricingItems, $pricedItems);
+                $result['cart_composition_signature'] = app(\App\Services\Order\CheckoutPriceIdentity::class)->compositionSignature($pricedItems);
             }
             $result['pricing_signature'] = app(\App\Services\Order\CheckoutPriceIdentity::class)->signature($pricedItems, $isBundle ? $composition : null);
         } catch (\Illuminate\Validation\ValidationException $error) {

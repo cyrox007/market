@@ -147,11 +147,14 @@ class CartController extends Controller
 
         $itemCount = Cart::itemCount();
         $signature = null;
+        $compositionSignature = null;
         if ($items->isNotEmpty()) {
             // Legacy unavailable rows remain visible for removal, not checkout.
             try {
                 $priced = app(\App\Services\Product\CartFulfillment::class)->pricedItems($items, $region);
-                $signature = app(\App\Services\Order\CheckoutPriceIdentity::class)->signature($priced);
+                $identity = app(\App\Services\Order\CheckoutPriceIdentity::class);
+                $signature = $identity->signature($priced);
+                $compositionSignature = $identity->compositionSignature($priced);
             } catch (\Illuminate\Validation\ValidationException) {}
         }
 
@@ -159,6 +162,7 @@ class CartController extends Controller
             'items' => $itemsPayload,
             'subtotal' => (float) $subtotal,
             'pricing_signature' => $signature,
+            'cart_composition_signature' => $compositionSignature,
             'old_subtotal' => $oldSubtotal,
             'discount_total' => $discountTotal,
             'item_count' => $itemCount,

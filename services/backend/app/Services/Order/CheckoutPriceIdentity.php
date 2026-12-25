@@ -31,6 +31,26 @@ final class CheckoutPriceIdentity
         return hash_hmac('sha256', json_encode($rows, JSON_THROW_ON_ERROR), (string) config('app.key'));
     }
 
+    /** Cart composition independent of split kopeck allocations. Offer expiry is
+     * included because the displayed row's pricing source can also change. */
+    public function compositionSignature(array $pricedItems): string
+    {
+        $groups = [];
+        foreach ($pricedItems as $line) {
+            $snapshot = $line['pricing_snapshot'] ?? [];
+            $bundle = $snapshot['bundle'] ?? [];
+            $identity = [
+                (int) ($line['cart_item_id'] ?? $bundle['cart_item_id'] ?? 0), (int) $line['product_id'],
+                $bundle['bundle_id'] ?? null, $bundle['primary_sku_id'] ?? null, $bundle['bundle_quantity'] ?? null,
+                $snapshot['private_offer_id'] ?? null, (bool) ($line['expired_offer'] ?? false),
+            ];
+            $key = json_encode($identity, JSON_THROW_ON_ERROR);
+            $groups[$key] = ($groups[$key] ?? 0) + (int) $line['quantity'];
+        }
+        ksort($groups, SORT_STRING);
+        return hash_hmac('sha256', 'cart-composition:'.json_encode($groups, JSON_THROW_ON_ERROR), (string) config('app.key'));
+    }
+
     public function subtotal(array $pricedItems): float
     {
         return array_sum(array_map(static fn (array $line): int => (int) round((float) $line['price'] * 100) * (int) $line['quantity'], $pricedItems)) / 100;

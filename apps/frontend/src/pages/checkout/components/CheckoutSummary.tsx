@@ -3,7 +3,7 @@ import Button from '../../../components/ui/primitives/Button';
 import CartLink from '../../../components/cart/CartLink';
 import SelectedColors from '../../../components/ui/composites/SelectedColors';
 import { cartQuantityLabel } from '../../../components/cart/cartPanelModel';
-import type { CheckoutState } from '../hooks/useWarehouseCheckout';
+import { matchesCartQuote, type CheckoutState } from '../hooks/useWarehouseCheckout';
 
 export type CheckoutSummaryState = Pick<
   CheckoutState,
@@ -30,9 +30,10 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
   const hasAddress = Boolean(c.addressId || c.building);
   const deliveryUnavailable = c.mode === 'delivery' && hasAddress && c.quote?.available === false;
   const directComponents = c.quote?.priced_components ?? c.prepared?.priced_components;
+  const cartQuoteRows = !c.direct && c.quote && matchesCartQuote(c.cart, c.quote) ? c.quote.priced_cart_items : undefined;
   const rows = !c.direct
     ? (c.cart?.items ?? []).map(item => {
-        const priced = c.quote?.priced_cart_items?.find(row => row.id === item.id);
+        const priced = cartQuoteRows?.find(row => row.id === item.id);
         if (!priced) return item;
         return {...item, ...priced, ...(priced.price !== item.price ? {old_total: null, old_price: null, discount_amount: 0} : {})};
       })

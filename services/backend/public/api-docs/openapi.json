@@ -2399,9 +2399,12 @@
           "pricing_signature": {
             "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Непрозрачный идентификатор актуальных ценовых строк для подтверждения заказа."
           },
+          "cart_composition_signature": {
+            "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Непрозрачный идентификатор полного состава серверной корзины, включая предложения и комплекты, без цены. При несовпадении нужно обновить корзину и повторить расчёт."
+          },
           "priced_cart_items": {
             "type": "array", "description": "При расчёте серверной корзины — актуальные суммы отдельных строк, включая независимые персональные/обычные цены одного SKU.",
-            "items": {"type": "object", "properties": {"id":{"type":"integer"}, "quantity":{"type":"integer"}, "price":{"type":"number"}, "total":{"type":"number"}}}
+            "items": {"type": "object", "properties": {"id":{"type":"integer"}, "product_id":{"type":"integer"}, "private_offer_id":{"type":"integer","nullable":true}, "quantity":{"type":"integer"}, "price":{"type":"number"}, "total":{"type":"number"}}}
           },
           "priced_components": {
             "type": "array",
@@ -6480,6 +6483,7 @@
                       "description": "Фактическая сумма товаров после ценовых правил; стоимость доставки/услуг не включена"
                     },
                     "pricing_signature": {"type":"string","nullable":true,"pattern":"^[0-9a-f]{64}$","description":"Непрозрачный идентификатор актуальных ценовых строк; null для пустой или недоступной корзины."},
+                    "cart_composition_signature": {"type":"string","nullable":true,"pattern":"^[0-9a-f]{64}$","description":"Идентификатор состава корзины, независимо от распределения цен по копейкам; null для пустой или недоступной корзины."},
                     "item_count": {
                       "type": "integer"
                     },

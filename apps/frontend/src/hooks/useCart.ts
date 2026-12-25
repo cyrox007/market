@@ -217,10 +217,13 @@ export function useCart() {
 
   const syncCartFromServer = useCallback(async () => {
     const rid = regionIdRef.current;
+    const requestKey = rid ? `/api/cart?region_id=${rid}` : '/api/cart';
     const fresh = await api.cart.get(rid ? { region_id: rid } : undefined);
-    await mutateCart(fresh, { revalidate: false });
+    // Bind this completed read to the region that was actually requested.
+    // A region transition during a slow reconciliation must not poison its cache.
+    await mutate(requestKey, fresh, { revalidate: false });
     return fresh;
-  }, [mutateCart]);
+  }, [mutate]);
 
   const applyCartToCache = useCallback(
     async (updater: (current: Cart | undefined) => Cart | null | undefined) => {

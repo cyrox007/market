@@ -6,6 +6,7 @@ import {
   api,
   type Address,
   type BundlePricedComponent,
+  type Cart,
   type PaymentMethod,
   type PickupOption,
   type ProductDetail,
@@ -39,6 +40,19 @@ const contactFrom = (user: User | null | undefined, phone: string, email: string
     email,
   };
 };
+
+/** Quote rows must correspond to the entire local cart, not just its subtotal.
+ * The server signature also distinguishes a changed saved offer or bundle composition. */
+export function matchesCartQuote(cart: Cart | null | undefined, quote: WarehouseQuote): boolean {
+  const rows = quote.priced_cart_items;
+  if (quote.cart_composition_signature && quote.cart_composition_signature !== cart?.cart_composition_signature) return false;
+  if (!rows) return !quote.cart_composition_signature; // Compatibility with pre-signature responses.
+  const items = cart?.items ?? [];
+  return rows.length === items.length && new Set(rows.map(row => row.id)).size === rows.length
+    && rows.every(row => items.some(item => item.id === row.id && item.quantity === row.quantity
+      && (row.product_id === undefined || row.product_id === item.product_id)
+      && (row.private_offer_id === undefined || row.private_offer_id === (item.private_offer_id ?? null))));
+}
 
 export function useWarehouseCheckout() {
   const { cart, reloadCart, isLoading, error: cartError } = useCart();
@@ -77,9 +91,10 @@ export function useWarehouseCheckout() {
             product_id: item.product_id,
             quantity: item.quantity,
           })),
-    [direct, prepared, cart],
+    [direct, prepared, cart?.items],
   );
   const itemsKey = JSON.stringify(items);
+  const cartCompositionKey = !direct ? JSON.stringify([cart?.cart_composition_signature, cart?.items.map(item => [item.id, item.product_id, item.quantity, item.private_offer_id])]) : null;
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
   const [payment, setPayment] = useState('');
   const [mode, setMode] = useState<'delivery' | 'pickup'>('delivery');
@@ -128,6 +143,7 @@ export function useWarehouseCheckout() {
   const [quoteRevision, setQuoteRevision] = useState(0);
   const [failedQuoteKey, setFailedQuoteKey] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const reconcileAttempts = useRef(0);
   const [error, setError] = useState('');
   const [acceptedPrice, setAcceptedPrice] = useState<string | null>(null);
   const [forcedReview, setForcedReview] = useState(false);
@@ -143,6 +159,7 @@ export function useWarehouseCheckout() {
     direct ? directKey : null,
     regionId,
     itemsKey,
+    cartCompositionKey,
     warehouse,
     assembly,
     handling,
@@ -153,7 +170,7 @@ export function useWarehouseCheckout() {
   const [calculation, setCalculation] = useState<{ key: string; data: WarehouseQuote } | null>(
     null,
   );
-  const quote = calculation?.key === quoteKey ? calculation.data : null;
+  const quote = calculation?.key === quoteKey && (direct || matchesCartQuote(cart, calculation.data)) ? calculation.data : null;
   const [calculatingKey, setCalculatingKey] = useState<string | null>(null);
   const calculating = mode === 'delivery' && calculatingKey === quoteKey;
   const selected = quote?.available ? quote.selected : null;
@@ -265,9 +282,36 @@ export function useWarehouseCheckout() {
         delivery_floor: floor,
         additional_services: additional.map((id) => ({ id })),
     };
-    runSessionRead(() => direct && offerContext ? api.shipping.quote(quoteRequest, offerContext) : api.shipping.quote(quoteRequest))
-      .then((response) => {
+    // A cart changed in another tab must be reloaded, not patched by price.
+    async function reconcileCart() {
+      setForcedReview(true);
+      setCalculation(null);
+      if (++reconcileAttempts.current > 2) {
+        setRefreshFailed(true);
+        setFailedQuoteKey(quoteKey);
+        setError('Состав корзины изменился. Повторите расчёт.');
+        return;
+      }
+      try {
+        await reloadCart();
         if (active) {
+          setRefreshFailed(false);
+          setQuoteRevision(revision => revision + 1);
+        }
+      } catch {
+        if (active) {
+          setRefreshFailed(true);
+          setFailedQuoteKey(quoteKey);
+          setError('Не удалось обновить корзину. Повторите расчёт.');
+        }
+      }
+    }
+    runSessionRead(() => direct && offerContext ? api.shipping.quote(quoteRequest, offerContext) : api.shipping.quote(quoteRequest))
+      .then(async (response) => {
+        if (active) {
+          if (!direct && !matchesCartQuote(cart, response)) { await reconcileCart(); return; }
+          reconcileAttempts.current = 0;
+          setRefreshFailed(false);
           setCalculation({ key: quoteKey, data: response });
           setError(
             response.available
@@ -278,12 +322,16 @@ export function useWarehouseCheckout() {
           );
         }
       })
-      .catch((problem) => {
+      .catch(async (problem) => {
         if (!active) return;
+        if (!direct && problem?.status === 422 && (problem.data?.errors?.cart ||
+            (Array.isArray(problem.data?.priced_cart_items) && !matchesCartQuote(cart, problem.data)))) {
+          await reconcileCart(); return;
+        }
         setCalculation(null);
         setFailedQuoteKey(quoteKey);
         if (problem?.status === 422 && problem?.data?.available === false && Number.isFinite(problem.data.subtotal) && Array.isArray(problem.data.options)) {
-          setCalculation({ key: quoteKey, data: problem.data });
+          if (direct || matchesCartQuote(cart, problem.data)) setCalculation({ key: quoteKey, data: problem.data });
         }
         setError(problem?.data?.reason || problem?.data?.message || 'Не удалось рассчитать доставку.');
       })
@@ -312,6 +360,7 @@ export function useWarehouseCheckout() {
     handling,
     floor,
     additional,
+    reloadCart,
   ]);
 
   function selectBuilding(id: string | null) {
@@ -495,7 +544,7 @@ export function useWarehouseCheckout() {
     canConfirmPrice: priceReady,
     confirmNewPrice,
     quoteFailed: mode === 'delivery' && failedQuoteKey === quoteKey,
-    retryQuote: () => { setQuoteRevision((revision) => revision + 1); },
+    retryQuote: () => { reconcileAttempts.current = 0; setRefreshFailed(false); setQuoteRevision((revision) => revision + 1); },
     hasUnavailable,
     canSubmit,
     submit,

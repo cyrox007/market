@@ -72,6 +72,45 @@ final class CheckoutPriceConfirmationTest extends TestCase
         $this->assertEquals(0, $stock->fresh()->reserved_quantity);
     }
 
+    public function test_cart_and_quote_publish_matching_composition_signature_and_detect_equal_total_replacement_and_empty(): void
+    {
+        [$product, $warehouse, , , $body] = $this->scenario();
+        $other = Product::factory()->create(['name' => 'Synthetic replacement', 'price' => 1500, 'stock' => 10]);
+        $warehouse->productStocks()->create(['product_id' => $other->id, 'quantity' => 10]);
+        $one = $this->postJson('/api/v1/cart', ['product_id' => $product->id, 'quantity' => 1])->assertCreated()->json('item.id');
+        $cart = $this->getJson('/api/v1/cart')->assertOk();
+        unset($body['items']);
+        $quote = $this->postJson('/api/v1/shipping/quote', $body)->assertOk()->assertJsonPath('cart_composition_signature', $cart->json('cart_composition_signature'))->assertJsonPath('priced_cart_items.0.id', $one)->assertJsonPath('priced_cart_items.0.product_id', $product->id)->assertJsonPath('priced_cart_items.0.private_offer_id', null);
+        $old = $quote->json('cart_composition_signature');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $old);
+        $product->update(['price' => 1600]);
+        $this->postJson('/api/v1/shipping/quote', $body)->assertOk()->assertJsonPath('cart_composition_signature', $old)->assertJsonPath('subtotal', 1600);
+        $product->update(['price' => 1500]);
+        $two = $this->postJson('/api/v1/cart', ['product_id' => $other->id, 'quantity' => 1])->assertCreated()->json('item.id');
+        $added = $this->postJson('/api/v1/shipping/quote', $body)->assertOk()->assertJsonCount(2, 'priced_cart_items');
+        $this->assertNotSame($old, $added->json('cart_composition_signature'));
+        $this->deleteJson('/api/v1/cart/'.$one)->assertOk();
+        $replaced = $this->postJson('/api/v1/shipping/quote', $body)->assertOk()->assertJsonPath('subtotal', 1500)->assertJsonPath('priced_cart_items.0.id', $two);
+        $this->assertNotSame($old, $replaced->json('cart_composition_signature'));
+        $this->getJson('/api/v1/cart')->assertOk()->assertJsonPath('cart_composition_signature', $replaced->json('cart_composition_signature'));
+        $this->deleteJson('/api/v1/cart/'.$two)->assertOk();
+        $this->postJson('/api/v1/shipping/quote', $body)->assertUnprocessable()->assertJsonPath('priced_cart_items', [])->assertJsonPath('subtotal', 0);
+    }
+
+    public function test_cart_composition_identity_ignores_kopeck_split_but_detects_offer_and_component_changes(): void
+    {
+        $identity = app(CheckoutPriceIdentity::class);
+        $line = ['cart_item_id' => 7, 'product_id' => 10, 'quantity' => 2, 'price' => 100,
+            'pricing_snapshot' => ['private_offer_id' => 4, 'bundle' => ['bundle_id' => 1, 'primary_sku_id' => 2, 'bundle_quantity' => 2]]];
+        $sig = $identity->compositionSignature([$line]);
+        $split = [[...$line, 'quantity' => 1], [...$line, 'quantity' => 1, 'price' => 101]];
+        $this->assertSame($sig, $identity->compositionSignature(array_reverse($split)));
+        $this->assertNotSame($sig, $identity->compositionSignature([[...$line, 'product_id' => 11]]));
+        $this->assertNotSame($sig, $identity->compositionSignature([[...$line, 'quantity' => 3]]));
+        $this->assertNotSame($sig, $identity->compositionSignature([[...$line, 'expired_offer' => true]]));
+        $this->assertNotSame($sig, $identity->compositionSignature([[...$line, 'pricing_snapshot' => [...$line['pricing_snapshot'], 'private_offer_id' => 5]]]));
+    }
+
     public function test_line_identity_is_order_independent_but_detects_equal_total_reallocation_and_offer_expiry(): void
     {
         $identity = app(CheckoutPriceIdentity::class);

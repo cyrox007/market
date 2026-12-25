@@ -131,6 +131,8 @@ class CartFulfillment
             $quantity = (int) $item->quantity;
             $total = round($lines->sum(fn ($row) => $row['price'] * $row['quantity']), 2);
             return ['id' => (int) $item->id, 'quantity' => $quantity,
+                'product_id' => (int) ($item->buyable?->id ?? $item->product_id),
+                'private_offer_id' => $lines->first()['pricing_snapshot']['private_offer_id'] ?? null,
                 'price' => round($total / $quantity, 2), 'total' => $total];
         })->values()->all();
     }

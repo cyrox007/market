@@ -5,7 +5,7 @@ import WarehouseCheckout from './warehouse-page';
 import { RegionContext } from '../../contexts/region-context';
 import { api } from '../../lib/api';
 import { deferred } from '../../test/deferred';
-import type { User } from '../../lib/api';
+import type { User, WarehouseQuote } from '../../lib/api';
 
 function Checkout({ regionId = null }: { regionId?: number | null } = {}) {
   return (
@@ -29,6 +29,7 @@ const { navigate, reload, cart, auth } = vi.hoisted(() => ({
   cart: {
     subtotal: 1000,
     pricing_signature: undefined as string | undefined,
+    cart_composition_signature: undefined as string | undefined,
     items: [
       { id: 1, product_id: 17, name: 'Стол', price: 1000, total: 1000, stock: 3, quantity: 1 },
     ],
@@ -64,6 +65,7 @@ beforeEach(() => {
   auth.user = null;
   cart.subtotal = 1000;
   cart.pricing_signature = undefined;
+  cart.cart_composition_signature = undefined;
   cart.items = [{ id: 1, product_id: 17, name: 'Стол', price: 1000, total: 1000, stock: 3, quantity: 1 }];
   reload.mockResolvedValue(undefined);
   vi.mocked(api.addresses.list).mockResolvedValue({ data: [] });
@@ -621,8 +623,8 @@ function deliveryQuote(
   priced_cart_items?: Array<{ id: number; price: number; total: number; quantity: number }>,
   selected = deliveryWarehouse,
   options: typeof deliveryWarehouse[] = [],
-): Awaited<ReturnType<typeof api.shipping.quote>> {
-  return { available: true, subtotal, pricing_signature, priced_cart_items, selected, options } as Awaited<ReturnType<typeof api.shipping.quote>>;
+): WarehouseQuote {
+  return { available: true, subtotal, pricing_signature, priced_cart_items, selected, options } as WarehouseQuote;
 }
 
 it('direct private nonbundle adopts authoritative rows and requires confirmation before posting the exact price signature', async () => {
@@ -721,4 +723,83 @@ it('cart recognizes an equal-subtotal line signature change and invalidates conf
   fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
   await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(1));
   expect(vi.mocked(api.orders.create).mock.calls[0][0]).toMatchObject({ warehouse_id: 8, expected_subtotal: 2200, expected_pricing_signature: secondSignature, expected_fulfillment_cost: 900 });
+});
+
+it.each([
+  { name: 'addition', before: [{ id: 1, product_id: 17, name: 'Стол', price: 1000, total: 1000, stock: 3, quantity: 1 }], after: [{ id: 1, product_id: 17, name: 'Стол', price: 1000, total: 1000, stock: 3, quantity: 1 }, { id: 2, product_id: 21, name: 'Стул', price: 500, total: 500, stock: 3, quantity: 1 }] },
+  { name: 'removal', before: [{ id: 1, product_id: 17, name: 'Стол', price: 1000, total: 1000, stock: 3, quantity: 1 }, { id: 2, product_id: 21, name: 'Стул', price: 500, total: 500, stock: 3, quantity: 1 }], after: [{ id: 2, product_id: 21, name: 'Стул', price: 500, total: 500, stock: 3, quantity: 1 }] },
+  { name: 'same total replacement', before: [{ id: 1, product_id: 17, name: 'Стол', price: 1000, total: 1000, stock: 3, quantity: 1 }], after: [{ id: 2, product_id: 21, name: 'Стул', price: 1000, total: 1000, stock: 3, quantity: 1 }] },
+])('refreshes entire cart after $name before any confirmation', async ({before, after}) => {
+  cart.items = before; cart.subtotal = before.reduce((n,x)=>n+x.total,0);cart.pricing_signature = 'a'.repeat(64);
+  const subtotal = after.reduce((n,x)=>n+x.total,0), signature = 'b'.repeat(64);
+  const updated = deliveryQuote(subtotal, signature, after.map(({id,price,total,quantity})=>({id,price,total,quantity})));
+  const refresh = deferred<void>();
+  const recalculation = deferred<Awaited<ReturnType<typeof api.shipping.quote>>>();
+  reload.mockImplementation(async () => { await refresh.promise; cart.items=after;cart.subtotal=subtotal;cart.pricing_signature=signature; });
+  vi.mocked(api.shipping.quote).mockResolvedValueOnce(updated).mockReturnValueOnce(recalculation.promise);
+  render(<MemoryRouter><Checkout/></MemoryRouter>);
+  await contacts();fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(()=>expect(reload).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeDisabled();expectConfirmationUnavailable();
+  fireEvent.submit(screen.getByRole('button',{name:'Оформить заказ'}).closest('form')!);expect(api.orders.create).not.toHaveBeenCalled();
+  await act(async()=>refresh.resolve());await waitFor(()=>expect(api.shipping.quote).toHaveBeenCalledTimes(2));
+  expectConfirmationUnavailable();
+  await act(async()=>recalculation.resolve(updated));
+  for(const item of after)expect(await screen.findByText(item.name)).toBeInTheDocument();
+  for(const item of before.filter(x=>!after.some(y=>y.id===x.id)))expect(screen.queryByText(item.name)).not.toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeDisabled();
+  fireEvent.click(await screen.findByRole('button',{name:'Подтвердить новую стоимость'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeEnabled());
+  expect(api.orders.create).not.toHaveBeenCalled();
+  fireEvent.submit(screen.getByRole('button',{name:'Оформить заказ'}).closest('form')!);
+  await waitFor(()=>expect(api.orders.create).toHaveBeenCalledWith(expect.objectContaining({expected_subtotal:subtotal,expected_pricing_signature:signature})));
+});
+
+it('reconciles an unchanged row id/quantity when the authoritative offer or kit composition signature changes', async () => {
+  cart.cart_composition_signature = 'a'.repeat(64);cart.pricing_signature='1'.repeat(64);
+  const changed = {...deliveryQuote(1000,'2'.repeat(64),[{id:1,quantity:1,price:1000,total:1000}]),cart_composition_signature:'b'.repeat(64)};
+  reload.mockImplementation(async()=>{ cart.items=[{...cart.items[0],name:'Стол, актуальная комплектация'}];cart.cart_composition_signature=changed.cart_composition_signature;cart.pricing_signature=changed.pricing_signature; });
+  vi.mocked(api.shipping.quote).mockResolvedValue(changed);
+  render(<MemoryRouter><Checkout/></MemoryRouter>);await contacts();fireEvent.click(screen.getByText('Выбрать дом'));
+  expect(await screen.findByText('Стол, актуальная комплектация')).toBeInTheDocument();
+  await waitFor(()=>expect(api.shipping.quote).toHaveBeenCalledTimes(2));expect(reload).toHaveBeenCalledTimes(1);
+  expect(await screen.findByRole('button',{name:'Подтвердить новую стоимость'})).toBeEnabled();
+  expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeDisabled();expect(api.orders.create).not.toHaveBeenCalled();
+});
+
+it('clears stale checkout contents if another tab empties the cart and never confirms', async () => {
+  reload.mockImplementation(async()=>{cart.items=[];cart.subtotal=0;cart.pricing_signature=undefined;});
+  vi.mocked(api.shipping.quote).mockRejectedValue({status:422,data:{available:false,selected:null,options:[],subtotal:0,priced_cart_items:[],message:'Корзина пуста.'}});
+  render(<MemoryRouter><Checkout/></MemoryRouter>);await contacts();fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(()=>expect(screen.queryByText('Стол')).not.toBeInTheDocument());
+  expect(await screen.findByText(/Нет товаров для оформления/)).toBeInTheDocument();expectConfirmationUnavailable();
+  expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeDisabled();expect(api.shipping.quote).toHaveBeenCalledTimes(1);expect(api.orders.create).not.toHaveBeenCalled();
+});
+
+it('discards a late quote for the old cart when a newer cart has already been rendered', async () => {
+  const late=deferred<Awaited<ReturnType<typeof api.shipping.quote>>>();
+  const fresh={...deliveryQuote(1000,'b'.repeat(64),[{id:2,quantity:1,price:1000,total:1000}]),cart_composition_signature:'b'.repeat(64)};
+  cart.cart_composition_signature='a'.repeat(64);cart.pricing_signature='a'.repeat(64);
+  vi.mocked(api.shipping.quote).mockReturnValueOnce(late.promise).mockResolvedValueOnce(fresh);
+  const {rerender}=render(<MemoryRouter><Checkout/></MemoryRouter>);await contacts();fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(()=>expect(api.shipping.quote).toHaveBeenCalledTimes(1));
+  cart.items=[{id:2,product_id:21,name:'Стул',price:1000,total:1000,stock:3,quantity:1}];cart.pricing_signature='b'.repeat(64);cart.cart_composition_signature='b'.repeat(64);
+  rerender(<MemoryRouter><Checkout/></MemoryRouter>);
+  await act(async()=>late.resolve({...deliveryQuote(1000,'a'.repeat(64),[{id:1,quantity:1,price:1000,total:1000}]),cart_composition_signature:'a'.repeat(64)}));
+  await waitFor(()=>expect(api.shipping.quote).toHaveBeenCalledTimes(2));expect(await screen.findByText('Стул')).toBeInTheDocument();expect(screen.queryByText('Стол')).not.toBeInTheDocument();
+  expect(reload).not.toHaveBeenCalled();expect(await screen.findByRole('button',{name:'Подтвердить новую стоимость'})).toBeEnabled();expect(api.orders.create).not.toHaveBeenCalled();
+});
+
+it('bounds repeated composition mismatch and fails closed until an explicit retry', async () => {
+  const changed=deliveryQuote(1000,'b'.repeat(64),[{id:9,quantity:1,price:1000,total:1000}]);
+  vi.mocked(api.shipping.quote).mockResolvedValue(changed);reload.mockResolvedValue(undefined);
+  render(<MemoryRouter><Checkout/></MemoryRouter>);await contacts();fireEvent.click(screen.getByText('Выбрать дом'));
+  expect(await screen.findByText(/Состав корзины изменился. Повторите расчёт/)).toBeInTheDocument();
+  expect(api.shipping.quote).toHaveBeenCalledTimes(3);expect(reload).toHaveBeenCalledTimes(2);
+  expectConfirmationUnavailable();expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeDisabled();
+  fireEvent.submit(screen.getByRole('button',{name:'Оформить заказ'}).closest('form')!);expect(api.orders.create).not.toHaveBeenCalled();
+  vi.mocked(api.shipping.quote).mockResolvedValue(deliveryQuote(1000,undefined,[{id:1,quantity:1,price:1000,total:1000}]));
+  fireEvent.click(screen.getByRole('button',{name:'Повторить расчёт'}));
+  expect(await screen.findByRole('button',{name:'Подтвердить новую стоимость'})).toBeEnabled();
+  expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeDisabled();
 });
