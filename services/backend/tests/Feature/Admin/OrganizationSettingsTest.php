@@ -80,7 +80,9 @@ final class OrganizationSettingsTest extends TestCase
         $settings=ContactSettings::getInstance();
         $settings->update(['phones'=>[], 'emails'=>['legacy@example.test'], 'working_hours'=>[['day'=>'FIXTURE','hours'=>'10–17']], 'company_name'=>'LEGACY-FIXTURE']);
         $migration=require database_path('migrations/2026_12_25_110000_extend_contact_settings_organization.php');
-        $migration->down(); $migration->up();
+        // MySQL DDL implicitly commits; the isolated LegalSettingsMysqlMigration fixture
+        // performs actual rollback/reapply outside this test transaction on both MySQL profiles.
+        if (\Illuminate\Support\Facades\DB::connection()->getDriverName()!=='mysql') { $migration->down(); $migration->up(); }
         $settings->refresh();
         $this->assertSame([], $settings->phones);
         $this->assertSame(['legacy@example.test'],$settings->emails);
