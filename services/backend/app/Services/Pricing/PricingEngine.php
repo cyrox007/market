@@ -23,12 +23,13 @@ class PricingEngine
 
     public function eligible(?ShippingLocation $location, ?User $customer): Collection
     {
-        $key = 'pricing:eligible:'.sha1(json_encode([$location?->id, $customer?->id, Cache::get('pricing_revision:all', '0'), now()->format('Y-m-d H:i:s')]));
+        $locked = request()->attributes->get('pricing_checkout_lock') && DB::transactionLevel() > 0;
+        $key = 'pricing:eligible:'.sha1(json_encode([$location?->id, $customer?->id, Cache::get('pricing_revision:all', '0'), now()->format('Y-m-d H:i:s'), $locked]));
         if (request()->attributes->has($key)) {
             return request()->attributes->get($key);
         }
         $rules = PricingRule::where('is_active', true)->where(fn ($q) => $q->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
-            ->where(fn ($q) => $q->whereNull('ends_at')->orWhere('ends_at', '>', now()))->orderByDesc('priority')->orderBy('id')->get();
+            ->where(fn ($q) => $q->whereNull('ends_at')->orWhere('ends_at', '>', now()))->orderByDesc('priority')->orderBy('id')->when($locked, fn ($q) => $q->sharedLock())->get();
         $locations = $location?->getAncestorsIds() ?? [];
         $eligible = $rules->filter(function (PricingRule $rule) use ($customer, $locations): bool {
             if ($rule->location_ids && ! array_intersect($locations, $rule->location_ids)) {
@@ -76,8 +77,8 @@ class PricingEngine
 
     public function rows(Builder $base, ?ShippingLocation $location, ?User $customer, ?PricingRule $candidate = null, bool $includePrivateOffers = true): Builder
     {
-        $query = DB::table('products')->joinSub($base, 'pricing_base', 'pricing_base.sku_id', '=', 'products.id')->selectRaw('products.id AS sku_id')
-            ->selectRaw('CASE WHEN products.original_price > pricing_base.effective_price THEN products.original_price ELSE pricing_base.effective_price END AS reference_price');
+        $query = DB::table('products')->joinSub($base, 'pricing_base', 'pricing_base.sku_id', '=', 'products.id')->selectRaw('products.id AS sku_id');
+        $referenceSql = 'CASE WHEN products.original_price > pricing_base.effective_price THEN products.original_price ELSE pricing_base.effective_price END';
         $priceCases = [];
         $idCases = [];
         $priceBindings = [];
@@ -121,17 +122,26 @@ class PricingEngine
         }
 
         $priceSql = $priceCases ? 'CASE '.implode(' ', $priceCases).' ELSE pricing_base.effective_price END' : 'pricing_base.effective_price';
+        $ruleSql = $idCases ? 'CASE '.implode(' ', $idCases).' ELSE NULL END' : 'NULL';
+        $referenceBindings = [];
         $grants = $includePrivateOffers ? app(PrivateOfferAccess::class)->grants() : collect();
         if ($grants->isNotEmpty()) {
             $private = DB::table('private_price_links')->whereIn('id', $grants->pluck('id'))
-                ->whereColumn('product_id', 'products.id')->select('price')->limit(1);
+                ->whereColumn('product_id', 'products.id')->where('is_active', true)
+                ->where(fn ($q) => $q->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
+                ->where('expires_at', '>', now())->select('price')->limit(1);
             $privateSql = $private->toSql();
-            $priceSql = 'CASE WHEN ('.$privateSql.') < ('.$priceSql.') THEN ('.$privateSql.') ELSE ('.$priceSql.') END';
-            $priceBindings = array_merge($private->getBindings(), $priceBindings, $private->getBindings(), $priceBindings);
+            $priceSql = 'COALESCE(('.$privateSql.'), '.$priceSql.')';
+            $priceBindings = array_merge($private->getBindings(), $priceBindings);
+            $ruleSql = 'CASE WHEN ('.$privateSql.') IS NOT NULL THEN NULL ELSE '.$ruleSql.' END';
+            $idBindings = array_merge($private->getBindings(), $idBindings);
+            $referenceSql = 'COALESCE(('.$privateSql.'), '.$referenceSql.')';
+            $referenceBindings = $private->getBindings();
         }
 
         return $query->selectRaw($priceSql.' AS effective_price', $priceBindings)
-            ->selectRaw($idCases ? 'CASE '.implode(' ', $idCases).' ELSE NULL END AS pricing_rule_id' : 'NULL AS pricing_rule_id', $idBindings);
+            ->selectRaw($ruleSql.' AS pricing_rule_id', $idBindings)
+            ->selectRaw($referenceSql.' AS reference_price', $referenceBindings);
     }
 
     private function priceKey(?ShippingLocation $location): string
@@ -185,15 +195,25 @@ class PricingEngine
     public function explain(Product $sku, ?ShippingLocation $location = null, ?User $customer = null, bool $explicitCustomer = false, ?PricingRule $candidate = null): array
     {
         $customer = $explicitCustomer ? $customer : $this->customer();
-        $base = app(CatalogPrice::class)->rows($location, false);
-        $row = $this->rows($base, $location, $customer, $candidate)->where('products.id', $sku->id)->first();
-        $regional = app(CatalogPrice::class)->rows($location, false)->where('products.id', $sku->id)->first()?->effective_price;
+        $locked = request()->attributes->get('pricing_checkout_lock') && DB::transactionLevel() > 0;
+        // Idempotency can establish a MySQL REPEATABLE READ snapshot before the
+        // order transaction. Use the actual locked SKU price, not that older SQL base.
+        if ($locked) $sku = Product::query()->lockForUpdate()->findOrFail($sku->id);
+        $base = $locked ? DB::query()->selectRaw('? AS sku_id, ? AS effective_price', [$sku->id, $sku->getRawOriginal('price')])
+            : app(CatalogPrice::class)->rows($location, false);
+        $row = $this->rows($base, $location, $customer, $candidate, includePrivateOffers: false)->where('products.id', $sku->id)->first();
+        $regional = $locked ? $sku->getRawOriginal('price') : app(CatalogPrice::class)->rows($location, false)->where('products.id', $sku->id)->first()?->effective_price;
         $rule = isset($row->pricing_rule_id) ? (($candidate && $row->pricing_rule_id == ($candidate->id ?? 2147483647)) ? $candidate : PricingRule::find($row->pricing_rule_id)) : null;
 
-        return ['private_offer_id' => app(PrivateOfferAccess::class)->grants()->get($sku->id)?->id,
+        $grant = app(PrivateOfferAccess::class)->grants()->get($sku->id);
+        $ordinary = (float) ($row->effective_price ?? $regional);
+        return ['private_offer_id' => $grant?->id,
+            'private_offer_price' => $grant ? (float) $grant->price : null,
+            'private_offer_applied' => $grant !== null,
+            'ordinary_price' => $ordinary,
             'base_price' => (float) $sku->getRawOriginal('price'), 'regional_price' => (float) $regional,
-            'price' => app(PrivateOfferAccess::class)->price($sku->id, (float) ($row->effective_price ?? $regional)), 'currency' => 'RUB', 'rule_id' => $rule?->id,
-            'rule_name' => $rule?->name, 'rule' => $rule?->only(['id', 'name', 'adjustment_type', 'amount', 'priority', 'updated_at']),
-            'calculated_at' => now()->toISOString(), 'combination' => 'highest_priority_only'];
+            'price' => $grant ? (float) $grant->price : $ordinary, 'currency' => 'RUB', 'rule_id' => $grant ? null : $rule?->id,
+            'rule_name' => $grant ? null : $rule?->name, 'rule' => $grant ? null : $rule?->only(['id', 'name', 'adjustment_type', 'amount', 'priority', 'updated_at']),
+            'calculated_at' => now()->toISOString(), 'combination' => $grant ? 'private_exact' : 'highest_priority_only'];
     }
 }

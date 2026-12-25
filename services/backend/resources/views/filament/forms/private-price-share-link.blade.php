@@ -13,20 +13,35 @@
                         value="{{ $shareUrl }}" aria-label="Ссылка для объявления" />
                 </x-filament::input.wrapper>
                 <x-filament::button type="button" color="gray" icon="heroicon-o-clipboard-document"
-                    x-on:click="
+                    x-on:click.prevent.stop="(async () => {
+                        message = '';
+                        const input = $refs.shareUrl;
                         try {
-                            await navigator.clipboard.writeText($refs.shareUrl.value)
-                            message = 'Ссылка скопирована'
+                            if (window.isSecureContext && typeof navigator.clipboard?.writeText === 'function') {
+                                await navigator.clipboard.writeText(input.value);
+                                message = 'Ссылка скопирована';
+                                return;
+                            }
                         } catch {
-                            $refs.shareUrl.focus()
-                            $refs.shareUrl.select()
-                            message = 'Нажмите Ctrl+C или Cmd+C, чтобы скопировать ссылку'
+                            /* Access to the modern Clipboard API can be denied by the browser. */
                         }
-                    ">
+
+                        input.focus({ preventScroll: true });
+                        input.select();
+                        try {
+                            if (typeof document.execCommand === 'function' && document.execCommand('copy')) {
+                                message = 'Ссылка скопирована';
+                                return;
+                            }
+                        } catch {
+                            /* Keep the text selected for a manual copy if the browser blocks both methods. */
+                        }
+                        message = 'Не удалось скопировать автоматически. Нажмите Ctrl+C или Cmd+C.';
+                    })()">
                     Скопировать ссылку
                 </x-filament::button>
             </div>
-            <p class="text-sm" role="status" x-text="message"></p>
+            <p class="text-sm" role="status" aria-live="polite" x-text="message"></p>
         </div>
     @else
         <p class="text-sm">Ссылка недоступна. Нажмите «Выпустить новую ссылку».</p>

@@ -217,10 +217,13 @@ export function useCart() {
 
   const syncCartFromServer = useCallback(async () => {
     const rid = regionIdRef.current;
+    const requestKey = rid ? `/api/cart?region_id=${rid}` : '/api/cart';
     const fresh = await api.cart.get(rid ? { region_id: rid } : undefined);
-    await mutateCart(fresh, { revalidate: false });
+    // Bind this completed read to the region that was actually requested.
+    // A region transition during a slow reconciliation must not poison its cache.
+    await mutate(requestKey, fresh, { revalidate: false });
     return fresh;
-  }, [mutateCart]);
+  }, [mutate]);
 
   const applyCartToCache = useCallback(
     async (updater: (current: Cart | undefined) => Cart | null | undefined) => {
@@ -242,20 +245,24 @@ export function useCart() {
       quantity: number = 1,
       variationAttributes?: { attribute_slug: string; value_slug: string }[],
       preview?: Partial<CartItem>,
+      privateOffer?: string | null,
     ) =>
       runSessionTask(async () => {
-        await applyCartToCache((current) =>
-          patchCartQuantity(current ?? null, productId, quantity, preview),
-        );
+        await applyCartToCache((current) => {
+          // A product-only optimistic lookup cannot distinguish saved offer lines.
+          if (privateOffer || current?.items.some(item => item.product_id === productId && item.price_source === 'private_link')) return current;
+          return patchCartQuantity(current ?? null, productId, quantity, preview);
+        });
 
         try {
           const rid = regionIdRef.current;
-          const result = await api.cart.add({
+          const data = {
             product_id: productId,
             quantity,
             region_id: rid ?? undefined,
             ...(variationAttributes?.length ? { variation_attributes: variationAttributes } : {}),
-          });
+          };
+          const result = privateOffer === undefined ? await api.cart.add(data) : await api.cart.add(data, privateOffer);
 
           await applyCartToCache((current) => mergeCartItem(current ?? null, result.item));
           await syncCartFromServer();

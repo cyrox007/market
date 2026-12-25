@@ -29,6 +29,9 @@ class PrivateOfferAccess
             if (!is_string($id) || !ctype_digit($id)) { return collect(); }
             $query->whereKey((int) $id);
         }
+        if (request()->attributes->get('pricing_checkout_lock') && \Illuminate\Support\Facades\DB::transactionLevel() > 0) {
+            $query->orderBy('id')->lockForUpdate();
+        }
         return $query
             ->where(fn ($q) => $q->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
             ->where('expires_at', '>', now())->get()->keyBy('product_id');
@@ -38,13 +41,33 @@ class PrivateOfferAccess
     {
         // Real cart rows retain their own price source. Direct checkout uses the explicit link context.
         if (! $item instanceof \Illuminate\Database\Eloquent\Model) { return $callback(); }
+        return $this->withSavedHash(($item->configuration ?? [])['private_offer_hash'] ?? null, $callback);
+    }
+
+    /** Scope a saved cart line, including an explicitly ordinary line with no grant. */
+    public function withSavedHash(mixed $hash, callable $callback): mixed
+    {
         $attributes = request()->attributes;
         $had = $attributes->has('private_offer_line_hashes');
         $previous = $attributes->get('private_offer_line_hashes');
-        $hash = ($item->configuration ?? [])['private_offer_hash'] ?? null;
-        $attributes->set('private_offer_line_hashes', $hash ? [$hash] : []);
+        $attributes->set('private_offer_line_hashes', is_string($hash) && $hash !== '' ? [$hash] : []);
         try { return $callback(); }
         finally { if ($had) $attributes->set('private_offer_line_hashes', $previous); else $attributes->remove('private_offer_line_hashes'); }
+    }
+
+    /** Ordinary pricing is isolated from every private grant, then the selected bundle receives its exact personal price once. */
+    public function withoutGrants(callable $callback): mixed
+    {
+        return $this->withSavedHash(null, $callback);
+    }
+
+    public function expectedFor(int $skuId): bool
+    {
+        if (request()->attributes->has('private_offer_line_hashes')) {
+            return !empty(request()->attributes->get('private_offer_line_hashes'));
+        }
+        return request()->hasSession() && filled(request()->header('X-Private-Price-Context'))
+            && isset(request()->session()->get('private_offer_grants', [])[$skuId]);
     }
 
     public function pricedItems(iterable $items, ?\App\Models\Shipping\ShippingLocation $region): array
@@ -54,6 +77,7 @@ class PrivateOfferAccess
             $result[] = $this->withItem($item, function () use ($item, $region): array {
                 $product = $item->buyable ?? \App\Models\Product\Product::findOrFail($item->product_id);
                 $snapshot = app(PricingEngine::class)->explain($product, $region);
+                if ($snapshot['private_offer_applied']) $snapshot['private_offer_quantity'] = (int) $item->quantity;
                 return ['product_id' => $product->id, 'quantity' => $item->quantity,
                     'price' => $snapshot['price'], 'pricing_snapshot' => $snapshot,
                     'expired_offer' => (filled(($item->configuration ?? [])['private_offer_hash'] ?? null)
@@ -67,6 +91,6 @@ class PrivateOfferAccess
     public function price(int $skuId, float $publicPrice): float
     {
         $grant = $this->grants()->get($skuId);
-        return $grant ? min($publicPrice, (float) $grant->price) : $publicPrice;
+        return $grant ? (float) $grant->price : $publicPrice;
     }
 }
