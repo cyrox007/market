@@ -185,6 +185,8 @@ jobs:
             exit 1
           fi
           grep -Fxq CUSTOMER_SUPPORT_LONG_POLL_PASS /tmp/customer-support-long-poll.log
+          python3 -u tests/Manual/customer-support-ingress-http.py | tee /tmp/customer-support-ingress-http.log
+          grep -Fxq CUSTOMER_SUPPORT_INGRESS_HTTP_PASS /tmp/customer-support-ingress-http.log
       - name: Служебные уведомления на MySQL
         run: |
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php --exclude-group n06
@@ -429,6 +431,23 @@ jobs:
           php_admin_value[error_log] = $root/php-runtime.log
           access.log = $root/fpm-access.log
           access.format = "%p %m %r %s"
+
+          [support-shadow]
+          listen = $root/support-php.sock
+          pm = static
+          pm.max_children = 2
+          clear_env = no
+          env[CACHE_STORE] = database
+          env[QUEUE_CONNECTION] = database
+          env[SESSION_DRIVER] = file
+          env[SUPPORT_CHAT_BEHAVIOR_SHADOW_ENABLED] = true
+          env[PHP_PATH] = $(command -v php)
+          env[APP_URL] = http://127.0.0.1:8002
+          catch_workers_output = yes
+          php_admin_flag[log_errors] = on
+          php_admin_value[error_log] = $root/support-php-runtime.log
+          access.log = $root/support-fpm-access.log
+          access.format = "%p %m %r %s"
           EOF
 
           cat >"$root/nginx.conf" <<EOF
@@ -451,6 +470,15 @@ jobs:
                       fastcgi_pass unix:$root/php.sock;
                   }
               }
+              server {
+                  listen 127.0.0.1:8002;
+                  root "$PWD/public";
+                  location / {
+                      include /etc/nginx/fastcgi_params;
+                      fastcgi_param SCRIPT_FILENAME "$PWD/public/index.php";
+                      fastcgi_pass unix:$root/support-php.sock;
+                  }
+              }
           }
           EOF
 
@@ -465,6 +493,11 @@ jobs:
           /usr/sbin/nginx -c "$root/nginx.conf" -p "$root"
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8001/up >/dev/null
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8001/api/v1/products/count >/dev/null
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8002/up >/dev/null
+          python3 -u tests/Manual/customer-support-ingress-http.py --fpm | tee /tmp/customer-support-ingress-fpm.log
+          grep -Fxq CUSTOMER_SUPPORT_INGRESS_FPM_PASS /tmp/customer-support-ingress-fpm.log
+          if test -f "$root/support-php-runtime.log" && grep -E 'PHP (Fatal error|Parse error|Warning):' "$root/support-php-runtime.log"; then exit 1; fi
+          if awk '$4 >= 500 { print; failed=1 } END { exit !failed }' "$root/support-fpm-access.log"; then exit 1; fi
           python3 -m py_compile ../../tools/benchmark/catalog-split-http.py
           python3 ../../tools/benchmark/catalog-split-http.py \
             --base-url http://127.0.0.1:8001 \
@@ -497,7 +530,7 @@ jobs:
           # Keep the complete logs, but gate on runtime failures.
           if grep -E 'ERROR:|ALERT:|WARNING:|\[error\]|\[crit\]|\[alert\]|\[emerg\]' \
               "$root/fpm-error.log" "$root/nginx-error.log" |
-              grep -vE 'WARNING: \[pool catalog\] child [0-9]+ said into stderr: "NOTICE: PHP message: PHP Deprecated:'; then
+              grep -vE 'WARNING: \[pool (catalog|support-shadow)\] child [0-9]+ said into stderr: "NOTICE: PHP message: PHP Deprecated:'; then
             exit 1
           fi
           if test -f "$root/php-runtime.log" && grep -E 'PHP (Fatal error|Parse error|Warning):' "$root/php-runtime.log"; then
