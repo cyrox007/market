@@ -180,7 +180,83 @@ class OrderController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        return $this->storeOrder($request);
+    }
+
+    /** Internal entry point only; no new HTTP route, no browser cart/session. */
+    public function storeForTelegram(Request $request, \App\Models\TelegramDialogue $dialogue, \Vanilo\Cart\Contracts\Cart $cart, array $consents, string $fulfillmentSignature): JsonResponse
+    {
         try {
+            if (DB::transactionLevel() === 0 || request() !== $request || $request->hasSession() || $request->user() !== null
+                || ! $request->attributes->has('pricing_customer') || $request->attributes->get('pricing_customer') !== null
+                || $request->attributes->get('private_offer_line_hashes') !== []
+                || ! $cart instanceof \Illuminate\Database\Eloquent\Model || ! $cart->exists) {
+                throw new \LogicException('Missing internal Telegram checkout context.');
+            }
+            $locked = \App\Models\TelegramDialogue::whereKey($dialogue->getKey())->lockForUpdate()->firstOrFail();
+            $owner = $request->attributes->get('cart_reservation_owner');
+            if (! is_string($owner) || ! preg_match('/^[a-f0-9]{64}$/D', $owner) || ! is_string($locked->reservation_owner)
+                || ! hash_equals($locked->reservation_owner, $owner) || $locked->cart_id !== (int) $cart->getKey()
+                || $locked->revision !== $dialogue->revision || $locked->bot_id !== $dialogue->bot_id || $locked->chat_id !== $dialogue->chat_id
+                || $locked->profile !== $dialogue->profile) {
+                throw new \LogicException('Telegram checkout subject mismatch.');
+            }
+            $freshCart = \Vanilo\Cart\Models\CartProxy::query()->whereKey($locked->cart_id)->whereNull('user_id')->where('state', 'active')->lockForUpdate()->firstOrFail();
+            $region = ShippingLocation::query()->whereKey($locked->region_id)->where('type', 'region')->where('is_active', true)->lockForUpdate()->firstOrFail();
+            if ((int) $request->input('region_id') !== $region->id || ! preg_match('/^[a-f0-9]{64}$/D', $fulfillmentSignature)
+                || $request->input('expected_fulfillment_signature') !== $fulfillmentSignature) {
+                throw new \LogicException('Telegram checkout selection mismatch.');
+            }
+            $items = $freshCart->items()->lockForUpdate()->get();
+            $skuIds = $items->pluck('product_id')->unique();
+            $skus = Product::query()->whereIn('id', $skuIds)->orderBy('id')->lockForUpdate()->get();
+            Product::query()->whereIn('id', $skus->pluck('parent_product_id')->filter()->unique())->orderBy('id')->lockForUpdate()->get();
+            if ($items->contains(fn ($item) => filled(($item->configuration ?? [])['private_offer_hash'] ?? null))
+                || Product::query()->catalogItems()->soldSeparately()->whereIn('id', $skuIds)->lockForUpdate()->get(['id'])->count() !== $skuIds->count()) {
+                return response()->json(['message' => 'Товары корзины изменились.'], 409);
+            }
+            $freshCart->setRelation('items', $items);
+            $current = app(\App\Services\Telegram\TelegramLegalTerms::class)->current();
+            if (! $current || collect($current)->contains(fn ($value, $key) => ($consents[$key] ?? null) !== $value) || ($consents['offer'] ?? null) !== true
+                || ($consents['personal_data'] ?? null) !== true || $request->input('accept_offer') !== true || $request->input('accept_personal_data') !== true) {
+                return response()->json(['message' => 'Необходимо подтвердить актуальные условия заказа.'], 409);
+            }
+            // Evidence was produced by the internal dialog, not the public input.
+            $times = [];
+            foreach (['personal_data_accepted_at', 'accepted_at'] as $name) {
+                $value = $consents[$name] ?? null;
+                if (! is_string($value) || ! preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/D', $value)) {
+                    return response()->json(['message' => 'Некорректное подтверждение условий заказа.'], 422);
+                }
+                $times[$name] = \Illuminate\Support\Carbon::parse($value);
+            }
+            if ($times['personal_data_accepted_at']->gt($times['accepted_at']) || $times['accepted_at']->gt(now()->addSeconds(5))
+                || $times['personal_data_accepted_at']->lt($locked->created_at->copy()->subSecond())) {
+                return response()->json(['message' => 'Некорректное подтверждение условий заказа.'], 422);
+            }
+            $evidence = $current + ['personal_data_accepted_at' => $consents['personal_data_accepted_at'], 'accepted_at' => $consents['accepted_at'], 'offer' => true, 'personal_data' => true];
+
+            return $this->storeOrder($request, $freshCart, $evidence, $fulfillmentSignature, $locked);
+        } catch (\Throwable $failure) {
+            Log::warning('Telegram checkout context rejected.', ['failure_type' => $failure::class]);
+            return response()->json(['message' => 'Не удалось подтвердить корзину и условия заказа.'], 422);
+        }
+    }
+
+    private function storeOrder(Request $request, ?\Vanilo\Cart\Contracts\Cart $telegramCart = null, ?array $telegramConsents = null, ?string $telegramFulfillmentSignature = null, ?\App\Models\TelegramDialogue $telegramDialogue = null): JsonResponse
+    {
+        $telegram = $telegramCart !== null;
+        try {
+            if ($telegram) {
+                $request->validate([
+                    'items' => 'prohibited', 'bundle_id' => 'prohibited', 'primary_sku_id' => 'prohibited', 'bundle_quantity' => 'prohibited',
+                    'region_id' => 'required|integer', 'address_id' => 'prohibited', 'marketing_opt_in' => 'prohibited',
+                    'payment_method' => 'required|in:cash', 'accept_offer' => 'required|accepted', 'accept_personal_data' => 'required|accepted',
+                    'expected_subtotal' => 'required|numeric|min:0', 'expected_fulfillment_cost' => 'required|numeric|min:0',
+                    'expected_pricing_signature' => ['required','string','regex:/^[a-f0-9]{64}$/D'],
+                    'expected_fulfillment_signature' => ['required','string','regex:/^[a-f0-9]{64}$/D'],
+                ]);
+            }
             $directCheckout = $request->exists('items');
             if ($directCheckout) {
                 $request->validate([
@@ -198,7 +274,7 @@ class OrderController extends Controller
             if ($directCheckout && ! $request->filled('bundle_id') && count($request->input('items', [])) !== 1) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['items' => 'Отдельно можно оформить только один товар.']);
             }
-            if (! $directCheckout && Cart::isEmpty()) {
+            if (! $directCheckout && ($telegram ? $telegramCart->getItems()->isEmpty() : Cart::isEmpty())) {
                 return response()->json([
                     'message' => 'Корзина пуста',
                 ], 422);
@@ -312,7 +388,7 @@ class OrderController extends Controller
             }
             $cartItems = $directCheckout
                 ? app(\App\Services\Order\DirectCheckout::class)->items($request->input('items'))
-                : app(\App\Services\Product\CartFulfillment::class)->expand(Cart::getItems());
+                : app(\App\Services\Product\CartFulfillment::class)->expand($telegram ? $telegramCart->getItems() : Cart::getItems());
             if ($warehousePickup) {
                 if (! empty($validated['additional_services']) || ! empty($validated['requires_assembly']) || ! empty($validated['delivery_handling_type_id'])) {
                     throw \Illuminate\Validation\ValidationException::withMessages(['services' => 'Услуги доставки недоступны в расчёте самовывоза.']);
@@ -321,7 +397,7 @@ class OrderController extends Controller
                 try {
                     $pickupPoint = $pickup->customerPoint($validated['pickup_directory_external_id']);
                 } catch (\RuntimeException $error) {
-                    report($error);
+                    if (! $telegram) { report($error); }
                     return response()->json(['message' => 'Адресный справочник временно недоступен.', 'code' => 'address_directory_unavailable', 'availability_confirmed' => false], 503);
                 }
                 $warehouseQuote = ['selected' => $pickup->select(
@@ -368,12 +444,12 @@ class OrderController extends Controller
                 try {
                     $warehouseQuote = $quotes->calculate($directoryId, $quotes->cartLines($cartItems), $region, array_merge($validated, [
                         '_cart_subtotal' => $subtotal,
-                        'allow_multi_warehouse' => true,
+                        'allow_multi_warehouse' => ! $telegram,
                         'allow_component_backorder' => $bundleComposition !== null,
                         '_priced_unit_prices' => app(\App\Services\Product\BundlePricing::class)->unitPrices($pricedItems),
                     ]));
                 } catch (\RuntimeException $error) {
-                    report($error);
+                    if (! $telegram) { report($error); }
                     return response()->json(['message' => 'Не удалось проверить адрес и тариф доставки. Повторите позже.', 'code' => 'delivery_quote_unavailable', 'availability_confirmed' => false], 503);
                 }
                 if (!$warehouseQuote['available']) {
@@ -427,8 +503,14 @@ class OrderController extends Controller
                 return $this->priceChanged($pricedItems, $bundleComposition, $fulfillmentCost);
             }
 
+            if ($telegram && (! empty($warehouseQuote['selected']['warehouse_allocations']) || ! hash_equals($telegramFulfillmentSignature,
+                \App\Services\Telegram\TelegramFulfillmentIdentity::signature($warehouseQuote['selected'], $validated)))) {
+                return response()->json(['message' => 'Условия получения изменились. Пересчитайте заказ.', 'code' => 'fulfillment_changed'], 409);
+            }
+
             $paymentMethodModel = PaymentMethod::where('code', $validated['payment_method'])->first();
-            if (!$paymentMethodModel) {
+            if (!$paymentMethodModel || ($telegram && (! $region || $paymentMethodModel->gateway !== 'manual' || ! $paymentMethodModel->isGloballyActive()
+                || ! $this->paymentMethodAvailability->getAvailablePaymentMethods($region)->contains('id', $paymentMethodModel->id)))) {
                 return response()->json(['message' => 'Выбранный метод оплаты недоступен.'], 422);
             }
 
@@ -437,10 +519,18 @@ class OrderController extends Controller
             $initialStatus = OrderStatus::MANAGER_PROCESSING;
 
             $gatewayClientConfig = null;
-            $guestToken = bin2hex(random_bytes(32));
+            $guestToken = $telegram ? null : bin2hex(random_bytes(32));
 
             DB::beginTransaction();
             try {
+                if ($telegram) {
+                    $paymentMethodModel = PaymentMethod::where('code', 'cash')->lockForUpdate()->first();
+                    if (! $paymentMethodModel || $paymentMethodModel->gateway !== 'manual' || ! $paymentMethodModel->isGloballyActive()
+                        || ! $this->paymentMethodAvailability->getAvailablePaymentMethods($region, true)->contains('id', $paymentMethodModel->id)) {
+                        DB::rollBack();
+                        return response()->json(['message' => 'Оплата при получении недоступна.'], 409);
+                    }
+                }
                 // Match address-book lock ordering before creating an order/address
                 // with a user FK, so parallel checkout and profile writes serialize.
                 if ($directoryDelivery && ! $savedDestination && $user) {
@@ -463,7 +553,7 @@ class OrderController extends Controller
                     }
                     $lockedItems = $directCheckout
                         ? $this->lockedDirectItems($cartItems)
-                        : Cart::model()->items()->lockForUpdate()->get();
+                        : ($telegram ? $telegramCart : Cart::model())->items()->lockForUpdate()->get();
                     $lockedPrices = app(\App\Services\Product\CartFulfillment::class)->pricedItems($lockedItems, $region, $lockedComposition);
                     if (! hash_equals($pricingSignature, $identity->signature($lockedPrices, $lockedComposition))) {
                         DB::rollBack();
@@ -490,14 +580,14 @@ class OrderController extends Controller
                             'price_allocations' => $priced->map(fn ($row) => ['quantity' => $row['quantity'], 'unit_price' => $row['price']])->values()->all()];
                     })->all(),
                 ];
-                $order = Order::create([
+                $order = Order::make([
                     'user_id' => $user?->id,
                     'bundle_snapshot' => $bundleSnapshot,
                     'guest_checkout' => $guestCheckout,
                     'status' => $initialStatus->value,
                     'cooling_until' => now()->addMinutes(60),
                     'integration_state' => 'cooling',
-                    'guest_token_hash' => hash('sha256', $guestToken),
+                    'guest_token_hash' => $guestToken === null ? null : hash('sha256', $guestToken),
                     'subtotal' => 0, // Будет пересчитано ниже
                     'delivery_cost' => $finalDeliveryCost,
                     'assembly_cost' => $finalAssemblyCost,
@@ -525,6 +615,8 @@ class OrderController extends Controller
                     'delivery_base_price' => $deliveryBasePrice ?? null,
                     'delivery_free_threshold' => $deliveryFreeThreshold ?? null,
                 ]);
+                if ($telegram) { $order->source = 'telegram'; }
+                $order->save();
 
             if ($directoryDelivery && !$addressId) {
                 $address = Address::create(array_merge($warehouseQuote['address'], $validated['delivery_details'] ?? [], [
@@ -586,7 +678,7 @@ class OrderController extends Controller
             $order->subtotal = $calculatedSubtotal;
             $order->total = $calculatedSubtotal + $finalDeliveryCost + $finalAssemblyCost + $additionalServicesTotal;
             $order->save();
-            $order->sealCheckout();
+            $order->sealCheckout($telegramConsents);
 
             $order->statusHistory()->create([
                 'status' => $initialStatus->value,
@@ -596,7 +688,7 @@ class OrderController extends Controller
 
             // Инициация платежа ДОЛЖНА происходить до коммита/событий:
             // если банк недоступен — не создаём заказ (пользователь нажимает "оплатить" ещё раз).
-            if ($paymentMethodModel->gateway && PaymentGateways::getClass($paymentMethodModel->gateway)) {
+            if (! $telegram && $paymentMethodModel->gateway && PaymentGateways::getClass($paymentMethodModel->gateway)) {
                 $payment = PaymentFactory::createFromPayable($order, $paymentMethodModel);
                 $this->gatewayLog->log(
                     $paymentMethodModel->gateway,
@@ -632,6 +724,7 @@ class OrderController extends Controller
                 throw new \RuntimeException('payment_init_failed');
             }
 
+            if ($telegram) { app(\App\Services\Telegram\TelegramOrderChannel::class)->bind($order, $telegramDialogue); }
             $customerFacts = app(\App\Services\CustomerNotifications\OrderFacts::class);
             $customerMailManaged = $customerFacts->manageMail($customerFacts->created($order), $order, 'created');
             $orderIdForSession = (int) $order->id;
@@ -684,6 +777,11 @@ class OrderController extends Controller
                 throw $e;
             }
 
+            if ($telegram) {
+                $telegramCart->clear();
+                app(\App\Services\Inventory\CartStockReservations::class)->release();
+                return response()->json(['order' => ['id' => (int) $order->id, 'number' => $order->number], 'message' => 'Заказ успешно создан'], 201);
+            }
             if (! $directCheckout) {
                 Cart::clear();
             }
@@ -718,9 +816,13 @@ class OrderController extends Controller
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
             return response()->json([
                 'message' => 'Не найдена необходимая запись',
-                'error' => $e->getMessage(),
+                ...($telegram ? [] : ['error' => $e->getMessage()]),
             ], 404);
         } catch (\Exception $e) {
+            if ($telegram) {
+                Log::warning('Telegram order creation failed.', ['failure_type' => $e::class]);
+                return response()->json(['message' => 'Ошибка при создании заказа'], 500);
+            }
             \Log::error('Ошибка при создании заказа: ' . $e->getMessage(), [
                 'trace' => $e->getTraceAsString(),
                 'request' => $request->all(),
@@ -756,7 +858,7 @@ class OrderController extends Controller
         if ($order->user_id) {
             // Если у заказа есть user_id, он должен совпадать с текущим пользователем
             $hasAccess = ($order->user_id === $user->id);
-        } else {
+        } elseif ($order->source !== 'telegram') {
             // Если заказ был создан без user_id (guest checkout), проверяем по email
             // Это позволяет пользователю видеть свои гостевые заказы после авторизации
             $orderEmail = strtolower(trim($order->contact_email ?? ''));
@@ -808,11 +910,11 @@ class OrderController extends Controller
         $hasAccess = false;
         if ($user) {
             $hasAccess = $order->user_id && $order->user_id === $user->id;
-            if (!$hasAccess && $order->contact_email) {
+            if (!$hasAccess && $order->source !== 'telegram' && $order->contact_email) {
                 $hasAccess = strtolower(trim($order->contact_email)) === strtolower(trim($user->email ?? ''));
             }
         } else {
-            $hasAccess = (int) session('last_created_order_id', 0) === (int) $order->id;
+            $hasAccess = $order->source !== 'telegram' && (int) session('last_created_order_id', 0) === (int) $order->id;
         }
           $guestToken = $request->header('X-Order-Token', '');
           if (! $hasAccess) {
@@ -903,7 +1005,7 @@ class OrderController extends Controller
         $hasAccess = false;
         if ($order->user_id) {
             $hasAccess = ($order->user_id === $user->id);
-        } else {
+        } elseif ($order->source !== 'telegram') {
             $orderEmail = strtolower(trim($order->contact_email ?? ''));
             $userEmail = strtolower(trim($user->email ?? ''));
             $hasAccess = ($orderEmail === $userEmail && !empty($orderEmail));
@@ -954,7 +1056,7 @@ class OrderController extends Controller
         $hasAccess = false;
         if ($order->user_id) {
             $hasAccess = ($order->user_id === $user->id);
-        } else {
+        } elseif ($order->source !== 'telegram') {
             $orderEmail = strtolower(trim($order->contact_email ?? ''));
             $userEmail = strtolower(trim($user->email ?? ''));
             $hasAccess = ($orderEmail === $userEmail && !empty($orderEmail));
