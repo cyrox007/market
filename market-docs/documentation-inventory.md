@@ -29,6 +29,7 @@
 | [`market-docs/admin-orders-workspace.md`](admin-orders-workspace.md) | **ПРОВЕРИТЬ** | Точечно сверить контракт с кодом и тестами |
 | [`market-docs/admin-workspace-continuity.md`](admin-workspace-continuity.md) | **ПРОВЕРИТЬ** | Точечно сверить контракт с кодом и тестами |
 | [`market-docs/backend-completion-plan.md`](backend-completion-plan.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |
+| [`market-docs/b2b-sales-api-contract.md`](b2b-sales-api-contract.md) | **ПРОЕКТНЫЙ КОНТРАКТ / СОГЛАСОВАНИЕ** | #295, фактические источники, предлагаемая архитектура и решения владельца; B2B маршруты ещё не реализованы |
 | [`market-docs/bulk-product-recommendations.md`](bulk-product-recommendations.md) | **ПРОВЕРИТЬ** | Точечно сверить контракт с кодом и тестами |
 | [`market-docs/bundle-multi-warehouse-stock.md`](bundle-multi-warehouse-stock.md) | **ОСНОВА** | Основной документ своего модуля |
 | [`market-docs/cart-discounts-and-delivery-estimates.md`](cart-discounts-and-delivery-estimates.md) | **ОСНОВА** | поля старых цен и запрет бронирования сверены с API |
