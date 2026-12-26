@@ -101,6 +101,7 @@ jobs:
           php artisan migrate:fresh --force
           test "$mode_before" = "$(read_mode)"
           php tests/Manual/LegalSettingsMysqlMigration.php
+          php tests/Manual/CustomerWebPushMysql57Migration.php
           set -o pipefail
           php tests/Manual/DocumentRevisionMysqlRace.php | tee /tmp/legal-document-revision-race.log
           grep -Fxq LEGAL_DOCUMENT_RACE_REPLACEMENT_ROLLBACK_PASS /tmp/legal-document-revision-race.log

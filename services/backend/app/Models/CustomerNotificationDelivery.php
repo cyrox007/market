@@ -7,9 +7,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 final class CustomerNotificationDelivery extends Model
 {
-    protected $fillable = ['event_id', 'channel', 'contact_digest', 'state', 'attempts', 'available_at', 'lease_token', 'lease_until', 'attempt_started_at', 'reason', 'sent_at'];
+    protected $fillable = ['event_id', 'channel', 'recipient_key', 'contact_digest', 'state', 'attempts', 'available_at', 'lease_token', 'lease_until', 'attempt_started_at', 'reason', 'sent_at'];
 
-    protected $hidden = ['contact_digest', 'lease_token'];
+    protected $hidden = ['recipient_key', 'contact_digest', 'lease_token'];
 
     protected function casts(): array
     {

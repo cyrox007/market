@@ -2,6 +2,7 @@
 import type { NotificationSettings } from '../../lib/api';
 import Checkbox from '../../components/ui/primitives/Checkbox';
 import Button from '../../components/ui/primitives/Button';
+import AccountPushDevice from './AccountPushDevice';
 import { AccountDataError } from './AccountDataError';
 
 const choices = [
@@ -107,6 +108,7 @@ export default function AccountNotifications({
           ))}
         </div>
       )}
+      <AccountPushDevice onDisableAll={() => onSave({ push_notifications: false })} />
       {pending && (
         <p role="status" className="text-14 text-ink-secondary">
           Сохраняем настройки…

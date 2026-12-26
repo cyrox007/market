@@ -97,7 +97,7 @@ it('rolls back a failed notification change and preserves unrelated preferences'
     await expect(result.current.saveNotifications({ email_promotions: true })).rejects.toThrow('save failed');
   });
   expect(result.current.notificationSettings).toEqual(settings);
-  expect(api.auth.updateNotificationSettings).toHaveBeenCalledWith({ ...settings, email_promotions: true });
+  expect(api.auth.updateNotificationSettings).toHaveBeenCalledWith({ email_promotions: true });
 });
 
 it('shares saved notification preferences with the overview', async () => {

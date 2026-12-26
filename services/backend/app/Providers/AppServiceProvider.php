@@ -53,6 +53,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->scoped(\App\Services\Documents\DocumentMediaTransactions::class);
         $this->app->bind(\App\Services\CustomerNotifications\CustomerMailSender::class, \App\Services\CustomerNotifications\OrderMailSender::class);
+        $this->app->bind(\App\Services\CustomerNotifications\WebPush\PushTransport::class, \App\Services\CustomerNotifications\WebPush\BrowserPushTransport::class);
         // Регистрируем сервис синхронизации с 1С, если включен
         if (config('services.integration_1c.enabled', false)) {
             $this->app->singleton(InventorySyncInterface::class, function ($app) {
@@ -112,6 +113,16 @@ class AppServiceProvider extends ServiceProvider
                 request()->session()->put('auth_email_version', (int) $event->user->auth_email_version);
             }
         });
+        // A browser opt-in belongs to the current account and device, never another login.
+        foreach ([\Illuminate\Auth\Events\Login::class, \Illuminate\Auth\Events\Logout::class] as $authEvent) {
+            \Illuminate\Support\Facades\Event::listen($authEvent, function ($event): void {
+                $token = request()->cookie(\App\Services\CustomerNotifications\WebPush\PushChannel::COOKIE);
+                if ($event->guard === 'web' && \App\Services\CustomerNotifications\WebPush\PushChannel::deviceDigest($token)
+                    && \Illuminate\Support\Facades\Schema::hasTable('customer_push_subscriptions')) {
+                    app(\App\Services\CustomerNotifications\WebPush\PushChannel::class)->revokeDevice($token);
+                }
+            });
+        }
         \Illuminate\Support\Facades\Session::extend('database', fn ($app) => new \App\Session\OperatorDatabaseSessionHandler(
             $app['db']->connection(config('session.connection')),
             config('session.table'),

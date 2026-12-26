@@ -95,7 +95,7 @@ jobs:
             echo "Combined #312 lifecycle producers not present on this branch; integration run required after combining."
           fi
           php artisan migrate:fresh --force
-          php artisan migrate:rollback --step=3 --force
+          php artisan migrate:rollback --step=4 --force
           php artisan migrate --force
           set -o pipefail
           php tests/Manual/TelegramCheckoutMysqlRace.php | tee /tmp/telegram-checkout-mysql.log
@@ -156,6 +156,10 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/Services/CustomerOrderFactsTest.php
           vendor/bin/phpunit tests/Feature/Services/CustomerDeliveryTest.php
+          vendor/bin/phpunit tests/Feature/Services/CustomerWebPushTest.php tests/Feature/Api/CustomerPushTest.php tests/Feature/Services/BrowserPushTransportTest.php
+          set -o pipefail
+          php tests/Manual/CustomerWebPushMysqlRace.php | tee /tmp/customer-web-push-mysql.log
+          grep -Fxq CUSTOMER_WEB_PUSH_MYSQL_RACE_PASS /tmp/customer-web-push-mysql.log
           vendor/bin/phpunit tests/Feature/Services/CustomerOrderMailCutoverTest.php
           php artisan migrate:fresh --force
           php tests/Manual/LegalSettingsMysqlMigration.php

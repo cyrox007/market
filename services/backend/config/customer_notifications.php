@@ -8,6 +8,12 @@ return [
         'cancelled' => env('CUSTOMER_NOTIFICATION_MAIL_CANCELLED', false),
         'extended' => env('CUSTOMER_NOTIFICATION_MAIL_EXTENDED', false),
     ],
+    'web_push' => [
+        'enabled' => env('CUSTOMER_NOTIFICATION_WEB_PUSH_ENABLED', false),
+        'subject' => env('CUSTOMER_NOTIFICATION_WEB_PUSH_SUBJECT'),
+        'public_key' => env('CUSTOMER_NOTIFICATION_WEB_PUSH_PUBLIC_KEY'),
+        'private_key' => env('CUSTOMER_NOTIFICATION_WEB_PUSH_PRIVATE_KEY'),
+    ],
     'telegram_enabled' => env('CUSTOMER_NOTIFICATION_TELEGRAM_ENABLED', false),
     'recovery_enabled' => env('CUSTOMER_NOTIFICATION_RECOVERY_ENABLED', true),
 ];
