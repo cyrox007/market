@@ -95,7 +95,7 @@ final class SupportChatController extends Controller
                 'next_before' => $messages->count() > 50 ? (string) $messages[49]->id : null]);
         }
         $after = (int) $args['after'];
-        $state = $args['state'] ?? $conversation->state;
+        $state = $args['state'] ?? $conversation->customerState();
         $wait = min(20, max(0, (int) config('support_chat.long_poll_seconds', 15)), (int) ($args['wait'] ?? 15));
         $fetch = function () use ($id, $owner, $guest, $after): array {
             $row = SupportConversation::query()->customer($owner, $guest)->find($id);
@@ -208,7 +208,7 @@ final class SupportChatController extends Controller
 
     private function conversation(SupportConversation $row): array
     {
-        return ['id' => (string) $row->id, 'state' => $row->state === 'spam' ? 'closed' : $row->state,
+        return ['id' => (string) $row->id, 'state' => $row->customerState(),
             'unread' => $row->last_manager_id > $row->customer_read_id, 'updated_at' => $row->last_message_at->utc()->toIso8601ZuluString()];
     }
     private function messageData(SupportMessage $row): array
