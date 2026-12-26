@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - 'services/backend/**'
+      - 'tools/support-text-experiment/**'
       - '.github/workflows/backend-tests.yml'
   push:
     branches:
       - develop
     paths:
       - 'services/backend/**'
+      - 'tools/support-text-experiment/**'
       - '.github/workflows/backend-tests.yml'
 
 permissions:
@@ -44,6 +46,19 @@ jobs:
           php-version: '8.4'
           extensions: mbstring, intl, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
           coverage: none
+
+      - name: F04 fixed synthetic text experiment and PHP parity
+        working-directory: .
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tools/support-text-experiment -p 'test_*.py'
+          python3 -B tools/support-text-experiment/train.py --check
+          php -n tools/support-text-experiment/verify.php
+          if php -n tools/support-text-experiment/verify.php arbitrary-input; then
+            echo "F04 synthetic CLI must reject external input"
+            exit 1
+          fi
 
       - name: Cache Composer downloads
         uses: actions/cache@v4
