@@ -32,6 +32,13 @@ final class BehaviorObservation
 
     public const INGRESS_TIMEOUT_SECONDS = 2;
 
+    public const INGRESS_QUEUED = 0;
+    public const INGRESS_DISABLED_OR_EXPIRED = 2;
+    public const INGRESS_ADMISSION_BUSY = 3;
+    public const INGRESS_BACKLOGGED = 4;
+    public const INGRESS_COALESCED = 5;
+    public const INGRESS_STORAGE_FAILURE = 6;
+
     private const LABELS = [
         'message_activity' => 'Повышенная частота сообщений',
         'repetition_activity' => 'Повторы сообщений',
@@ -84,10 +91,21 @@ final class BehaviorObservation
             // PHP-FPM's PHP_BINARY can be the FPM daemon; accept only the standard CLI executable.
             if (! $binary || ! is_executable($binary) || ! preg_match('/^php(?:[0-9]+(?:\.[0-9]+)*)?(?:\.exe)?$/iD', basename($binary))) { $this->ingressFixtureStatus('cli_unavailable'); return; }
             $process = new Process([$binary, base_path('artisan'), 'support-chat:enqueue-behavior-shadow', '--no-interaction'],
-                base_path(), null, json_encode($payload, JSON_THROW_ON_ERROR), self::INGRESS_TIMEOUT_SECONDS);
+                // The Symfony default env intersects getenv() with $_SERVER. Under GPCS/FPM
+                // this can drop the process-only flag, database or queue overrides read by Laravel.
+                // Preserve local process environment, never request metadata or CLI arguments.
+                base_path(), getenv(null, true), json_encode($payload, JSON_THROW_ON_ERROR), self::INGRESS_TIMEOUT_SECONDS);
             $process->disableOutput();
             $exit = $process->run(); // Symfony enforces the deadline and kills/reaps the fixed command on timeout.
-            $this->ingressFixtureStatus($exit === 0 ? 'child_exit_ok' : 'child_exit_nonzero');
+            $this->ingressFixtureStatus(match ($exit) {
+                self::INGRESS_QUEUED => 'queued',
+                self::INGRESS_DISABLED_OR_EXPIRED => 'disabled_or_expired',
+                self::INGRESS_ADMISSION_BUSY => 'admission_busy',
+                self::INGRESS_BACKLOGGED => 'queue_backlogged',
+                self::INGRESS_COALESCED => 'coalesced',
+                self::INGRESS_STORAGE_FAILURE => 'storage_failure',
+                default => 'child_exit_nonzero',
+            });
         } catch (ProcessTimedOutException) {
             $this->ingressFixtureStatus('child_timeout');
         } catch (\Throwable) {
@@ -105,21 +123,22 @@ final class BehaviorObservation
     }
 
     /** Called by the dedicated CLI ingress and console fixtures; observation is still the existing queue worker. */
-    public function enqueue(int $conversationId, int $messageId, bool $activity, bool $repetition, bool $guest, int $expiresAt): void
+    public function enqueue(int $conversationId, int $messageId, bool $activity, bool $repetition, bool $guest, int $expiresAt): int
     {
-        if (! $this->ingressEnabled() || $expiresAt <= now()->timestamp || $expiresAt > now()->timestamp + self::JOB_TTL_SECONDS) { return; }
+        if (! $this->ingressEnabled() || $expiresAt <= now()->timestamp || $expiresAt > now()->timestamp + self::JOB_TTL_SECONDS) { return self::INGRESS_DISABLED_OR_EXPIRED; }
         try {
             $connection = (string) config('queue_workers.connection', 'database');
             $store = (string) config('cache.default');
             $admission = Cache::store($store)->lock('support_behavior_ingress_v1', 5);
-            if (! $admission->get()) { return; }
+            if (! $admission->get()) { return self::INGRESS_ADMISSION_BUSY; }
             try {
-                if ($this->queueBacklogged($connection)) { return; }
+                if ($this->queueBacklogged($connection)) { return self::INGRESS_BACKLOGGED; }
                 $lock = Cache::store($store)->lock(self::jobKey($conversationId), self::JOB_TTL_SECONDS);
-                if (! $lock->get()) { return; }
+                if (! $lock->get()) { return self::INGRESS_COALESCED; }
                 try {
                     ObserveSupportBehavior::dispatch($conversationId, $messageId, $activity, $repetition, $guest,
                         $expiresAt, $store, $lock->owner())->onConnection($connection)->onQueue('default');
+                    return self::INGRESS_QUEUED;
                 } catch (\Throwable $failure) {
                     $lock->release();
                     throw $failure;
@@ -129,6 +148,7 @@ final class BehaviorObservation
             }
         } catch (\Throwable $failure) {
             $this->reportFailure($failure);
+            return self::INGRESS_STORAGE_FAILURE;
         }
     }
 
