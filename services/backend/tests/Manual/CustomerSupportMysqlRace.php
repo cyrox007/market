@@ -57,6 +57,23 @@ if (isset($argv[1]) && ! $f02Only) {
         $timeouts=DB::selectOne('SELECT @@SESSION.innodb_lock_wait_timeout AS row_wait, @@SESSION.lock_wait_timeout AS metadata_wait');
         if ((int)$timeouts->row_wait!==7 || (int)$timeouts->metadata_wait!==9 || microtime(true)-$start>4) { throw new RuntimeException('worker timeout/restoration'); }
         echo 'bounded';
+    } elseif (in_array($phase, ['dataset-label','dataset-correct'], true)) {
+        config(['support_chat.dataset_labeling_enabled'=>true]);
+        $row = SupportConversation::findOrFail((int)$subject);
+        try {
+            app(\App\Services\SupportChat\TrainingDataset::class)->label($row->id, User::findOrFail((int)$actor),
+                $nonce, 'ordinary', 'reviewed_context', $phase === 'dataset-label' ? 0 : 1, $row->last_customer_id);
+            echo 'labeled';
+        } catch (ValidationException) { echo 'stale'; }
+    } elseif ($phase === 'dataset-stale-manager') {
+        config(['support_chat.dataset_labeling_enabled'=>true]);
+        // The form's context was captured before the manager transaction began.
+        touch($barrier.'.attempting');
+        try {
+            app(\App\Services\SupportChat\TrainingDataset::class)->label((int)$subject, User::findOrFail((int)$actor),
+                'product', 'ordinary', 'reviewed_context', 0, (int)$nonce);
+            echo 'labeled';
+        } catch (ValidationException) { echo 'stale'; }
     } elseif ($phase === 'review') {
         app(\App\Services\SupportChat\ModerationRouting::class)->requestReview((int)$subject,User::findOrFail((int)$actor));
         echo 'reviewed';
@@ -154,4 +171,60 @@ app(Conversations::class)->customerMessage($shadow->id,$shadowBuyer->id,'unused'
 drainShadowQueue();
 check(\App\Models\SupportBehaviorObservation::whereKey($shadow->id)->sole()->message_id===$shadow->fresh()->last_customer_id,'observation recovers after busy worker');
 echo 'CUSTOMER_SUPPORT_F02_MYSQL_PASS'.PHP_EOL;
-if (! $f02Only) { echo 'CUSTOMER_SUPPORT_MYSQL_RACE_PASS'.PHP_EOL; }
+if (! $f02Only) {
+    // F03: same and conflicting confirmed labels; ordinary state and legacy statistics remain unchanged.
+    $curated = app(Conversations::class)->start($shadowBuyer->id,'unused','Синтетическая консультация',(string)Str::uuid())->fresh();
+    drainShadowQueue();
+    $legacyVersion = \App\Models\SupportClassifierState::find(1)?->version;
+    $out = race('dataset-label',$curated->id,[$actor[0]->id,$actor[1]->id],['product','product']);
+    check($out === ['labeled','labeled'] && $curated->datasetSample()->count() === 1
+        && $curated->moderationActions()->where('action','dataset_label')->count() === 1,'F03 same manual annotation exactly once');
+    $partition = $curated->datasetSample()->firstOrFail()->partition;
+    $out = race('dataset-correct',$curated->id,[$actor[0]->id,$actor[1]->id],['order','delivery']);
+    check(count(array_filter($out,fn($value)=>$value === 'labeled')) === 1 && in_array('stale',$out,true)
+        && $curated->datasetSample()->firstOrFail()->revision === 2 && $curated->moderationActions()->where('action','dataset_label')->count() === 2,
+        'F03 simultaneous conflicting correction one accepted');
+    check($curated->datasetSample()->firstOrFail()->partition === $partition && $curated->fresh()->moderation_state === 'normal'
+        && $curated->trainingSample()->count() === 0 && \App\Models\SupportClassifierState::find(1)?->version === $legacyVersion,
+        'F03 frozen group and no change to legacy classifier/routing');
+    // An independent writer with the form's old cursor overlaps a manager reply.
+    check(DB::table('jobs')->count() === 0, 'F03 existing fixture queue empty before new context');
+    $contextRow = app(Conversations::class)->start($shadowBuyer->id,'unused','Синтетическое продолжение',(string)Str::uuid())->fresh();
+    check(DB::table('jobs')->count() === 1, 'F03 new context owns one optional pending observation');
+    drainShadowQueue();
+    check(DB::table('jobs')->count() === 0
+        && \App\Models\SupportBehaviorObservation::whereKey($contextRow->id)->sole()->message_id === $contextRow->last_customer_id,
+        'F03 new context observation processed before independent HTTP fixture');
+    $context = $contextRow->last_customer_id;
+    $barrier = tempnam(sys_get_temp_dir(), 'customer-race-'); $worker = null;
+    try {
+        DB::transaction(function () use ($contextRow, $context, $actor, $barrier, &$worker): void {
+            app(Conversations::class)->managerMessage($contextRow->id, $actor[0], 'Синтетический ответ оператора', (string)Str::uuid());
+            // Outer transaction keeps the conversation row locked until the independent worker attempts its old form.
+            $worker = new Process([PHP_BINARY, __FILE__, 'dataset-stale-manager', (string)$contextRow->id,
+                (string)$actor[1]->id, (string)$context, $barrier, '0']);
+            $worker->setTimeout(20)->start(); awaitFiles([$barrier.'.0.ready']); touch($barrier.'.go');
+            awaitFiles([$barrier.'.attempting']);
+        });
+        $worker->wait();
+        check($worker->isSuccessful() && $worker->getOutput()==='stale'
+            && $contextRow->fresh()->last_manager_id > $context
+            && $contextRow->datasetSample()->count() === 0
+            && $contextRow->moderationActions()->where('action','dataset_label')->count() === 0,
+            'F03 old context rejected after concurrent manager transaction commits');
+    } finally { if ($worker?->isRunning()) $worker->stop(); foreach(glob($barrier.'*') as $file) unlink($file); }
+    // MySQL DDL is a real separate operation, not part of a PHPUnit rollback transaction.
+    $legacyBefore = \App\Models\SupportClassifierState::findOrFail(1)->statistics;
+    $legacyAuditBefore = \App\Models\SupportModerationAction::where('action','!=','dataset_label')->count();
+    $migration = require database_path('migrations/2026_12_25_090000_create_support_dataset_samples.php');
+    $migration->down();
+    check(!\Illuminate\Support\Facades\Schema::hasTable('support_dataset_samples') && !\App\Models\SupportClassifierState::find(2)
+        && \App\Models\SupportClassifierState::findOrFail(1)->statistics === $legacyBefore
+        && \App\Models\SupportModerationAction::where('action','!=','dataset_label')->count() === $legacyAuditBefore
+        && \App\Models\SupportModerationAction::where('action','dataset_label')->count() === 0,'F03 real MySQL rollback preserves legacy');
+    $migration->up();
+    check(\Illuminate\Support\Facades\Schema::hasTable('support_dataset_samples') && \App\Models\SupportDatasetSample::count() === 0
+        && in_array('support_dataset_partition_expiry_idx',array_column(\Illuminate\Support\Facades\Schema::getIndexes('support_dataset_samples'),'name'),true),
+        'F03 real MySQL reapply with portable index');
+    echo 'CUSTOMER_SUPPORT_MYSQL_RACE_PASS'.PHP_EOL;
+}

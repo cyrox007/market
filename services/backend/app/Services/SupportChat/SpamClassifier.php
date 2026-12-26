@@ -136,6 +136,7 @@ final class SpamClassifier
                 $sample = $conversation->trainingSample()->first();
                 if ($conversation->moderation_state !== SupportConversation::MODERATION_QUARANTINE || $conversation->purged_at || ! $conversation->spam_at || $conversation->spam_at->gt($cutoff)
                     || ! $sample?->spam || ! $sample->trained_at || $sample->trained_at->lt($conversation->spam_at)) { return 0; }
+                app(TrainingDataset::class)->forget((int) $id);
                 $conversation->messages()->delete();
                 \App\Models\CustomerNotificationEvent::where('support_conversation_id', $id)->delete();
                 $conversation->update(['creation_key' => bin2hex(random_bytes(32)), 'purged_at' => now(), 'owner_id' => null, 'guest_digest' => null, 'guest_contact' => null, 'assigned_to' => null,
