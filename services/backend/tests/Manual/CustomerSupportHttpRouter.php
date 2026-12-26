@@ -13,6 +13,14 @@ $app = require __DIR__.'/../../bootstrap/app.php';
 $request = Illuminate\Http\Request::capture();
 $app->instance('request', $request);
 $app->make(Illuminate\Contracts\Http\Kernel::class)->bootstrap();
+// Reproduce hosting PHP GPCS: Laravel sees the process flag, but it does not
+// need to be populated in request superglobals. .env.example defaults to false.
+if (getenv('SUPPORT_CHAT_BEHAVIOR_SHADOW_ENABLED') === 'true') {
+    unset($_SERVER['SUPPORT_CHAT_BEHAVIOR_SHADOW_ENABLED'], $_ENV['SUPPORT_CHAT_BEHAVIOR_SHADOW_ENABLED']);
+    // Ensure the Symfony default-env intersection is nonempty even under GPCS.
+    $_SERVER['APP_ENV'] = 'testing';
+}
+
 Illuminate\Support\Facades\Http::preventStrayRequests();
 // Существующий сценарий самовывоза с локальной заглушкой единственного тестового адреса.
 Illuminate\Support\Facades\Http::fake(function ($request) {
