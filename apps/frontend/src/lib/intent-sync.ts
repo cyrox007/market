@@ -10,6 +10,7 @@ interface IntentSyncOptions<V> {
   /** Показать значение — правит одну запись текущего кэша */
   apply: (key: number, value: V) => void;
   onError: (key: number, error: unknown) => void;
+  runTask?: typeof runSessionTask;
 }
 
 interface Entry<V> {
@@ -20,11 +21,11 @@ interface Entry<V> {
   inFlight: boolean;
 }
 
-export function createIntentSync<V>({ send, apply, onError }: IntentSyncOptions<V>) {
+export function createIntentSync<V>({ send, apply, onError, runTask = runSessionTask }: IntentSyncOptions<V>) {
   const entries = new Map<number, Entry<V>>();
 
   const flush = (key: number) =>
-    runSessionTask(async () => {
+    runTask(async () => {
       const entry = entries.get(key)!;
       entry.queued = false;
       // Кликнули туда-обратно — сервер уже в нужном состоянии
