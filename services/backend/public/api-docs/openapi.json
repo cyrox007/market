@@ -4439,7 +4439,7 @@
         "tags": ["Integration Telegram"],
         "operationId": "receiveTelegramUpdate",
         "summary": "Принять обновление Telegram-магазина (технический адаптер)",
-        "description": "По умолчанию выключено. Только личный чат, команды и callback_query. Нет каталога, создания заказа и оплаты. Повтор update_id безопасен.",
+        "description": "По умолчанию выключено. Только личный чат, команды каталога, поиск, выбор региона, корзина Market и callback_query. Нет создания заказа и оплаты. Повтор update_id безопасен.",
         "security": [{"telegramWebhookSecret": []}],
         "parameters": [{"name": "telegramProfile", "in": "path", "required": true, "schema": {"type": "string", "enum": ["test", "production"]}}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["update_id"], "properties": {"update_id": {"type": "integer", "format": "int64"}, "message": {"type": "object"}, "callback_query": {"type": "object"}}}}}},

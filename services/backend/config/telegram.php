@@ -3,6 +3,8 @@
 return [
     // Реальное подключение бота — отдельная эксплуатационная приёмка.
     'enabled' => env('TELEGRAM_ENABLED', false),
+    // Empty disables photo delivery. Must match the HTTPS public Media disk origin.
+    'public_media_origin' => env('TELEGRAM_PUBLIC_MEDIA_ORIGIN'),
     'bots' => [
         'test' => [
             'id' => env('TELEGRAM_TEST_BOT_ID'),

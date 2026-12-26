@@ -19,6 +19,19 @@ final class TelegramTransport
         return $this->request($bot, 'sendMessage', $this->messagePayload($chatId, $text, $keyboard), true);
     }
 
+    public function sendPhoto(BotProfile $bot, int $chatId, string $publicUrl, #[SensitiveParameter] string $caption, #[SensitiveParameter] ?array $keyboard = null): TransportResult
+    {
+        if (! PublicMediaUrl::accepts($publicUrl) || ! mb_check_encoding($caption, 'UTF-8') || mb_strlen($caption, 'UTF-8') > 1024) {
+            throw new InvalidArgumentException('Invalid Telegram photo parameters.');
+        }
+        $payload = $this->messagePayload($chatId, $caption, $keyboard);
+        unset($payload['text'], $payload['link_preview_options']);
+        $payload['photo'] = $publicUrl;
+        $payload['caption'] = $caption;
+
+        return $this->request($bot, 'sendPhoto', $payload, true);
+    }
+
     public function editMessageText(BotProfile $bot, int $chatId, int $messageId, #[SensitiveParameter] string $text, #[SensitiveParameter] ?array $keyboard = null): TransportResult
     {
         if ($messageId <= 0 || ($keyboard !== null && ! array_key_exists('inline_keyboard', $keyboard))) {
@@ -50,6 +63,10 @@ final class TelegramTransport
             ['command' => 'resume', 'description' => 'Продолжить разговор'],
             ['command' => 'help', 'description' => 'Помощь'],
             ['command' => 'cancel', 'description' => 'Отменить текущий шаг'],
+            ['command' => 'catalog', 'description' => 'Каталог товаров'],
+            ['command' => 'search', 'description' => 'Поиск по названию или артикулу'],
+            ['command' => 'region', 'description' => 'Выбрать регион'],
+            ['command' => 'cart', 'description' => 'Моя корзина'],
         ];
     }
 

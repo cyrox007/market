@@ -43,7 +43,7 @@ final class ReplyDelivery
             $reply = TelegramReply::query()->whereKey($id)->lockForUpdate()->first();
             if (! $reply || ! in_array($reply->state, ['pending', 'sending'], true)
                 || $reply->available_at->isFuture() || $reply->lease_until?->isFuture()) { return null; }
-            if ($reply->state === 'sending' && $reply->method === 'send') {
+            if ($reply->state === 'sending' && in_array($reply->method, ['send', 'photo'], true)) {
                 $this->finish($reply, 'unknown', 'lease_expired');
                 return null;
             }
@@ -80,6 +80,7 @@ final class ReplyDelivery
         try {
             $result = match ($reply->method) {
                 'send' => $transport->sendMessage($bot, $dialogue->chat_id, $parameters['text'], $parameters['keyboard'] ?? null),
+                'photo' => $transport->sendPhoto($bot, $dialogue->chat_id, $parameters['photo'], $parameters['text'], $parameters['keyboard'] ?? null),
                 'edit' => $transport->editMessageText($bot, $dialogue->chat_id, $parameters['message_id'], $parameters['text'], $parameters['keyboard'] ?? null),
                 'ack' => $transport->answerCallbackQuery($bot, $parameters['callback_id'], $parameters['text'] ?? null),
             };
@@ -92,17 +93,25 @@ final class ReplyDelivery
             if (! $current || $current->state !== 'sending' || $current->lease_token !== $reply->lease_token) { return; }
             $status = $result?->status ?? 'ambiguous';
             if ($status === 'sent') {
-                if ($current->method === 'send' && $result->messageId !== null) {
-                    $token = $current->parameters['keyboard']['inline_keyboard'][0][0]['callback_data'] ?? null;
-                    if (is_string($token)) {
-                        TelegramCallback::query()->where('dialogue_id', $current->dialogue_id)->where('revision', $current->revision)
-                            ->where('digest', hash('sha256', $token))->whereNull('message_id')->update(['message_id' => $result->messageId]);
+                if ($current->method !== 'ack' && $result->messageId !== null) {
+                    foreach ($current->parameters['keyboard']['inline_keyboard'] ?? [] as $row) {
+                        foreach ($row as $button) {
+                            $token = $button['callback_data'] ?? null;
+                            if (is_string($token)) { TelegramCallback::query()->where('dialogue_id', $current->dialogue_id)->where('revision', $current->revision)
+                                ->where('digest', hash('sha256', $token))->whereNull('message_id')->update(['message_id' => $result->messageId]); }
+                        }
                     }
                 }
                 $this->finish($current, 'sent', null); return;
             }
+            if ($status === 'rejected' && $current->method === 'photo' && $current->attempts < self::MAX_ATTEMPTS && $current->expires_at->gt(now())) {
+                // Provider explicitly refused the photo: a text card is safe, unlike replay after an ambiguous send.
+                $params = $current->parameters; unset($params['photo']);
+                $current->update(['method' => 'send', 'parameters' => $params, 'state' => 'pending', 'reason' => 'photo_rejected', 'available_at' => now(), 'lease_until' => null, 'lease_token' => null]);
+                return;
+            }
             if ($status === 'rejected') { $this->finish($current, 'failed', 'transport_rejected'); return; }
-            if ($status === 'ambiguous' && $current->method === 'send') {
+            if ($status === 'ambiguous' && in_array($current->method, ['send', 'photo'], true)) {
                 $this->finish($current, 'unknown', 'transport_uncertain'); return;
             }
             $delay = $status === 'retry' ? max(1, (int) $result->retryAfter) : min(60, 2 ** $current->attempts);
@@ -124,7 +133,12 @@ final class ReplyDelivery
     {
         TelegramCallback::query()->where('expires_at', '<=', now())->orderBy('id')->limit(500)->pluck('id')->each(fn ($id) => TelegramCallback::query()->whereKey($id)->where('expires_at', '<=', now())->delete());
         TelegramUpdate::query()->where('received_at', '<', now()->subDays(7))->orderBy('id')->limit(500)->pluck('id')->each(fn ($id) => TelegramUpdate::query()->whereKey($id)->where('received_at', '<', now()->subDays(7))->delete());
-        TelegramDialogue::query()->where('updated_at', '<', now()->subDays(7))->orderBy('id')->limit(500)->pluck('id')->each(fn ($id) => TelegramDialogue::query()->whereKey($id)->where('updated_at', '<', now()->subDays(7))->delete());
+        TelegramDialogue::query()->where('updated_at', '<', now()->subDays(7))->orderBy('id')->limit(500)->pluck('id')->each(function ($id): void {
+            DB::transaction(function () use ($id): void {
+                $dialogue = TelegramDialogue::query()->whereKey($id)->where('updated_at', '<', now()->subDays(7))->lockForUpdate()->first();
+                if ($dialogue) { app(TelegramCart::class)->prune($dialogue); $dialogue->delete(); }
+            }, 3);
+        });
         // Scrub expired encrypted parameters even when the adapter is later disabled.
         TelegramReply::query()->whereIn('state', ['pending', 'sending'])->where('expires_at', '<=', now())
             ->where(fn ($q) => $q->whereNull('lease_until')->orWhere('lease_until', '<=', now()))

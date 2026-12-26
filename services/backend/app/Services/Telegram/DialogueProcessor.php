@@ -13,6 +13,9 @@ final class DialogueProcessor
     public function receive(BotProfile $bot, IncomingUpdate $update): void
     {
         DB::transaction(function () use ($bot, $update): void {
+            // Free text is only an explicit search response, never a new guest record.
+            if ($update->query !== null && $update->command === null && $update->callbackId === null
+                && ! TelegramDialogue::query()->where('bot_id', $bot->botId)->where('chat_id', $update->chatId)->where('stage', 'search')->exists()) { return; }
             $inserted = TelegramUpdate::query()->insertOrIgnore([
                 'bot_id' => $bot->botId, 'update_id' => $update->id, 'received_at' => now(),
             ]);
@@ -30,26 +33,26 @@ final class DialogueProcessor
                 $this->callback($record, $dialogue, $update, $stale);
                 return;
             }
-            if ($stale || $update->command === null) { return; }
+            if ($stale || ($update->command === null && ($dialogue->stage !== 'search' || $update->query === null))) { return; }
             $dialogue->last_update_id = $update->id;
             $dialogue->revision++;
-            $dialogue->stage = $update->command === '/cancel' ? 'idle' : 'ready';
-            $dialogue->save();
-            $text = match ($update->command) {
-                '/cancel' => 'Диалог завершён. Начать снова: /start.',
-                '/help' => 'Команды: /start, /resume, /cancel. Каталог пока недоступен.',
-                default => 'Диалог с магазином готов. Каталог пока недоступен.',
-            };
-            $parameters = ['text' => $text];
-            if ($dialogue->stage === 'ready') {
-                $token = bin2hex(random_bytes(16));
-                TelegramCallback::query()->create([
-                    'dialogue_id' => $dialogue->id, 'digest' => hash('sha256', $token),
-                    'revision' => $dialogue->revision, 'action' => 'resume', 'expires_at' => now()->addMinutes(15),
-                ]);
-                $parameters['keyboard'] = ['inline_keyboard' => [[['text' => 'Продолжить', 'callback_data' => $token]]]];
+            TelegramCallback::query()->where('dialogue_id', $dialogue->id)->delete();
+            $command = $update->command ?? 'query';
+            if (in_array($command, ['/catalog', '/search', '/region', '/cart', 'query'], true)) {
+                $screen = app(CatalogDialogue::class)->command($dialogue, $command, $update->query);
+                $dialogue->save();
+                $this->render($record, $dialogue, $screen);
+                return;
             }
-            $this->reply($record, $dialogue, 'send', $parameters);
+            $dialogue->stage = $command === '/cancel' ? 'idle' : 'ready';
+            $dialogue->context = null;
+            $dialogue->save();
+            $text = match ($command) {
+                '/cancel' => 'Диалог завершён. Начать снова: /start.',
+                '/help' => 'Команды: /start, /resume, /catalog, /search, /region, /cart, /cancel.',
+                default => 'Диалог с магазином готов. Каталог: /catalog, поиск: /search, регион: /region, корзина: /cart.',
+            };
+            $this->render($record, $dialogue, ['text' => $text, 'photo' => null, 'buttons' => $dialogue->stage === 'ready' ? [['Продолжить', 'resume', []]] : []]);
         }, 3);
     }
 
@@ -59,18 +62,44 @@ final class DialogueProcessor
             ? TelegramCallback::query()->where('dialogue_id', $dialogue->id)
                 ->where('digest', hash('sha256', $update->callbackData))->where('revision', $dialogue->revision)
                 ->where('message_id', $update->messageId)
-                ->where('expires_at', '>', now())->where('action', 'resume')->first()
+                ->where('expires_at', '>', now())->first()
             : null;
-        if ($callback && $dialogue->stage === 'ready') {
-            $callback->delete();
-            $dialogue->revision++;
-            $dialogue->last_update_id = $update->id;
+        $valid = $callback && ($callback->action === 'resume' ? $dialogue->stage === 'ready' : in_array($dialogue->stage, ['catalog', 'search'], true));
+        if (! $valid) {
+            $this->reply($record, $dialogue, 'ack', ['callback_id' => $update->callbackId, 'text' => 'Кнопка устарела. Используйте /resume.']);
+            return;
+        }
+        TelegramCallback::query()->where('dialogue_id', $dialogue->id)->delete();
+        $dialogue->revision++;
+        $dialogue->last_update_id = $update->id;
+        if ($callback->action === 'resume') {
             $dialogue->save();
             $this->reply($record, $dialogue, 'ack', ['callback_id' => $update->callbackId, 'text' => 'Диалог восстановлен.']);
-            $this->reply($record, $dialogue, 'edit', ['message_id' => $update->messageId, 'text' => 'Диалог восстановлен. Каталог пока недоступен.', 'keyboard' => ['inline_keyboard' => []]]);
-        } else {
-            $this->reply($record, $dialogue, 'ack', ['callback_id' => $update->callbackId, 'text' => 'Кнопка устарела. Используйте /resume.']);
+            $this->reply($record, $dialogue, 'edit', ['message_id' => $update->messageId, 'text' => 'Диалог восстановлен. Каталог: /catalog, поиск: /search, регион: /region, корзина: /cart.', 'keyboard' => ['inline_keyboard' => []]]);
+            return;
         }
+        $screen = app(CatalogDialogue::class)->action($dialogue, $callback->action, $callback->arguments ?? []);
+        $dialogue->save();
+        $this->reply($record, $dialogue, 'ack', ['callback_id' => $update->callbackId]);
+        $this->render($record, $dialogue, $screen, $update->photoMessage ? null : $update->messageId);
+    }
+
+    private function render(TelegramUpdate $record, TelegramDialogue $dialogue, array $screen, ?int $editMessageId = null): void
+    {
+        $parameters = ['text' => $screen['text']];
+        $keyboard = [];
+        foreach ($screen['buttons'] as [$label, $action, $arguments]) {
+            $token = bin2hex(random_bytes(16));
+            TelegramCallback::query()->create([
+                'dialogue_id' => $dialogue->id, 'digest' => hash('sha256', $token), 'revision' => $dialogue->revision,
+                'action' => $action, 'arguments' => $arguments, 'expires_at' => now()->addMinutes(15),
+            ]);
+            $keyboard[] = [['text' => $label, 'callback_data' => $token]];
+        }
+        if ($keyboard !== [] || $editMessageId !== null) { $parameters['keyboard'] = ['inline_keyboard' => $keyboard]; }
+        if ($screen['photo']) { $parameters['photo'] = $screen['photo']; $this->reply($record, $dialogue, 'photo', $parameters); }
+        elseif ($editMessageId !== null) { $parameters['message_id'] = $editMessageId; $this->reply($record, $dialogue, 'edit', $parameters); }
+        else { $this->reply($record, $dialogue, 'send', $parameters); }
     }
 
     private function reply(TelegramUpdate $record, TelegramDialogue $dialogue, string $method, array $parameters): void
