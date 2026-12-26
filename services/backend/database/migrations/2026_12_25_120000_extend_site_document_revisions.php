@@ -50,7 +50,9 @@ return new class extends Migration
             $table->unsignedBigInteger('subject_id');
             $table->string('purpose', 40);
             $table->char('content_sha256', 64);
-            $table->timestamp('accepted_at');
+            // Required UTC dates are supplied by the application; DATETIME avoids
+            // legacy MySQL 5.7 implicit TIMESTAMP defaults and ON UPDATE behavior.
+            $table->dateTime('accepted_at');
             $table->unique(['subject_type', 'subject_id', 'purpose'], 'legal_document_acceptance_subject_purpose_unique');
         });
     }

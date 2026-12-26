@@ -1,0 +1,88 @@
+name: Required dates legacy MySQL 5.7
+
+on:
+  pull_request:
+    paths:
+      - 'services/backend/database/migrations/**'
+      - 'services/backend/tests/Feature/RequiredTimestampMigrationTest.php'
+      - 'services/backend/tests/Manual/MarketRequiredDatesMigrationProfile.php'
+      - '.github/workflows/market-required-dates-mysql57.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'services/backend/database/migrations/**'
+      - 'services/backend/tests/Feature/RequiredTimestampMigrationTest.php'
+      - 'services/backend/tests/Manual/MarketRequiredDatesMigrationProfile.php'
+      - '.github/workflows/market-required-dates-mysql57.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  required-dates:
+    name: MySQL 5.7.44 strict explicit defaults ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: 'OFF'
+            expected: '0'
+          - mode: 'ON'
+            expected: '1'
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      MYSQL57_CONTAINER: required-dates-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.expected }}
+      MARKET_MYSQL57_EXPLICIT_DEFAULTS: ${{ matrix.expected }}
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: market_timestamp_ci
+      DB_USERNAME: timestamp_test
+      DB_PASSWORD: timestamp_test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+      ADDRESS_DIRECTORY_BASE_URL: http://127.0.0.1:9
+    steps:
+      - uses: actions/checkout@v4
+      # Representative laboratory release, not Beget's custom build.
+      - name: Start isolated MySQL 5.7.44
+        run: |
+          docker run -d --name "$MYSQL57_CONTAINER" \
+            -e MYSQL_ROOT_PASSWORD=timestamp_root -e MYSQL_DATABASE=market_timestamp_ci \
+            -e MYSQL_USER=timestamp_test -e MYSQL_PASSWORD=timestamp_test \
+            -p 127.0.0.1:3306:3306 \
+            --health-cmd='mysqladmin ping -h 127.0.0.1 --silent' \
+            --health-interval=2s --health-timeout=5s --health-retries=60 \
+            mysql:5.7.44 --explicit-defaults-for-timestamp=${{ matrix.mode }} >/dev/null
+          for i in {1..60}; do
+            if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$MYSQL57_CONTAINER")" = healthy ]]; then exit 0; fi
+            sleep 2
+          done
+          echo 'Isolated MySQL service did not become ready' >&2
+          exit 1
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Rehearse exact old checkpoint upgrade and fresh schema
+        run: |
+          set -o pipefail
+          php tests/Manual/MarketRequiredDatesMigrationProfile.php | tee /tmp/required-dates.log
+          grep -Fxq MARKET_TIMESTAMP_PENDING_UPGRADE_PASS /tmp/required-dates.log
+          grep -Fxq MARKET_TIMESTAMP_UPGRADE_DATES_PASS /tmp/required-dates.log
+          grep -Fxq MARKET_TIMESTAMP_FRESH_DATES_PASS /tmp/required-dates.log
+      - name: Stop only isolated MySQL test container
+        if: always()
+        run: docker rm -f "$MYSQL57_CONTAINER" >/dev/null 2>&1 || true
