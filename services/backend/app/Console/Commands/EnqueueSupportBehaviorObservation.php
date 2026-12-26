@@ -22,7 +22,6 @@ final class EnqueueSupportBehaviorObservation extends Command
             || ! is_int($payload[0]) || $payload[0] <= 0 || ! is_int($payload[1]) || $payload[1] <= 0
             || ! is_bool($payload[2]) || ! is_bool($payload[3]) || ! is_bool($payload[4])
             || ! is_int($payload[5]) || $payload[5] <= 0) { return self::FAILURE; }
-        $service->enqueue(...$payload);
-        return self::SUCCESS;
+        return $service->enqueue(...$payload);
     }
 }
