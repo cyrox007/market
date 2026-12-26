@@ -14,7 +14,7 @@
 | Витрина React + Vite + SSR | `apps/frontend/` | `package.json`, `server/`, клиентские API-типы |
 | Доставка по складам и адресам ГАР | `services/backend/app/Services/Shipping/` и `Address/` | [складской checkout](market-docs/warehouse-only-fulfillment.md) |
 | Справочник адресов | **отдельный** upstream `api.svetofor-mebel.ru` | [адресный контракт](market-docs/address-directory-frontend-launch.md) |
-| Telegram-магазин (#286/#285, выключен) | `services/backend/app/Services/Telegram/` | [Технический адаптер](market-docs/telegram-adapter-implementation.md) · [Каталог и корзина](market-docs/telegram-catalog-implementation.md) |
+| Telegram-магазин (#286/#285/#287, выключен) | `services/backend/app/Services/Telegram/` | [Технический адаптер](market-docs/telegram-adapter-implementation.md) · [Каталог и корзина](market-docs/telegram-catalog-implementation.md) · [Гостевое оформление](market-docs/telegram-checkout-implementation.md) |
 | Сквозные процессы | `market-docs/` | [карта системы](market-docs/system-overview.md) |
 
 Backend: PHP 8.2+, Laravel 12, Filament 4, Vanilo 5.1. Frontend: React 19, Vite 7, Express SSR. Версии и команды определяются соответствующими `composer.json` и `package.json`, а не старыми инструкциями.

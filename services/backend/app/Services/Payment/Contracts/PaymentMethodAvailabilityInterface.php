@@ -17,7 +17,7 @@ interface PaymentMethodAvailabilityInterface
      * @param ShippingLocation|null $location Локация доставки (null = все методы)
      * @return Collection Коллекция методов оплаты
      */
-    public function getAvailablePaymentMethods(?ShippingLocation $location): Collection;
+    public function getAvailablePaymentMethods(?ShippingLocation $location, bool $currentRead = false): Collection;
 
     /**
      * Проверить, доступен ли метод оплаты для локации

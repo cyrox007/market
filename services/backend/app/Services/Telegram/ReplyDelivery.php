@@ -139,6 +139,17 @@ final class ReplyDelivery
                 if ($dialogue) { app(TelegramCart::class)->prune($dialogue); $dialogue->delete(); }
             }, 3);
         });
+        TelegramDialogue::query()->where('checkout_expires_at', '<=', now())->orderBy('id')->limit(500)->pluck('id')->each(function ($id): void {
+            DB::transaction(function () use ($id): void {
+                $dialogue = TelegramDialogue::query()->whereKey($id)->where('checkout_expires_at', '<=', now())->lockForUpdate()->first();
+                if ($dialogue) {
+                    $wasCheckout = str_starts_with($dialogue->stage, 'checkout_');
+                    app(CheckoutDialogue::class)->clear($dialogue);
+                    if ($wasCheckout) { $dialogue->revision++; TelegramCallback::query()->where('dialogue_id', $id)->delete(); }
+                    $dialogue->timestamps = false; $dialogue->save();
+                }
+            });
+        });
         // Scrub expired encrypted parameters even when the adapter is later disabled.
         TelegramReply::query()->whereIn('state', ['pending', 'sending'])->where('expires_at', '<=', now())
             ->where(fn ($q) => $q->whereNull('lease_until')->orWhere('lease_until', '<=', now()))

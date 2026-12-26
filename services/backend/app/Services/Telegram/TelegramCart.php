@@ -48,6 +48,50 @@ final class TelegramCart
         return $this->scope($dialogue, $region, fn () => app(AddToCartAction::class)->executeForCart($cart, $product, 1, $region->id)->applied);
     }
 
+    /** Server-owned cart, region and request scope; caller is the locked dialogue transaction. */
+    public function forCheckout(TelegramDialogue $dialogue, callable $call): mixed
+    {
+        if (DB::transactionLevel() === 0) { throw new \LogicException('Checkout requires dialogue transaction.'); }
+        $cart = $this->cart($dialogue, false);
+        $region = $this->region($dialogue);
+        if (! $cart || ! $region || ! $cart->items()->exists()) { throw ValidationException::withMessages(['cart' => 'Корзина пуста или регион недоступен.']); }
+        return $this->scope($dialogue, $region, fn () => $call($cart, $region));
+    }
+
+    public function lines(TelegramDialogue $dialogue, int $page): array
+    {
+        $cart = $this->cart($dialogue, false);
+        $page = max(1, min(4, $page));
+        if (! $cart) { return ['items' => [], 'page' => $page, 'has_more' => false]; }
+        $items = $cart->items()->offset(($page - 1) * 5)->limit(6)->get();
+        $products = Product::query()->catalogItems()->soldSeparately()->whereIn('id', $items->pluck('product_id'))->get(['id','name','sku'])->keyBy('id');
+        return ['items' => $items->take(5)->map(fn ($item) => ['id' => (int)$item->id, 'name' => $products->get($item->product_id)?->name ?? 'Товар недоступен',
+            'quantity' => (int)$item->quantity, 'active' => $products->has($item->product_id)])->all(), 'page' => $page, 'has_more' => $page < 4 && $items->count() > 5];
+    }
+
+    public function changeQuantity(TelegramDialogue $dialogue, int $itemId, int $quantity): int
+    {
+        if (DB::transactionLevel() === 0) { throw new \LogicException('Quantity requires dialogue transaction.'); }
+        $cart = $this->cart($dialogue, false);
+        $region = $this->region($dialogue);
+        $item = $cart?->items()->whereKey($itemId)->lockForUpdate()->first();
+        if (! $item || $quantity < 0 || $quantity > \App\Actions\Cart\CartQuantityPolicy::MAX_PER_ORDER) { throw ValidationException::withMessages(['cart' => 'Позиция недоступна.']); }
+        return $this->scope($dialogue, $region, function () use ($cart, $item, $region, $quantity): int {
+            if ($quantity === 0) {
+                DB::transaction(function () use ($cart, $item, $region): void {
+                    $cart->removeItem($item);
+                    if ($region) { app(CartFulfillment::class)->reserveCart($cart); } else { app(CartStockReservations::class)->release(); }
+                    Event::dispatch(new \Vanilo\Cart\Events\CartUpdated($cart));
+                }, 3);
+                return 0;
+            }
+            if (! $region) { throw ValidationException::withMessages(['cart' => 'Выберите регион.']); }
+            $product = Product::query()->catalogItems()->soldSeparately()->whereKey($item->product_id)->lockForUpdate()->first();
+            if (! $product) { throw ValidationException::withMessages(['cart' => 'Товар недоступен.']); }
+            return app(\App\Actions\Cart\UpdateCartItemQuantityAction::class)->executeForCart($cart, $item, $product, $quantity, $region->id)->applied;
+        });
+    }
+
     public function summary(TelegramDialogue $dialogue): array
     {
         $cart = $this->cart($dialogue, false);

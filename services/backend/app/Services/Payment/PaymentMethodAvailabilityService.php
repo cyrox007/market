@@ -16,19 +16,20 @@ class PaymentMethodAvailabilityService implements PaymentMethodAvailabilityInter
     /**
      * Получить доступные методы оплаты для локации
      */
-    public function getAvailablePaymentMethods(?ShippingLocation $location): Collection
+    public function getAvailablePaymentMethods(?ShippingLocation $location, bool $currentRead = false): Collection
     {
         // Если локация не указана, возвращаем все активные методы
         if (!$location) {
-            return PaymentMethod::active()->ordered()->get();
+            return PaymentMethod::active()->ordered()->when($currentRead, fn ($query) => $query->lockForUpdate())->get();
         }
 
-        // Получаем методы оплаты для локации с учетом иерархии
-        $paymentMethods = $location->getEffectivePaymentMethods();
+        // For an explicit checkout transaction re-read current pivot/method rows
+        // rather than the earlier InnoDB consistent snapshot.
+        $paymentMethods = $currentRead ? $this->lockedEffectiveMethods($location) : $location->getEffectivePaymentMethods();
 
         if ($paymentMethods->isEmpty()) {
             // Если методов оплаты нет, возвращаем все активные методы (fallback)
-            return PaymentMethod::active()->ordered()->get();
+            return PaymentMethod::active()->ordered()->when($currentRead, fn ($query) => $query->lockForUpdate())->get();
         }
 
         // Сортируем по sort_order из pivot
@@ -51,6 +52,25 @@ class PaymentMethodAvailabilityService implements PaymentMethodAvailabilityInter
             
             return $method->sort_order ?? 999;
         })->values();
+    }
+
+    /** Same nearest configured ancestor/fallback rule, using current reads. */
+    private function lockedEffectiveMethods(ShippingLocation $location): Collection
+    {
+        if (\Illuminate\Support\Facades\DB::transactionLevel() === 0) { throw new \LogicException('Current payment availability requires a transaction.'); }
+        $id = $location->id;
+        $seen = [];
+        while ($id !== null) {
+            if (isset($seen[$id])) { throw new \LogicException('Invalid payment location hierarchy.'); }
+            $seen[$id] = true;
+            $node = ShippingLocation::whereKey($id)->lockForUpdate()->firstOrFail();
+            // Lock all existing scoped pivot rows, including disabled ones, before selecting active methods.
+            \Illuminate\Support\Facades\DB::table('payment_method_shipping_location')->where('shipping_location_id', $id)->lockForUpdate()->get();
+            $methods = $node->activePaymentMethods()->lockForUpdate()->get();
+            if ($methods->isNotEmpty()) { return $methods; }
+            $id = $node->parent_id;
+        }
+        return collect();
     }
 
     /**

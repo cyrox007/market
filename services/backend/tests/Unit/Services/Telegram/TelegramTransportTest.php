@@ -168,7 +168,7 @@ final class TelegramTransportTest extends TestCase
     {
         $bot = BotProfile::fromConfig('test');
         $transport = app(TelegramTransport::class);
-        self::assertSame(['start', 'resume', 'help', 'cancel', 'catalog', 'search', 'region', 'cart'], array_column($transport->commands(), 'command'));
+        self::assertSame(['start', 'resume', 'help', 'cancel', 'catalog', 'search', 'region', 'cart', 'checkout'], array_column($transport->commands(), 'command'));
         self::assertSame(['commands' => $transport->commands(), 'scope' => ['type' => 'all_private_chats']], $transport->commandSettings());
         self::assertSame([
             'url' => 'https://example.test/webhook/test', 'secret_token' => self::SECRET,
