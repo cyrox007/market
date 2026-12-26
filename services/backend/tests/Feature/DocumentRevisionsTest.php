@@ -80,6 +80,47 @@ class DocumentRevisionsTest extends TestCase
         $this->reject(fn () => $document->fresh()->writeLifecycle(['body' => 'Подмена']));
     }
 
+    public function test_stale_quiet_orm_save_and_delete_cannot_mutate_sealed_content(): void
+    {
+        $draft = $this->legal();
+        $quietEditor = $draft->fresh();
+        $deletingEditor = $draft->fresh();
+        $published = app(DocumentRevisions::class)->publish($draft, $this->admin);
+        $original = $published->fresh()->getAttributes();
+        $quietEditor->body = 'Синтетическая подмена из старого редактора';
+        $this->reject(fn () => $quietEditor->saveQuietly());
+        $this->reject(fn () => $deletingEditor->deleteQuietly());
+        $this->assertSame($original, $published->fresh()->getAttributes());
+        $this->assertTrue(DocumentRevisions::matchesContentHash($published->fresh()));
+        $this->getJson("/api/v1/documents/{$published->id}/revision")->assertOk()
+            ->assertJsonPath('document.body', $draft->body)
+            ->assertJsonPath('document.content_sha256', $published->content_sha256);
+    }
+
+    public function test_filament_edit_commits_draft_content_and_file_before_explicit_publication(): void
+    {
+        $draft = $this->legal();
+        $this->actingAs($this->admin);
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        Livewire::test(DocumentsRelationManager::class, ['ownerRecord' => $this->category, 'pageClass' => EditDocumentCategory::class])
+            ->callTableAction('edit', $draft, data: [
+                'title' => 'Изменённый черновик', 'sort_order' => 3, 'document_kind' => 'offer',
+                'body' => 'Синтетический изменённый текст',
+                'file' => [\Illuminate\Http\UploadedFile::fake()->createWithContent('synthetic.pdf', "%PDF-1.4\n%%EOF\n")],
+            ])->assertHasNoTableActionErrors();
+        $draft->refresh();
+        $this->assertSame('Синтетический изменённый текст', $draft->body);
+        $this->assertFalse($draft->sealed);
+        $this->assertNotNull($draft->file());
+        $this->assertSame("%PDF-1.4\n%%EOF\n", Storage::disk('local')->get($draft->file()->getPathRelativeToRoot()));
+        $this->getJson("/api/v1/documents/{$draft->id}/revision")->assertNotFound();
+        $published = app(DocumentRevisions::class)->publish($draft, $this->admin);
+        $this->assertTrue(DocumentRevisions::matchesContentHash($published->fresh()));
+        $this->assertSame(hash('sha256', "%PDF-1.4\n%%EOF\n"), $published->file_sha256);
+        $this->getJson("/api/v1/documents/{$draft->id}/revision")->assertOk()
+            ->assertJsonPath('document.body', 'Синтетический изменённый текст');
+    }
+
     public function test_successor_preserves_archive_and_stale_sibling_cannot_be_published(): void
     {
         $revisions = app(DocumentRevisions::class);

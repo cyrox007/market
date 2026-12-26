@@ -2,7 +2,6 @@
 
 namespace App\Services\Documents;
 
-use App\Models\Page\DocumentCategory;
 use App\Models\Page\SiteDocument;
 use App\Models\Settings\ContactSettings;
 use App\Models\Settings\ContactSettingsReconciliationRequired;
@@ -98,13 +97,7 @@ final class DocumentRevisions
     /** Shared lock order: category first, then its document row. */
     public static function lockRevision(int $id): SiteDocument
     {
-        $candidate = SiteDocument::query()->findOrFail($id);
-        DocumentCategory::query()->lockForUpdate()->findOrFail($candidate->document_category_id);
-        $locked = SiteDocument::query()->lockForUpdate()->findOrFail($id);
-        if ($candidate->document_category_id !== $locked->document_category_id) {
-            throw ValidationException::withMessages(['document' => 'Раздел документа изменён. Повторите операцию.']);
-        }
-        return $locked;
+        return SiteDocument::lockRevision($id);
     }
 
     public static function hashPrivateFile(SiteDocument $document): ?string

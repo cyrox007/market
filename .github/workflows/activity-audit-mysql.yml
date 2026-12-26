@@ -121,6 +121,8 @@ jobs:
           vendor/bin/phpunit tests/Feature/Services/CustomerOrderMailCutoverTest.php
           php artisan migrate:fresh --force
           php tests/Manual/LegalSettingsMysqlMigration.php
+          php tests/Manual/DocumentRevisionMysqlRace.php
+          php artisan migrate:fresh --force
           vendor/bin/phpunit tests/Feature/Admin/OrganizationSettingsTest.php
           vendor/bin/phpunit tests/Feature/Admin/ContactSettingsPageTest.php
           vendor/bin/phpunit tests/Feature/Api/ContactControllerTest.php

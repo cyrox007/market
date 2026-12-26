@@ -9,6 +9,11 @@ on:
       - 'services/backend/database/migrations/2026_12_25_120000_extend_site_document_revisions.php'
       - 'services/backend/tests/Feature/Admin/OrganizationSettingsTest.php'
       - 'services/backend/tests/Feature/DocumentRevisionsTest.php'
+      - 'services/backend/tests/Manual/DocumentRevisionMysqlRace.php'
+      - 'services/backend/app/Models/Page/SiteDocument.php'
+      - 'services/backend/app/Services/Documents/DocumentRevisions.php'
+      - 'services/backend/app/Observers/SiteDocumentMediaObserver.php'
+      - 'services/backend/app/Filament/Resources/Documents/RelationManagers/DocumentsRelationManager.php'
       - '.github/workflows/legal-settings-mysql57.yml'
   push:
     branches: [develop]
@@ -19,6 +24,11 @@ on:
       - 'services/backend/database/migrations/2026_12_25_120000_extend_site_document_revisions.php'
       - 'services/backend/tests/Feature/Admin/OrganizationSettingsTest.php'
       - 'services/backend/tests/Feature/DocumentRevisionsTest.php'
+      - 'services/backend/tests/Manual/DocumentRevisionMysqlRace.php'
+      - 'services/backend/app/Models/Page/SiteDocument.php'
+      - 'services/backend/app/Services/Documents/DocumentRevisions.php'
+      - 'services/backend/app/Observers/SiteDocumentMediaObserver.php'
+      - 'services/backend/app/Filament/Resources/Documents/RelationManagers/DocumentsRelationManager.php'
       - '.github/workflows/legal-settings-mysql57.yml'
   workflow_dispatch:
 
@@ -83,6 +93,8 @@ jobs:
           php artisan migrate:fresh --force
           test "$mode_before" = "$(read_mode)"
           php tests/Manual/LegalSettingsMysqlMigration.php
+          php tests/Manual/DocumentRevisionMysqlRace.php
+          php artisan migrate:fresh --force
           test "$mode_before" = "$(read_mode)"
       - name: Legal settings, documents and established API on MySQL
         run: |

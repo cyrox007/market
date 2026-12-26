@@ -74,11 +74,13 @@ class DocumentsRelationManager extends RelationManager
                 })->badge(),
                 TextColumn::make('sort_order')->label('Порядок')->sortable(),
             ])->defaultSort('sort_order')
-            ->headerActions([CreateAction::make()->label('Добавить черновик')->mutateFormDataUsing(fn (array $data): array => [...$data, 'is_published' => false])])
+            ->headerActions([CreateAction::make()->label('Добавить черновик')->databaseTransaction()->mutateFormDataUsing(fn (array $data): array => [...$data, 'is_published' => false])])
             ->recordActions([
                 EditAction::make()->visible(fn (SiteDocument $record): bool => ! $record->sealed && ! $record->is_published)
-                    ->before(fn (SiteDocument $record) => abort_if($record->fresh()->sealed || $record->fresh()->is_published, 403)),
-                DeleteAction::make()->visible(fn (SiteDocument $record): bool => ! $record->sealed && ! $record->is_published),
+                    ->databaseTransaction()
+                    // Filament's before hook runs before saving media relationships.
+                    ->before(fn (SiteDocument $record) => SiteDocument::requireDraft(DocumentRevisions::lockRevision($record->id))),
+                DeleteAction::make()->databaseTransaction()->visible(fn (SiteDocument $record): bool => ! $record->sealed && ! $record->is_published),
                 Action::make('publishRevision')->label('Подтвердить публикацию')->requiresConfirmation()
                     ->modalDescription('Подтверждаю, что содержание и реквизиты проверены и согласованы. После публикации текст и файл нельзя изменять; предыдущая версия останется в архиве. Публикация юридического файла не переключает текущий договор оформления заказа.')
                     ->visible(fn (SiteDocument $record): bool => ! $record->sealed && ! $record->is_published)
