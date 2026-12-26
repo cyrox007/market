@@ -52,10 +52,11 @@ def verify_debug_cert(signer_output, expected):
     # apksigner can label a verified v3/v3.1 signer by its SDK interval instead
     # of numbering it. Require one actual signer, never a Source Stamp or key digest.
     candidates = [line for line in signer_output.splitlines()
-                  if line.startswith('Signer ') and ' certificate SHA-256 digest:' in line]
+                  if 'Signer' in line and 'certificate SHA-256 digest:' in line
+                  and not line.startswith('Source Stamp Signer ')]
     require(len(candidates) == 1, 'Expected exactly one APK signing certificate fingerprint')
     match = re.fullmatch(
-        r'Signer (?:#1|\(minSdkVersion=\d+(?: \(dev release=true\))?, maxSdkVersion=\d+\))'
+        r'(?:V2 Signer:|Signer (?:#1|\(minSdkVersion=\d+(?: \(dev release=true\))?, maxSdkVersion=\d+\)))'
         r' certificate SHA-256 digest:\s*([0-9a-fA-F]{64})', candidates[0])
     require(match, 'Unrecognized APK signing certificate fingerprint format')
     require(match.group(1).lower() == expected, 'APK not signed with generated synthetic debug key')
