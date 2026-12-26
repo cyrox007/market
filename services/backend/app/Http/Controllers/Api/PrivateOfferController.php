@@ -11,7 +11,7 @@ class PrivateOfferController
     {
         $data = $request->validate(['token' => 'required|string|size:64']);
         $link = $access->activate($data['token']);
-        return response()->json(['product_id' => $link->product_id, 'offer_id' => $link->id, 'slug' => $link->product->slug,
+        return response()->json($link->is_prepared ? ['mode' => 'prepared_offer_checkout', 'offer_id' => $link->id, 'expires_at' => $link->expires_at->toISOString()] : ['product_id' => $link->product_id, 'offer_id' => $link->id, 'slug' => $link->product->slug,
             'price' => (float) $link->price, 'expires_at' => $link->expires_at->toISOString()])
             ->withCookie(cookie('has_private_offer', '1', 60 * 24 * 7, '/', null, $request->isSecure(), false, false, 'lax'))
             ->header('Cache-Control', 'no-store, private')->header('Referrer-Policy', 'no-referrer');
@@ -20,7 +20,7 @@ class PrivateOfferController
     public function redirect(string $token, PrivateOfferAccess $access): \Illuminate\Http\RedirectResponse
     {
         $link = $access->activate($token);
-        return redirect('/product/'.rawurlencode($link->product->slug).'?offer='.$link->id)
+        return redirect($link->is_prepared ? '/checkout?offer='.$link->id.'&prepared=1' : '/product/'.rawurlencode($link->product->slug).'?offer='.$link->id)
             ->withCookie(cookie('has_private_offer', '1', 60 * 24 * 7, '/', null, request()->isSecure(), false, false, 'lax'))
             ->header('Cache-Control', 'no-store, private')->header('Referrer-Policy', 'no-referrer')
             ->header('X-Robots-Tag', 'noindex, nofollow');

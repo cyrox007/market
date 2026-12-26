@@ -5,7 +5,7 @@ import WarehouseCheckout from './warehouse-page';
 import { RegionContext } from '../../contexts/region-context';
 import { api } from '../../lib/api';
 import { deferred } from '../../test/deferred';
-import type { User, WarehouseQuote } from '../../lib/api';
+import type { User, WarehouseQuote, PreparedOfferQuote } from '../../lib/api';
 
 function Checkout({ regionId = null }: { regionId?: number | null } = {}) {
   return (
@@ -52,8 +52,8 @@ vi.mock('../../lib/api', () => ({
   api: {
     addresses: { list: vi.fn() },
     paymentMethods: { list: vi.fn() },
-    orders: { create: vi.fn(), prepare: vi.fn(), prepareBundle: vi.fn() },
-    shipping: { quote: vi.fn(), pickupOptions: vi.fn() },
+    orders: { create: vi.fn(), prepare: vi.fn(), prepareBundle: vi.fn(), prepareOffer: vi.fn() },
+    shipping: { quote: vi.fn(), pickupOptions: vi.fn(), pickupPreparedOffer: vi.fn() },
   },
 }));
 
@@ -802,4 +802,61 @@ it('bounds repeated composition mismatch and fails closed until an explicit retr
   fireEvent.click(screen.getByRole('button',{name:'Повторить расчёт'}));
   expect(await screen.findByRole('button',{name:'Подтвердить новую стоимость'})).toBeEnabled();
   expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeDisabled();
+});
+
+const preparedOfferFixture = (second = {id: 42, product_id: 22, sku:'FIXTURE-B',name:'Тестовый стол',quantity:1,unit_price:7500,total:7500,bundle_components:[]},signature='a'.repeat(64)): PreparedOfferQuote => ({
+  mode:'prepared_offer_checkout',offer_id:81,items:[{product_id:21,quantity:1},{product_id:second.product_id,quantity:second.quantity}],
+  offer_items:[{id:41,product_id:21,sku:'FIXTURE-A',name:'Тестовый шкаф',quantity:1,unit_price:16130,total:16130,bundle_components:[]},second],
+  subtotal:16130+second.total,pricing_signature:signature,
+});
+function preparedDelivery(data:PreparedOfferQuote):WarehouseQuote {
+  return {available:true,subtotal:data.subtotal,pricing_signature:data.pricing_signature,prepared_offer:data,options:[],selected:{warehouse_id:4,warehouse_name:'Центральный',delivery_cost:3100,assembly_cost:0,total_fulfillment_cost:3100,service_options:{assembly:{available:false,required:false,price:null},handling:[],additional:[]}}};
+}
+
+it('prepares the manager-selected goods independently of the ordinary cart and submits only the authorized offer id',async()=>{
+  const offer=preparedOfferFixture();
+  vi.mocked(api.orders.prepareOffer).mockResolvedValue(offer);
+  vi.mocked(api.shipping.quote).mockResolvedValue(preparedDelivery(offer));
+  render(<MemoryRouter initialEntries={['/checkout?offer=81&prepared=1']}><Checkout/></MemoryRouter>);
+  expect(await screen.findByText('Тестовый шкаф')).toBeInTheDocument();
+  expect(screen.getByText('Тестовый стол')).toBeInTheDocument();
+  expect(screen.queryByText('Стол',{exact:true})).not.toBeInTheDocument();
+  await contacts();fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(()=>expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/26\s730/));
+  expect(api.shipping.quote).toHaveBeenCalledWith(expect.objectContaining({prepared_offer_id:81}), '81');
+  expect(vi.mocked(api.shipping.quote).mock.calls[0][0]).not.toHaveProperty('items');
+  fireEvent.submit(screen.getByRole('button',{name:'Оформить заказ'}).closest('form')!);
+  await waitFor(()=>expect(api.orders.create).toHaveBeenCalledWith(expect.objectContaining({prepared_offer_id:81,expected_subtotal:23630,expected_pricing_signature:offer.pricing_signature,expected_fulfillment_cost:3100}),'81'));
+  expect(vi.mocked(api.orders.create).mock.calls[0][0]).not.toHaveProperty('items');
+  expect(reload).not.toHaveBeenCalled();
+});
+
+it('reconciles an equal-total replacement in the prepared offer before explicit confirmation',async()=>{
+  const offer=preparedOfferFixture();
+  const replacement=preparedOfferFixture({id:43,product_id:23,sku:'FIXTURE-C',name:'Тестовая тумба',quantity:1,unit_price:7500,total:7500,bundle_components:[]},'b'.repeat(64));
+  const refreshed=deferred<WarehouseQuote>();
+  vi.mocked(api.orders.prepareOffer).mockResolvedValue(offer);
+  vi.mocked(api.shipping.quote).mockResolvedValueOnce(preparedDelivery(replacement)).mockReturnValueOnce(refreshed.promise);
+  render(<MemoryRouter initialEntries={['/checkout?offer=81&prepared=1']}><Checkout/></MemoryRouter>);
+  await screen.findByText('Тестовый стол');await contacts();fireEvent.click(screen.getByText('Выбрать дом'));
+  expect(await screen.findByText('Тестовая тумба')).toBeInTheDocument();
+  expect(screen.queryByText('Тестовый стол')).not.toBeInTheDocument();
+  const submit=screen.getByRole('button',{name:'Оформить заказ'});
+  expect(submit).toBeDisabled();
+  expect(await screen.findByRole('button',{name:'Подтвердить новую стоимость'})).toBeDisabled();
+  await act(async()=>refreshed.resolve(preparedDelivery(replacement)));
+  expect(submit).toBeDisabled();fireEvent.click(await screen.findByRole('button',{name:'Подтвердить новую стоимость'}));
+  await waitFor(()=>expect(submit).toBeEnabled());
+  expect(api.orders.create).not.toHaveBeenCalled();
+  fireEvent.submit(submit.closest('form')!);
+  await waitFor(()=>expect(api.orders.create).toHaveBeenCalledWith(expect.objectContaining({prepared_offer_id:81,expected_pricing_signature:replacement.pricing_signature}), '81'));
+});
+
+it('never falls back to the ordinary cart when an invalid or revoked prepared offer is opened',async()=>{
+  vi.mocked(api.orders.prepareOffer).mockRejectedValue({status:404});
+  render(<MemoryRouter initialEntries={['/checkout?offer=81&prepared=1']}><Checkout/></MemoryRouter>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Персональное предложение недоступно');
+  expect(screen.queryByText('Стол',{exact:true})).not.toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeDisabled();
+  expect(api.orders.create).not.toHaveBeenCalled();
 });

@@ -11,6 +11,13 @@ class PrivateOfferAccess
         abort_unless(preg_match('/^[a-f0-9]{64}$/D', $token), 404);
         $link = PrivatePriceLink::where('token_hash', hash('sha256', $token))->first();
         abort_unless($link && $link->activeNow() && $link->product?->state == 'active', 404);
+        if ($link->is_prepared) {
+            $grants = session('private_prepared_offer_grants', []);
+            unset($grants[$link->id]);
+            $grants[$link->id] = $link->token_hash;
+            session(['private_prepared_offer_grants' => array_slice($grants, -20, null, true)]);
+            return $link;
+        }
         $grants = session('private_offer_grants', []);
         $grants[$link->product_id] = $link->token_hash;
         session(['private_offer_grants' => array_slice($grants, -20, null, true)]);
@@ -19,6 +26,10 @@ class PrivateOfferAccess
 
     public function grants(): \Illuminate\Support\Collection
     {
+        if (request()->attributes->has('private_prepared_line_grant')) {
+            $grant = request()->attributes->get('private_prepared_line_grant');
+            return $grant instanceof PrivatePriceLink ? collect([$grant->product_id => $grant]) : collect();
+        }
         if (! request()->hasSession()) { return collect(); }
         $scoped = request()->attributes->has('private_offer_line_hashes');
         $hashes = $scoped ? request()->attributes->get('private_offer_line_hashes') : array_values(request()->session()->get('private_offer_grants', []));
@@ -58,7 +69,28 @@ class PrivateOfferAccess
     /** Ordinary pricing is isolated from every private grant, then the selected bundle receives its exact personal price once. */
     public function withoutGrants(callable $callback): mixed
     {
-        return $this->withSavedHash(null, $callback);
+        return $this->withPreparedLine(null, fn () => $this->withSavedHash(null, $callback));
+    }
+
+    /** A server-only synthetic line grant; never attached to a catalog request or saved cart. */
+    public function withPreparedLine(?PrivatePriceLink $grant, callable $callback): mixed
+    {
+        $attributes = request()->attributes;
+        $had = $attributes->has('private_prepared_line_grant');
+        $previous = $attributes->get('private_prepared_line_grant');
+        $attributes->set('private_prepared_line_grant', $grant);
+        try { return $callback(); }
+        finally { if ($had) $attributes->set('private_prepared_line_grant', $previous); else $attributes->remove('private_prepared_line_grant'); }
+    }
+
+    public function prepared(int $id, bool $lock = false): PrivatePriceLink
+    {
+        $hash = request()->hasSession() ? request()->session()->get('private_prepared_offer_grants', [])[$id] ?? null : null;
+        abort_unless(is_string($hash), 404);
+        $link = PrivatePriceLink::whereKey($id)->where('is_prepared', true)->where('token_hash', $hash)
+            ->when($lock, fn ($q) => $q->lockForUpdate())->first();
+        abort_unless($link && $link->activeNow(), 404);
+        return $link;
     }
 
     public function expectedFor(int $skuId): bool

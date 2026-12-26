@@ -126,6 +126,27 @@ class PrivatePriceLinkFormTest extends TestCase
         $this->assertEquals(2000, $link->fresh()->price, 'Preview must not persist the edited price');
     }
 
+    public function test_prepared_manager_offer_saves_multiple_rows_and_updates_without_replacing_token(): void
+    {
+        $this->authenticate();
+        $first=Product::factory()->create(['name'=>'Тестовый шкаф','sku'=>'FIXTURE-01','price'=>19890,'is_variable'=>false]);
+        $second=Product::factory()->create(['name'=>'Тестовый стол','sku'=>'FIXTURE-02','price'=>9000,'is_variable'=>false]);
+        $items=[['product_id'=>$first->id,'price'=>16130,'quantity'=>1],['product_id'=>$second->id,'price'=>7500,'quantity'=>1]];
+        $undo=\Filament\Forms\Components\Repeater::fake();
+        try {
+        Livewire::test(CreatePrivatePriceLink::class)->fillForm(['name'=>'Тестовое предложение','is_prepared'=>1,'offer_items'=>$items,
+            'starts_at'=>now(),'expires_at'=>now()->addDay()])->assertSee('23 630,00 ₽')->call('create')->assertHasNoFormErrors();
+        $record=PrivatePriceLink::query()->sole();
+        $this->assertTrue($record->is_prepared);$this->assertCount(2,$record->items);
+        $token=$record->token_hash;
+        $line=$record->items->first()->id;
+        $items[0]['quantity']=2;
+        Livewire::test(EditPrivatePriceLink::class,['record'=>$record->id])->fillForm(['offer_items'=>$items])->call('save')->assertHasNoFormErrors();
+        $record->refresh();$this->assertSame($token,$record->token_hash);$this->assertSame($line,$record->items()->first()->id);
+        $this->assertEquals(2,$record->items()->first()->quantity);
+        } finally { $undo(); }
+    }
+
     private function authenticate(): User
     {
         Http::preventStrayRequests();

@@ -31,7 +31,11 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
   const deliveryUnavailable = c.mode === 'delivery' && hasAddress && c.quote?.available === false;
   const directComponents = c.quote?.priced_components ?? c.prepared?.priced_components;
   const cartQuoteRows = !c.direct && c.quote && matchesCartQuote(c.cart, c.quote) ? c.quote.priced_cart_items : undefined;
-  const rows = !c.direct
+  const offerRows = c.prepared?.offer_items?.map((row)=>({
+    id:row.id,name:row.name,colors:row.colors,price:row.unit_price,quantity:row.quantity,total:row.total,image:row.image??null,
+    variation_attributes:[],bundle_components:row.bundle_components,old_total:null,discount_amount:0,
+  }));
+  const rows = offerRows ?? (!c.direct
     ? (c.cart?.items ?? []).map(item => {
         const priced = cartQuoteRows?.find(row => row.id === item.id);
         if (!priced) return item;
@@ -67,7 +71,7 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
         bundle_components: [],
         old_total: null,
         discount_amount: 0,
-      })));
+      }))));
   const discount = !c.direct ? rows.reduce((sum, item) => sum + (item.discount_amount ?? 0), 0) : 0;
   const money = (value: number) => `${value.toLocaleString('ru-RU')} ₽`;
   return (

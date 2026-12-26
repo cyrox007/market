@@ -16,6 +16,13 @@ class DirectCheckoutController extends Controller
 {
     public function __invoke(Request $request, DirectCheckout $checkout, PricingEngine $pricing): JsonResponse
     {
+        if ($request->exists('prepared_offer_id')) {
+            $data=$request->validate(['prepared_offer_id'=>'required|integer|min:1', 'region_id'=>'nullable|integer|exists:shipping_locations,id',
+                'items'=>'prohibited','product_id'=>'prohibited','variant_id'=>'prohibited','bundle_id'=>'prohibited','primary_sku_id'=>'prohibited','quantity'=>'prohibited','price'=>'prohibited']);
+            $service=app(\App\Services\Order\PreparedOfferCheckout::class);
+            $result=$service->withoutCartReservations(fn()=>$service->quote((int)$data['prepared_offer_id'],ShippingLocation::find($data['region_id']??null)));
+            return response()->json($result['public'])->header('Cache-Control','no-store, private');
+        }
         $data = $request->validate([
             'product_id' => 'required_without:bundle_id|integer', 'variant_id' => 'nullable|integer',
             'bundle_id' => 'sometimes|integer', 'primary_sku_id' => 'nullable|integer',
