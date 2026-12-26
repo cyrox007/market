@@ -110,6 +110,18 @@ $service = app(DocumentRevisions::class);
 $workers = [];
 $barriers = [];
 
+function awaitWorkerOutput(Process $worker, string $pattern, string $message): string
+{
+    $until = microtime(true) + 10;
+    while (microtime(true) < $until) {
+        $output = $worker->getOutput();
+        if (preg_match($pattern, $output) === 1) { return $output; }
+        checkRace($worker->isRunning(), $message);
+        usleep(20000);
+    }
+    throw new RuntimeException($message);
+}
+
 function newWorker(string $mode, SiteDocument $draft, User $admin): array
 {
     global $workers, $barriers;
@@ -119,12 +131,8 @@ function newWorker(string $mode, SiteDocument $draft, User $admin): array
     $worker->setTimeout(30);
     $worker->start();
     $workers[] = $worker;
-    $readyOutput = '';
-    $ready = $worker->waitUntil(function ($type, $buffer) use (&$readyOutput): bool {
-        $readyOutput .= $buffer;
-        return preg_match('/READY [0-9]+/', $readyOutput) === 1;
-    });
-    checkRace($ready && preg_match('/READY ([0-9]+)/', $worker->getOutput(), $match) === 1, 'Worker did not establish its independent session');
+    $ready = awaitWorkerOutput($worker, '/READY [0-9]+/', 'Worker did not establish its independent session');
+    checkRace(preg_match('/READY ([0-9]+)/', $ready, $match) === 1, 'Missing worker connection ID');
     return [$worker, (int) $match[1], $barrier];
 }
 
@@ -180,11 +188,7 @@ try {
         $draft = $category->documents()->create(['title' => 'SYNTHETIC edit first '.$mode, 'document_kind' => $kind, 'body' => 'SYNTHETIC original']);
         [$editor, $editorId, $editorBarrier] = newWorker($mode, $draft, $admin);
         touch($editorBarrier.'-go');
-        $editOutput = '';
-        checkRace($editor->waitUntil(function ($type, $buffer) use (&$editOutput): bool {
-            $editOutput .= $buffer;
-            return str_contains($editOutput, 'EDIT_LOCKED');
-        }), 'Editor did not hold an open transaction');
+        awaitWorkerOutput($editor, '/EDIT_LOCKED/', 'Editor did not hold an open transaction');
         [$publisher, $publisherId, $publisherBarrier] = newWorker('publish', $draft, $admin);
         touch($publisherBarrier.'-go');
         awaitRowLock($publisher, $publisherId);
@@ -202,11 +206,7 @@ try {
     $oldFile = DB::transaction(fn () => $replacementDraft->addMediaFromString($originalBytes)->usingFileName('original.pdf')->toMediaCollection('file', 'local'));
     [$editor, $editorId, $editorBarrier] = newWorker('edit-media-commit', $replacementDraft, $admin);
     touch($editorBarrier.'-go');
-    $editOutput = '';
-    checkRace($editor->waitUntil(function ($type, $buffer) use (&$editOutput): bool {
-        $editOutput .= $buffer;
-        return str_contains($editOutput, 'EDIT_LOCKED');
-    }), 'Replacement editor did not hold an open transaction');
+    awaitWorkerOutput($editor, '/EDIT_LOCKED/', 'Replacement editor did not hold an open transaction');
     [$publisher, $publisherId, $publisherBarrier] = newWorker('publish', $replacementDraft, $admin);
     touch($publisherBarrier.'-go');
     awaitRowLock($publisher, $publisherId);
