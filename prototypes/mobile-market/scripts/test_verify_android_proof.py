@@ -1,0 +1,39 @@
+"""Parser fixtures only; real signature verification remains mandatory in the APK job."""
+import importlib.util
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location('verify_android_proof', Path(__file__).with_name('verify-android-proof.py'))
+proof = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(proof)
+
+
+class DebugCertFingerprintTest(unittest.TestCase):
+    expected = 'ab' * 32
+    wrong = 'cd' * 32
+    range_signer = 'Signer (minSdkVersion=28, maxSdkVersion=2147483647) certificate SHA-256 digest: '
+    numbered_signer = 'Signer #1 certificate SHA-256 digest: '
+
+    def test_numbered_and_current_sdk_range_labels(self):
+        for label in (self.numbered_signer, self.range_signer):
+            with self.subTest(label=label):
+                proof.verify_debug_cert(label + self.expected.upper() + '\n', self.expected)
+
+    def test_wrong_digest(self):
+        with self.assertRaises(SystemExit):
+            proof.verify_debug_cert(self.range_signer + self.wrong, self.expected)
+
+    def test_missing_and_malformed_digest(self):
+        for output in ('', self.range_signer + 'ab', 'Source Stamp Signer certificate SHA-256 digest: ' + self.expected,
+                       'Signer #1 public key SHA-256 digest: ' + self.expected):
+            with self.subTest(output=output), self.assertRaises(SystemExit):
+                proof.verify_debug_cert(output, self.expected)
+
+    def test_multiple_signers_rejected(self):
+        for second in (self.expected, self.wrong):
+            with self.subTest(second=second), self.assertRaises(SystemExit):
+                proof.verify_debug_cert(self.numbered_signer + self.expected + '\nSigner #2 certificate SHA-256 digest: ' + second, self.expected)
+
+
+if __name__ == '__main__':
+    unittest.main()

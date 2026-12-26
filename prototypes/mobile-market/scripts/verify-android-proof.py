@@ -48,6 +48,19 @@ def digest_file(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def verify_debug_cert(signer_output, expected):
+    # apksigner can label a verified v3/v3.1 signer by its SDK interval instead
+    # of numbering it. Require one actual signer, never a Source Stamp or key digest.
+    candidates = [line for line in signer_output.splitlines()
+                  if line.startswith('Signer ') and ' certificate SHA-256 digest:' in line]
+    require(len(candidates) == 1, 'Expected exactly one APK signing certificate fingerprint')
+    match = re.fullmatch(
+        r'Signer (?:#1|\(minSdkVersion=\d+(?: \(dev release=true\))?, maxSdkVersion=\d+\))'
+        r' certificate SHA-256 digest:\s*([0-9a-fA-F]{64})', candidates[0])
+    require(match, 'Unrecognized APK signing certificate fingerprint format')
+    require(match.group(1).lower() == expected, 'APK not signed with generated synthetic debug key')
+
+
 def verify_apk(apk, sdk, report):
     apk = (ROOT / apk).resolve()
     tools = Path(sdk) / 'build-tools/37.0.0'
@@ -61,12 +74,11 @@ def verify_apk(apk, sdk, report):
     manifest = command(str(tools/'aapt'), 'dump', 'xmltree', str(apk), 'AndroidManifest.xml')
     require('market-prototype' in manifest, 'APK lost synthetic deep-link scheme')
     signer = command(str(tools/'apksigner'), 'verify', '--print-certs', str(apk))
-    signature_line = re.search(r'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]+)', signer)
-    require(signature_line, 'Missing APK signing certificate fingerprint')
+    print(signer)  # public certificate metadata from the synthetic debug-signed APK
     stock_debug_cert = subprocess.check_output(['keytool', '-exportcert', '-alias', 'androiddebugkey', '-keystore',
         str(ROOT/'android/app/debug.keystore'), '-storepass', 'android'], cwd=ROOT)
     cert_sha = hashlib.sha256(stock_debug_cert).hexdigest()
-    require(signature_line.group(1).lower() == cert_sha, 'APK not signed with generated synthetic debug key')
+    verify_debug_cert(signer, cert_sha)
     with zipfile.ZipFile(apk) as archive:
         entries = archive.namelist()
         require('classes.dex' in entries, 'No native Android dex')
