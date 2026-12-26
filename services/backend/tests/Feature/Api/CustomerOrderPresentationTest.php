@@ -115,12 +115,37 @@ class CustomerOrderPresentationTest extends TestCase
         $this->assertSame('paid', $view['payment']['status']);
         $this->assertSame('skipped', collect($view['progress'])->keyBy('code')['received']['state']);
         $this->assertNotContains('current', array_column($view['progress'], 'state'));
-        PaymentRefund::create(['payment_id' => $payment->id, 'refund_id' => 'R1', 'amount' => 30, 'status' => 'completed', 'gateway' => 'sberbank_acquiring']);
+        PaymentRefund::create(['payment_id' => $payment->id, 'refund_id' => 'R1', 'amount' => 30, 'status' => 'completed', 'gateway' => 'sberbank_acquiring', 'meta' => ['verified_at' => now()->toISOString()]]);
         $this->assertSame('partially_refunded', app(CustomerOrderPresentation::class)->present($order->fresh())['payment']['status']);
         PaymentRefund::create(['payment_id' => $payment->id, 'refund_id' => 'R2', 'amount' => 70, 'status' => 'in_progress', 'gateway' => 'sberbank_acquiring']);
         $this->assertSame('pending', app(CustomerOrderPresentation::class)->present($order->fresh())['payment']['refund_status']);
-        PaymentRefund::where('refund_id', 'R2')->update(['status' => 'completed']);
+        $second = PaymentRefund::where('refund_id', 'R2')->firstOrFail();
+        $second->update(['status' => 'completed']);
+        $pending = app(CustomerOrderPresentation::class)->present($order->fresh())['payment'];
+        $this->assertSame('partially_refunded', $pending['status']);
+        $this->assertSame(30.0, $pending['amount_refunded']);
+        $this->assertSame('pending', $pending['refund_status']);
+        $second->update(['meta' => ['verified_at' => now()->toISOString()]]);
         $this->assertSame('refunded', app(CustomerOrderPresentation::class)->present($order->fresh())['payment']['status']);
+    }
+
+    public function test_historical_confirmation_evidence_in_existing_refund_metadata_is_preserved(): void
+    {
+        [, $order] = $this->userOrder(['status' => 'cancelled']);
+        $payment = $this->payment($order);
+        foreach ([
+            ['bank_status' => 'COMPLETED'],
+            ['verified_at' => now()->toISOString()],
+            ['api_response' => ['refundStatus' => 'COMPLETED']],
+            ['api_response' => ['status' => 'COMPLETED']],
+        ] as $i => $meta) {
+            PaymentRefund::create(['payment_id' => $payment->id, 'refund_id' => 'historical-'.$i, 'amount' => 25, 'status' => 'completed', 'gateway' => 'sberbank_acquiring', 'meta' => $meta]);
+        }
+        $view = app(CustomerOrderPresentation::class)->present($order->fresh())['payment'];
+        $this->assertSame(100.0, $view['amount_refunded']);
+        $this->assertSame('refunded', $view['status']);
+        $this->assertSame('completed', $view['refund_status']);
+        $this->assertSame(4, PaymentRefund::query()->count());
     }
 
     public function test_unknown_logistics_status_stays_active_and_does_not_expose_an_internal_label(): void
@@ -135,16 +160,21 @@ class CustomerOrderPresentationTest extends TestCase
     public function test_compact_page_query_count_does_not_grow_per_order(): void
     {
         $user = User::factory()->create();
-        Order::factory()->count(12)->create(['user_id' => $user->id]);
+        $orders = Order::factory()->count(12)->create(['user_id' => $user->id, 'total' => 100]);
+        foreach ($orders as $index => $order) {
+            $payment = $this->payment($order);
+            PaymentRefund::create(['payment_id' => $payment->id, 'refund_id' => 'compact-'.$index, 'amount' => 25, 'status' => 'completed', 'gateway' => 'sberbank_acquiring', 'meta' => ['verified_at' => now()->toISOString()]]);
+        }
         $this->actingAs($user);
         DB::enableQueryLog(); DB::flushQueryLog();
-        $this->getJson('/api/v1/orders?view=compact&per_page=1')->assertOk();
+        $this->getJson('/api/v1/orders?view=compact&per_page=1')->assertOk()->assertJsonPath('data.0.presentation.payment.amount_refunded', 25)->assertDontSee('verified_at');
         $small = count(DB::getQueryLog());
         DB::flushQueryLog();
         $this->actingAs($user)->getJson('/api/v1/orders?view=compact&per_page=12')->assertOk()->assertJsonCount(12, 'data');
         $large = count(DB::getQueryLog());
         DB::disableQueryLog();
         $this->assertLessThanOrEqual($small + 2, $large);
+        fwrite(STDOUT, 'CUSTOMER_PROJECTION_SQL '.json_encode(['1'=>$small,'12'=>$large]).PHP_EOL);
     }
 
     public function test_new_logistics_code_keeps_latest_known_progress_and_can_be_configured(): void

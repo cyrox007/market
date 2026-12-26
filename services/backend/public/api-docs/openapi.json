@@ -2688,10 +2688,12 @@
             "type": "number"
           },
           "amount_refunded": {
-            "type": "number"
+            "type": "number",
+            "description": "Сумма только независимо подтверждённых завершённых возвратов, согласованная с историей уведомлений."
           },
           "refund_status": {
             "type": "string",
+            "description": "pending включает локально завершённую запись без независимого подтверждения; она не объявляется зачислением.",
             "enum": [
               "none",
               "pending",
@@ -4251,7 +4253,8 @@
             "pattern": "^[1-9][0-9]*$"
           },
           "type": {
-            "type": "string"
+            "type": "string",
+            "description": "Открытый набор стабильных кодов v1. Например order.created, order.paid (полная подтверждённая оплата), order.shipped, order.in_transit, order.delivered, order.cancellation_requested, order.cancellation_reviewed (не отмена), order.cancelled, order.refund_confirmed (подтверждённый частичный/полный возврат), support.reply, promotion.offer."
           },
           "schema_version": {
             "type": "integer",
