@@ -45,3 +45,45 @@ jobs:
           npm run bundle:ios
           test -s dist/android/metadata.json
           test -s dist/ios/metadata.json
+
+  synthetic-android-apk:
+    needs: synthetic-contract-and-bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: prototypes/mobile-market
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_OFFLINE: '1'
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: prototypes/mobile-market/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci --no-audit --no-fund
+      - name: Verify pinned Android toolchain packages on the runner
+        run: |
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$sdk_root"
+          command -v sdkmanager
+          # The hosted runner provides its preaccepted SDK licenses; never accept new ones here.
+          sdkmanager --sdk_root="$sdk_root" --install 'platforms;android-37' 'build-tools;37.0.0' 'ndk;27.1.12297006' < /dev/null
+          javac -version
+      - name: Compile synthetic arm64 APK and verify embedded JS, permissions, package and debug signing
+        run: bash scripts/android-proof.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: market-native-synthetic-android-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            prototypes/mobile-market/dist/native-proof/market-native-synthetic-arm64.apk
+            prototypes/mobile-market/dist/native-proof/proof.json
+          if-no-files-found: error
+          retention-days: 3

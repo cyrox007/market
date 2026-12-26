@@ -31,22 +31,44 @@
 
 ## Проверки и выпуск
 
-Локальные команды (Node как в `package.json`): `npm ci`, `npm test`, `npm run typecheck`, `npm run bundle:android`, `npm run bundle:ios` в `prototypes/mobile-market`. JavaScript/Hermes export не равен APK/AAB или сборке Xcode. На текущем Linux-процессе нет Android SDK/Gradle и Xcode/macOS; физический телефон и рабочий Windows-ПК владельца не используются. Нативная установка, OS permissions, работа на реальном Android/iOS и реальная доставка push — отдельные, пока неподтверждённые проверки.
+Локальные команды (Node как в `package.json`): `npm ci`, `npm test`, `npm run typecheck`, `npm run bundle:android`, `npm run bundle:ios` в `prototypes/mobile-market`. JavaScript/Hermes export не равен APK/AAB или сборке Xcode. На текущем Linux-процессе проверено отсутствие Android SDK/Gradle/adb/emulator/KVM и полного JDK (есть только Java 21 JRE), нет Xcode/macOS; физический телефон и рабочий Windows-ПК владельца не используются. Локально не следует имитировать APK. Реальная установка, OS permissions, работа на реальном Android/iOS и реальная доставка push — отдельные, пока неподтверждённые проверки.
 
-Для следующего согласованного стенда с установленным SDK (Gradle/JDK и Android SDK согласно актуальному Expo SDK; для iOS — macOS, актуальный Xcode и CocoaPods) воспроизводимый план compile-only, без EAS, подписей или загрузки в магазины:
+### Воспроизводимая Android CNG/компиляция синтетического APK
+
+В существующем Expo SDK58.1.5/RN0.88.2 lockfile закреплены шаблон `expo/template.tgz`, Gradle wrapper 9.4.1, Android compile SDK37, target36, min24, build-tools37.0.0 и NDK27.1.12297006. Android permission INTERNET и POST_NOTIFICATIONS исключены из этого синтетического пакета (`test.market.nativeprototype`); локальная модель и fake push не требуют сети или реального разрешения. Auto-update отключён, backup отключён, действующий `market-prototype://` остаётся только тестовым deep link. Настоящие доменные ассоциации не настраиваются.
+
+Проверенный локально способ CNG без SDK и внешних запросов в отдельном чистом checkout:
 
 ```bash
-# Отдельный чистый checkout, каталог prototypes/mobile-market
+cd prototypes/mobile-market
 npm ci
-EXPO_NO_TELEMETRY=1 CI=1 npm exec -- expo prebuild --platform android --no-install
-(cd android && ./gradlew :app:assembleDebug --no-daemon --max-workers=2)
-# На выделенной macOS, отдельный checkout:
+bash scripts/android-proof.sh --prebuild-only
+```
+
+Скрипт проверяет точные зависимости, генерирует native-каталог из локального tar файла установленного Expo, не меняет package/lock, проверяет generated Android manifest/applicationId/scheme/signing/updates/backup/permission removals. `MARKET_NATIVE_ANDROID_CNG_PASS` означает только успешную генерацию, **не APK**. Для реальной компиляции нужен полный JDK17 (совместимый с AGP9.2), Android SDK с указанными пакетами и заранее принятыми лицензиями оператором. В обычном GitHub Actions Ubuntu job добавлена отдельная compile-only проверка после существующих JS/unit проверок. Используются официальные SDK, Maven/Gradle зависимости, без EAS, production API, внешних push-провайдеров или магазинных аккаунтов.
+
+```bash
+# На выделенном Linux/Android SDK стенде с установленными pinned пакетами:
+cd prototypes/mobile-market
+npm ci
+bash scripts/android-proof.sh
+```
+
+`assembleRelease` здесь означает **синтетический release-variant с embedded Hermes**, а не релиз магазина: используется только стандартная debug подпись из Expo-шаблона, ARM64 ABI. APK проверяется `aapt`, `apksigner`, сравнением SHA256 сертификата с локальным debug keystore, наличием реальных dex/native libs и embedded Hermes bytecode; дополнительно проверяются отсутствие INTERNET/POST_NOTIFICATIONS в результирующем APK и test package/scheme. Лишь после успешной проверки сохраняются `dist/native-proof/market-native-synthetic-arm64.apk` и `proof.json` с SHA256/размерами и exact Git SHA/tree. CI artifact хранится 3 дня; не включаются keystore, учётные данные или generated проект. `MARKET_NATIVE_ANDROID_APK_PASS` означает реальную компиляцию и проверку архива, **не установку, физический тест, реальный push или публичную сборку**. Ошибка инструментария/компиляции блокирует CI, а не заменяется export/заглушкой. Не выполнять `assembleDebug` как доказательство автономного бинарника: debug variant может рассчитывать на Metro.
+
+### Оставшиеся проверки iOS и физического устройства
+
+Нативный iOS compile требует macOS/Xcode/CocoaPods, отсутствующих в текущем облачном Linux. Обычная iOS JS bundle проверка сохранена. На отдельно согласованном macOS без магазинных подписей — CNG + симуляторный compile:
+
+```bash
+# Отдельный чистый checkout, каталог prototypes/mobile-market на macOS:
+npm ci
 EXPO_NO_TELEMETRY=1 CI=1 npm exec -- expo prebuild --platform ios --no-install
 (cd ios && pod install)
 (cd ios && xcodebuild -workspace MarketPrototype.xcworkspace -scheme MarketPrototype -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build)
 ```
 
-Эти команды нативной компиляции ещё не исполнены: SDK и platform toolchain отсутствуют; отдельная платная/дорогая CI матрица не запускается. Открытый #283 требует последующего подтверждения обеих нативных сборок, установки и тестовой регистрации физического устройства. Ни локальная фикстура, ни Metro, ни будущая unsigned simulator build не заменяют эти доказательства.
+Эти iOS команды не исполнялись, отсутствие поддерживаемой среды не выдаётся за PASS. ARM64 APK compile не доказывает запуск интерфейса на Android; установка и сценарии тестового входа A/B, выхода, внешнего test-only deep link, недоступного заказа и fake opt-in/revoke должны быть отдельно проведены на согласованном устройстве/симуляторе; фактическая регистрация устройства в push/provider и доставка не допускаются до принятого auth/consent контракта #280/#279 и разрешения владельца. #283 остаётся открытой до подтверждения реально требуемых испытаний. Ни Metro, ни симуляторная сборка не заменяют эти доказательства.
 
 Перед фактической публикацией нужно проверить актуальные SDK/target API, подписи и права владельца, App Links/Universal Links, политику приватности/удаление аккаунта и данные в карточке приложения, тестовый аккаунт для проверки. Google Play требует target API по актуальному графику, Apple — сборку актуальными SDK/Xcode. Требования изменяются; следующий этап обязан сверить их повторно. Никаких соглашений, подписей или отправки сборок в магазины на этом шаге.
 
