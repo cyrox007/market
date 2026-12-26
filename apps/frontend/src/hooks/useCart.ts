@@ -3,8 +3,9 @@ import useSWR, { useSWRConfig } from 'swr';
 import type { Cache, ScopedMutator } from 'swr';
 import { api } from '../lib/api';
 import { useStorefrontReader } from '../contexts/ssr-context';
-import { onIdle, runSessionRead, runSessionTask, STOREFRONT_SESSION_CHANGED } from '../lib/session-queue';
+import { onIdle, runSessionRead, STOREFRONT_SESSION_CHANGED } from '../lib/session-queue';
 import { createIntentSync } from '../lib/intent-sync';
+import { runLocalityCartTask } from '../lib/locality-commerce';
 import type { Cart, CartItem } from '../lib/api';
 import { useCounters } from './useCounters';
 import { useRegion } from './useRegion';
@@ -82,6 +83,7 @@ function getCartSync(cache: Cache, mutate: ScopedMutator): CartSync {
     dirty: false,
     context: { cartKey: '/api/cart', regionId: null, showCartToast: () => {} },
     quantities: createIntentSync<number>({
+      runTask: runLocalityCartTask,
       send: async (productId, quantity, confirmed) => {
         sync.dirty = true;
         const regionId = sync.context.regionId ?? undefined;
@@ -247,7 +249,7 @@ export function useCart() {
       preview?: Partial<CartItem>,
       privateOffer?: string | null,
     ) =>
-      runSessionTask(async () => {
+      runLocalityCartTask(async () => {
         await applyCartToCache((current) => {
           // A product-only optimistic lookup cannot distinguish saved offer lines.
           if (privateOffer || current?.items.some(item => item.product_id === productId && item.price_source === 'private_link')) return current;
@@ -278,7 +280,7 @@ export function useCart() {
 
   const updateQuantity = useCallback(
     (itemId: number, quantity: number) =>
-      runSessionTask(async () => {
+      runLocalityCartTask(async () => {
         await applyCartToCache((current) => {
           const item = current?.items?.find((i) => i.id === itemId);
           if (!item) return current;
@@ -311,7 +313,7 @@ export function useCart() {
       quantity: number,
       variationAttributes?: { attribute_slug: string; value_slug: string }[],
     ) =>
-      runSessionTask(async () => {
+      runLocalityCartTask(async () => {
         try {
           const rid = regionIdRef.current;
           const result = await api.cart.update(itemId, {
@@ -331,7 +333,7 @@ export function useCart() {
 
   const removeFromCart = useCallback(
     (itemId: number) =>
-      runSessionTask(async () => {
+      runLocalityCartTask(async () => {
         await applyCartToCache((current) => {
           const item = current?.items?.find((i) => i.id === itemId);
           if (!item) return current;
@@ -363,7 +365,7 @@ export function useCart() {
         cartSync.quantities.set(item.product_id, 0, item.quantity);
       }
     }
-    return runSessionTask(async () => {
+    return runLocalityCartTask(async () => {
       await applyCartToCache(() => ({
         items: [],
         subtotal: 0,

@@ -12,6 +12,7 @@ type OpenMenu = 'catalog' | 'rooms' | null;
 
 interface HeaderProps {
   city?: string;
+  cityNotice?: ReactNode;
   onCityClick?: () => void;
   categories?: HeaderCategory[];
   /** Разделы выпадающего «Каталога» */
@@ -40,6 +41,7 @@ const MENU_ID = 'header-menu';
 
 export default function Header({
   city,
+  cityNotice,
   onCityClick,
   categories,
   catalogSections,
@@ -132,6 +134,7 @@ export default function Header({
         profileAction={profileAction}
       />
       <CategoryBar categories={categories} />
+      {cityNotice}
 
       {sections?.length ? (
         <div

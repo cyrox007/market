@@ -17,14 +17,20 @@ const results=[]; let browser;
 try {
   await Promise.race([new Promise(ok=>fixture.stdout.on('data',d=>{if(d.toString().includes('fixture ready'))ok();})),once(fixture,'exit').then(code=>{throw Error('SSR fixture closed: '+code);})]);
   browser=await chromium.launch({executablePath:process.env.CITY_CHROMIUM || undefined,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1','--disable-background-networking']});
-  for(const [width,height] of [[1440,900],[390,844],[320,600]]) for(const mode of ['denied','detected']) {
+  const cases=[[1440,900],[390,844],[320,600]].flatMap(([width,height])=>['denied','detected'].map(mode=>({width,height,mode})));
+  cases.push({width:390,height:844,mode:'manual-pending'},{width:390,height:844,mode:'checkout-pending'});
+  for(const {width,height,mode} of cases) {
     const context=await browser.newContext({viewport:{width,height},serviceWorkers:'block'});
     const logs=[]; const errors=[];
     await context.addInitScript(mode=>{
-      localStorage.setItem('cookie_consent_v1','accepted');
-      window.fixtureGeoCalls=0;
-      Object.defineProperty(navigator,'permissions',{configurable:true,value:{query:async()=>({state:mode==='denied'?'denied':'granted'})}});
-      Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition:(ok,fail)=>{window.fixtureGeoCalls++;setTimeout(()=>mode==='denied'?fail({code:1}):ok({coords:{latitude:10,longitude:20},timestamp:Date.now()}),100);}}});
+      // Do not seed cookie consent. The actual user-facing button is clicked while
+      // permission/position is deliberately pending, without any real geolocation.
+      window.fixtureGeoCalls=0; window.fixturePermissionCalls=0;
+      Object.defineProperty(navigator,'permissions',{configurable:true,value:{query:()=>{
+        window.fixturePermissionCalls++;
+        return mode==='denied'?new Promise(resolve=>{window.fixtureReleaseGeo=()=>resolve({state:'denied'});}):Promise.resolve({state:'granted'});
+      }}});
+      Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition:(ok)=>{window.fixtureGeoCalls++;window.fixtureReleaseGeo=()=>ok({coords:{latitude:10,longitude:20},timestamp:Date.now()});}}});
     },mode);
     await context.route('**/*',async route=>{
       const req=route.request(), url=new URL(req.url());
@@ -50,19 +56,84 @@ try {
     });
     try {
       const page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageerror',err=>errors.push(err.message));
+      if(mode==='detected') {
+        // Both actual route shapes must remain quiet, including an auth redirect.
+        for(const path of ['/orders','/orders/123']) {
+          await page.goto(origin+path,{waitUntil:'domcontentloaded'});
+          await page.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+          await page.waitForTimeout(100);
+          assert.equal(await page.evaluate(()=>window.fixturePermissionCalls),0,path+' must not query permission');
+          assert.equal(await page.evaluate(()=>window.fixtureGeoCalls),0,path+' must not request position');
+          assert.equal(await page.evaluate(()=>localStorage.getItem('customer_locality_initial_attempt')),null);
+        }
+      }
       await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
+      await page.waitForFunction(()=>typeof window.fixtureReleaseGeo==='function');
+      const cookie=page.getByRole('button',{name:'Принять',exact:true});
+      await cookie.waitFor(); await cookie.click();
+      await cookie.waitFor({state:'hidden'});
+      assert.equal(await page.evaluate(()=>localStorage.getItem('cookie_consent_v1')),'accepted');
+      const header=page.locator('header');
+      if(mode==='manual-pending') {
+        await header.getByRole('button',{name:'Выберите город',exact:true}).click();
+        const dialog=page.getByRole('dialog',{name:'Выберите город доставки'});await dialog.waitFor();
+        await page.evaluate(()=>window.fixtureReleaseGeo());
+        assert.equal(await page.evaluate(()=>localStorage.getItem('customer_locality')),null,'pending auto must not apply in manual form');
+        await dialog.getByRole('textbox',{name:'Населённый пункт'}).fill('Воронеж');
+        await dialog.getByRole('button',{name:new RegExp(voronezh.name+' '+voronezh.label)}).click();await dialog.waitFor({state:'hidden'});
+        await header.getByRole('button',{name:'Воронеж',exact:true}).waitFor();
+        assert.equal(await page.getByText('Ваш город:',{exact:false}).count(),0);
+        assert.equal(logs.filter(l=>l.path.endsWith('/localities/detect')).length,0);
+        await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+        await header.getByRole('button',{name:'Воронеж',exact:true}).waitFor();
+        assert.equal(await page.evaluate(()=>window.fixturePermissionCalls),0);
+        assert.deepEqual(errors,[]);results.push({width,mode,manual:'Воронеж',lateAutoIgnored:true});console.log('PASS',results.at(-1));continue;
+      }
+      if(mode==='checkout-pending') {
+        await page.goto(origin+'/checkout',{waitUntil:'domcontentloaded'});
+        await page.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+        assert.equal(await page.evaluate(()=>window.fixturePermissionCalls),0);
+        assert.equal(await page.evaluate(()=>localStorage.getItem('customer_locality')),null);
+        assert.equal(await page.evaluate(()=>localStorage.getItem('customer_locality_initial_attempt')),'pending');
+        await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
+        await page.getByText('Ваш город:',{exact:false}).waitFor();await header.getByRole('button',{name:'Липецк',exact:true}).waitFor();
+        assert.equal(await page.evaluate(()=>window.fixturePermissionCalls),0,'reload with pending native attempt resumes without permission query');
+        assert.equal(await page.evaluate(()=>window.fixtureGeoCalls),0);
+        assert.equal(await page.evaluate(()=>localStorage.getItem('customer_locality_initial_attempt')),'complete');
+        assert.deepEqual(errors,[]);results.push({width,mode,initial:'Липецк',resumedWithoutPrompt:true});console.log('PASS',results.at(-1));continue;
+      }
+      if(mode==='detected') {
+        await page.locator('main a[href="/catalog/chairs"]:visible').first().click();
+        await page.waitForURL('**/catalog/chairs');
+        assert.equal(await page.evaluate(()=>window.fixtureGeoCalls),1,'safe navigation keeps the active attempt');
+        await page.mouse.move(width-2,400);
+      }
+      await page.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+      const mainTopBefore=await page.locator('main').first().evaluate(el=>el.getBoundingClientRect().top);
+      const toastStart=Date.now();
+      await page.evaluate(()=>window.fixtureReleaseGeo());
       const selected=mode==='denied'?lipetsk:voronezh;
       await page.getByText('Ваш город:',{exact:false}).waitFor();
-      const header=page.locator('header');await header.getByRole('button',{name:selected.name,exact:true}).waitFor();
+      await header.getByRole('button',{name:selected.name,exact:true}).waitFor();
       assert.equal(await page.getByRole('dialog',{name:'Выберите город доставки'}).count(),0);
       assert.equal(await page.evaluate(()=>document.body.style.overflow==='hidden'),false);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
-      await page.waitForTimeout(500);await page.screenshot({path:join(out,`${mode}-${width}.png`)});
+      const floating=page.locator('[data-city-notice]');
+      await page.waitForTimeout(500);
+      const mainTopDuring=await page.locator('main').first().evaluate(el=>el.getBoundingClientRect().top);
+      assert.ok(Math.abs(mainTopDuring-mainTopBefore)<=1,'notice must not shift storefront layout');
+      assert.equal(await floating.evaluate(el=>getComputedStyle(el).transitionDuration),'0.2s');
+      await page.screenshot({path:join(out,`${mode}-${width}.png`)});
       const geoCalls=await page.evaluate(()=>window.fixtureGeoCalls);assert.equal(geoCalls,mode==='denied'?0:1);
       const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('customer_locality')));assert.equal(stored.locality.externalId,selected.externalId);assert.equal(stored.shippingLocation.id,shipping[selected.externalId].id);
       const newCity=selected===lipetsk?voronezh:lipetsk;
       if(mode==='detected') {
-        await page.keyboard.press('Escape');
+        if(width===320) {
+          await floating.waitFor({state:'hidden',timeout:8500});
+          assert.ok(Date.now()-toastStart>=5800,'notice stays for roughly six seconds');
+          const mainTopAfter=await page.locator('main').first().evaluate(el=>el.getBoundingClientRect().top);
+          assert.ok(Math.abs(mainTopAfter-mainTopBefore)<=1,'notice dismissal must not shift layout');
+        } else await page.keyboard.press('Escape');
         await page.getByText('Ваш город:',{exact:false}).waitFor({state:'hidden'});
         await header.getByRole('button',{name:selected.name,exact:true}).click();
       } else await page.getByRole('button',{name:'Изменить',exact:true}).click();
@@ -84,6 +155,7 @@ try {
       assert.equal(await page.getByRole('dialog',{name:'Выберите город доставки'}).count(),0);
       assert.equal(await page.getByText('Ваш город:',{exact:false}).count(),0);
       assert.equal(await page.evaluate(()=>window.fixtureGeoCalls),0,'reload does not ask permission again');
+      assert.equal(await page.evaluate(()=>window.fixturePermissionCalls),0,'reload does not query permission again');
       assert.deepEqual(errors,[]);
       results.push({width,mode,initial:selected.name,manual:newCity.name,geoCalls,productAndQuote:true});console.log('PASS',results.at(-1));
     } finally {await context.close();}

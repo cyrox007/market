@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MapPin, X } from 'lucide-react';
 import { useRegion } from '@/hooks/useRegion';
 import { api, type CustomerLocality, type ShippingLocation } from '../lib/api';
 import { STOREFRONT_CONTAINER } from '../lib/layout';
 import { cn } from '../lib/cn';
+import { transitionMs, usePresence } from './ui/primitives/usePresence';
+import { isLocalityCommerceHeld, localityCommerceRevision, subscribeLocalityCommerce } from '../lib/locality-commerce';
 
 const ATTEMPT_KEY = 'customer_locality_initial_attempt';
 const LEGACY_KEY = 'region_first_visit_modal_shown';
 const GEO_LIMIT = 8000;
 const LOOKUP_LIMIT = 5000;
+const NOTICE_MS = 6000;
+const NOTICE_MOTION = { enterMs: 200, leaveMs: 200 };
 const LOCALITY_ID = /^(?:\d{13}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 const normalize = (value: string) => value.trim().toLocaleLowerCase('ru');
 
@@ -23,23 +27,32 @@ function priorChoice() {
   } catch { return false; }
 }
 
-// Mark BEFORE invoking the browser. StrictMode's discarded effect never reaches this timer.
+// A native prompt is at most once. Interrupted attempts stay pending: resume the
+// existing default lookup without requesting permission a second time (even after reload).
+// Old `1` markers did not distinguish completed from interrupted, so safely resume default.
 function beginAttempt(): 'geo' | 'default' | null {
   try {
-    if (localStorage.getItem(ATTEMPT_KEY)) return null;
-    const legacy = localStorage.getItem(LEGACY_KEY);
-    localStorage.setItem(ATTEMPT_KEY, '1');
-    // Existing visitors who dismissed the old prompt should not receive another permission prompt.
-    return legacy ? null : 'geo';
+    const previous = localStorage.getItem(ATTEMPT_KEY);
+    if (previous === 'complete' || localStorage.getItem(LEGACY_KEY)) return null;
+    localStorage.setItem(ATTEMPT_KEY, 'pending');
+    return previous ? 'default' : 'geo';
   } catch {
     // With no durable storage, don't request a permission repeatedly on reload.
     try {
-      if (sessionStorage.getItem(ATTEMPT_KEY)) return null;
-      sessionStorage.setItem(ATTEMPT_KEY, '1');
-      return 'default';
-    } catch { return 'default'; }
+      if (sessionStorage.getItem(ATTEMPT_KEY) === 'complete') return null;
+      sessionStorage.setItem(ATTEMPT_KEY, 'pending');
+    } catch { /* No persistent storage; one default lookup per mount. */ }
+    return 'default';
   }
 }
+
+function completeAttempt() {
+  try { localStorage.setItem(ATTEMPT_KEY, 'complete'); }
+  catch { try { sessionStorage.setItem(ATTEMPT_KEY, 'complete'); } catch { /* Storage disabled. */ } }
+}
+
+const isSensitivePath = (path: string) => /^\/(?:cart|checkout|account|payment|orders?|login|register|forgot-password|reset-password|verify-email|offer)(?:\/|$)/.test(path);
+const selectionKeys = new Set(['customer_locality', 'selected_region_id', 'selected_region_data']);
 
 /** A bounded attempt even if the native permission dialogue or device never responds. */
 function browserPosition(signal: AbortSignal): Promise<GeolocationPosition | null> {
@@ -122,49 +135,72 @@ async function resolveDestination(mode: 'geo' | 'default', signal: AbortSignal):
 
 interface Props { pathname: string; paused?: boolean; onChoose: () => void }
 
-/** Initial city hint in the existing header. No overlay, scroll lock, autofocus or modal. */
+/** Initial city toast anchored to the existing sticky header. No layout shift, modal, scroll lock or autofocus. */
 export default function FirstVisitRegionModal({ pathname, paused = false, onChoose }: Props) {
   const { locality, region, locationReady, selectLocality } = useRegion();
   const [notice, setNotice] = useState<{ city: string | null } | null>(null);
+  const [noticeOpen, setNoticeOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const remaining = useRef(NOTICE_MS);
   const noticeVisible = useRef(false);
-  const hideNotice = useCallback(() => { noticeVisible.current = false; setNotice(null); }, []);
-  const attempted = useRef(false);
-  const previousPath = useRef(pathname);
-  const isSensitive = /^\/(?:cart|checkout|account|payment|order)(?:\/|$)/.test(pathname);
+  const hideNotice = useCallback(() => { noticeVisible.current = false; setNoticeOpen(false); }, []);
+  const finished = useRef(false);
+  const isSensitive = isSensitivePath(pathname);
+  const commerceRevision = useSyncExternalStore(subscribeLocalityCommerce, localityCommerceRevision, () => 0);
+  const eligible = useRef(false);
+  eligible.current = locationReady && !locality && !region && !paused && !isSensitive;
 
   useEffect(() => {
-    if (!locationReady || locality || region || priorChoice() || attempted.current || paused || isSensitive) return;
+    if (!eligible.current || priorChoice() || finished.current || isLocalityCommerceHeld()) return;
     const controller = new AbortController();
     const abort = () => controller.abort();
+    const offCommerce = subscribeLocalityCommerce(() => { if (isLocalityCommerceHeld()) abort(); });
+    const storageChanged = (event: StorageEvent) => {
+      if ((event.key === null || selectionKeys.has(event.key)) && priorChoice()) abort();
+    };
+    window.addEventListener('region-changed', abort);
+    window.addEventListener('storage', storageChanged);
     const timer = setTimeout(() => {
-      attempted.current = true;
+      if (controller.signal.aborted || !eligible.current || isLocalityCommerceHeld() || isSensitivePath(window.location.pathname) || priorChoice()) return;
       const mode = beginAttempt();
       if (!mode) return;
-      // Any deliberate interaction or location selection invalidates the background proposal.
-      // In particular, never alter active purchase/cart contexts after the visitor starts using them.
-      document.addEventListener('pointerdown', abort, true);
-      document.addEventListener('keydown', abort, true);
-      window.addEventListener('region-changed', abort);
-      window.addEventListener('storage', abort);
       void resolveDestination(mode, controller.signal).then(result => {
-        if (controller.signal.aborted || priorChoice()) return;
+        if (controller.signal.aborted || !eligible.current || isLocalityCommerceHeld() || isSensitivePath(window.location.pathname) || priorChoice()) return;
+        finished.current = true;
+        completeAttempt();
         if (result) selectLocality(result.data, result.shippingLocation);
         noticeVisible.current = true;
+        remaining.current = NOTICE_MS;
         setNotice({ city: result?.data.name ?? null });
-      }).finally(() => {
-        document.removeEventListener('pointerdown', abort, true);
-        document.removeEventListener('keydown', abort, true);
-        window.removeEventListener('region-changed', abort);
-        window.removeEventListener('storage', abort);
+        setNoticeOpen(true);
       });
     }, 0);
-    return () => { clearTimeout(timer); abort(); };
-  }, [locationReady, locality, region, selectLocality, pathname, paused, isSensitive]);
+    return () => {
+      clearTimeout(timer);
+      abort();
+      offCommerce();
+      window.removeEventListener('region-changed', abort);
+      window.removeEventListener('storage', storageChanged);
+    };
+    // Do not depend on pathname itself: ordinary storefront navigation is safe.
+  }, [locationReady, locality, region, selectLocality, paused, isSensitive, commerceRevision]);
 
   useEffect(() => {
-    if (paused || isSensitive || previousPath.current !== pathname) hideNotice();
-    previousPath.current = pathname;
-  }, [pathname, paused, isSensitive, hideNotice]);
+    if (paused || isSensitive || isLocalityCommerceHeld()) hideNotice();
+  }, [paused, isSensitive, commerceRevision, hideNotice]);
+
+  const open = noticeOpen && !paused && !isSensitive;
+  const { rendered, shown, leaving } = usePresence(open, NOTICE_MOTION.leaveMs);
+  useEffect(() => {
+    if (!open || !shown || hovered || focused) return;
+    const started = Date.now();
+    const timer = setTimeout(hideNotice, remaining.current);
+    return () => {
+      clearTimeout(timer);
+      remaining.current = Math.max(0, remaining.current - (Date.now() - started));
+    };
+  }, [open, shown, hovered, focused, hideNotice]);
 
   // Install before any async notice appears so Escape also closes the first
   // painted frame; own selectLocality emits region-changed before setNotice.
@@ -178,18 +214,31 @@ export default function FirstVisitRegionModal({ pathname, paused = false, onChoo
     return () => { document.removeEventListener('keydown', close); window.removeEventListener('region-changed', changed); };
   }, [hideNotice]);
 
-  if (!notice || paused || isSensitive) return null;
+  if (!notice || !rendered) return null;
   return (
-    <div className="border-b border-gray-200 bg-surface-grey text-ink">
-      <div className={cn(STOREFRONT_CONTAINER, 'flex min-h-9 items-center gap-2 py-1 text-xs sm:text-sm')}>
-        <MapPin aria-hidden="true" className="size-4 shrink-0" />
-        <p role="status" className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
-          {notice.city ? <>Ваш город: <strong>{notice.city}</strong></> : 'Город не определён'}
-        </p>
-        <button type="button" className="min-h-8 shrink-0 font-medium underline underline-offset-2" onClick={() => { hideNotice(); onChoose(); }}>
-          {notice.city ? 'Изменить' : 'Выбрать город'}
-        </button>
-        <button type="button" aria-label="Закрыть подсказку о городе" className="flex size-8 shrink-0 items-center justify-center rounded-full hover:bg-gray-200" onClick={hideNotice}><X aria-hidden="true" className="size-4" /></button>
+    <div className="pointer-events-none absolute inset-x-0 top-full z-40" aria-hidden={!open} inert={!open}>
+      <div className={cn(STOREFRONT_CONTAINER, 'flex justify-start pt-2')}>
+        <div
+          data-city-notice=""
+          className={cn('flex w-fit max-w-full items-center gap-2 rounded-card border border-surface-border bg-surface px-3 py-2 text-xs text-ink shadow-card sm:text-sm',
+            'transition-[opacity,transform] motion-reduce:transition-none ease-out',
+            shown ? 'translate-y-0 opacity-100' : '-translate-y-2 opacity-0',
+            open ? 'pointer-events-auto' : 'pointer-events-none')}
+          style={transitionMs(NOTICE_MOTION, leaving)}
+          onMouseEnter={() => setHovered(true)}
+          onMouseLeave={() => setHovered(false)}
+          onFocusCapture={() => setFocused(true)}
+          onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
+        >
+          <MapPin aria-hidden="true" className="size-4 shrink-0 text-ink-secondary" />
+          <p role="status" aria-live="polite" className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+            {notice.city ? <>Ваш город: <strong>{notice.city}</strong></> : 'Город не определён'}
+          </p>
+          <button type="button" className="min-h-8 shrink-0 font-medium underline underline-offset-2" onClick={() => { hideNotice(); onChoose(); }}>
+            {notice.city ? 'Изменить' : 'Выбрать город'}
+          </button>
+          <button type="button" aria-label="Закрыть подсказку о городе" className="flex size-8 shrink-0 items-center justify-center rounded-full hover:bg-gray-200" onClick={hideNotice}><X aria-hidden="true" className="size-4" /></button>
+        </div>
       </div>
     </div>
   );

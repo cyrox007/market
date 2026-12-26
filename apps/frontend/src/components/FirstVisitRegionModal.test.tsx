@@ -1,7 +1,10 @@
 import { StrictMode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import FirstVisitRegionModal from './FirstVisitRegionModal';
+import CookieConsentBanner from './CookieConsentBanner';
+import { holdLocalityCommerce, runLocalityCartTask } from '../lib/locality-commerce';
 import { RegionProvider } from '../contexts/RegionContext';
 import { useRegion } from '../hooks/useRegion';
 import { useLocationParams } from '../hooks/useLocationParams';
@@ -17,12 +20,12 @@ const geolocation = vi.fn();
 const permission = vi.fn();
 const position = { coords: { latitude: 10, longitude: 20 }, timestamp: 0 } as GeolocationPosition;
 function probe(pathname = '/', paused = false) {
-  return <StrictMode><RegionProvider><Probe pathname={pathname} paused={paused} /></RegionProvider></StrictMode>;
+  return <StrictMode><MemoryRouter><RegionProvider><Probe pathname={pathname} paused={paused} /></RegionProvider></MemoryRouter></StrictMode>;
 }
 function Probe({ pathname, paused }: { pathname: string; paused: boolean }) {
   const { locality, selectLocality } = useRegion();
   const { params } = useLocationParams();
-  return <><FirstVisitRegionModal pathname={pathname} paused={paused} onChoose={choose} /><div>{locality?.name ?? 'Нет города'} / {params.region_id ?? '-'} / {params.directory_external_id ?? '-'}</div><button onClick={() => selectLocality(voronezh, vo)}>Ручной выбор</button><button>В корзину</button></>;
+  return <><FirstVisitRegionModal pathname={pathname} paused={paused} onChoose={choose} /><div>{locality?.name ?? 'Нет города'} / {params.region_id ?? '-'} / {params.directory_external_id ?? '-'}</div><button onClick={() => selectLocality(voronezh, vo)}>Ручной выбор</button><button>Каталог</button><CookieConsentBanner /></>;
 }
 const afterTick = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); }); };
 beforeEach(() => {
@@ -105,13 +108,52 @@ describe('initial city, existing authoritative location context', () => {
     render(probe()); expect(await screen.findByText('Нет города / 83 / -')).toBeInTheDocument();
     await afterTick(); expect(geolocation).not.toHaveBeenCalled();
   });
-  it('ignores a late coordinate callback after deliberate purchase interaction', async () => {
+  it('continues pending detection through actual cookie consent, ordinary clicks, keyboard, storage and safe navigation', async () => {
+    let late!: (p: GeolocationPosition) => void; geolocation.mockImplementation(ok => { late = ok; });
+    const view = render(probe()); await waitFor(()=>expect(geolocation).toHaveBeenCalledOnce());
+    const consent = screen.getByRole('button',{name:'Принять'});
+    fireEvent.pointerDown(consent); fireEvent.click(consent);
+    expect(localStorage.getItem('cookie_consent_v1')).toBe('accepted');
+    fireEvent.pointerDown(screen.getByRole('button',{name:'Каталог'}));
+    fireEvent.keyDown(document,{key:'Tab'});
+    window.dispatchEvent(new StorageEvent('storage',{key:'cookie_consent_v1',newValue:'accepted'}));
+    view.rerender(probe('/catalog/chairs'));
+    await act(async()=>late(position));
+    expect(await screen.findByText('Воронеж / 83 / 3600000100000')).toBeInTheDocument();
+    expect(geolocation).toHaveBeenCalledOnce(); expect(api.localities.detect).toHaveBeenCalledOnce();
+    expect(localStorage.getItem('customer_locality_initial_attempt')).toBe('complete');
+  });
+  it('does not apply during actual cart queue mutation and resumes fallback afterwards without a second prompt', async () => {
     let late!: (p: GeolocationPosition) => void; geolocation.mockImplementation(ok => { late = ok; });
     render(probe()); await waitFor(()=>expect(geolocation).toHaveBeenCalledOnce());
-    fireEvent.pointerDown(screen.getByRole('button',{name:'В корзину'}));
+    let settle!: () => void;
+    let task!: Promise<void>;
+    act(()=>{ task=runLocalityCartTask(()=>new Promise<void>(resolve=>{ settle=resolve; })); });
+    await waitFor(()=>expect(settle).toBeTypeOf('function'));
     await act(async()=>late(position)); await afterTick();
     expect(api.localities.detect).not.toHaveBeenCalled(); expect(api.localities.search).not.toHaveBeenCalled();
     expect(screen.getByText('Нет города / - / -')).toBeInTheDocument();
+    expect(localStorage.getItem('customer_locality_initial_attempt')).toBe('pending');
+    await act(async()=>{settle();await task;});
+    expect(await screen.findByText('Липецк / 17 / 4800000100000')).toBeInTheDocument();
+    expect(geolocation).toHaveBeenCalledOnce();
+  });
+  it('does not lose an interrupted attempt if an explicit commerce hold opens and closes in one tick', async () => {
+    geolocation.mockImplementation(()=>{});
+    render(probe()); await waitFor(()=>expect(geolocation).toHaveBeenCalledOnce());
+    act(()=>{const release=holdLocalityCommerce(); release();});
+    expect(await screen.findByText('Липецк / 17 / 4800000100000')).toBeInTheDocument();
+    expect(geolocation).toHaveBeenCalledOnce();
+  });
+  it('does not apply while a manual city sheet is open and can resume after dismissal', async () => {
+    let late!: (p: GeolocationPosition) => void; geolocation.mockImplementation(ok => { late = ok; });
+    const view=render(probe()); await waitFor(()=>expect(geolocation).toHaveBeenCalledOnce());
+    view.rerender(probe('/',true)); await act(async()=>late(position)); await afterTick();
+    expect(screen.getByText('Нет города / - / -')).toBeInTheDocument();
+    expect(api.localities.detect).not.toHaveBeenCalled(); expect(api.localities.search).not.toHaveBeenCalled();
+    view.rerender(probe('/'));
+    expect(await screen.findByText('Липецк / 17 / 4800000100000')).toBeInTheDocument();
+    expect(geolocation).toHaveBeenCalledOnce();
   });
   it('ignores a late result after manual selection and retains the actual region and locality', async () => {
     let late!: (x:{data:CustomerLocality[]})=>void;
@@ -122,13 +164,54 @@ describe('initial city, existing authoritative location context', () => {
     expect(await screen.findByText('Воронеж / 83 / 3600000100000')).toBeInTheDocument();
     expect(api.localities.get).not.toHaveBeenCalled(); expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
-  it('does not prompt on cart or checkout and cancels pending route changes without repeat', async () => {
+  it.each(['/cart','/checkout','/orders','/orders/42','/orders/42/payment','/login'])('does not start any initial lookup on direct sensitive path %s', async path => {
+    render(probe(path)); await afterTick();
+    expect(geolocation).not.toHaveBeenCalled(); expect(api.localities.search).not.toHaveBeenCalled();
+    expect(localStorage.getItem('customer_locality_initial_attempt')).toBeNull();
+  });
+  it('interrupts pending geolocation for checkout, then resolves fallback on safe storefront without repeated permission', async () => {
     let late!: (p: GeolocationPosition) => void; geolocation.mockImplementation(ok => { late = ok; });
-    const view=render(probe('/checkout')); await afterTick(); expect(geolocation).not.toHaveBeenCalled();
-    view.rerender(probe('/')); await waitFor(()=>expect(geolocation).toHaveBeenCalledOnce());
-    view.rerender(probe('/cart')); await act(async()=>late(position));
-    view.rerender(probe('/catalog')); await afterTick();
+    const view=render(probe('/')); await waitFor(()=>expect(geolocation).toHaveBeenCalledOnce());
+    view.rerender(probe('/checkout')); await act(async()=>late(position)); await afterTick();
+    expect(api.localities.detect).not.toHaveBeenCalled(); expect(api.localities.search).not.toHaveBeenCalled();
+    expect(screen.getByText('Нет города / - / -')).toBeInTheDocument();
+    expect(localStorage.getItem('customer_locality_initial_attempt')).toBe('pending');
+    view.rerender(probe('/catalog'));
+    expect(await screen.findByText('Липецк / 17 / 4800000100000')).toBeInTheDocument();
+    expect(geolocation).toHaveBeenCalledOnce();
+  });
+  it('resumes an unfinished visit after reload without another browser permission prompt', async () => {
+    let late!: (p: GeolocationPosition)=>void; geolocation.mockImplementation(ok=>{ late=ok; });
+    const view=render(probe()); await waitFor(()=>expect(geolocation).toHaveBeenCalledOnce());
+    view.unmount(); render(probe()); await act(async()=>late(position));
+    expect(await screen.findByText('Липецк / 17 / 4800000100000')).toBeInTheDocument();
     expect(geolocation).toHaveBeenCalledOnce(); expect(api.localities.detect).not.toHaveBeenCalled();
+    expect(localStorage.getItem('customer_locality_initial_attempt')).toBe('complete');
+  });
+  it('auto-hides the floating notice after six visible seconds, pauses for hover/focus and exits smoothly', async () => {
+    vi.useFakeTimers(); render(probe());
+    await act(async()=>vi.advanceTimersByTimeAsync(50));
+    const notice = document.querySelector<HTMLElement>('[data-city-notice]')!;
+    expect(notice).toBeInTheDocument();
+    await act(async()=>vi.advanceTimersByTimeAsync(100));
+    expect(notice).toHaveClass('opacity-100');
+    expect(notice.style.transitionDuration).toBe('200ms');
+    await act(async()=>vi.advanceTimersByTimeAsync(5000));
+    fireEvent.mouseEnter(notice);
+    await act(async()=>vi.advanceTimersByTimeAsync(10000));
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    const action=screen.getByRole('button',{name:'Изменить'});
+    fireEvent.focus(action); fireEvent.mouseLeave(notice);
+    await act(async()=>vi.advanceTimersByTimeAsync(10000));
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    fireEvent.blur(action,{relatedTarget:document.body});
+    await act(async()=>vi.advanceTimersByTimeAsync(1100));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    // During the 200ms exit it is inert/aria-hidden (not an actionable overlay).
+    if (document.querySelector('[data-city-notice]')) expect(notice).toHaveClass('opacity-0');
+    await act(async()=>vi.advanceTimersByTimeAsync(300));
+    expect(document.querySelector('[data-city-notice]')).toBeNull();
+    expect(localStorage.getItem('customer_locality_initial_attempt')).toBe('complete');
   });
   it('bounds a browser that never answers then uses Lipetsk', async () => {
     vi.useFakeTimers(); geolocation.mockImplementation(()=>{});
