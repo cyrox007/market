@@ -34,4 +34,6 @@ $app->make(Illuminate\Contracts\Debug\ExceptionHandler::class)->reportable(funct
     $route = $request->route()?->uri() ?? 'unresolved';
     error_log('SUPPORT_FIXTURE_EXCEPTION route='.$route.' class='.$failure::class);
 });
+// Diagnostic PID only in the already guarded synthetic CLI fixture, never public production.
+if (getenv('SUPPORT_INGRESS_CLI_FIXTURE') === 'true') { header('X-Support-Fixture-Worker: '.getmypid()); }
 $app->handleRequest($request);
