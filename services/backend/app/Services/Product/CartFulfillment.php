@@ -153,11 +153,12 @@ class CartFulfillment
         return $bundles === [] ? null : ['version' => 2, 'bundles' => $bundles];
     }
 
-    public function reserveCart(): void
+    public function reserveCart(?\Vanilo\Cart\Contracts\Cart $explicitCart = null): void
     {
-        if (! Cart::model()) { return; }
-        DB::table('carts')->where('id', Cart::model()->id)->lockForUpdate()->first();
-        $items = $this->expand(Cart::model()->items()->get());
+        $cart = $explicitCart ?? Cart::model();
+        if (! $cart) { return; }
+        DB::table('carts')->where('id', $cart->id)->lockForUpdate()->first();
+        $items = $this->expand($cart->items()->get());
         $reservations = app(CartStockReservations::class);
         $quantities = $items->groupBy('product_id')->map(fn ($rows) => (int) $rows->sum('quantity'));
         foreach ($quantities->sortKeys() as $id => $quantity) {

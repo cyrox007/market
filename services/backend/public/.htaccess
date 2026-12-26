@@ -43,3 +43,17 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [L]
 </IfModule>
+
+# Market PWA worker and manifest are deployment pointers, not immutable assets.
+<IfModule mod_headers.c>
+    <Files "market-sw.js">
+        Header set Cache-Control "no-store, no-cache, must-revalidate"
+        Header set Service-Worker-Allowed "/"
+    </Files>
+    <Files "market.webmanifest">
+        Header set Cache-Control "no-cache, must-revalidate"
+    </Files>
+</IfModule>
+<IfModule mod_mime.c>
+    AddType application/manifest+json .webmanifest
+</IfModule>

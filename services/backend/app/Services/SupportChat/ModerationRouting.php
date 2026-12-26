@@ -11,6 +11,7 @@ use App\Services\StaffNotifications\SupportMessageEvent;
 use App\Services\StaffNotifications\SupportNewEvent;
 use App\Services\StaffNotifications\SupportReviewEvent;
 use App\Services\StaffNotifications\SupportReviewOverdueEvent;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
@@ -59,7 +60,7 @@ final class ModerationRouting
     }
 
     /** Вызывается только после сохранения уполномоченной метки SpamClassifier в той же транзакции. */
-    public function applyLabel(SupportConversation $row, User $actor, bool $spam, int $labelVersion, bool $newLabel): void
+    public function applyLabel(SupportConversation $row, User $actor, bool $spam, int $labelVersion, bool $newLabel, CarbonInterface $decisionAt): void
     {
         if ($row->purged_at) {
             if ($newLabel) { $this->audit($row,$actor,$spam?'spam':'not_spam',$labelVersion); }
@@ -69,7 +70,7 @@ final class ModerationRouting
             $generation = (int)$row->moderation_generation + ($row->moderation_state === SupportConversation::MODERATION_REVIEW ? 0 : 1);
             $reasons=array_values(array_unique([...($row->moderation_reason_codes ?? []),'manual_spam']));
             $row->update(['moderation_state'=>SupportConversation::MODERATION_QUARANTINE,'moderation_generation'=>$generation,
-                'review_required'=>false,'moderation_reason_codes'=>$reasons,'spam_at'=>now(),'review_started_at'=>null,'review_escalated_at'=>null]);
+                'review_required'=>false,'moderation_reason_codes'=>$reasons,'spam_at'=>$decisionAt,'review_started_at'=>null,'review_escalated_at'=>null]);
             $this->audit($row,$actor,'spam',$labelVersion,$reasons);
             return;
         }

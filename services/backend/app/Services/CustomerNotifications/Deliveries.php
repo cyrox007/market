@@ -33,6 +33,16 @@ final class Deliveries
         return $delivery;
     }
 
+    public function registerTelegram(CustomerNotificationEvent $event, string $digest): void
+    {
+        if (DB::transactionLevel() === 0) { throw new LogicException('Telegram delivery must be registered with its event.'); }
+        CustomerNotificationDelivery::query()->upsert([[
+            'event_id'=>$event->id,'channel'=>'telegram','contact_digest'=>$digest,'state'=>'pending','available_at'=>now(),
+        ]],['event_id','channel'],['event_id']);
+        $delivery=$event->deliveries()->where('channel','telegram')->firstOrFail();
+        DB::afterCommit(fn () => $this->dispatch((int)$delivery->id));
+    }
+
     private static function digest(?string $email): ?string
     {
         return $email ? hash_hmac('sha256', mb_strtolower(trim($email)), (string) config('app.key')) : null;
@@ -65,6 +75,8 @@ final class Deliveries
             return;
         }
         $token = $claim->lease_token;
+        if ($claim->channel === 'telegram') { $this->processTelegram($claim, $token); return; }
+        if ($claim->channel !== 'mail') { $this->finish($id,$token,'skipped','not_applicable'); return; }
         try {
             $event = $claim->event()->with('order')->firstOrFail();
             $order = $event->order;
@@ -106,6 +118,41 @@ final class Deliveries
         }
     }
 
+    private function processTelegram(CustomerNotificationDelivery $claim, string $token): void
+    {
+        $channel=app(\App\Services\Telegram\TelegramOrderChannel::class);
+        try {
+            $prepared=DB::transaction(function () use ($claim,$token,$channel): ?array {
+                // The recipient/consent lock and start marker are committed together; no network under locks.
+                $prepared=$channel->prepare($claim);
+                if (! $prepared) { $this->finish($claim->id,$token,'skipped','recipient_changed'); return null; }
+                $started=CustomerNotificationDelivery::query()->whereKey($claim->id)->where('state','processing')
+                    ->where('lease_token',$token)->where('lease_until','>',now())->whereNull('attempt_started_at')->update(['attempt_started_at'=>now()]);
+                return $started ? $prepared : null;
+            },3);
+        } catch (\Illuminate\Database\QueryException) {
+            $this->retry($claim,$token,'prepare_database_error'); return;
+        } catch (Throwable) {
+            $this->finish($claim->id,$token,'failed','prepare_error'); return;
+        }
+        if (! $prepared) { return; }
+        try {
+            $result=app(\App\Services\Telegram\TelegramTransport::class)->sendMessage($prepared['bot'],$prepared['chat'],$prepared['text']);
+            if ($result->status==='sent') { $this->finish($claim->id,$token,'sent',null); return; }
+            if ($result->status==='retry') {
+                if ($result->retryAfter > 900) { $this->finish($claim->id,$token,'failed','telegram_retry_limit'); return; }
+                $this->retry($claim,$token,'transport_not_started',(int)$result->retryAfter); return;
+            }
+            if ($result->status==='rejected') {
+                if ($result->reason==='forbidden') { $channel->blocked($prepared['subject_id'],$prepared['generation']); }
+                $this->finish($claim->id,$token,'failed',$result->reason==='forbidden'?'telegram_forbidden':'telegram_rejected'); return;
+            }
+            $this->finish($claim->id,$token,'uncertain','transport_outcome_unknown');
+        } catch (Throwable) {
+            $this->finish($claim->id,$token,'uncertain','transport_outcome_unknown');
+        }
+    }
+
     private function claim(int $id): ?CustomerNotificationDelivery
     {
         return DB::transaction(function () use ($id): ?CustomerNotificationDelivery {
@@ -135,11 +182,11 @@ final class Deliveries
                 'sent_at' => $state === 'sent' ? now() : null]);
     }
 
-    private function retry(CustomerNotificationDelivery $claim, string $token, string $reason): void
+    private function retry(CustomerNotificationDelivery $claim, string $token, string $reason, int $minimumDelay = 0): void
     {
         CustomerNotificationDelivery::query()->whereKey($claim->id)->where('state', 'processing')->where('lease_token', $token)
             ->update(['state' => $claim->attempts >= self::MAX_ATTEMPTS ? 'failed' : 'pending', 'reason' => $reason,
                 'lease_token' => null, 'lease_until' => null, 'attempt_started_at' => null,
-                'available_at' => now()->addSeconds(30 * (2 ** max(0, $claim->attempts - 1)))]);
+                'available_at' => now()->addSeconds(max($minimumDelay, 30 * (2 ** max(0, $claim->attempts - 1))))]);
     }
 }
