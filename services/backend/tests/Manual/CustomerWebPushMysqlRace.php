@@ -18,6 +18,7 @@ use Symfony\Component\Process\Process;
 
 require __DIR__.'/../../vendor/autoload.php';
 $app=require __DIR__.'/../../bootstrap/app.php'; $app->make(Kernel::class)->bootstrap();
+set_exception_handler(static function (Throwable $e): never { fwrite(STDERR,'CUSTOMER_WEB_PUSH_MYSQL_RACE_FAIL '.$e::class.' '.$e->getLine().PHP_EOL); exit(1); });
 function checkPush(bool $ok,string $label): void { if (!$ok) throw new RuntimeException($label); echo 'PASS '.$label.PHP_EOL; }
 checkPush(getenv('CI')==='true' && app()->environment('testing') && DB::connection()->getDriverName()==='mysql'
     && DB::connection()->getDatabaseName()==='activity_audit_ci' && config('database.connections.mysql.host')==='127.0.0.1', 'isolated CI only');
