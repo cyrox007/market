@@ -33,6 +33,7 @@ checkRace(getenv('CI') === 'true' && app()->environment('testing') && $connectio
 Http::preventStrayRequests();
 Queue::fake();
 DB::statement('SET SESSION innodb_lock_wait_timeout = 15');
+checkRace(strtoupper((string) DB::selectOne('SELECT @@transaction_isolation AS isolation_level')->isolation_level) === 'REPEATABLE-READ', 'MySQL REPEATABLE READ profile required');
 // Separate synthetic media root, shared only by the two test processes.
 $mediaRoot = getenv('MARKET_DOCUMENT_RACE_MEDIA_ROOT');
 if (($argv[1] ?? null) !== '--worker') {
@@ -75,14 +76,17 @@ if (($argv[1] ?? null) === '--worker') {
             $published = app(DocumentRevisions::class)->publish($draft, $actor);
             echo 'PUBLISHED '.$published->content_sha256."\n";
         } else {
-            checkRace(in_array($mode, ['edit-commit', 'edit-rollback'], true), 'Unexpected worker mode');
+            checkRace(in_array($mode, ['edit-commit', 'edit-rollback', 'edit-media-commit'], true), 'Unexpected worker mode');
             DB::beginTransaction();
             try {
                 $draft->update(['body' => 'SYNTHETIC edited draft']);
+                if ($mode === 'edit-media-commit') {
+                    $draft->addMediaFromString("%PDF-1.4\nREPLACED SYNTHETIC\n%%EOF\n")->usingFileName('replacement.pdf')->toMediaCollection('file', 'local');
+                }
                 echo "EDIT_LOCKED\n";
                 flush();
                 awaitSignal($barrier.'-release');
-                $mode === 'edit-commit' ? DB::commit() : DB::rollBack();
+                $mode === 'edit-rollback' ? DB::rollBack() : DB::commit();
             } finally {
                 if (DB::transactionLevel() > 0) { DB::rollBack(); }
             }
@@ -189,6 +193,32 @@ try {
         checkRace($publisher->wait() === 0 && str_contains($publisher->getOutput(), 'PUBLISHED '), 'Publisher failed after editor completed');
         assertPublished($draft, $mode === 'edit-commit' ? 'SYNTHETIC edited draft' : 'SYNTHETIC original');
     }
+    // The publication transaction starts while an editor's replacement is
+    // uncommitted. Under REPEATABLE READ the preliminary category query can
+    // see the old media row; publication must seal the new current file.
+    $replacementDraft = $category->documents()->create(['title' => 'SYNTHETIC replacement race', 'document_kind' => 'marketing_consent', 'body' => 'SYNTHETIC original']);
+    $originalBytes = "%PDF-1.4\nORIGINAL SYNTHETIC\n%%EOF\n";
+    $newBytes = "%PDF-1.4\nREPLACED SYNTHETIC\n%%EOF\n";
+    $oldFile = DB::transaction(fn () => $replacementDraft->addMediaFromString($originalBytes)->usingFileName('original.pdf')->toMediaCollection('file', 'local'));
+    [$editor, $editorId, $editorBarrier] = newWorker('edit-media-commit', $replacementDraft, $admin);
+    touch($editorBarrier.'-go');
+    $editOutput = '';
+    checkRace($editor->waitUntil(function ($type, $buffer) use (&$editOutput): bool {
+        $editOutput .= $buffer;
+        return str_contains($editOutput, 'EDIT_LOCKED');
+    }), 'Replacement editor did not hold an open transaction');
+    [$publisher, $publisherId, $publisherBarrier] = newWorker('publish', $replacementDraft, $admin);
+    touch($publisherBarrier.'-go');
+    awaitRowLock($publisher, $publisherId);
+    touch($editorBarrier.'-release');
+    checkRace($editor->wait() === 0 && str_contains($editor->getOutput(), 'EDIT_FINISHED'), 'Replacement failed to commit');
+    checkRace($publisher->wait() === 0 && str_contains($publisher->getOutput(), 'PUBLISHED '), 'Publication did not read the committed replacement');
+    assertPublished($replacementDraft, 'SYNTHETIC edited draft');
+    $replacement = $replacementDraft->fresh();
+    checkRace($replacement->sealed_media_id !== $oldFile->id && $replacement->file_sha256 === hash('sha256', $newBytes)
+        && $replacement->file_sha256 !== hash('sha256', $originalBytes)
+        && Storage::disk('local')->get($replacement->file()->getPathRelativeToRoot()) === $newBytes, 'Publication did not seal the current file bytes');
+
     // A media mutation is subject to the same lock before metadata/filesystem effects.
     $mediaDraft = $category->documents()->create(['title' => 'SYNTHETIC media race', 'document_kind' => 'claims', 'body' => 'SYNTHETIC media body']);
     $bytes = "%PDF-1.4\n%%EOF\n";

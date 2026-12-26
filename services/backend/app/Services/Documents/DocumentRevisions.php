@@ -45,6 +45,10 @@ final class DocumentRevisions
                     $this->reject('Редакция уже была опубликована; создайте новую.');
                 }
                 $this->validateDraft($row);
+                // The category lookup may have established an older REPEATABLE
+                // READ snapshot before we waited for an editor. The document
+                // row is a current read; its associated file must be too.
+                $row->setRelation('media', $row->media()->where('collection_name', 'file')->lockForUpdate()->get());
                 $file = $row->file();
                 $fileHash = $file ? self::hashPrivateFile($row) : null;
                 if (($file && ! $fileHash) || (! $file && ! ($row->isLegal() && filled($row->body)))) {
