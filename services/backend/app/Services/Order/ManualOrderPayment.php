@@ -38,9 +38,12 @@ class ManualOrderPayment
                 $payment = $order->payments()->create(['payment_method_id' => $method->id, 'currency' => 'RUB',
                     'amount' => (float) $order->total, 'amount_paid' => 0, 'status' => 'pending']);
             }
+            $customerFacts = app(\App\Services\CustomerNotifications\OrderFacts::class);
+            $beforePayment = $paid ? $customerFacts->paymentState($order) : null;
             $payment->update(['status' => $paid ? 'paid' : 'cancelled',
                 'amount_paid' => $paid ? (float) $payment->amount : 0,
                 'status_message' => $paid ? 'Оплата при получении подтверждена оператором' : 'Ручная оплата отменена оператором']);
+            if ($beforePayment !== null) { $customerFacts->paymentConfirmed($order, $beforePayment); }
             return $payment;
         });
     }

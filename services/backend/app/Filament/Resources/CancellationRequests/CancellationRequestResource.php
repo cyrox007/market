@@ -41,7 +41,11 @@ class CancellationRequestResource extends \Filament\Resources\Resource
             \Filament\Tables\Columns\TextColumn::make('status')->label('Обработка')->badge()
                 ->formatStateUsing(fn ($state) => match ($state) { 'new' => 'Новое обращение', 'review' => 'На рассмотрении', 'resolved' => 'Рассмотрено', default => 'Требуется проверка' }),
             \Filament\Tables\Columns\TextColumn::make('created_at')->label('Дата')->dateTime(),
-        ])->recordActions([\Filament\Actions\EditAction::make()->label('Рассмотреть')]);
+        ])->recordActions([\Filament\Actions\EditAction::make()->label('Рассмотреть')
+            ->using(function (\App\Models\Order\CancellationRequest $record, array $data) {
+                app(\App\Services\Order\OperatorOrder::class)->reviewCancellation((int) $record->order_id, $data);
+                return $record->refresh();
+            })]);
     }
     public static function getPages(): array { return ['index' => Pages\ListCancellationRequests::route('/')]; }
 }

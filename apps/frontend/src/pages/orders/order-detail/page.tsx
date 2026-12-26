@@ -457,8 +457,10 @@ export default function OrderDetail() {
             {order.payment_status === 'paid' ? <p>Оплата получена.</p> : isPaymentChecking ? <p role="status">Проверяем оплату в банке…</p> : order.can_pay ? <p>Оплатите заказ до окончания этого срока, иначе он будет отменён.</p> : null}
           </div>
         )}
-        {order.cancellation_request && <p role="status" className="mb-4">Обращение об отмене передано менеджеру.</p>}
-        {!order.presentation?.payment.refund_label && order.refund_task && <p role="status" className="mb-4">{order.refund_task.status === 'completed' ? 'Возврат оплаты подтверждён.' : 'Возврат оплаты обрабатывается. Отмена заказа не означает мгновенного зачисления денег.'}</p>}
+        {order.cancellation_request && <p role="status" className="mb-4">{order.cancellation_request.status === 'resolved'
+          ? 'Заявка на отмену рассмотрена. Статус заказа и возврата обновляется отдельно.'
+          : order.cancellation_request.status === 'review' ? 'Заявка на отмену рассматривается менеджером.' : 'Обращение об отмене передано менеджеру.'}</p>}
+        {!order.presentation?.payment.refund_label && order.refund_task && <p role="status" className="mb-4">{order.refund_task.status === 'completed' ? 'Обращение по возврату обработано. Состояние оплаты проверяйте отдельно.' : 'Возврат оплаты обрабатывается. Отмена заказа не означает мгновенного зачисления денег.'}</p>}
 
         {order.status === 'awaiting_payment' && (
           <div className="mb-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900">

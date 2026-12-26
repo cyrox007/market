@@ -91,26 +91,34 @@ class RaiffeisenEcomRefundService
             $apiResponse = $client->createRefund($orderNumber, $refundId, $amount);
 
             $confirmed = strtoupper((string) ($apiResponse['refundStatus'] ?? $apiResponse['status'] ?? '')) === 'COMPLETED';
-            $refundRecord->update([
-                'status' => $confirmed ? PaymentRefund::STATUS_COMPLETED : PaymentRefund::STATUS_IN_PROGRESS,
-                'meta' => array_merge($refundRecord->meta ?? [], [
-                    'api_response' => $apiResponse,
-                    'refund_status' => $apiResponse['refundStatus'] ?? $apiResponse['status'] ?? 'PENDING',
-                ]),
-            ]);
-
-            $totalRefunded = (float) PaymentRefund::where('payment_id', $payment->id)
-                ->where('status', PaymentRefund::STATUS_COMPLETED)
-                ->sum('amount');
-
-            $payment->status_message = ($comment ? $comment . '. ' : '') . 'Возврат ' . number_format($amount, 2) . ' ₽ через Raif e-commerce';
-            if ($totalRefunded >= (float) $payment->amount_paid) {
-                $payment->status = PaymentStatusProxy::REFUNDED();
-            } elseif ($totalRefunded > 0) {
-                $payment->status = PaymentStatusProxy::PARTIALLY_REFUNDED();
-            }
-            $payment->save();
-            if ($order instanceof \App\Models\Order\Order) { app(\App\Services\Order\OrderRefundTasks::class)->ensure($order); }
+            $attributes = ['meta' => array_merge($refundRecord->meta ?? [], [
+                'api_response' => $apiResponse,
+                'refund_status' => $apiResponse['refundStatus'] ?? $apiResponse['status'] ?? 'PENDING',
+            ])];
+            $refundRecord = \Illuminate\Support\Facades\DB::transaction(function () use ($order, $payment, $refundRecord, $confirmed, $attributes, $comment, $amount): PaymentRefund {
+                // Сетевой запрос уже завершён. Блокировки в обычном порядке: заказ → платёж → возврат.
+                if ($order instanceof \App\Models\Order\Order) {
+                    $order = \App\Models\Order\Order::lockForUpdate()->findOrFail($order->id);
+                }
+                $payment = $payment->newQuery()->lockForUpdate()->findOrFail($payment->id);
+                $refundRecord = PaymentRefund::lockForUpdate()->findOrFail($refundRecord->id);
+                if ($confirmed && $order instanceof \App\Models\Order\Order) {
+                    $refundRecord = app(\App\Services\CustomerNotifications\ConfirmedRefund::class)->persist($order, $refundRecord, $attributes);
+                } else {
+                    $refundRecord->update(['status' => $confirmed ? PaymentRefund::STATUS_COMPLETED : PaymentRefund::STATUS_IN_PROGRESS] + $attributes);
+                }
+                $totalRefunded = (float) PaymentRefund::where('payment_id', $payment->id)
+                    ->where('status', PaymentRefund::STATUS_COMPLETED)->sum('amount');
+                $payment->status_message = ($comment ? $comment . '. ' : '') . 'Возврат ' . number_format($amount, 2) . ' ₽ через Raif e-commerce';
+                if ($totalRefunded >= (float) $payment->amount_paid) {
+                    $payment->status = PaymentStatusProxy::REFUNDED();
+                } elseif ($totalRefunded > 0) {
+                    $payment->status = PaymentStatusProxy::PARTIALLY_REFUNDED();
+                }
+                $payment->save();
+                if ($order instanceof \App\Models\Order\Order) { app(\App\Services\Order\OrderRefundTasks::class)->ensure($order); }
+                return $refundRecord;
+            });
 
             $this->gatewayLog->log(self::GATEWAY_ID, 'refund_success', 'Возврат оформлен: заказ ' . $orderNumber . ', сумма ' . number_format($amount, 2) . ' ₽', [
                 'order_id' => $order->getKey(),
@@ -123,12 +131,14 @@ class RaiffeisenEcomRefundService
 
             return $refundRecord;
         } catch (\Throwable $e) {
-            $refundRecord->update([
-                'status' => PaymentRefund::STATUS_IN_PROGRESS,
-                'meta' => array_merge($refundRecord->meta ?? [], [
-                    'error' => $e->getMessage(),
-                ]),
-            ]);
+            // Сбой после фиксации подтверждённого возврата не отменяет завершённый факт.
+            $refundRecord->refresh();
+            if (! $refundRecord->isCompleted()) {
+                $refundRecord->update([
+                    'status' => PaymentRefund::STATUS_IN_PROGRESS,
+                    'meta' => array_merge($refundRecord->meta ?? [], ['error' => $e->getMessage()]),
+                ]);
+            }
 
             $this->gatewayLog->log(self::GATEWAY_ID, 'refund_failed', 'Ошибка возврата: ' . $e->getMessage(), [
                 'order_number' => $orderNumber,

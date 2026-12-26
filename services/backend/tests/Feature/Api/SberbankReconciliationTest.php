@@ -84,6 +84,8 @@ class SberbankReconciliationTest extends TestCase
         $this->assertNull($event->actor_id);
         $this->assertSame('pending',$event->details['previous_payment_status']);
         $this->assertEquals([0,1234.56],$event->details['changes']['amount_paid']);
+        (new ProcessSberbankCallbackJob(['mdOrder'=>self::BANK_ID,'orderNumber'=>$order->number]))->handle(app(GatewayLoggerInterface::class));
+        $this->assertSame(1, \App\Models\CustomerNotificationEvent::where('order_id', $order->id)->where('type', 'order.paid')->count());
     }
 
     public function test_payment_return_requires_order_access_and_confirms_status_at_the_bank(): void
@@ -148,6 +150,7 @@ class SberbankReconciliationTest extends TestCase
         [$order, $payment] = $this->payment();
         $this->simulateSberCallback($order, ['errorCode' => 0, 'orderStatus' => 2, 'amount' => 123455]);
         $this->assertSame(0.0, (float) $payment->fresh()->amount_paid);
+        $this->assertDatabaseMissing('customer_notification_events', ['order_id' => $order->id, 'type' => 'order.paid']);
     }
 
     public function test_fractional_bank_status_cannot_confirm_payment(): void
@@ -382,6 +385,8 @@ class SberbankReconciliationTest extends TestCase
             'order_id' => $order->id, 'status' => 'manual_review',
             'amount' => 1234.56,
         ]);
+        $fact = \App\Models\CustomerNotificationEvent::where('order_id', $order->id)->where('type', 'order.paid')->sole();
+        $this->assertStringContainsString('после отмены', $fact->body);
     }
 
     public function test_refund_completion_rolls_back_all_writes_on_payment_save_failure(): void
@@ -418,6 +423,7 @@ class SberbankReconciliationTest extends TestCase
         $this->assertSame('paid', (string) $payment->fresh()->getRawOriginal('status'));
         $this->assertDatabaseHas('order_refund_tasks', ['order_id' => $order->id, 'status' => 'manual_review']);
         $this->assertDatabaseMissing('activity_audit_events',['event_type'=>'refund.updated','subject_id'=>$order->id]);
+        $this->assertDatabaseMissing('customer_notification_events', ['order_id' => $order->id, 'type' => 'order.refund_confirmed']);
         app(AutomaticOrderRefunds::class)->execute($order->id);
         $this->assertSame('completed', $refund->fresh()->status);
         $this->assertSame('refunded', (string) $payment->fresh()->getRawOriginal('status'));
@@ -425,6 +431,7 @@ class SberbankReconciliationTest extends TestCase
         $event = \App\Models\ActivityAuditEvent::where('event_type','refund.updated')->where('subject_id',$order->id)->sole();
         $this->assertSame('in_progress',$event->details['previous_refund_status']);
         $this->assertSame('completed',$event->details['new_refund_status']);
+        $this->assertSame(1, \App\Models\CustomerNotificationEvent::where('order_id', $order->id)->where('type', 'order.refund_confirmed')->count());
         $this->assertSame('system',$event->source);
         $this->assertNull($event->actor_id);
     }
