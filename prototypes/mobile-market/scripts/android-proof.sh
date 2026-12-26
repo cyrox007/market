@@ -27,7 +27,7 @@ python3 scripts/verify-android-proof.py --prebuild-only
 if [[ "$mode" == --prebuild-only ]]; then exit 0; fi
 
 sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-if [[ -z "$sdk_root" || ! -d "$sdk_root/platforms/android-37" || ! -d "$sdk_root/ndk/27.1.12297006" || ! -x "$sdk_root/build-tools/37.0.0/aapt" || ! -x "$sdk_root/build-tools/37.0.0/apksigner" ]] || ! command -v javac >/dev/null || ! command -v keytool >/dev/null; then
+if [[ -z "$sdk_root" || ! -d "$sdk_root/platforms/android-37.0" || ! -d "$sdk_root/ndk/27.1.12297006" || ! -x "$sdk_root/build-tools/37.0.0/aapt" || ! -x "$sdk_root/build-tools/37.0.0/apksigner" ]] || ! command -v javac >/dev/null || ! command -v keytool >/dev/null; then
   echo 'Missing pinned Android SDK platform/build tools/NDK or full JDK; no APK built' >&2; exit 2
 fi
 export ANDROID_HOME="$sdk_root" ANDROID_SDK_ROOT="$sdk_root"
