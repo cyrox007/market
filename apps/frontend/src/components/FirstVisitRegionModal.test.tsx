@@ -50,6 +50,12 @@ describe('initial city, existing authoritative location context', () => {
     expect(api.localities.search).not.toHaveBeenCalled();
     expect(JSON.parse(localStorage.getItem('customer_locality')!).shippingLocation.id).toBe(83);
     expect(localStorage.getItem('customer_locality')).not.toContain('"latitude":10');
+    const otherModal = document.createElement('div');
+    otherModal.setAttribute('aria-modal','true'); document.body.append(otherModal);
+    try {
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(screen.getByRole('status')).toHaveTextContent('Ваш город: Воронеж');
+    } finally { otherModal.remove(); }
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     view.unmount(); render(probe());

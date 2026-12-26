@@ -61,7 +61,11 @@ try {
       const geoCalls=await page.evaluate(()=>window.fixtureGeoCalls);assert.equal(geoCalls,mode==='denied'?0:1);
       const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('customer_locality')));assert.equal(stored.locality.externalId,selected.externalId);assert.equal(stored.shippingLocation.id,shipping[selected.externalId].id);
       const newCity=selected===lipetsk?voronezh:lipetsk;
-      await page.getByRole('button',{name:'Изменить',exact:true}).click();
+      if(mode==='detected') {
+        await page.keyboard.press('Escape');
+        await page.getByText('Ваш город:',{exact:false}).waitFor({state:'hidden'});
+        await header.getByRole('button',{name:selected.name,exact:true}).click();
+      } else await page.getByRole('button',{name:'Изменить',exact:true}).click();
       const dialog=page.getByRole('dialog',{name:'Выберите город доставки'});await dialog.waitFor();
       const autoButton=dialog.getByRole('button',{name:'Определить заново'});
       assert.equal(await autoButton.isVisible(),true);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MapPin, X } from 'lucide-react';
 import { useRegion } from '@/hooks/useRegion';
 import { api, type CustomerLocality, type ShippingLocation } from '../lib/api';
@@ -126,6 +126,8 @@ interface Props { pathname: string; paused?: boolean; onChoose: () => void }
 export default function FirstVisitRegionModal({ pathname, paused = false, onChoose }: Props) {
   const { locality, region, locationReady, selectLocality } = useRegion();
   const [notice, setNotice] = useState<{ city: string | null } | null>(null);
+  const noticeVisible = useRef(false);
+  const hideNotice = useCallback(() => { noticeVisible.current = false; setNotice(null); }, []);
   const attempted = useRef(false);
   const previousPath = useRef(pathname);
   const isSensitive = /^\/(?:cart|checkout|account|payment|order)(?:\/|$)/.test(pathname);
@@ -147,6 +149,7 @@ export default function FirstVisitRegionModal({ pathname, paused = false, onChoo
       void resolveDestination(mode, controller.signal).then(result => {
         if (controller.signal.aborted || priorChoice()) return;
         if (result) selectLocality(result.data, result.shippingLocation);
+        noticeVisible.current = true;
         setNotice({ city: result?.data.name ?? null });
       }).finally(() => {
         document.removeEventListener('pointerdown', abort, true);
@@ -159,18 +162,21 @@ export default function FirstVisitRegionModal({ pathname, paused = false, onChoo
   }, [locationReady, locality, region, selectLocality, pathname, paused, isSensitive]);
 
   useEffect(() => {
-    if (paused || isSensitive || previousPath.current !== pathname) setNotice(null);
+    if (paused || isSensitive || previousPath.current !== pathname) hideNotice();
     previousPath.current = pathname;
-  }, [pathname, paused, isSensitive]);
+  }, [pathname, paused, isSensitive, hideNotice]);
 
+  // Install before any async notice appears so Escape also closes the first
+  // painted frame; own selectLocality emits region-changed before setNotice.
   useEffect(() => {
-    if (!notice) return;
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setNotice(null); };
-    const changed = () => setNotice(null);
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && noticeVisible.current && !document.querySelector('[aria-modal="true"]')) hideNotice();
+    };
+    const changed = () => { if (noticeVisible.current) hideNotice(); };
     document.addEventListener('keydown', close);
     window.addEventListener('region-changed', changed);
     return () => { document.removeEventListener('keydown', close); window.removeEventListener('region-changed', changed); };
-  }, [notice]);
+  }, [hideNotice]);
 
   if (!notice || paused || isSensitive) return null;
   return (
@@ -180,10 +186,10 @@ export default function FirstVisitRegionModal({ pathname, paused = false, onChoo
         <p role="status" className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
           {notice.city ? <>Ваш город: <strong>{notice.city}</strong></> : 'Город не определён'}
         </p>
-        <button type="button" className="min-h-8 shrink-0 font-medium underline underline-offset-2" onClick={() => { setNotice(null); onChoose(); }}>
+        <button type="button" className="min-h-8 shrink-0 font-medium underline underline-offset-2" onClick={() => { hideNotice(); onChoose(); }}>
           {notice.city ? 'Изменить' : 'Выбрать город'}
         </button>
-        <button type="button" aria-label="Закрыть подсказку о городе" className="flex size-8 shrink-0 items-center justify-center rounded-full hover:bg-gray-200" onClick={() => setNotice(null)}><X aria-hidden="true" className="size-4" /></button>
+        <button type="button" aria-label="Закрыть подсказку о городе" className="flex size-8 shrink-0 items-center justify-center rounded-full hover:bg-gray-200" onClick={hideNotice}><X aria-hidden="true" className="size-4" /></button>
       </div>
     </div>
   );
