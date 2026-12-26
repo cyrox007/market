@@ -11,7 +11,7 @@
 | Компонент | Где находится | Источник контракта |
 | --- | --- | --- |
 | API, админка, заказы, цены и склады | `services/backend/` | `routes/api.php`, контроллеры, сервисы, тесты |
-| Витрина React + Vite + SSR | `apps/frontend/` | `package.json`, `server/`, клиентские API-типы |
+| Витрина React + Vite + SSR | `apps/frontend/` | `package.json`, `server/`, клиентские API-типы; [PWA и безопасный offline](market-docs/pwa-safe-offline.md) |
 | Доставка по складам и адресам ГАР | `services/backend/app/Services/Shipping/` и `Address/` | [складской checkout](market-docs/warehouse-only-fulfillment.md) |
 | Справочник адресов | **отдельный** upstream `api.svetofor-mebel.ru` | [адресный контракт](market-docs/address-directory-frontend-launch.md) |
 | Telegram-магазин (#286/#285/#287/#288/#290, выключен) | `services/backend/app/Services/Telegram/` | [Технический адаптер](market-docs/telegram-adapter-implementation.md) · [Каталог и корзина](market-docs/telegram-catalog-implementation.md) · [Гостевое оформление](market-docs/telegram-checkout-implementation.md) · [Пилот](market-docs/telegram-pilot-runbook.md) · [Заказы и уведомления](market-docs/telegram-order-notifications.md) |

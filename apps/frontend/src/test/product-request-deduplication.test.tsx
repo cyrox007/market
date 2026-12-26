@@ -231,6 +231,8 @@ describe('A02 product requests through shared cards and SWR', () => {
   it('revalidates the SSR snapshot after it ages instead of carrying initial stock forever', async () => {
     const clock = vi.spyOn(Date, 'now');
     const initial = Date.now();
+    // The provider records Date.now() during mount; freeze its exact receipt time.
+    clock.mockReturnValue(initial);
     mount({ path: '/product/chair', snapshot: { product: reply(115, 7) } });
     expect(screen.getByText('115 / 7')).toBeInTheDocument();
     expect(get).not.toHaveBeenCalled();

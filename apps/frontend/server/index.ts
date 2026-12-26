@@ -70,7 +70,14 @@ export async function createServer() {
         index: false,
         setHeaders(res, filePath) {
           const normalized = filePath.replace(/\\/g, '/');
-          if (normalized.includes('/assets/')) {
+          if (normalized.endsWith('/market-sw.js')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            res.setHeader('Service-Worker-Allowed', '/');
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          } else if (normalized.endsWith('/market.webmanifest')) {
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+          } else if (normalized.includes('/assets/')) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           } else if (normalized.endsWith('.html') || normalized.endsWith('.html/')) {
             res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
