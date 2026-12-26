@@ -158,6 +158,7 @@ jobs:
           php tests/Manual/LegalSettingsMysqlMigration.php
           set -o pipefail
           php tests/Manual/DocumentRevisionMysqlRace.php | tee /tmp/legal-document-revision-race.log
+          grep -Fxq LEGAL_DOCUMENT_RACE_REPLACEMENT_ROLLBACK_PASS /tmp/legal-document-revision-race.log
           grep -Fxq LEGAL_DOCUMENT_REVISION_MYSQL_RACE_PASS /tmp/legal-document-revision-race.log
           php artisan migrate:fresh --force
           vendor/bin/phpunit tests/Feature/Admin/OrganizationSettingsTest.php

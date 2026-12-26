@@ -85,17 +85,18 @@ if (($argv[1] ?? null) === '--worker') {
             $published = app(DocumentRevisions::class)->publish($draft, $actor);
             echo 'PUBLISHED '.$published->content_sha256."\n";
         } else {
-            checkRace(in_array($mode, ['edit-commit', 'edit-rollback', 'edit-media-commit'], true), 'Unexpected worker mode');
+            checkRace(in_array($mode, ['edit-commit', 'edit-rollback', 'edit-media-commit', 'edit-media-rollback'], true), 'Unexpected worker mode');
             DB::beginTransaction();
             try {
                 $draft->update(['body' => 'SYNTHETIC edited draft']);
-                if ($mode === 'edit-media-commit') {
-                    $draft->addMediaFromString("%PDF-1.4\nREPLACED SYNTHETIC\n%%EOF\n")->usingFileName('replacement.pdf')->toMediaCollection('file', 'local');
+                if (in_array($mode, ['edit-media-commit', 'edit-media-rollback'], true)) {
+                    $candidate = $draft->addMediaFromString("%PDF-1.4\nREPLACED SYNTHETIC\n%%EOF\n")->usingFileName('replacement.pdf')->toMediaCollection('file', 'local');
+                    echo 'CANDIDATE '.base64_encode($candidate->getPathRelativeToRoot())."\n";
                 }
                 echo "EDIT_LOCKED\n";
                 flush();
                 awaitSignal($barrier.'-release');
-                $mode === 'edit-rollback' ? DB::rollBack() : DB::commit();
+                in_array($mode, ['edit-rollback', 'edit-media-rollback'], true) ? DB::rollBack() : DB::commit();
             } finally {
                 if (DB::transactionLevel() > 0) { DB::rollBack(); }
             }
@@ -233,6 +234,8 @@ try {
     [$editor, $editorId, $editorBarrier] = newWorker('edit-media-commit', $replacementDraft, $admin);
     touch($editorBarrier.'-go');
     awaitWorkerOutput($editor, '/EDIT_LOCKED/', 'Replacement editor did not hold an open transaction');
+    $oldPath = $oldFile->getPathRelativeToRoot();
+    checkRace(Storage::disk('local')->get($oldPath) === $originalBytes, 'Old file was removed before replacement commit');
     [$publisher, $publisherId, $publisherBarrier] = newWorker('publish', $replacementDraft, $admin);
     touch($publisherBarrier.'-go');
     awaitRowLock($publisher, $publisherId);
@@ -244,7 +247,39 @@ try {
     checkRace($replacement->sealed_media_id !== $oldFile->id && $replacement->file_sha256 === hash('sha256', $newBytes)
         && $replacement->file_sha256 !== hash('sha256', $originalBytes)
         && Storage::disk('local')->get($replacement->file()->getPathRelativeToRoot()) === $newBytes, 'Publication did not seal the current file bytes');
+    checkRace(! Storage::disk('local')->exists($oldPath), 'Committed replacement did not clean its obsolete original');
     echo "LEGAL_DOCUMENT_RACE_REPLACEMENT_PASS\n";
+
+    // A real editor writes replacement bytes then rolls back while the
+    // publisher waits. The restored row must still refer to the original
+    // bytes, and the discarded candidate must be cleaned without touching history.
+    $rollbackDraft = $category->documents()->create(['title' => 'SYNTHETIC replacement rollback race', 'document_kind' => 'personal_data_consent', 'body' => 'SYNTHETIC original']);
+    $rollbackOriginal = DB::transaction(fn () => $rollbackDraft->addMediaFromString($originalBytes)->usingFileName('original.pdf')->toMediaCollection('file', 'local'));
+    $rollbackOriginalPath = $rollbackOriginal->getPathRelativeToRoot();
+    [$editor, $editorId, $editorBarrier] = newWorker('edit-media-rollback', $rollbackDraft, $admin);
+    touch($editorBarrier.'-go');
+    $editorOutput = awaitWorkerOutput($editor, '/EDIT_LOCKED/', 'Rollback replacement editor did not hold an open transaction');
+    checkRace(preg_match('/CANDIDATE ([A-Za-z0-9+\/=]+)/', $editorOutput, $candidateMatch) === 1, 'Missing candidate path');
+    $candidatePath = base64_decode($candidateMatch[1], true);
+    checkRace(is_string($candidatePath) && $candidatePath !== $rollbackOriginalPath
+        && Storage::disk('local')->get($candidatePath) === $newBytes, 'Replacement candidate was not written');
+    checkRace(Storage::disk('local')->get($rollbackOriginalPath) === $originalBytes, 'Original disappeared before rollback');
+    [$publisher, $publisherId, $publisherBarrier] = newWorker('publish', $rollbackDraft, $admin);
+    touch($publisherBarrier.'-go');
+    awaitRowLock($publisher, $publisherId);
+    touch($editorBarrier.'-release');
+    checkRace($editor->wait() === 0 && str_contains($editor->getOutput(), 'EDIT_FINISHED'), 'Replacement rollback failed'.workerDiagnostic($editor));
+    checkRace($publisher->wait() === 0 && str_contains($publisher->getOutput(), 'PUBLISHED '), 'Publication did not seal the restored original'.workerDiagnostic($publisher));
+    assertPublished($rollbackDraft, 'SYNTHETIC original');
+    $restored = $rollbackDraft->fresh();
+    checkRace($restored->sealed_media_id === $rollbackOriginal->id && $restored->file_sha256 === hash('sha256', $originalBytes)
+        && Storage::disk('local')->get($rollbackOriginalPath) === $originalBytes
+        && ! Storage::disk('local')->exists($candidatePath), 'Restored original bytes/hash or orphan cleanup is wrong');
+    // The previously committed file remains immutable and available.
+    checkRace($replacement->fresh()->file_sha256 === hash('sha256', $newBytes)
+        && Storage::disk('local')->get($replacement->file()->getPathRelativeToRoot()) === $newBytes, 'Separate sealed replacement changed');
+    echo "LEGAL_DOCUMENT_RACE_REPLACEMENT_ROLLBACK_PASS\n";
+
 
     // A media mutation is subject to the same lock before metadata/filesystem effects.
     $mediaDraft = $category->documents()->create(['title' => 'SYNTHETIC media race', 'document_kind' => 'claims', 'body' => 'SYNTHETIC media body']);

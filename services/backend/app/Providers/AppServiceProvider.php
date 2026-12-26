@@ -51,6 +51,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->scoped(\App\Services\Documents\DocumentMediaTransactions::class);
         $this->app->bind(\App\Services\CustomerNotifications\CustomerMailSender::class, \App\Services\CustomerNotifications\OrderMailSender::class);
         // Регистрируем сервис синхронизации с 1С, если включен
         if (config('services.integration_1c.enabled', false)) {
@@ -180,7 +181,14 @@ class AppServiceProvider extends ServiceProvider
         \Vanilo\Payment\Models\PaymentProxy::modelClass()::observe(\App\Observers\FiscalPaymentObserver::class);
         \App\Models\Payment\PaymentRefund::observe(\App\Observers\FiscalRefundObserver::class);
         Media::observe(ColorSolutionIconObserver::class);
-        Media::observe(\App\Observers\SiteDocumentMediaObserver::class);
+        // SiteDocument uses the configured Spatie observer, so its original
+        // file remover cannot run before the owning DB transaction commits.
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\TransactionCommitted::class, static function ($event): void {
+            app(\App\Services\Documents\DocumentMediaTransactions::class)->committed($event->connection);
+        });
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\TransactionRolledBack::class, static function ($event): void {
+            app(\App\Services\Documents\DocumentMediaTransactions::class)->rolledBack($event->connection);
+        });
 
         // Р-4: лимиты частоты на чувствительных эндпоинтах (login — по IP и email).
         RateLimiter::for('auth-strict', fn (Request $r) => Limit::perMinute(10)->by($r->ip() . '|' . mb_strtolower(trim((string) $r->input('email')))));

@@ -192,6 +192,91 @@ class DocumentRevisionsTest extends TestCase
         $this->get("/api/v1/documents/{$published->id}/view")->assertNotFound();
     }
 
+    public function test_filament_replacement_rollback_restores_original_file_and_removes_candidate(): void
+    {
+        $draft = $this->legal();
+        $originalBytes = "%PDF-1.4\nORIGINAL SYNTHETIC\n%%EOF\n";
+        $replacementBytes = "%PDF-1.4\nREPLACEMENT SYNTHETIC\n%%EOF\n";
+        $original = $draft->addMediaFromString($originalBytes)->usingFileName('original.pdf')->toMediaCollection('file', 'local');
+        $oldPath = $original->getPathRelativeToRoot();
+        $replacementPath = null;
+        $replacementId = null;
+        $this->actingAs($this->admin);
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        try {
+            DB::transaction(function () use ($draft, $replacementBytes, &$replacementPath, &$replacementId): void {
+                Livewire::test(DocumentsRelationManager::class, ['ownerRecord' => $this->category, 'pageClass' => EditDocumentCategory::class])
+                    ->callTableAction('edit', $draft, data: [
+                        'title' => 'Изменённый черновик', 'sort_order' => 3, 'document_kind' => 'offer',
+                        'body' => 'Синтетический изменённый текст',
+                        'file' => [\Illuminate\Http\UploadedFile::fake()->createWithContent('replacement.pdf', $replacementBytes)],
+                    ])->assertHasNoTableActionErrors();
+                $replacement = $draft->fresh()->file();
+                $replacementPath = $replacement->getPathRelativeToRoot();
+                $replacementId = $replacement->id;
+                $this->assertSame($replacementBytes, Storage::disk('local')->get($replacementPath));
+                throw new \RuntimeException('SYNTHETIC forced rollback');
+            });
+            $this->fail('Expected forced rollback');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('SYNTHETIC forced rollback', $error->getMessage());
+        }
+        $this->assertNotSame($original->id, $replacementId);
+        $this->assertNotSame($oldPath, $replacementPath);
+        $restored = $draft->fresh()->file();
+        $oldExists = Storage::disk('local')->exists($oldPath);
+        $newExists = Storage::disk('local')->exists($replacementPath);
+        $published = null;
+        try { $published = app(DocumentRevisions::class)->publish($draft->fresh(), $this->admin); }
+        catch (ValidationException) { /* observed as part of the regression */ }
+        fwrite(STDOUT, "DOCUMENT_FILE_ROLLBACK state=".json_encode([
+            'restoredMediaId' => $restored?->id === $original->id, 'oldFileExists' => $oldExists,
+            'candidateExists' => $newExists, 'publishSucceeded' => $published !== null,
+        ])."\n");
+        $this->assertSame($original->id, $restored?->id);
+        $this->assertTrue($oldExists, 'Rollback must preserve the original physical file');
+        $this->assertSame($originalBytes, Storage::disk('local')->get($oldPath));
+        $this->assertFalse($newExists, 'Rolled-back replacement must not leave an orphan');
+        $this->assertNotNull($published);
+        $this->assertSame(hash('sha256', $originalBytes), $published->file_sha256);
+        $this->getJson("/api/v1/documents/{$draft->id}/revision")->assertOk()
+            ->assertJsonPath('document.body', $draft->body)
+            ->assertJsonPath('document.content_sha256', $published->content_sha256);
+        $this->get("/api/v1/documents/{$draft->id}/download")->assertOk()->assertDownload('original.pdf');
+    }
+
+    public function test_legacy_document_file_keeps_its_original_private_path(): void
+    {
+        $draft = $this->legal();
+        $bytes = "%PDF-1.4\nLEGACY SYNTHETIC\n%%EOF\n";
+        $file = $draft->addMediaFromString($bytes)->usingFileName('legacy.pdf')->toMediaCollection('file', 'local');
+        $newPath = $file->getPathRelativeToRoot();
+        $oldPath = (new \Spatie\MediaLibrary\Support\PathGenerator\DefaultPathGenerator)->getPath($file).$file->file_name;
+        $this->assertNotSame($oldPath, $newPath);
+        // Construct a synthetic pre-R03 on-disk/DB record; no production file moves.
+        Storage::disk('local')->move($newPath, $oldPath);
+        DB::table('media')->where('id', $file->id)->update(['custom_properties' => json_encode([])]);
+        $legacy = $draft->fresh()->file();
+        $this->assertSame($oldPath, $legacy->getPathRelativeToRoot());
+        $published = app(DocumentRevisions::class)->publish($draft->fresh(), $this->admin);
+        $this->assertSame($oldPath, $published->fresh()->file()->getPathRelativeToRoot());
+        $this->assertSame($bytes, Storage::disk('local')->get($oldPath));
+        $this->assertSame(hash('sha256', $bytes), $published->file_sha256);
+        $this->get("/api/v1/documents/{$draft->id}/download")->assertOk()->assertDownload('legacy.pdf');
+    }
+
+    public function test_other_media_models_keep_standard_spatie_file_removal(): void
+    {
+        $product = Product::factory()->create();
+        $item = $product->documents()->create(['title' => 'Synthetic product document']);
+        $file = $item->addMediaFromString("%PDF-1.4\n%%EOF\n")->usingFileName('product.pdf')->toMediaCollection('file', 'local');
+        $path = $file->getPathRelativeToRoot();
+        $this->assertSame((new \Spatie\MediaLibrary\Support\PathGenerator\DefaultPathGenerator)->getPath($file).$file->file_name, $path);
+        Storage::disk('local')->assertExists($path);
+        $file->delete();
+        Storage::disk('local')->assertMissing($path);
+    }
+
     public function test_registry_link_is_for_explicit_product_only_and_not_a_generic_register(): void
     {
         $product = Product::factory()->create(['state' => 'active']);
