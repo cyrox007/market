@@ -181,6 +181,7 @@ jobs:
           done
           if ! python3 -u tests/Manual/customer-support-long-poll.py | tee /tmp/customer-support-long-poll.log; then
             grep -F 'SUPPORT_FIXTURE_EXCEPTION ' /tmp/customer-support-http.log || true
+            grep -F 'SUPPORT_INGRESS_FIXTURE ' /tmp/customer-support-http.log || true
             exit 1
           fi
           grep -Fxq CUSTOMER_SUPPORT_LONG_POLL_PASS /tmp/customer-support-long-poll.log

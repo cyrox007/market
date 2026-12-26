@@ -53,8 +53,15 @@ def check_shadow_http():
         right=pool.submit(req, other_endpoint, {'body':'Уточнение заказа','nonce':str(uuid.uuid4())}, other_session['csrf'], other_opener)
         assert left.result(timeout=4)['message']['id'] and right.result(timeout=4)['message']['id']
         assert time.monotonic()-begin<4
-    probe=subprocess.run(['php','-r', r"""$pdo=new PDO('mysql:host=127.0.0.1;dbname=activity_audit_ci',getenv('DB_USERNAME'),getenv('DB_PASSWORD'));$q=$pdo->prepare('SELECT COUNT(*) FROM support_behavior_observations WHERE conversation_id IN (?,?)');$q->execute([$argv[1],$argv[2]]);$snapshots=(int)$q->fetchColumn();$q=$pdo->prepare("SELECT COUNT(*) FROM jobs WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.displayName')) = ?");$q->execute([App\Jobs\ObserveSupportBehavior::class]);echo $snapshots.':'.$q->fetchColumn();""", id_, other_conversation['id']], capture_output=True,text=True,timeout=4,check=True)
-    assert probe.stdout == '0:2', 'Only two optional pending observations, no HTTP observation'
+    # Ingress now runs after response; allow only its bounded 2s process plus 0.5s polling margin.
+    deadline=time.monotonic()+2.5
+    while True:
+        probe=subprocess.run(['php','-r', r"""$pdo=new PDO('mysql:host=127.0.0.1;dbname=activity_audit_ci',getenv('DB_USERNAME'),getenv('DB_PASSWORD'));$q=$pdo->prepare('SELECT COUNT(*) FROM support_behavior_observations WHERE conversation_id IN (?,?)');$q->execute([$argv[1],$argv[2]]);$snapshots=(int)$q->fetchColumn();$q=$pdo->prepare("SELECT COUNT(*) FROM jobs WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.displayName')) = ?");$q->execute([App\Jobs\ObserveSupportBehavior::class]);echo $snapshots.':'.$q->fetchColumn();""", id_, other_conversation['id']], capture_output=True,text=True,timeout=max(0.05,deadline-time.monotonic()),check=True)
+        snapshots,jobs=map(int,probe.stdout.split(':'))
+        assert snapshots==0 and jobs<=2, ('Unexpected optional observation/duplicate queue',probe.stdout)
+        if probe.stdout=='0:2' or time.monotonic()>=deadline: break
+        time.sleep(0.05)
+    assert probe.stdout == '0:2', ('Only two optional pending observations, no HTTP observation',probe.stdout)
     print('PASS two independent HTTP sends; optional observation deferred/coalesced')
 
 if f02_only:
