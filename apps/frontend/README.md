@@ -15,3 +15,7 @@
 
 - PDP использует SWR для `stock-settings`, `reviews` (ленивая загрузка по вкладке), `related`.
 - Состояние wishlist/compare берется из централизованного хука `useWishlistAndCompare`, без прямых list-запросов со страницы.
+
+### PWA (выключено по умолчанию)
+
+Только отдельная принятая корневая production-сборка: `MARKET_PWA_ENABLED=1`. Правила scope, offline, безопасности обновления, поддержки браузеров и эксплуатационной приёмки — [документ #282](../../market-docs/pwa-safe-offline.md).
