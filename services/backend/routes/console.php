@@ -19,6 +19,20 @@ if (config('local_sber.enabled')) {
     return;
 }
 
+if (config('telegram.enabled')) {
+    Schedule::call(fn () => app(\App\Services\Telegram\ReplyDelivery::class)->recover())
+        ->name('telegram:recover')->everyMinute()->withoutOverlapping(5);
+}
+Artisan::command('telegram:status', function () {
+    // Operator-only aggregate diagnostics; no chat identifiers, tokens or message contents.
+    $this->line('enabled: '.(config('telegram.enabled') ? 'yes' : 'no'));
+    foreach (['pending', 'sending', 'sent', 'failed', 'unknown', 'skipped'] as $state) {
+        $this->line($state.': '.\App\Models\TelegramReply::query()->where('state', $state)->count());
+    }
+})->purpose('Показать агрегированное состояние очереди Telegram без персональных данных');
+Schedule::call(fn () => app(\App\Services\Telegram\ReplyDelivery::class)->prune())
+    ->name('telegram:prune')->hourly()->withoutOverlapping(10);
+
 if (config('customer_notifications.recovery_enabled')) {
     Schedule::call(fn () => app(\App\Services\CustomerNotifications\Deliveries::class)->recover())
         ->name('customer-notifications:recover')->everyMinute()->withoutOverlapping(10);
