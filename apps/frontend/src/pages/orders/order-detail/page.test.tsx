@@ -219,3 +219,20 @@ it('shows a profile save error inside the dialog and lets the buyer retry', asyn
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(session.updateProfile).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  ['new', 'Обращение об отмене передано менеджеру.'],
+  ['review', 'Заявка на отмену рассматривается менеджером.'],
+  ['resolved', 'Заявка на отмену рассмотрена. Статус заказа и возврата обновляется отдельно.'],
+])('renders the actual cancellation request state %s without asserting cancellation', async (status, message) => {
+  openOrder({ ...order, cancellation_request: { status, reason: 'Синтетическое', resolution: 'Внутренний текст решения' } as NonNullable<Order['cancellation_request']> });
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.queryByText('Внутренний текст решения')).not.toBeInTheDocument();
+  expect(screen.queryByText('Заказ отменён')).not.toBeInTheDocument();
+});
+
+it('does not present a closed legacy refund task as confirmation of transferred money', async () => {
+  openOrder({ ...order, refund_task: { status: 'completed', amount: 1000 } });
+  expect(await screen.findByText('Обращение по возврату обработано. Состояние оплаты проверяйте отдельно.')).toBeVisible();
+  expect(screen.queryByText('Возврат оплаты подтверждён.')).not.toBeInTheDocument();
+});
