@@ -2,7 +2,6 @@
 
 namespace App\Services\SupportChat;
 
-use App\Models\SupportBehaviorObservation;
 use App\Models\SupportClassifierState;
 use App\Models\SupportConversation;
 use App\Models\SupportDatasetSample;
@@ -83,7 +82,7 @@ final class TrainingDataset
     {
         if (! $this->enabled()) { $this->reject('Разметка отключена.'); }
         DB::transaction(function () use ($id, $actor, $purpose, $safety, $reason, $revision, $message): void {
-            $row = SupportConversation::query()->select(['id','moderation_state','purged_at','last_customer_id','last_manager_id','created_at'])
+            $row = SupportConversation::query()->select(['id','owner_id','moderation_state','purged_at','last_customer_id','last_manager_id','created_at'])
                 ->lockForUpdate()->findOrFail($id);
             $user = $actor->fresh();
             abort_unless($user, 403);
@@ -180,10 +179,8 @@ final class TrainingDataset
 
     private function capture(SupportConversation $row): ?array
     {
-        if (! config('support_chat.behavior_shadow_enabled', false)) { return null; }
-        $signals = SupportBehaviorObservation::query()->whereKey($row->id)
-            ->where('message_id', $row->last_customer_id)->where('feature_version', 1)
-            ->where('expires_at', '>', now())->first(['signals'])?->signals;
+        // The conversation is already locked, so a concurrent guest claim cannot change this context mid-capture.
+        $signals = app(BehaviorObservation::class)->currentObservation($row)?->signals;
         if (! is_array($signals) || ! array_is_list($signals) || count($signals) > count(self::SIGNALS)) { return null; }
         foreach ($signals as $value) {
             if (! is_string($value) || ! in_array($value, self::SIGNALS, true)) { return null; }
