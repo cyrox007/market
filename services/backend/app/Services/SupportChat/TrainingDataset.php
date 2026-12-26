@@ -54,7 +54,7 @@ final class TrainingDataset
     public function summary(SupportConversation $row, User $actor): ?array
     {
         if (! $this->enabled()) { return null; }
-        $current = SupportConversation::query()->select(['id','moderation_state','purged_at','last_customer_id','created_at','last_message_at'])->find($row->id);
+        $current = SupportConversation::query()->select(['id','moderation_state','purged_at','last_customer_id','last_manager_id','created_at','last_message_at'])->find($row->id);
         $user = $actor->fresh();
         if (! $current || ! $user || $current->purged_at || $this->expires($current)->lte(now())
             || Gate::forUser($user)->denies('moderate', $current)) { return null; }
@@ -68,16 +68,22 @@ final class TrainingDataset
             'reason' => $sample?->reason ?? '',
             'revision' => $sample?->revision ?? 0,
             'partition' => $sample?->partition,
-            'message' => (int) $current->last_customer_id,
+            'message' => $this->contextMessage($current),
             'expires_at' => $this->expires($current)->format('d.m.Y'),
         ];
+    }
+
+    /** Both participants append monotonically under the same conversation row lock. */
+    private function contextMessage(SupportConversation $row): int
+    {
+        return max((int) $row->last_customer_id, (int) $row->last_manager_id);
     }
 
     public function label(int $id, User $actor, string $purpose, string $safety, string $reason, int $revision, int $message): void
     {
         if (! $this->enabled()) { $this->reject('Разметка отключена.'); }
         DB::transaction(function () use ($id, $actor, $purpose, $safety, $reason, $revision, $message): void {
-            $row = SupportConversation::query()->select(['id','moderation_state','purged_at','last_customer_id','created_at'])
+            $row = SupportConversation::query()->select(['id','moderation_state','purged_at','last_customer_id','last_manager_id','created_at'])
                 ->lockForUpdate()->findOrFail($id);
             $user = $actor->fresh();
             abort_unless($user, 403);
@@ -91,10 +97,14 @@ final class TrainingDataset
                 $this->reject('Срок разметки истёк или переписка очищена.');
             }
             $sample = $row->datasetSample()->first();
+            // Reject stale conversation context even before an idempotent label replay.
+            if ($message !== $this->contextMessage($row)) {
+                $this->reject('Обращение или разметка изменились. Обновите карточку.');
+            }
             // Idempotent repeat of exactly the current decision; no extra audit record.
             if ($sample && $sample->purpose === $purpose && $sample->safety === $safety && $sample->reason === $reason
-                && $sample->source_message_id === $message && $message === $row->last_customer_id) { return; }
-            if ($revision !== ($sample?->revision ?? 0) || $message !== $row->last_customer_id) {
+                && $sample->source_message_id === $message) { return; }
+            if ($revision !== ($sample?->revision ?? 0)) {
                 $this->reject('Обращение или разметка изменились. Обновите карточку.');
             }
             if ($sample && ! $this->cutoff(SupportClassifierState::query()->lockForUpdate()->find(self::POLICY_ID))) {
@@ -103,7 +113,7 @@ final class TrainingDataset
             $partition = $sample?->partition ?? $this->assignPartition($row);
             $version = ($sample?->revision ?? 0) + 1;
             if ($version > self::MAX_REVISIONS) { $this->reject('Достигнут предел корректировок разметки.'); }
-            // Reuse the snapshot only for the same source message; a newly confirmed context needs a fresh snapshot.
+            // Reuse the snapshot only for the same confirmed conversation context; a newly confirmed context needs a fresh snapshot.
             $signals = $sample && $sample->source_message_id === $message ? $sample->signals : $this->capture($row);
             $row->datasetSample()->updateOrCreate(['conversation_id' => $id], [
                 'purpose' => $purpose, 'safety' => $safety, 'reason' => $reason, 'partition' => $partition,

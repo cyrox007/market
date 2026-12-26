@@ -36,7 +36,7 @@ class Order extends Model implements Payable
     }
 
     // Подтверждение выгрузки записывает только пакетный API 1С, не mass assignment.
-    protected $attributes = ['exported_to_1c' => false];
+    protected $attributes = ['exported_to_1c' => false, 'source' => 'web'];
 
     protected $fillable = [
         'user_id',
@@ -135,6 +135,9 @@ class Order extends Model implements Payable
             }
         });
         static::saving(function (Order $order): void {
+            if ((! $order->exists && ! in_array($order->source, ['web', 'telegram'], true)) || ($order->exists && $order->isDirty('source'))) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['source' => 'Источник заказа зафиксирован сервером.']);
+            }
             if ($order->exists && $order->getRawOriginal('checkout_snapshot') !== null) {
                 foreach (['number', 'payment_method', 'delivery_type', 'address_id', 'address_snapshot', 'checkout_snapshot', 'bundle_snapshot', 'cooling_until'] as $field) {
                     if ($order->isDirty($field)) {
@@ -183,13 +186,18 @@ class Order extends Model implements Payable
         }, 3);
     }
 
-    public function sealCheckout(): void
+    public function sealCheckout(?array $consents = null): void
     {
         if ($this->checkout_snapshot !== null) { return; }
         $address = $this->address;
         $snapshot = $address ? $address->only(['id', 'title', 'city', 'street', 'house', 'apartment', 'entrance', 'room', 'floor', 'intercom', 'comment', 'directory_external_id', 'gar_guid', 'kladr_code']) : null;
         if ($snapshot) { $snapshot['full_address'] = $this->address_snapshot ?: $address->full_address; }
-        $this->forceFill(['checkout_snapshot' => ['address' => $snapshot]])->save();
+        $checkout = ['address' => $snapshot];
+        if ($this->source === 'telegram') {
+            if (! $consents) { throw new \LogicException('Telegram order requires consent evidence.'); }
+            $checkout += ['source' => 'telegram', 'consents' => $consents];
+        }
+        $this->forceFill(['checkout_snapshot' => $checkout])->save();
     }
 
     public function cancellationRequest(): \Illuminate\Database\Eloquent\Relations\HasOne

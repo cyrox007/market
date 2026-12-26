@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "MarketPrototype",
+    "slug": "market-native-prototype",
+    "version": "0.1.0",
+    "scheme": "market-prototype",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "android": { "package": "test.market.nativeprototype", "allowBackup": false },
+    "ios": { "bundleIdentifier": "test.market.nativeprototype", "supportsTablet": false },
+    "updates": { "enabled": false }
+  }
+}

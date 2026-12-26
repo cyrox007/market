@@ -97,6 +97,8 @@
                     <p class="text-xs text-gray-500">Не изменяет очередь, назначение менеджера или решение о карантине. Хранится до {{ $dataset['expires_at'] }}.</p>
                     @if($dataset['revision'])<p class="text-xs text-gray-500">Метка версии {{ $dataset['revision'] }} · {{ $dataset['partition'] === 'train' ? 'Обучающая часть' : 'Проверочная часть' }}</p>@endif
                     @if($dataset['time_excluded'])<p class="text-xs text-warning-600">Исключено из сводной выборки: временная граница или политика выборки не подтверждена. Метка и её исходная часть сохраняются.</p>@endif
+                    @php($datasetStale = $before || $datasetMessage !== $dataset['message'] || $datasetRevision !== $dataset['revision'])
+                    @if($datasetStale)<p role="status" class="text-xs text-warning-600">Переписка или метка изменились. Обновите метки и последние сообщения перед подтверждением.</p>@endif
                     <form wire:submit="saveDataset" class="space-y-2" data-testid="support-dataset-label">
                         @foreach(['datasetPurpose'=>['Назначение', \App\Services\SupportChat\TrainingDataset::PURPOSES], 'datasetSafety'=>['Безопасность', \App\Services\SupportChat\TrainingDataset::SAFETY], 'datasetReason'=>['Основание', \App\Services\SupportChat\TrainingDataset::REASONS]] as $field => [$title, $options])
                             <label for="{{ $field }}" class="block text-sm font-medium">{{ $title }}</label>
@@ -108,7 +110,7 @@
                             </x-filament::input.wrapper>
                         @endforeach
                         @error('dataset')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
-                        <div class="flex flex-wrap gap-2"><x-filament::button type="submit" size="sm" wire:loading.attr="disabled">Подтвердить разметку</x-filament::button>
+                        <div class="flex flex-wrap gap-2"><x-filament::button type="submit" size="sm" :disabled="$datasetStale" wire:loading.attr="disabled">Подтвердить разметку</x-filament::button>
                             <x-filament::button type="button" wire:click="reloadDataset" size="sm" color="gray" outlined>Обновить метки</x-filament::button></div>
                     </form>
                 </x-filament::section>

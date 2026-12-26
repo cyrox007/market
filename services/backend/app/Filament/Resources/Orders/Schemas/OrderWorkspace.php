@@ -157,6 +157,7 @@ class OrderWorkspace
     private static function state(OperatorOrder $operator): Section
     {
         return Section::make('Сейчас по заказу')->schema([
+            TextEntry::make('source')->label('Источник заказа')->state(fn (Order $record) => $record->source === 'telegram' ? 'Telegram' : 'Сайт')->badge(),
             TextEntry::make('status')->label('Состояние заказа')->badge()
                 ->formatStateUsing(fn ($state) => OrderStatus::tryFrom($state)?->label() ?? $state),
             TextEntry::make('operator_instruction')->label('Что делать')->state(fn (Order $record) => $operator->instruction($record)),

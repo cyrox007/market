@@ -28,7 +28,6 @@ final class ViewConversation extends ViewRecord
     {
         parent::mount($record);
         $this->nonce = (string) Str::uuid();
-        $this->refreshMessages();
         $this->reloadDataset();
     }
     private function current(): SupportConversation
@@ -76,6 +75,7 @@ final class ViewConversation extends ViewRecord
 
     public function reloadDataset(): void
     {
+        $this->latest(); // Reopen the current thread before binding a new annotation context.
         if ($sample = $this->datasetSummary()) {
             $this->datasetPurpose = $sample['purpose'];
             $this->datasetSafety = $sample['safety'];
@@ -87,6 +87,10 @@ final class ViewConversation extends ViewRecord
 
     public function saveDataset(): void
     {
+        if ($this->before) {
+            $this->addError('dataset', 'Обновите метки и последние сообщения.');
+            return;
+        }
         app(\App\Services\SupportChat\TrainingDataset::class)->label($this->current()->id, auth()->user(),
             $this->datasetPurpose, $this->datasetSafety, $this->datasetReason, $this->datasetRevision, $this->datasetMessage);
         $this->reloadDataset();
