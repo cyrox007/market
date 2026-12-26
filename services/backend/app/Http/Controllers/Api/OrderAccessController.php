@@ -69,6 +69,9 @@ class OrderAccessController
             $created = DB::table('order_cancellation_requests')->insertOrIgnore(['order_id' => $order->id, 'reason' => $data['reason'],
                 'status' => 'new', 'created_at' => now(), 'updated_at' => now()]);
             if ($created) {
+                app(\App\Services\CustomerNotifications\OrderFacts::class)->cancellationRequested(
+                    $locked, (int) $locked->cancellationRequest()->firstOrFail()->id,
+                );
                 $notifications = app(StaffNotifications::class);
                 $event = $notifications->register(OrderCancellationRequestedEvent::CODE, (string) $locked->id, [
                     'order_id' => (int) $locked->id,

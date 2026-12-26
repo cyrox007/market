@@ -240,9 +240,12 @@ class ProcessSberbankCallbackJob implements ShouldQueue
         $alreadyPaid = app(\App\Services\Order\OrderCooling::class)->isPaid($order);
         $response = $gateway->processPaymentResponse($request, ['payment' => $payment]);
 
+        $customerFacts = app(\App\Services\CustomerNotifications\OrderFacts::class);
+        $beforePayment = $response->wasSuccessful() ? $customerFacts->paymentState($order) : null;
         $handler = new PaymentResponseHandler($payment, $response);
         $handler->writeResponseToHistory();
         $handler->updatePayment();
+        if ($beforePayment !== null) { $customerFacts->paymentConfirmed($order, $beforePayment); }
 
         if ($response->getTransactionId()) {
             $payment->remote_id = $response->getTransactionId();

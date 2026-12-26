@@ -11,7 +11,8 @@ class MailDeliveryPolicy
     public function deliver(string $code, string $email, callable $send): bool
     {
         $email = strtolower(trim($email));
-        if ($code === 'order.status_changed' && User::where('email', $email)->where('email_order_notifications', false)->exists()) {
+        if (in_array($code, ['order.status_changed', 'order.paid', 'order.cancellation_requested', 'order.cancellation_reviewed', 'order.refund_confirmed'], true)
+            && User::where('email', $email)->where('email_order_notifications', false)->exists()) {
             return false;
         }
         if (MailEvent::where('code', $code)->value('category') !== 'promotion') {
