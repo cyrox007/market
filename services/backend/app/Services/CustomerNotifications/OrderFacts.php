@@ -57,7 +57,12 @@ final class OrderFacts
         if (DB::transactionLevel() === 0) {
             throw new LogicException('Факт заказа должен записываться в транзакции заказа.');
         }
+        $channel = app(\App\Services\Telegram\TelegramOrderChannel::class);
+        // Serialize the optional channel's consent boundary before writing the fact.
+        $subject = $channel->enabled() ? $channel->lockedSubjectForOrder($order) : null;
         $key = $type.':'.$order->getKey().':'.$source;
+        // Optional Telegram delivery is registered only for a newly recorded fact, never a replay after consent.
+        $newForTelegram = $subject && ! CustomerNotificationEvent::query()->where('event_key',$key)->lockForUpdate()->first(['id']);
         $title = self::TITLES[$type];
         $now = now();
         CustomerNotificationEvent::query()->upsert([[
@@ -74,6 +79,8 @@ final class OrderFacts
             'created_at' => $now,
             'updated_at' => $now,
         ]], ['event_key'], ['event_key']);
-        return CustomerNotificationEvent::query()->where('event_key', $key)->firstOrFail();
+        $event = CustomerNotificationEvent::query()->where('event_key', $key)->firstOrFail();
+        if ($newForTelegram) { $channel->register($event, $subject); }
+        return $event;
     }
 }

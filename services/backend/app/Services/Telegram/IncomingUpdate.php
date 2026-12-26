@@ -31,7 +31,7 @@ final readonly class IncomingUpdate
                 return null;
             }
             $text = $message['text'] ?? null;
-            $command = is_string($text) && in_array($text, ['/start', '/help', '/cancel', '/resume', '/catalog', '/search', '/region', '/cart', '/checkout'], true) ? $text : null;
+            $command = is_string($text) && in_array($text, ['/start', '/help', '/cancel', '/resume', '/catalog', '/search', '/region', '/cart', '/checkout', '/orders', '/notifications'], true) ? $text : null;
             $query = $command === null && is_string($text) ? trim($text) : null;
             if ($query !== null && ($query === '' || mb_strlen($query) > 255 || preg_match('/[\p{Cc}\p{Cf}]/u', $query) || str_starts_with($query, '/'))) { $query = null; }
             return $command === null && $query === null ? null : new self($id, $message['chat']['id'], $command, null, null, null, $query);

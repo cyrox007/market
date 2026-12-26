@@ -7,5 +7,6 @@ return [
         'status' => env('CUSTOMER_NOTIFICATION_MAIL_STATUS', false),
         'cancelled' => env('CUSTOMER_NOTIFICATION_MAIL_CANCELLED', false),
     ],
+    'telegram_enabled' => env('CUSTOMER_NOTIFICATION_TELEGRAM_ENABLED', false),
     'recovery_enabled' => env('CUSTOMER_NOTIFICATION_RECOVERY_ENABLED', true),
 ];

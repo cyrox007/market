@@ -66,7 +66,7 @@ final class StaffNotificationDiagnostics
             ->join('customer_notification_events as e', 'e.id', '=', 'd.event_id')
             ->select(['d.id', 'd.event_id', 'e.type', 'd.channel', 'd.attempts', 'd.reason', 'd.created_at', 'd.available_at', 'd.lease_until', 'd.sent_at'])
             ->selectRaw("$case AS diagnostic_state", [$now, $now, $now])
-            ->selectRaw("CASE WHEN e.type IN ('order.created', 'order.cancelled') THEN 1 ELSE 0 END AS mandatory")
+            ->selectRaw("CASE WHEN d.channel = 'mail' AND e.type IN ('order.created', 'order.cancelled') THEN 1 ELSE 0 END AS mandatory")
             ->toBase();
         return $base->getConnection()->query()->fromSub($base, 'customer_deliveries');
     }
@@ -96,7 +96,7 @@ final class StaffNotificationDiagnostics
         elseif ($state !== 'all') { $query->where('diagnostic_state', $state); }
         return $query->orderByDesc('id')->paginate($this->pageSize($perPage), page: $this->page($page))->through(function ($row): array {
             // Только закрытый перечень кодов причин; никогда тело, заголовок, адрес, токен, хэш получателя или ключ аренды.
-            $reason = in_array($row->reason, ['recipient_changed', 'not_applicable', 'prepare_database_error', 'prepare_error', 'transport_not_started', 'transport_outcome_unknown', 'expired_started_lease', 'attempt_limit'], true) ? $row->reason : null;
+            $reason = in_array($row->reason, ['recipient_changed', 'not_applicable', 'prepare_database_error', 'prepare_error', 'transport_not_started', 'transport_outcome_unknown', 'expired_started_lease', 'attempt_limit', 'telegram_forbidden', 'telegram_rejected', 'telegram_retry_limit'], true) ? $row->reason : null;
             return ['id' => (int) $row->id, 'event_id' => (int) $row->event_id, 'type' => $this->safeCode($row->type),
                 'channel' => $this->safeCode($row->channel, 40), 'status' => $this->safeCode($row->diagnostic_state), 'attempts' => (int) $row->attempts,
                 'mandatory' => (bool) $row->mandatory, 'reason' => $reason, 'created_at' => $row->created_at, 'available_at' => $row->available_at,
