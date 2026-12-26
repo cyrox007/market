@@ -13,6 +13,14 @@ $app = require __DIR__.'/../../bootstrap/app.php';
 $request = Illuminate\Http\Request::capture();
 $app->instance('request', $request);
 $app->make(Illuminate\Contracts\Http\Kernel::class)->bootstrap();
+// Reproduce hosting PHP GPCS: Laravel sees the process flag, but it does not
+// need to be populated in request superglobals. .env.example defaults to false.
+if (getenv('SUPPORT_CHAT_BEHAVIOR_SHADOW_ENABLED') === 'true') {
+    unset($_SERVER['SUPPORT_CHAT_BEHAVIOR_SHADOW_ENABLED'], $_ENV['SUPPORT_CHAT_BEHAVIOR_SHADOW_ENABLED']);
+    // Ensure the Symfony default-env intersection is nonempty even under GPCS.
+    $_SERVER['APP_ENV'] = 'testing';
+}
+
 Illuminate\Support\Facades\Http::preventStrayRequests();
 // Существующий сценарий самовывоза с локальной заглушкой единственного тестового адреса.
 Illuminate\Support\Facades\Http::fake(function ($request) {
@@ -26,4 +34,6 @@ $app->make(Illuminate\Contracts\Debug\ExceptionHandler::class)->reportable(funct
     $route = $request->route()?->uri() ?? 'unresolved';
     error_log('SUPPORT_FIXTURE_EXCEPTION route='.$route.' class='.$failure::class);
 });
+// Diagnostic PID only in the already guarded synthetic CLI fixture, never public production.
+if (getenv('SUPPORT_INGRESS_CLI_FIXTURE') === 'true') { header('X-Support-Fixture-Worker: '.getmypid()); }
 $app->handleRequest($request);
