@@ -10,10 +10,12 @@ use App\Models\SupportConversation;
 use App\Models\SupportDatasetSample;
 use App\Models\SupportModerationAction;
 use App\Models\User;
+use App\Services\SupportChat\BehaviorObservation;
 use App\Services\SupportChat\Conversations;
 use App\Services\SupportChat\SpamClassifier;
 use App\Services\SupportChat\TrainingDataset;
 use Filament\Facades\Filament;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -364,6 +366,63 @@ final class SupportTrainingDatasetTest extends TestCase
         $this->assertSame($message->id,$row->datasetSample()->firstOrFail()->source_message_id);
         $this->assertIsArray($row->datasetSample()->firstOrFail()->signals);
         $this->assertSame(1,app(TrainingDataset::class)->report()['train']['total']);
+    }
+
+    public function test_guest_claim_rejects_stale_unvalidated_observation_but_preserves_confirmed_snapshot(): void
+    {
+        $this->enable();
+        $actor = $this->actor();
+        $conversations = app(Conversations::class);
+        $behavior = app(BehaviorObservation::class);
+        $validated = $this->conversation();
+        $unvalidated = $this->conversation();
+        foreach ([$validated, $unvalidated] as $row) {
+            $conversations->customerMessage($row->id, null, $row->guest_digest, 'Синтетический вопрос', (string) Str::uuid());
+            $this->drainShadowQueue();
+            $observation = SupportBehaviorObservation::findOrFail($row->id);
+            $this->assertSame('guest', $observation->source_type);
+            $this->assertContains('repetition_activity', $observation->signals);
+            $this->assertNotNull($behavior->moderatorSummary($row, $actor));
+        }
+        $validated->refresh();
+        $unvalidated->refresh();
+        $this->label($validated, $actor);
+        $confirmed = $validated->datasetSample()->firstOrFail();
+        $stale = SupportBehaviorObservation::findOrFail($unvalidated->id)->getRawOriginal();
+        $buyer = User::factory()->create();
+        // The real claim operation transfers both synthetic guest conversations in one transaction.
+        DB::transaction(fn () => $conversations->claimGuest($buyer->id, $unvalidated->guest_digest));
+        $validated->refresh();
+        $unvalidated->refresh();
+        $this->assertSame($buyer->id, $validated->owner_id);
+        $this->assertSame($buyer->id, $unvalidated->owner_id);
+        $this->assertNull($unvalidated->guest_digest);
+        $this->assertSame($stale, SupportBehaviorObservation::findOrFail($unvalidated->id)->getRawOriginal());
+        $this->assertNull($behavior->moderatorSummary($unvalidated, $actor));
+
+        // The last customer message is unchanged, but its guest observation no longer belongs to the current buyer context.
+        $this->assertSame($stale['message_id'], $unvalidated->last_customer_id);
+        $this->label($unvalidated, $actor);
+        $this->assertNull($unvalidated->datasetSample()->firstOrFail()->signals);
+        $this->assertSame(1, app(TrainingDataset::class)->report()['excluded']);
+        $this->assertSame(1, app(TrainingDataset::class)->report()['train']['total']);
+        // Already confirmed snapshots are immutable for the same message context, even after the claim.
+        $this->label($validated, $actor, 'order', 'ordinary', 1);
+        $relabelled = $validated->datasetSample()->firstOrFail();
+        $this->assertSame($confirmed->signals, $relabelled->signals);
+        $this->assertSame($confirmed->source_message_id, $relabelled->source_message_id);
+        $this->assertEquals($confirmed->expires_at, $relabelled->expires_at);
+
+        $message = $conversations->customerMessage($unvalidated->id, $buyer->id, 'unused', 'Уточнение после входа', (string) Str::uuid());
+        $this->drainShadowQueue();
+        $fresh = SupportBehaviorObservation::findOrFail($unvalidated->id);
+        $this->assertSame('buyer', $fresh->source_type);
+        $this->assertSame($message->id, $fresh->message_id);
+        $this->assertNotNull($behavior->moderatorSummary($unvalidated, $actor));
+        $this->label($unvalidated->fresh(), $actor, 'order', 'ordinary', 1);
+        $this->assertSame($fresh->signals, $unvalidated->datasetSample()->firstOrFail()->signals);
+        $this->assertSame(0, app(TrainingDataset::class)->report()['excluded']);
+        $this->assertSame(2, app(TrainingDataset::class)->report()['train']['total']);
     }
 
     public function test_disabled_revoked_invalid_and_bounded_quality_report(): void
