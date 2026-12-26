@@ -2403,33 +2403,90 @@
             "description": "Стоимость выбранных товаров по региональным правилам, рубли"
           },
           "pricing_signature": {
-            "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Непрозрачный идентификатор актуальных ценовых строк для подтверждения заказа."
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Непрозрачный идентификатор актуальных ценовых строк для подтверждения заказа."
           },
           "cart_composition_signature": {
-            "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Непрозрачный идентификатор полного состава серверной корзины, включая предложения и комплекты, без цены. При несовпадении нужно обновить корзину и повторить расчёт."
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Непрозрачный идентификатор полного состава серверной корзины, включая предложения и комплекты, без цены. При несовпадении нужно обновить корзину и повторить расчёт."
           },
           "priced_cart_items": {
-            "type": "array", "description": "При расчёте серверной корзины — актуальные суммы отдельных строк, включая независимые персональные/обычные цены одного SKU.",
-            "items": {"type": "object", "properties": {"id":{"type":"integer"}, "product_id":{"type":"integer"}, "private_offer_id":{"type":"integer","nullable":true}, "quantity":{"type":"integer"}, "price":{"type":"number"}, "total":{"type":"number"}}}
+            "type": "array",
+            "description": "При расчёте серверной корзины — актуальные суммы отдельных строк, включая независимые персональные/обычные цены одного SKU.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "product_id": {
+                  "type": "integer"
+                },
+                "private_offer_id": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "quantity": {
+                  "type": "integer"
+                },
+                "price": {
+                  "type": "number"
+                },
+                "total": {
+                  "type": "number"
+                }
+              }
+            }
           },
           "priced_components": {
             "type": "array",
             "description": "При прямом оформлении: актуальные цены физического SKU или распределённых компонентов комплекта. Сумма total равна subtotal; услуги доставки не включены. Не содержит внутреннего ценового снимка, токена или хеша.",
             "items": {
               "type": "object",
-              "required": ["product_id", "sku", "name", "quantity", "unit_price", "total", "price_allocations"],
+              "required": [
+                "product_id",
+                "sku",
+                "name",
+                "quantity",
+                "unit_price",
+                "total",
+                "price_allocations"
+              ],
               "properties": {
-                "product_id": { "type": "integer" },
-                "sku": { "type": "string" },
-                "name": { "type": "string" },
-                "quantity": { "type": "integer", "minimum": 1 },
-                "unit_price": { "type": "number", "description": "Средняя цена единицы; для точного распределения по копейкам использовать price_allocations" },
-                "total": { "type": "number" },
+                "product_id": {
+                  "type": "integer"
+                },
+                "sku": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "unit_price": {
+                  "type": "number",
+                  "description": "Средняя цена единицы; для точного распределения по копейкам использовать price_allocations"
+                },
+                "total": {
+                  "type": "number"
+                },
                 "price_allocations": {
                   "type": "array",
                   "items": {
                     "type": "object",
-                    "properties": { "quantity": { "type": "integer" }, "unit_price": { "type": "number" } }
+                    "properties": {
+                      "quantity": {
+                        "type": "integer"
+                      },
+                      "unit_price": {
+                        "type": "number"
+                      }
+                    }
                   }
                 }
               }
@@ -2473,6 +2530,10 @@
               "address_point_unknown"
             ],
             "description": "address_point_unknown — для здания не найдена точка на карте, поэтому зоны и радиус не проверены; покупателю показать «Уточните адрес»"
+          },
+          "prepared_offer": {
+            "type": "object",
+            "description": "Актуальная подготовка (как POST /orders/one-click) при переданном prepared_offer_id; при изменении pricing_signature требуется обновить отображённый состав и повторно подтвердить."
           }
         }
       },
@@ -7245,7 +7306,7 @@
                     "type": "array",
                     "minItems": 1,
                     "maxItems": 30,
-                    "description": "Прямое оформление: один обычный SKU либо все физические SKU выбранного комплекта, максимум 30 строк. При отсутствии items используется корзина.",
+                    "description": "Прямое оформление: один обычный SKU либо все физические SKU выбранного комплекта, максимум 30 строк. При отсутствии items используется корзина. При prepared_offer_id отсутствует items и используется только сохранённый состав предложения; обязательны expected_subtotal, expected_pricing_signature, expected_fulfillment_cost и оба согласия.",
                     "items": {
                       "type": "object",
                       "required": [
@@ -7374,10 +7435,14 @@
                     "description": "Количество комплектов, обязательно при bundle_id"
                   },
                   "expected_pricing_signature": {
-                    "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Подтверждённый идентификатор актуальных ценовых строк, из расчёта сервера. Не является разрешением на персональную цену."
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "Подтверждённый идентификатор актуальных ценовых строк, из расчёта сервера. Не является разрешением на персональную цену."
                   },
                   "expected_fulfillment_cost": {
-                    "type": "number", "minimum": 0, "description": "Подтверждённая стоимость доставки и дополнительных услуг. При изменении цены или услуг вернуть 409 price_changed и запрашивать подтверждение нового расчёта."
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Подтверждённая стоимость доставки и дополнительных услуг. При изменении цены или услуг вернуть 409 price_changed и запрашивать подтверждение нового расчёта."
                   },
                   "expected_subtotal": {
                     "type": "number",
@@ -7420,6 +7485,11 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Необязательное явное согласие гостя на акции, отдельное от заказа. После успешного оформления требует подтверждения email, не изменяет коммерческие данные."
+                  },
+                  "prepared_offer_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "ID подготовленного персонального предложения, ранее активированного в текущей сессии. Сервер получает состав и цены из сохранённых позиций; items/product_id/quantity/bundle_id запрещены для этого режима (где применимо)."
                   }
                 }
               }
@@ -7470,6 +7540,9 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Предложение неактивно, истекло или не активировано в этой сессии."
           }
         }
       },
@@ -10452,6 +10525,11 @@
                     "minimum": 1,
                     "maximum": 1000,
                     "description": "Число комплектов. Обязательно при bundle_id"
+                  },
+                  "prepared_offer_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "ID подготовленного персонального предложения, ранее активированного в текущей сессии. Сервер получает состав и цены из сохранённых позиций; items/product_id/quantity/bundle_id запрещены для этого режима (где применимо)."
                   }
                 },
                 "example": {
@@ -10509,9 +10587,6 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "quantity"
-                ],
                 "properties": {
                   "product_id": {
                     "type": "integer",
@@ -10537,15 +10612,71 @@
                   "primary_sku_id": {
                     "type": "integer",
                     "description": "Выбранное торговое предложение комплекта"
+                  },
+                  "prepared_offer_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "ID подготовленного персонального предложения, ранее активированного в текущей сессии. Сервер получает состав и цены из сохранённых позиций; items/product_id/quantity/bundle_id запрещены для этого режима (где применимо)."
                   }
-                }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "prepared_offer_id"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "items"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "product_id"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "variant_id"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "quantity"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "bundle_id"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "primary_sku_id"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "quantity"
+                    ],
+                    "not": {
+                      "required": [
+                        "prepared_offer_id"
+                      ]
+                    }
+                  }
+                ]
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Подготовка оформления. В ответ включается pricing_signature для подтверждения актуального расчёта, colors выбранного SKU; для комплектов priced_components[].colors. items[] остаётся массивом физических SKU и количеств.",
+            "description": "Подготовка оформления. В ответ включается pricing_signature для подтверждения актуального расчёта, colors выбранного SKU; для комплектов priced_components[].colors. items[] остаётся массивом физических SKU и количеств. При prepared_offer_id: mode=prepared_offer_checkout, offer_id, items (физические SKU только для отображения), offer_items (позиции менеджера с quantity, unit_price, total, colors, bundle_components), subtotal и pricing_signature.",
             "content": {
               "application/json": {
                 "example": {
@@ -10568,6 +10699,9 @@
           },
           "429": {
             "description": "Слишком много запросов"
+          },
+          "404": {
+            "description": "Предложение неактивно, истекло или не активировано в этой сессии."
           }
         }
       }
@@ -11103,6 +11237,11 @@
                         }
                       }
                     }
+                  },
+                  "prepared_offer_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "ID подготовленного персонального предложения, ранее активированного в текущей сессии. Сервер получает состав и цены из сохранённых позиций; items/product_id/quantity/bundle_id запрещены для этого режима (где применимо)."
                   }
                 }
               }
@@ -11122,6 +11261,10 @@
                       "items": {
                         "$ref": "#/components/schemas/PickupOption"
                       }
+                    },
+                    "prepared_offer": {
+                      "type": "object",
+                      "description": "Актуальная подготовка предложения (как POST /orders/one-click) при переданном prepared_offer_id."
                     }
                   }
                 }
@@ -11130,6 +11273,9 @@
           },
           "422": {
             "description": "Корзина пуста или неверные SKU"
+          },
+          "404": {
+            "description": "Предложение неактивно, истекло или не активировано в этой сессии."
           }
         }
       }
@@ -11163,10 +11309,13 @@
         },
         "responses": {
           "200": {
-            "description": "Данные активированной цены"
+            "description": "Для прежней ссылки — данные активированной цены и slug. Для подготовленного предложения — mode=prepared_offer_checkout, offer_id, expires_at; состав доступен только через авторизованный checkout."
           },
           "422": {
             "description": "Токен некорректен или истёк"
+          },
+          "404": {
+            "description": "Недействительное или неактивное предложение."
           }
         }
       }

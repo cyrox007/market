@@ -12,11 +12,11 @@ use Vanilo\Cart\Facades\Cart;
 /** A cart keeps virtual bundles as whole items; fulfillment always uses physical SKUs. */
 class CartFulfillment
 {
-    public function composition(Product $product, int $quantity = 1): ?array
+    public function composition(Product $product, int $quantity = 1, bool $lockWhenTransaction = true): ?array
     {
         $root = $product->isVariant() ? $product->parentProduct : $product;
         return $root?->is_sellable_bundle
-            ? app(SellableBundle::class)->composition($root->id, $product->isVariant() ? $product->id : null, $quantity)
+            ? app(SellableBundle::class)->composition($root->id, $product->isVariant() ? $product->id : null, $quantity, $lockWhenTransaction)
             : null;
     }
 

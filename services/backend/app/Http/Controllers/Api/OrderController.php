@@ -180,6 +180,9 @@ class OrderController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        if ($request->exists('prepared_offer_id')) {
+            return app(\App\Services\Order\PreparedOfferCheckout::class)->withoutCartReservations(fn()=>$this->storeOrder($request));
+        }
         return $this->storeOrder($request);
     }
 
@@ -249,7 +252,7 @@ class OrderController extends Controller
         try {
             if ($telegram) {
                 $request->validate([
-                    'items' => 'prohibited', 'bundle_id' => 'prohibited', 'primary_sku_id' => 'prohibited', 'bundle_quantity' => 'prohibited',
+                    'prepared_offer_id'=>'prohibited', 'items' => 'prohibited', 'bundle_id' => 'prohibited', 'primary_sku_id' => 'prohibited', 'bundle_quantity' => 'prohibited',
                     'region_id' => 'required|integer', 'address_id' => 'prohibited', 'marketing_opt_in' => 'prohibited',
                     'payment_method' => 'required|in:cash', 'accept_offer' => 'required|accepted', 'accept_personal_data' => 'required|accepted',
                     'expected_subtotal' => 'required|numeric|min:0', 'expected_fulfillment_cost' => 'required|numeric|min:0',
@@ -257,8 +260,15 @@ class OrderController extends Controller
                     'expected_fulfillment_signature' => ['required','string','regex:/^[a-f0-9]{64}$/D'],
                 ]);
             }
-            $directCheckout = $request->exists('items');
-            if ($directCheckout) {
+            $preparedCheckout = $request->exists('prepared_offer_id');
+            if ($preparedCheckout) $request->validate([
+                'prepared_offer_id'=>'required|integer|min:1','items'=>'prohibited','bundle_id'=>'prohibited','primary_sku_id'=>'prohibited','bundle_quantity'=>'prohibited','price'=>'prohibited','offer_items'=>'prohibited',
+                'accept_offer'=>'required|accepted','accept_personal_data'=>'required|accepted',
+                'expected_subtotal'=>'required|numeric|min:0','expected_fulfillment_cost'=>'required|numeric|min:0',
+                'expected_pricing_signature'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
+            ]);
+            $directCheckout = $preparedCheckout || $request->exists('items');
+            if ($directCheckout && !$preparedCheckout) {
                 $request->validate([
                     'items' => 'required|array|min:1|max:30',
                     'bundle_id' => 'sometimes|integer',
@@ -271,7 +281,7 @@ class OrderController extends Controller
                     'accept_personal_data' => 'required|accepted',
                 ]);
             }
-            if ($directCheckout && ! $request->filled('bundle_id') && count($request->input('items', [])) !== 1) {
+            if ($directCheckout && !$preparedCheckout && ! $request->filled('bundle_id') && count($request->input('items', [])) !== 1) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['items' => 'Отдельно можно оформить только один товар.']);
             }
             if (! $directCheckout && ($telegram ? $telegramCart->getItems()->isEmpty() : Cart::isEmpty())) {
@@ -377,6 +387,8 @@ class OrderController extends Controller
                 throw \Illuminate\Validation\ValidationException::withMessages(['store_id' => 'Магазин выбирается только для самовывоза.']);
             }
 
+            $region = isset($validated['region_id']) ? ShippingLocation::where('id',$validated['region_id'])->where('is_active',true)->first() : null;
+            $prepared = $preparedCheckout ? app(\App\Services\Order\PreparedOfferCheckout::class)->quote((int)$request->input('prepared_offer_id'),$region) : null;
             $bundleComposition = null;
             if ($directCheckout && $request->filled('bundle_id')) {
                 $bundleComposition = app(\App\Services\Product\SellableBundle::class)->composition(
@@ -386,9 +398,9 @@ class OrderController extends Controller
                 );
                 app(\App\Services\Product\SellableBundle::class)->assertMatches($bundleComposition, $request->input('items'));
             }
-            $cartItems = $directCheckout
+            $cartItems = $preparedCheckout ? $prepared['physical'] : ($directCheckout
                 ? app(\App\Services\Order\DirectCheckout::class)->items($request->input('items'))
-                : app(\App\Services\Product\CartFulfillment::class)->expand($telegram ? $telegramCart->getItems() : Cart::getItems());
+                : app(\App\Services\Product\CartFulfillment::class)->expand($telegram ? $telegramCart->getItems() : Cart::getItems()));
             if ($warehousePickup) {
                 if (! empty($validated['additional_services']) || ! empty($validated['requires_assembly']) || ! empty($validated['delivery_handling_type_id'])) {
                     throw \Illuminate\Validation\ValidationException::withMessages(['services' => 'Услуги доставки недоступны в расчёте самовывоза.']);
@@ -419,18 +431,10 @@ class OrderController extends Controller
                     }
                 }
             }
-            // Получаем регион для применения правил корзины
-            $region = null;
-            if (isset($validated['region_id'])) {
-                $region = ShippingLocation::where('id', $validated['region_id'])
-                    ->where('is_active', true)
-                    ->first();
-            }
-
             // The browser confirms the server amount and (new clients) exact composition.
             // Legacy clients retain the amount-only contract; NULL is not confirmation.
             $identity = app(CheckoutPriceIdentity::class);
-            $pricedItems = app(\App\Services\Product\CartFulfillment::class)->pricedItems($cartItems, $region, $bundleComposition);
+            $pricedItems = $preparedCheckout ? $prepared['priced'] : app(\App\Services\Product\CartFulfillment::class)->pricedItems($cartItems, $region, $bundleComposition);
             $subtotal = $identity->subtotal($pricedItems);
             $pricingSignature = $identity->signature($pricedItems, $bundleComposition);
             if ((collect($pricedItems)->contains('expired_offer', true)
@@ -551,10 +555,11 @@ class OrderController extends Controller
                         );
                         app(\App\Services\Product\SellableBundle::class)->assertMatches($lockedComposition, $bundleComposition['items']);
                     }
-                    $lockedItems = $directCheckout
+                    $lockedPrepared = $preparedCheckout ? app(\App\Services\Order\PreparedOfferCheckout::class)->quote((int)$request->input('prepared_offer_id'),$region,true) : null;
+                    $lockedItems = $preparedCheckout ? $lockedPrepared['physical'] : ($directCheckout
                         ? $this->lockedDirectItems($cartItems)
-                        : ($telegram ? $telegramCart : Cart::model())->items()->lockForUpdate()->get();
-                    $lockedPrices = app(\App\Services\Product\CartFulfillment::class)->pricedItems($lockedItems, $region, $lockedComposition);
+                        : ($telegram ? $telegramCart : Cart::model())->items()->lockForUpdate()->get());
+                    $lockedPrices = $preparedCheckout ? $lockedPrepared['priced'] : app(\App\Services\Product\CartFulfillment::class)->pricedItems($lockedItems, $region, $lockedComposition);
                     if (! hash_equals($pricingSignature, $identity->signature($lockedPrices, $lockedComposition))) {
                         DB::rollBack();
                         return $this->priceChanged($lockedPrices, $lockedComposition);
@@ -818,6 +823,9 @@ class OrderController extends Controller
                 ...($telegram ? [] : ['error' => $e->getMessage()]),
             ], 404);
         } catch (\Exception $e) {
+            if ($request->exists('prepared_offer_id') && $e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+                return response()->json(['message'=>'Предложение больше недоступно.'], $e->getStatusCode())->header('Cache-Control','no-store, private');
+            }
             if ($telegram) {
                 Log::warning('Telegram order creation failed.', ['failure_type' => $e::class]);
                 return response()->json(['message' => 'Ошибка при создании заказа'], 500);

@@ -16,9 +16,11 @@ export default function PrivateOfferRedirect() {
     }).then(async (response) => {
       if (!response.ok) throw new Error('Offer unavailable');
       const data = await response.json();
-      if (active && typeof data.slug === 'string') {
+      if (active && data.mode === 'prepared_offer_checkout' && Number.isSafeInteger(data.offer_id) && data.offer_id > 0) {
+        window.location.replace(`/checkout?offer=${encodeURIComponent(data.offer_id)}&prepared=1`);
+      } else if (active && typeof data.slug === 'string') {
         window.location.replace(`/product/${encodeURIComponent(data.slug)}?offer=${encodeURIComponent(data.offer_id)}`);
-      }
+      } else if (active) setFailed(true);
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [token]);
