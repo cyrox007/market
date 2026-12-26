@@ -4,6 +4,7 @@ import { prefersReducedMotion } from '../../lib/motion';
 import type { ProductDetail } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
 import { useRegion } from '../../hooks/useRegion';
+import { useLocalityCommerceHold } from '../../hooks/useLocalityCommerceHold';
 import BuyBlock from './components/BuyBlock';
 import DeliveryInfo from './components/DeliveryInfo';
 import ConformityDocuments from './components/ConformityDocuments';
@@ -55,6 +56,7 @@ export default function ProductContent({ product, isRefreshing }: Props) {
   const [tab, setTab] = useState<ProductTabId>('description');
   // «Купить в 1 клик» открывается и когда товара нет в наличии
   const [oneClickOpen, setOneClickOpen] = useState(false);
+  const oneClick = useLocalityCommerceHold();
   // SKU для прямого оформления: у вариативного родителя без выбранного варианта его нет
   const oneClickSku =
     isVariableParent(product) && !selectedVariant ? null : (selectedVariant?.id ?? product.id);
@@ -126,7 +128,7 @@ export default function ProductContent({ product, isRefreshing }: Props) {
             city={city}
             cart={cart}
             onGoToReviews={goToReviews}
-            onOneClick={() => setOneClickOpen(true)}
+            onOneClick={() => { oneClick.acquire(); setOneClickOpen(true); }}
             delivery={<DeliveryInfo city={city} {...delivery} />}
             titleActions={
               <WishlistCompareButtons product={product} selectedVariant={selectedVariant} />
@@ -162,7 +164,7 @@ export default function ProductContent({ product, isRefreshing }: Props) {
 
         <OneClickModal
           open={oneClickOpen}
-          onClose={() => setOneClickOpen(false)}
+          onClose={() => { setOneClickOpen(false); oneClick.release(); }}
           productId={oneClickSku}
           quantity={Math.max(1, cart.quantity)}
           bundle={bundleCheckout(product, selectedVariant)}

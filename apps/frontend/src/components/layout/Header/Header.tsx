@@ -15,6 +15,7 @@ interface HeaderProps {
   phone?: string | null;
   phoneHref?: string | null;
   schedule?: string | null;
+  cityNotice?: ReactNode;
   onCityClick?: () => void;
   categories?: HeaderCategory[];
   /** Разделы выпадающего «Каталога» */
@@ -46,6 +47,7 @@ export default function Header({
   phone,
   phoneHref,
   schedule,
+  cityNotice,
   onCityClick,
   categories,
   catalogSections,
@@ -138,6 +140,7 @@ export default function Header({
         profileAction={profileAction}
       />
       <CategoryBar categories={categories} />
+      {cityNotice}
 
       {sections?.length ? (
         <div

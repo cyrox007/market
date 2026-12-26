@@ -1,7 +1,10 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Header from './Header';
 import LocationModal from '../../LocationModal';
+import FirstVisitRegionModal from '../../FirstVisitRegionModal';
+import { useCartPanel } from '../../../contexts/cart-panel-context';
+import { useLocalityCommerceHold } from '../../../hooks/useLocalityCommerceHold';
 import type { HeaderCategory } from './bars/CategoryBar';
 import type { MenuSection } from './lib/menu-types';
 import { toMenuSections } from './lib/menu-sections';
@@ -29,13 +32,18 @@ const toCategoryLink = (category: Category) => ({
 
 export default function HeaderConnected({ onAuth, accountLevel, onAccountLevel, unreadCount }: { onAuth: (mode: AuthMode) => void; accountLevel?: AccountMenuLevel; onAccountLevel?: (level: AccountMenuLevel) => void; unreadCount?: number }) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const cart = useCartPanel();
   const { categories } = useCategoryTree();
   const { rooms } = useRoomTree();
   const { cartCount, wishlistCount, compareCount } = useCounters();
-  const { locality } = useRegion();
+  const { locality, region } = useRegion();
   const { contact } = usePublicContact();
   const publicContact = resolvePublicContact(contact);
   const [isCityModalOpen, setCityModalOpen] = useState(false);
+  const manual = useLocalityCommerceHold();
+  const openCity = () => { manual.acquire(); onAccountLevel?.(null); setCityModalOpen(true); };
+  const closeCity = () => { setCityModalOpen(false); manual.release(); };
 
   const categoryBar = useMemo<HeaderCategory[]>(
     // Только категории из админки: «Акция» и «Сток» теперь там же — market-docs/39
@@ -56,8 +64,9 @@ export default function HeaderConnected({ onAuth, accountLevel, onAccountLevel, 
         phone={publicContact.phone}
         phoneHref={publicContact.phoneHref}
         schedule={publicContact.hours.join(' · ') || null}
-        city={locality?.name ?? 'Выберите город'}
-        onCityClick={() => { onAccountLevel?.(null); setCityModalOpen(true); }}
+        city={locality?.name ?? region?.name ?? 'Выберите город'}
+        cityNotice={<FirstVisitRegionModal pathname={pathname} paused={isCityModalOpen || cart.isOpen} onChoose={openCity} />}
+        onCityClick={openCity}
         categories={categoryBar}
         catalogSections={catalogSections}
         roomsSections={roomsSections}
@@ -71,7 +80,7 @@ export default function HeaderConnected({ onAuth, accountLevel, onAccountLevel, 
         profileAction={<ProfileMenu onAuth={onAuth} level={accountLevel} onLevel={onAccountLevel} unreadCount={unreadCount} />}
       />
 
-      <LocationModal isOpen={isCityModalOpen} onClose={() => setCityModalOpen(false)} />
+      <LocationModal isOpen={isCityModalOpen} onClose={closeCity} />
     </>
   );
 }

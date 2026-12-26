@@ -271,9 +271,9 @@ export const api = {
         body: JSON.stringify({ latitude, longitude }),
         signal,
       }),
-    get: (id: string) =>
+    get: (id: string, signal?: AbortSignal) =>
       fetchAPI<{ data: CustomerLocality; shippingLocation: ShippingLocation | null }>(
-        `/localities/${encodeURIComponent(id)}`,
+        `/localities/${encodeURIComponent(id)}`, signal ? { signal } : undefined,
       ),
   },
   shipping: {
@@ -289,6 +289,10 @@ export const api = {
       fetchAPI<{ pickup: PickupOption[] }>('/shipping/pickup-options', {
         method: 'POST',
         body: JSON.stringify({ items, directory_external_id: directoryExternalId }),
+      }),
+    pickupPreparedOffer: (prepared_offer_id: number, directoryExternalId: string) =>
+      fetchAPI<{ pickup: PickupOption[]; prepared_offer: PreparedOfferQuote }>('/shipping/pickup-options', {
+        method: 'POST', body: JSON.stringify({ prepared_offer_id, directory_external_id: directoryExternalId }),
       }),
   },
   cart: {
@@ -339,6 +343,7 @@ export const api = {
     count: () => fetchAPI<{ count: number }>('/cart/count'),
   },
   orders: {
+    prepareOffer: (prepared_offer_id: number, region_id?: number) => fetchAPI<PreparedOfferQuote>('/orders/one-click', { method: 'POST', body: JSON.stringify({ prepared_offer_id, region_id }) }),
     prepare: (product_id: number, quantity: number, region_id?: number, privateOffer?: string | null) => fetchAPI<{ items: Array<{ product_id: number; quantity: number }>; subtotal: number; unit_price?: number; pricing_signature?: string; colors?: ProductColorRow[] }>('/orders/one-click', { method: 'POST', body: JSON.stringify({ product_id, quantity, region_id }) }, privateOffer),
     prepareBundle: (bundle_id: number, primary_sku_id: number, quantity: number, region_id?: number, privateOffer?: string | null) => fetchAPI<{
       items: Array<{ product_id: number; quantity: number }>;
@@ -1580,7 +1585,9 @@ export interface WarehouseOption {
   };
 }
 export interface BundlePricedComponent { colors?: ProductColorRow[]; product_id: number; name: string; sku: string; quantity: number; unit_price: number; total: number; price_allocations?: Array<{ quantity: number; unit_price: number }> }
-export interface WarehouseQuote { available: boolean; subtotal: number; selected: WarehouseOption | null; options: WarehouseOption[]; reason_code?: 'address_point_unknown' | null; priced_components?: BundlePricedComponent[]; pricing_signature?: string; cart_composition_signature?: string; priced_cart_items?: Array<{ id: number; product_id?: number; private_offer_id?: number | null; quantity: number; price: number; total: number }> }
+export interface PreparedOfferItem { id: number; product_id: number; sku: string; name: string; image?: string | null; quantity: number; unit_price: number; total: number; colors?: ProductColorRow[]; variation_attributes?: SelectedVariationItem[]; bundle_components: Array<{ name: string; product_id: number; quantity_per_bundle: number }> }
+export interface PreparedOfferQuote { mode: 'prepared_offer_checkout'; offer_id: number; items: Array<{ product_id: number; quantity: number }>; offer_items: PreparedOfferItem[]; subtotal: number; pricing_signature: string }
+export interface WarehouseQuote { prepared_offer?: PreparedOfferQuote; available: boolean; subtotal: number; selected: WarehouseOption | null; options: WarehouseOption[]; reason_code?: 'address_point_unknown' | null; priced_components?: BundlePricedComponent[]; pricing_signature?: string; cart_composition_signature?: string; priced_cart_items?: Array<{ id: number; product_id?: number; private_offer_id?: number | null; quantity: number; price: number; total: number }> }
 
 export interface OrderItem {
   id: number;
