@@ -1,5 +1,7 @@
 """Parser fixtures only; real signature verification remains mandatory in the APK job."""
 import importlib.util
+import io
+import zipfile
 from pathlib import Path
 import unittest
 
@@ -48,6 +50,39 @@ class DebugCertFingerprintTest(unittest.TestCase):
         for second in (self.expected, self.wrong):
             with self.subTest(second=second), self.assertRaises(SystemExit):
                 proof.verify_debug_cert(self.numbered_signer + self.expected + '\nSigner #2 certificate SHA-256 digest: ' + second, self.expected)
+
+
+class NativePayloadTest(unittest.TestCase):
+    # Minimal synthetic ZIP parser fixtures, not a real Android binary or build proof.
+    elf = b'\x7fELF\x02\x01\x01' + bytes(9) + b'\x03\x00\xb7\x00' + bytes(60)
+    hbc = proof.MAGIC + (99).to_bytes(4, 'little') + bytes(1200)
+
+    def verify(self, vm_name='libhermesvm.so', vm=None, bundle=None, react=True):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as archive:
+            archive.writestr('classes.dex', b'test-dex')
+            if vm_name:
+                archive.writestr('lib/arm64-v8a/' + vm_name, self.elf if vm is None else vm)
+            if react:
+                archive.writestr('lib/arm64-v8a/libreactnative.so', self.elf)
+            archive.writestr('assets/index.android.bundle', self.hbc if bundle is None else bundle)
+        with zipfile.ZipFile(data) as archive:
+            return proof.verify_native_payload(archive)
+
+    def test_pinned_vm_and_hbc_version(self):
+        self.assertEqual(self.verify(), self.hbc)
+
+    def test_obsolete_missing_or_non_elf_vm_rejected(self):
+        for name, content in [('libhermes.so', None), (None, None), ('libhermesvm.so', b'x' * 80),
+                              ('libhermesvm.so', self.elf[:18] + b'\x3e\x00' + self.elf[20:])]:
+            with self.subTest(name=name, content=content), self.assertRaises(SystemExit):
+                self.verify(vm_name=name, vm=content)
+
+    def test_wrong_hbc_version_or_missing_react_library_rejected(self):
+        with self.assertRaises(SystemExit):
+            self.verify(bundle=proof.MAGIC + (98).to_bytes(4, 'little') + bytes(1200))
+        with self.assertRaises(SystemExit):
+            self.verify(react=False)
 
 
 if __name__ == '__main__':

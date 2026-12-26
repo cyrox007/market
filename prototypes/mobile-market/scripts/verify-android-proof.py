@@ -15,6 +15,9 @@ TOOLS = '{http://schemas.android.com/tools}'
 PACKAGE = 'test.market.nativeprototype'
 FORBIDDEN = ('android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS')
 MAGIC = bytes.fromhex('c61fbc03c103191f')
+HBC_VERSION = 99
+HERMES_COORDINATE = 'com.facebook.hermes:hermes-android:260318099.0.5'
+NATIVE_LIBS = ('lib/arm64-v8a/libhermesvm.so', 'lib/arm64-v8a/libreactnative.so')
 
 
 def require(condition, description):
@@ -62,6 +65,24 @@ def verify_debug_cert(signer_output, expected):
     require(match.group(1).lower() == expected, 'APK not signed with generated synthetic debug key')
 
 
+def verify_native_payload(archive):
+    entries = archive.namelist()
+    native_inventory = sorted(name for name in entries if name.startswith('lib/') and name.endswith('.so'))
+    print('APK native library inventory: ' + json.dumps(native_inventory))
+    require('classes.dex' in entries and archive.getinfo('classes.dex').file_size > 0, 'No native Android dex')
+    for lib in NATIVE_LIBS:
+        require(entries.count(lib) == 1 and archive.getinfo(lib).file_size > 64, f'Missing real native library {lib}')
+        with archive.open(lib) as stream:
+            header = stream.read(64)
+        # ELF64, little-endian, current ELF version, shared object, EM_AARCH64 (183).
+        require(header[:7] == b'\x7fELF\x02\x01\x01' and header[16:20] == b'\x03\x00\xb7\x00',
+                f'Not an arm64 ELF shared library: {lib}')
+    bundle = archive.read('assets/index.android.bundle')
+    require(len(bundle) > 1024 and bundle.startswith(MAGIC)
+            and int.from_bytes(bundle[8:12], 'little') == HBC_VERSION, 'No embedded Hermes bytecode v99 bundle')
+    return bundle
+
+
 def verify_apk(apk, sdk, report):
     apk = (ROOT / apk).resolve()
     tools = Path(sdk) / 'build-tools/37.0.0'
@@ -81,12 +102,7 @@ def verify_apk(apk, sdk, report):
     cert_sha = hashlib.sha256(stock_debug_cert).hexdigest()
     verify_debug_cert(signer, cert_sha)
     with zipfile.ZipFile(apk) as archive:
-        entries = archive.namelist()
-        require('classes.dex' in entries, 'No native Android dex')
-        for lib in ('lib/arm64-v8a/libhermes.so', 'lib/arm64-v8a/libreactnative.so'):
-            require(lib in entries and archive.getinfo(lib).file_size > 0, f'Missing real native library {lib}')
-        bundle = archive.read('assets/index.android.bundle')
-        require(len(bundle) > 1024 and bundle.startswith(MAGIC), 'No embedded Hermes bytecode bundle')
+        bundle = verify_native_payload(archive)
     proof = {
         'kind': 'synthetic Android APK (release variant; debug signed; not a store release)',
         'source_commit': command('git', 'rev-parse', 'HEAD').strip(),
@@ -94,6 +110,7 @@ def verify_apk(apk, sdk, report):
         'application_id': PACKAGE, 'abi': 'arm64-v8a', 'min_sdk': 24, 'target_sdk': 36,
         'apk_sha256': digest_file(apk), 'apk_bytes': apk.stat().st_size,
         'embedded_hermes_sha256': hashlib.sha256(bundle).hexdigest(), 'embedded_hermes_bytes': len(bundle),
+        'hermes_coordinate': HERMES_COORDINATE, 'embedded_hermes_version': HBC_VERSION, 'native_arm64_libraries': list(NATIVE_LIBS),
         'debug_cert_sha256': cert_sha, 'blocked_permissions': list(FORBIDDEN),
         'native_compile': True, 'installed_on_device': False, 'real_push': False, 'ios_native_compile': False,
     }

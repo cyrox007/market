@@ -36,6 +36,10 @@ export ANDROID_HOME="$sdk_root" ANDROID_SDK_ROOT="$sdk_root"
 (cd android && ./gradlew :app:assembleRelease --no-daemon --no-parallel --max-workers=2 -PreactNativeArchitectures=arm64-v8a)
 apk=android/app/build/outputs/apk/release/app-release.apk
 test -s "$apk"
+# Show the actual resolved Gradle engine, not merely the declared dependency.
+engine_resolution="$(cd android && ./gradlew :app:dependencyInsight --configuration releaseRuntimeClasspath --dependency hermes-android --console=plain --no-daemon --no-parallel --max-workers=2)"
+printf '%s\n' "$engine_resolution"
+grep -Fq 'com.facebook.hermes:hermes-android:260318099.0.5' <<< "$engine_resolution"
 mkdir -p dist/native-proof
 python3 scripts/verify-android-proof.py --apk "$apk" --sdk "$sdk_root" --report dist/native-proof/proof.json
 cp "$apk" dist/native-proof/market-native-synthetic-arm64.apk
