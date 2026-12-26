@@ -1,122 +1,190 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { MapPin, X } from 'lucide-react';
 import { useRegion } from '@/hooks/useRegion';
-import LocationModal from './LocationModal';
-import { MapPin } from 'lucide-react';
+import { api, type CustomerLocality, type ShippingLocation } from '../lib/api';
+import { STOREFRONT_CONTAINER } from '../lib/layout';
+import { cn } from '../lib/cn';
 
-export default function FirstVisitRegionModal() {
-  const { region } = useRegion();
-  // Маленькое окно-подтверждение автоопределённого региона
-  const [isConfirmOpen, setIsConfirmOpen] = useState(false);
-  // Полноценная модалка выбора региона
-  const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
+const ATTEMPT_KEY = 'customer_locality_initial_attempt';
+const LEGACY_KEY = 'region_first_visit_modal_shown';
+const GEO_LIMIT = 8000;
+const LOOKUP_LIMIT = 5000;
+const LOCALITY_ID = /^(?:\d{13}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+const normalize = (value: string) => value.trim().toLocaleLowerCase('ru');
 
-  // Показ модалки только при самом первом заходе (guard через localStorage).
-  // Без зависимостей и без локального флага, чтобы корректно работать в StrictMode.
-  useEffect(() => {
-    let firstVisitModalShown: string | null = null;
+type Destination = { data: CustomerLocality; shippingLocation: ShippingLocation | null };
+
+// A saved explicit choice must win even before the provider has restored its legacy region.
+function priorChoice() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('customer_locality') || 'null');
+    const region = JSON.parse(localStorage.getItem('selected_region_data') || 'null');
+    return Boolean(saved?.locality?.externalId && saved.locality.name || region?.id || localStorage.getItem('selected_region_id'));
+  } catch { return false; }
+}
+
+// Mark BEFORE invoking the browser. StrictMode's discarded effect never reaches this timer.
+function beginAttempt(): 'geo' | 'default' | null {
+  try {
+    if (localStorage.getItem(ATTEMPT_KEY)) return null;
+    const legacy = localStorage.getItem(LEGACY_KEY);
+    localStorage.setItem(ATTEMPT_KEY, '1');
+    // Existing visitors who dismissed the old prompt should not receive another permission prompt.
+    return legacy ? null : 'geo';
+  } catch {
+    // With no durable storage, don't request a permission repeatedly on reload.
     try {
-      firstVisitModalShown = localStorage.getItem('region_first_visit_modal_shown');
-    } catch {
-      firstVisitModalShown = null;
-    }
+      if (sessionStorage.getItem(ATTEMPT_KEY)) return null;
+      sessionStorage.setItem(ATTEMPT_KEY, '1');
+      return 'default';
+    } catch { return 'default'; }
+  }
+}
 
-    if (firstVisitModalShown) {
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      // На самом первом заходе всегда открываем полноценную модалку выбора региона.
-      setIsLocationModalOpen(true);
+/** A bounded attempt even if the native permission dialogue or device never responds. */
+function browserPosition(signal: AbortSignal): Promise<GeolocationPosition | null> {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = (position: GeolocationPosition | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+      resolve(position);
+    };
+    const stop = () => finish(null);
+    const timer = setTimeout(stop, GEO_LIMIT);
+    signal.addEventListener('abort', stop, { once: true });
+    if (signal.aborted || window.isSecureContext === false || !navigator.geolocation) { stop(); return; }
+    void (async () => {
       try {
-        localStorage.setItem('region_first_visit_modal_shown', 'true');
-      } catch {
-        // Игнорируем проблемы с localStorage
-      }
-    }, 1500);
+        const permission = await navigator.permissions?.query({ name: 'geolocation' });
+        if (permission?.state === 'denied') { stop(); return; }
+      } catch { /* Older browsers use their normal native consent dialogue. */ }
+      if (done || signal.aborted) return;
+      try {
+        navigator.geolocation.getCurrentPosition(finish, stop, { enableHighAccuracy: false, timeout: GEO_LIMIT, maximumAge: 300000 });
+      } catch { stop(); }
+    })();
+  });
+}
 
-    return () => clearTimeout(timer);
-  }, []);
+function boundedLookup<T>(parent: AbortSignal, action: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
+  if (parent.aborted) return Promise.resolve(null);
+  return new Promise(resolve => {
+    const controller = new AbortController();
+    let done = false;
+    const finish = (value: T | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      parent.removeEventListener('abort', stop);
+      controller.abort();
+      resolve(value);
+    };
+    const stop = () => finish(null);
+    const timer = setTimeout(stop, LOOKUP_LIMIT);
+    parent.addEventListener('abort', stop, { once: true });
+    Promise.resolve().then(() => controller.signal.aborted ? null : action(controller.signal)).then(finish, stop);
+  });
+}
 
-  const handleClose = () => {
-    setIsConfirmOpen(false);
-    setIsLocationModalOpen(false);
-    localStorage.setItem('region_first_visit_modal_shown', 'true');
-  };
+async function confirmed(candidate: CustomerLocality | undefined, signal: AbortSignal) {
+  if (signal.aborted || !candidate || !LOCALITY_ID.test(candidate.externalId)) return null;
+  const result = await api.localities.get(candidate.externalId, signal);
+  return result.data.externalId === candidate.externalId && result.shippingLocation?.id && result.data.name ? result : null;
+}
 
-  const handleChooseAnother = () => {
-    // Закрываем маленькое окно и открываем большую модалку выбора региона
-    setIsConfirmOpen(false);
-    setIsLocationModalOpen(true);
-  };
+async function resolveDestination(mode: 'geo' | 'default', signal: AbortSignal): Promise<Destination | null> {
+  if (mode === 'geo') {
+    const position = await browserPosition(signal);
+    if (position && !signal.aborted) {
+      const detected = await boundedLookup(signal, async lookupSignal => {
+        const { latitude, longitude } = position.coords;
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+        const response = await api.localities.detect(latitude, longitude, lookupSignal);
+        // The directory already ranks and bounds nearby results. Do not select a different
+        // (potentially remote) supported city when the nearest itself is unsupported.
+        return confirmed(response.data[0], lookupSignal);
+      });
+      if (detected) return detected;
+    }
+  }
+  return boundedLookup(signal, async lookupSignal => {
+    const response = await api.localities.search('Липецк', lookupSignal);
+    const matches = response.data.filter(item => normalize(item.name) === 'липецк' && LOCALITY_ID.test(item.externalId));
+    // No guessed warehouse ID or fuzzy city name; resolver must confirm a live destination.
+    if (matches.length !== 1) return null;
+    const result = await confirmed(matches[0], lookupSignal);
+    return result && normalize(result.data.name) === 'липецк' ? result : null;
+  });
+}
 
-  // Слушаем событие выбора региона
+interface Props { pathname: string; paused?: boolean; onChoose: () => void }
+
+/** Initial city hint in the existing header. No overlay, scroll lock, autofocus or modal. */
+export default function FirstVisitRegionModal({ pathname, paused = false, onChoose }: Props) {
+  const { locality, region, locationReady, selectLocality } = useRegion();
+  const [notice, setNotice] = useState<{ city: string | null } | null>(null);
+  const attempted = useRef(false);
+  const previousPath = useRef(pathname);
+  const isSensitive = /^\/(?:cart|checkout|account|payment|order)(?:\/|$)/.test(pathname);
+
   useEffect(() => {
-    const handleRegionChange = () => {
-      if (isConfirmOpen || isLocationModalOpen) {
-        // После выбора региона закрываем модал
-        setTimeout(() => {
-          setIsConfirmOpen(false);
-          setIsLocationModalOpen(false);
-          localStorage.setItem('region_first_visit_modal_shown', 'true');
-        }, 300);
-      }
-    };
+    if (!locationReady || locality || region || priorChoice() || attempted.current || paused || isSensitive) return;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    const timer = setTimeout(() => {
+      attempted.current = true;
+      const mode = beginAttempt();
+      if (!mode) return;
+      // Any deliberate interaction or location selection invalidates the background proposal.
+      // In particular, never alter active purchase/cart contexts after the visitor starts using them.
+      document.addEventListener('pointerdown', abort, true);
+      document.addEventListener('keydown', abort, true);
+      window.addEventListener('region-changed', abort);
+      window.addEventListener('storage', abort);
+      void resolveDestination(mode, controller.signal).then(result => {
+        if (controller.signal.aborted || priorChoice()) return;
+        if (result) selectLocality(result.data, result.shippingLocation);
+        setNotice({ city: result?.data.name ?? null });
+      }).finally(() => {
+        document.removeEventListener('pointerdown', abort, true);
+        document.removeEventListener('keydown', abort, true);
+        window.removeEventListener('region-changed', abort);
+        window.removeEventListener('storage', abort);
+      });
+    }, 0);
+    return () => { clearTimeout(timer); abort(); };
+  }, [locationReady, locality, region, selectLocality, pathname, paused, isSensitive]);
 
-    window.addEventListener('region-changed', handleRegionChange);
-    return () => {
-      window.removeEventListener('region-changed', handleRegionChange);
-    };
-  }, [isConfirmOpen, isLocationModalOpen]);
+  useEffect(() => {
+    if (paused || isSensitive || previousPath.current !== pathname) setNotice(null);
+    previousPath.current = pathname;
+  }, [pathname, paused, isSensitive]);
 
-  if (!isConfirmOpen && !isLocationModalOpen) return null;
+  useEffect(() => {
+    if (!notice) return;
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setNotice(null); };
+    const changed = () => setNotice(null);
+    document.addEventListener('keydown', close);
+    window.addEventListener('region-changed', changed);
+    return () => { document.removeEventListener('keydown', close); window.removeEventListener('region-changed', changed); };
+  }, [notice]);
 
+  if (!notice || paused || isSensitive) return null;
   return (
-    <>
-      {/* Маленькое окно-подтверждение автоопределённого региона */}
-      {isConfirmOpen && region && (
-        <div
-          className="fixed inset-0 z-40 flex items-start justify-center pt-20 px-4"
-          aria-modal="true"
-          role="dialog"
-        >
-          <div className="fixed inset-0 bg-black/30" onClick={handleClose} />
-          <div className="relative z-50 bg-white rounded-2xl shadow-lg max-w-sm w-full p-5">
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5 text-red-600">
-                <MapPin className="size-[1em] text-2xl" />
-              </div>
-              <div className="flex-1">
-                <h3 className="text-base font-semibold text-gray-900">Мы определили ваш регион</h3>
-                <p className="mt-1 text-sm text-gray-600">
-                  <span className="font-medium text-gray-900">{region.name}</span>
-                </p>
-                <p className="mt-1 text-xs text-gray-500">
-                  Это нужно для корректного отображения цен и сроков доставки.
-                </p>
-                <div className="mt-4 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handleClose}
-                    className="inline-flex justify-center px-3 py-2 text-sm font-medium rounded-lg bg-red-600 text-white hover:bg-red-700 transition-colors flex-1"
-                  >
-                    Всё верно
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleChooseAnother}
-                    className="inline-flex justify-center px-3 py-2 text-sm font-medium rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 transition-colors flex-1"
-                  >
-                    Выбрать другой
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Полноценная модалка выбора региона для первого визита */}
-      <LocationModal isOpen={isLocationModalOpen} onClose={handleClose} isFirstVisit={true} />
-    </>
+    <div className="border-b border-gray-200 bg-surface-grey text-ink">
+      <div className={cn(STOREFRONT_CONTAINER, 'flex min-h-9 items-center gap-2 py-1 text-xs sm:text-sm')}>
+        <MapPin aria-hidden="true" className="size-4 shrink-0" />
+        <p role="status" className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+          {notice.city ? <>Ваш город: <strong>{notice.city}</strong></> : 'Город не определён'}
+        </p>
+        <button type="button" className="min-h-8 shrink-0 font-medium underline underline-offset-2" onClick={() => { setNotice(null); onChoose(); }}>
+          {notice.city ? 'Изменить' : 'Выбрать город'}
+        </button>
+        <button type="button" aria-label="Закрыть подсказку о городе" className="flex size-8 shrink-0 items-center justify-center rounded-full hover:bg-gray-200" onClick={() => setNotice(null)}><X aria-hidden="true" className="size-4" /></button>
+      </div>
+    </div>
   );
 }

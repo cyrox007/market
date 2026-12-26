@@ -271,9 +271,9 @@ export const api = {
         body: JSON.stringify({ latitude, longitude }),
         signal,
       }),
-    get: (id: string) =>
+    get: (id: string, signal?: AbortSignal) =>
       fetchAPI<{ data: CustomerLocality; shippingLocation: ShippingLocation | null }>(
-        `/localities/${encodeURIComponent(id)}`,
+        `/localities/${encodeURIComponent(id)}`, signal ? { signal } : undefined,
       ),
   },
   shipping: {
