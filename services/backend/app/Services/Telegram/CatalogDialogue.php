@@ -180,7 +180,7 @@ final class CatalogDialogue
         foreach ($summary['items'] as $line) { $text .= "\n".$this->text($line['name'], 90).' — '.$line['quantity'].' шт.'; }
         $text .= $summary['subtotal'] !== null ? "\nТовары: ".$this->money($summary['subtotal']) : "\nЦены требуют уточнения.";
         $text .= "\nИтог с доставкой уточняется при оформлении. Заказ не создан.";
-        $buttons = [['Каталог', 'categories', []], ['Поиск', 'search', []], ['Регион', 'regions', []]];
+        $buttons = [['Каталог', 'categories', []], ['Поиск', 'search', []], ['Регион', 'regions', []], ['Мои заказы', 'ord_page', ['page'=>1]]];
         if ($summary['count'] > 0) {
             array_unshift($buttons, ['Изменить количество', 'manage_cart', []]);
             if (app(TelegramLegalTerms::class)->current()) { array_unshift($buttons, ['Оформить заказ', 'co_begin', []]); }

@@ -68,6 +68,8 @@ final class TelegramTransport
             ['command' => 'region', 'description' => 'Выбрать регион'],
             ['command' => 'cart', 'description' => 'Моя корзина'],
             ['command' => 'checkout', 'description' => 'Оформить заказ'],
+            ['command' => 'orders', 'description' => 'Мои заказы'],
+            ['command' => 'notifications', 'description' => 'Уведомления Telegram'],
         ];
     }
 

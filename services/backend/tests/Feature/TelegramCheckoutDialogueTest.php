@@ -33,6 +33,8 @@ final class TelegramCheckoutDialogueTest extends TestCase
     private int $update = 100;
     private int $message = 1000;
     private bool $addressUnavailable = false;
+    private string $notificationResult = 'sent';
+    private int $notificationCalls = 0;
 
     protected function setUp(): void
     {
@@ -62,6 +64,12 @@ final class TelegramCheckoutDialogueTest extends TestCase
             'https://address.example.test/api/v2/address/search*' => fn () => $this->addressUnavailable ? Http::response([], 503) : Http::response(['data' => [$building]]),
             'https://address.example.test/api/v2/address/localities*' => Http::response(['data' => [$loc]]),
             'https://api.telegram.org/*' => function ($request) {
+                if (str_ends_with($request->url(), '/sendMessage') && str_contains((string)($request['text']??''), '. Номер заказа: ')) {
+                    $this->notificationCalls++;
+                    if ($this->notificationResult==='forbidden') return Http::response(['ok'=>false,'error_code'=>403],403);
+                    if ($this->notificationResult==='retry') return Http::response(['ok'=>false,'error_code'=>429,'parameters'=>['retry_after'=>75]],429);
+                    if ($this->notificationResult==='unknown') return Http::response(['ok'=>false,'error_code'=>500],500);
+                }
                 if (str_ends_with($request->url(), '/answerCallbackQuery')) { return Http::response(['ok' => true, 'result' => true]); }
                 return Http::response(['ok' => true, 'result' => ['message_id' => str_ends_with($request->url(), '/editMessageText') ? $request['message_id'] : ++$this->message]]);
             },
@@ -81,12 +89,12 @@ final class TelegramCheckoutDialogueTest extends TestCase
 
     private function command(string $text, int $chat = self::CHAT): void
     {
-        $this->postJson('/api/v1/integration/telegram/test/webhook', ['update_id'=>++$this->update,'message'=>['message_id'=>1,'text'=>$text,'from'=>['id'=>$chat,'is_bot'=>false],'chat'=>['id'=>$chat,'type'=>'private']]], ['X-Telegram-Bot-Api-Secret-Token'=>self::SECRET])->assertNoContent();
+        $this->postJson('/api/v1/integration/telegram/test/webhook', ['update_id'=>++$this->update,'message'=>['message_id'=>1,'text'=>$text,'from'=>['id'=>$chat,'is_bot'=>false,'username'=>'synthetic_same_public_name'],'chat'=>['id'=>$chat,'type'=>'private']]], ['X-Telegram-Bot-Api-Secret-Token'=>self::SECRET])->assertNoContent();
     }
 
     private function show(int $chat = self::CHAT): array
     {
-        $d = TelegramDialogue::where('chat_id',$chat)->firstOrFail();
+        $d = TelegramDialogue::where('chat_id',$chat)->where('bot_id',(int)config('telegram.bots.test.id'))->firstOrFail();
         $reply = TelegramReply::where('dialogue_id',$d->id)->where('revision',$d->revision)->whereIn('method',['send','edit','photo'])->latest('id')->firstOrFail();
         $payload = $reply->parameters;
         app(ReplyDelivery::class)->process($reply->id, app(TelegramTransport::class));
@@ -145,6 +153,113 @@ final class TelegramCheckoutDialogueTest extends TestCase
         $dialogue=TelegramDialogue::where('chat_id',self::CHAT)->sole();
         self::assertSame($sku->id,(int)CartProxy::findOrFail($dialogue->cart_id)->items()->sole()->product_id);
         return $dialogue;
+    }
+
+    private function subscribe(): void
+    {
+        $this->command('/notifications'); $s=$this->show(); $this->click($this->button($s,'Включить Telegram')); $s=$this->show();
+        self::assertStringContainsString('отдельное добровольное согласие',$s['text']);
+        $this->click($this->button($s,'Подтверждаю подписку')); self::assertStringContainsString('Подписка включена',$this->show()['text']);
+    }
+
+    private function notifyStatus(Order $order, \App\Models\Order\OrderStatus $status): \App\Models\CustomerNotificationDelivery
+    {
+        $order->changeStatus($status);
+        $event=CustomerNotificationEvent::where('order_id',$order->id)->latest('id')->firstOrFail();
+        return $event->deliveries()->where('channel','telegram')->sole();
+    }
+
+    private function processNotice(\App\Models\CustomerNotificationDelivery $delivery): void
+    {
+        $sender=$this->createMock(\App\Services\CustomerNotifications\CustomerMailSender::class);
+        $sender->expects($this->never())->method('prepare'); $sender->expects($this->never())->method('send');
+        app(\App\Services\CustomerNotifications\Deliveries::class)->process($delivery->id,$sender);
+    }
+
+    public function test_order_history_and_optional_shared_delivery_consent_revocation_and_blocking(): void
+    {
+        config(['customer_notifications.telegram_enabled'=>true,'customer_notifications.mail.status'=>true]);
+        [$dialogue]=$this->fixture(); $review=$this->reviewDelivery(); $this->click($this->button($review,'Подтверждаю')); $this->show();
+        $order=Order::where('source','telegram')->sole(); $subject=\App\Models\TelegramOrderSubject::sole();
+        self::assertNull($subject->destination); self::assertSame('off',$subject->state);
+        self::assertSame(0,\App\Models\CustomerNotificationDelivery::where('channel','telegram')->count());
+        $this->command('/orders'); self::assertStringContainsString($order->number,$this->show()['text']);
+        $this->command('/orders',456788); self::assertStringNotContainsString($order->number,$this->show(456788)['text']);
+        $this->command('guest@example.test',456788); $this->command('/orders',456788); self::assertStringNotContainsString($order->number,$this->show(456788)['text']);
+        config(['telegram.bots.test.id'=>999126,'telegram.bots.test.token'=>'999126:synthetic_token_not_real_abcdefghijklmnop']);
+        $this->command('/orders'); self::assertStringNotContainsString($order->number,$this->show()['text']);
+        config(['telegram.bots.test.id'=>999123,'telegram.bots.test.token'=>'999123:synthetic_token_not_real_abcdefghijklmnop']);
+        $this->subscribe(); self::assertSame('active',$subject->fresh()->state);
+        self::assertStringNotContainsString((string)self::CHAT,DB::table('telegram_order_subjects')->where('id',$subject->id)->value('destination'));
+        DB::transaction(fn()=>app(\App\Services\CustomerNotifications\OrderFacts::class)->created($order));
+        self::assertSame(0,\App\Models\CustomerNotificationDelivery::where('channel','telegram')->count());
+        $this->travelTo($order->cooling_until->copy()->addSecond());
+        $delivery=$this->notifyStatus($order,\App\Models\Order\OrderStatus::ASSEMBLING);
+        $event=$delivery->event()->firstOrFail(); $transition=$order->statusHistory()->where('status','assembling')->firstOrFail();
+        DB::transaction(fn()=>app(\App\Services\CustomerNotifications\OrderFacts::class)->transition($order,$transition->id,'manager_processing'));
+        self::assertSame(1,$event->deliveries()->where('channel','telegram')->count());
+        self::assertSame(1,$event->deliveries()->where('channel','mail')->count());
+        $this->notificationResult='retry'; $this->processNotice($delivery); self::assertSame('pending',$delivery->fresh()->state);
+        $this->processNotice($delivery); self::assertSame(1,$this->notificationCalls);
+        $this->travel(76)->seconds(); $this->notificationResult='sent'; $this->processNotice($delivery); $this->processNotice($delivery);
+        self::assertSame(2,$this->notificationCalls); self::assertSame('sent',$delivery->fresh()->state);
+        $this->command('/orders'); self::assertStringContainsString('Собирается',$this->show()['text']);
+        $pending=$this->notifyStatus($order,\App\Models\Order\OrderStatus::ASSEMBLED);
+        $this->command('/notifications'); $s=$this->show(); $this->click($this->button($s,'Отключить Telegram')); $this->show();
+        self::assertNull($subject->fresh()->destination); $this->subscribe();
+        $this->processNotice($pending); self::assertSame('skipped',$pending->fresh()->state); self::assertSame(2,$this->notificationCalls);
+        $blocked=$this->notifyStatus($order,\App\Models\Order\OrderStatus::SHIPPED); $this->notificationResult='forbidden'; $this->processNotice($blocked);
+        self::assertSame('failed',$blocked->fresh()->state); self::assertSame('blocked',$subject->fresh()->state); self::assertNull($subject->fresh()->destination);
+        $order->changeStatus(\App\Models\Order\OrderStatus::IN_TRANSIT);
+        self::assertSame(0,CustomerNotificationEvent::where('order_id',$order->id)->latest('id')->firstOrFail()->deliveries()->where('channel','telegram')->count());
+        $this->subscribe(); $unknown=$this->notifyStatus($order,\App\Models\Order\OrderStatus::ASSEMBLED);
+        $this->notificationResult='unknown'; $this->processNotice($unknown); $this->travel(5)->minutes(); $this->processNotice($unknown);
+        self::assertSame('uncertain',$unknown->fresh()->state); self::assertSame(4,$this->notificationCalls);
+        $disabled=$this->notifyStatus($order,\App\Models\Order\OrderStatus::SHIPPED); config(['customer_notifications.telegram_enabled'=>false]);
+        $this->processNotice($disabled); self::assertSame('skipped',$disabled->fresh()->state); self::assertSame(4,$this->notificationCalls);
+        $this->command('/notifications'); $s=$this->show(); $this->click($this->button($s,'Отвязать заказы')); $s=$this->show();
+        $this->click($this->button($s,'Подтверждаю отвязку')); $this->show();
+        self::assertSame(0,\App\Models\TelegramOrderSubject::count()); self::assertSame(0,DB::table('telegram_order_bindings')->count());
+        self::assertNull($dialogue->fresh()->last_order_number); self::assertSame('guest@example.test',$order->fresh()->contact_email);
+        $this->command('/orders'); self::assertStringNotContainsString($order->number,$this->show()['text']);
+        self::assertSame(1,Order::where('source','telegram')->count()); self::assertSame('pending',$event->deliveries()->where('channel','mail')->sole()->state);
+        Mail::assertNothingSent();
+    }
+
+    public function test_owned_order_history_survives_dialogue_expiry_but_unlink_guards_rollback(): void
+    {
+        [$dialogue]=$this->fixture(); $review=$this->reviewPickup(); $this->click($this->button($review,'Подтверждаю')); $this->show();
+        $order=Order::where('source','telegram')->sole();
+        $migration=require database_path('migrations/2026_12_25_183000_create_telegram_order_channel.php');
+        try { $migration->down(); self::fail('Live binding must prevent destructive rollback.'); }
+        catch (\RuntimeException $error) { self::assertStringContainsString('bindings',$error->getMessage()); }
+        $this->travel(8)->days(); app(ReplyDelivery::class)->prune(); self::assertNull(TelegramDialogue::find($dialogue->id));
+        $this->command('/orders'); self::assertStringContainsString($order->number,$this->show()['text']);
+        $this->command('/orders',456788); self::assertStringNotContainsString($order->number,$this->show(456788)['text']);
+        self::assertNull(\App\Models\TelegramOrderSubject::sole()->destination);
+        // Deleting an isolated test order removes the ownership edge; bounded cleanup removes orphan preference.
+        DB::table('telegram_order_bindings')->where('order_id',$order->id)->delete();
+        app(ReplyDelivery::class)->prune(); self::assertSame(0,\App\Models\TelegramOrderSubject::count());
+        self::assertSame(1,Order::where('source','telegram')->count());
+    }
+
+    public function test_new_order_after_consent_uses_one_optional_created_delivery_and_own_multiple_orders(): void
+    {
+        config(['customer_notifications.telegram_enabled'=>true,'customer_notifications.mail.created'=>true]);
+        [$dialogue,$sku]=$this->fixture(); $review=$this->reviewPickup(); $this->click($this->button($review,'Подтверждаю')); $this->show();
+        $first=Order::where('source','telegram')->sole(); $this->subscribe();
+        $this->openCatalogCart($sku); $review=$this->reviewPickup(); $this->click($this->button($review,'Подтверждаю')); $this->show();
+        $second=Order::where('source','telegram')->where('id','!=',$first->id)->sole();
+        $web=Order::factory()->create(['contact_email'=>'guest@example.test']);
+        $this->command('/cart'); $s=$this->show(); $this->click($this->button($s,'Мои заказы')); $history=$this->show()['text'];
+        self::assertStringContainsString($first->number,$history); self::assertStringContainsString($second->number,$history); self::assertStringNotContainsString($web->number,$history);
+        $created=CustomerNotificationEvent::where('order_id',$second->id)->where('type','order.created')->sole();
+        $delivery=$created->deliveries()->where('channel','telegram')->sole(); self::assertSame(1,$created->deliveries()->where('channel','mail')->count());
+        self::assertSame(2,DB::table('telegram_order_bindings')->count()); self::assertSame(1,\App\Models\TelegramOrderSubject::count());
+        $rows=app(\App\Services\StaffNotifications\StaffNotificationDiagnostics::class)->customerDeliveries('all')->items();
+        $telegram=collect($rows)->firstWhere('id',$delivery->id); self::assertFalse($telegram['mandatory']);
+        $mail=collect($rows)->firstWhere('id',$created->deliveries()->where('channel','mail')->sole()->id); self::assertTrue($mail['mandatory']);
+        $this->processNotice($delivery); self::assertSame('sent',$delivery->fresh()->state); self::assertSame(1,$this->notificationCalls); Mail::assertNothingSent();
     }
 
     public function test_pilot_catalogue_to_order_outage_resume_stop_and_metrics(): void
