@@ -12,6 +12,9 @@ type OpenMenu = 'catalog' | 'rooms' | null;
 
 interface HeaderProps {
   city?: string;
+  phone?: string | null;
+  phoneHref?: string | null;
+  schedule?: string | null;
   onCityClick?: () => void;
   categories?: HeaderCategory[];
   /** Разделы выпадающего «Каталога» */
@@ -40,6 +43,9 @@ const MENU_ID = 'header-menu';
 
 export default function Header({
   city,
+  phone,
+  phoneHref,
+  schedule,
   onCityClick,
   categories,
   catalogSections,
@@ -117,7 +123,7 @@ export default function Header({
 
   return (
     <header className={cn('sticky top-0 z-40 w-full bg-surface', className)}>
-      <TopBar city={city} onCityClick={onCityClick} />
+      <TopBar city={city} onCityClick={onCityClick} phone={phone} phoneHref={phoneHref} schedule={schedule} />
       <MainBar
         menuId={MENU_ID}
         catalogOpen={openMenu === 'catalog'}

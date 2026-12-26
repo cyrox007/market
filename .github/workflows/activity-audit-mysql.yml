@@ -126,6 +126,16 @@ jobs:
           vendor/bin/phpunit tests/Feature/Services/CustomerOrderFactsTest.php
           vendor/bin/phpunit tests/Feature/Services/CustomerDeliveryTest.php
           vendor/bin/phpunit tests/Feature/Services/CustomerOrderMailCutoverTest.php
+          php artisan migrate:fresh --force
+          php tests/Manual/LegalSettingsMysqlMigration.php
+          vendor/bin/phpunit tests/Feature/Admin/OrganizationSettingsTest.php
+          vendor/bin/phpunit tests/Feature/Admin/ContactSettingsPageTest.php
+          vendor/bin/phpunit tests/Feature/Api/ContactControllerTest.php
+          vendor/bin/phpunit tests/Feature/Api/OrderItemDisplayAndContactTest.php
+          vendor/bin/phpunit tests/Feature/DocumentRevisionsTest.php
+          vendor/bin/phpunit tests/Feature/DocumentsPageTest.php
+          vendor/bin/phpunit tests/Feature/Api/ProductDocumentsApiTest.php
+          vendor/bin/phpunit tests/Feature/Admin/ProductDocumentsFormTest.php
           vendor/bin/phpunit tests/Feature/Api/CustomerNotificationTest.php
           vendor/bin/phpunit tests/Feature/Api/SupportChatTest.php
           vendor/bin/phpunit tests/Feature/Admin/SupportConversationTest.php

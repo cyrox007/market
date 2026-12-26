@@ -15,19 +15,8 @@ const store = (city: string, address: string, hours: string | null = null) =>
   ({ id: city.length, city, address, hours }) as Store;
 
 describe('контакты карточки товара', () => {
-  it('пусто в админке — телефон и часы футера, заглушка магазина, соцсети футера', () => {
-    expect(buildProductContacts(null, [], 'Липецк')).toEqual({
-      phone: '8 (800) 222-85-86',
-      phoneHours: 'c 09.00 до 21.00 (Без перерыва и выходных)',
-      store: {
-        address: 'г. Липецк, ул. Римского-Корсакова, д. 1-А',
-        hours: '08.30-17.30 (ПН-ПТ)   09.00-17.00 (СБ-ВС)',
-      },
-      social: [
-        { kind: 'vk', url: 'https://vk.com' },
-        { kind: 'whatsapp', url: 'https://wa.me/78002228586' },
-      ],
-    });
+  it('нет данных — не показываем демонстрационный адрес, соцсети и телефон', () => {
+    expect(buildProductContacts(null, [], 'Липецк')).toEqual({phone:null,phoneHref:null,phoneHours:'',store:null,social:[]});
   });
 
   it('из админки: первый телефон, часы «день часы», соцсети VK и WhatsApp, прочие — мимо', () => {

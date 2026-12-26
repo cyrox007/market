@@ -43,10 +43,7 @@ class DocumentsPageResource extends Resource
                 TextInput::make('help_title')->label('Заголовок блока помощи')->maxLength(255),
                 Textarea::make('help_text')->label('Текст блока помощи')->maxLength(2000),
                 TextInput::make('help_link_label')->label('Текст ссылки на контакты')->maxLength(255),
-                TextInput::make('email')->label('Email для документов')->email()->maxLength(255),
-                TextInput::make('phone')->label('Телефон')->tel()->maxLength(50)
-                    ->regex('/^[+0-9() .-]+$/'),
-            ])->description('Пустые контактные поля не показываются на сайте.'),
+            ])->description('Телефон и почта берутся из глобальных настроек контактов. Старые значения сохранены для совместимости API.'),
             Section::make('SEO настройки')->schema([SEO::make()])->collapsible(),
         ]);
     }

@@ -16,8 +16,9 @@ interface TopBarProps {
   city?: string;
   onCityClick?: () => void;
   links?: TopBarLink[];
-  phone?: string;
-  schedule?: string;
+  phone?: string | null;
+  phoneHref?: string | null;
+  schedule?: string | null;
   className?: string;
 }
 
@@ -30,8 +31,9 @@ export default function TopBar({
   city = 'Липецк',
   onCityClick,
   links = DEFAULT_LINKS,
-  phone = '8 (800) 222-85-86',
-  schedule = 'Ежедневно 9:00–21:00',
+  phone = null,
+  phoneHref,
+  schedule = null,
   className,
 }: TopBarProps) {
   return (
@@ -73,19 +75,19 @@ export default function TopBar({
         </div>
 
         <div className="flex shrink-0 items-center gap-6 max-md:gap-3">
-          <a
-            href={`tel:${phone.replace(/[^\d+]/g, '')}`}
+          {phone && (phoneHref ?? `tel:${phone.replace(/[^\d+]/g, '')}`) && <a
+            href={phoneHref ?? `tel:${phone.replace(/[^\d+]/g, '')}`}
             className="inline-flex items-center gap-2 outline-none transition-colors hover:text-ink-secondary focus-visible:text-ink-secondary"
           >
             <Phone className="size-4" aria-hidden="true" />
             {phone}
-          </a>
+          </a>}
           <SupportLauncher className="inline-flex items-center gap-2 outline-none transition-colors hover:text-ink-secondary focus-visible:text-ink-secondary"><MessageCircle aria-hidden="true" className="size-5" /><span className="max-md:hidden">Написать менеджеру</span></SupportLauncher>
           {/* Режим работы пропадает раньше остального — уже ниже 1280 */}
-          <span className="inline-flex items-center gap-2 text-ink-secondary max-xl:hidden">
+          {schedule && <span className="inline-flex items-center gap-2 text-ink-secondary max-xl:hidden">
             <Clock className="size-4" aria-hidden="true" />
             {schedule}
-          </span>
+          </span>}
         </div>
       </div>
     </div>

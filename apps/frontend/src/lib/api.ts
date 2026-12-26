@@ -637,6 +637,9 @@ export const api = {
   },
   documents: {
     get: () => fetchAPI<DocumentsPageResponse>('/documents'),
+    revision: (id: number) => fetchAPI<{ document: LegalDocumentRevision }>(`/documents/${id}/revision`),
+    conformity: (productId: number) => fetchAPI<{ documents: PublicDocumentFile[] }>(`/documents/products/${productId}/conformity`),
+
     fileUrl: (id: number, mode: 'view' | 'download') =>
       `${API_BASE_URL.replace(/\/$/, '')}/documents/${id}/${mode}`,
   },
@@ -1154,18 +1157,43 @@ export interface Article {
 }
 
 /** `GET /contact` — настройки «Контакты» из админки; поля, которые не заполнены, — пустые массивы и null */
+export interface PublicOrganization {
+  full_name: string | null;
+  short_name: string | null;
+  inn: string | null;
+  kpp: string | null;
+  ogrn: string | null;
+  okpo: string | null;
+  legal_address: string | null;
+  factual_address: string | null;
+  postal_address: string | null;
+  director: string | null;
+}
+
 export interface ContactInfo {
+  organization?: PublicOrganization;
+  primary_phone?: string | null;
+  primary_phone_e164?: string | null;
+  primary_email?: string | null;
+  phones_configured?: boolean;
+  emails_configured?: boolean;
+  working_hours_configured?: boolean;
   home_meta_title?: string | null;
   company_name: string | null;
   address: string | null;
-  phones: { phone?: string | null }[];
-  emails: { email?: string | null }[];
+  phones: { phone?: string | null; label?: string | null; purpose?: string | null; is_primary?: boolean }[];
+  emails: { email?: string | null; label?: string | null; purpose?: string | null; is_primary?: boolean }[];
   social_networks: { name?: string | null; url?: string | null }[];
   map_embed: string | null;
   working_hours: { day?: string | null; hours?: string | null }[];
 }
 
 export interface Store {
+  email?: string | null;
+  opening_hours?: { day: number; is_closed: boolean; intervals: { opens: string; closes: string }[] }[] | null;
+  timezone?: string | null;
+  has_own_stock?: boolean;
+  pickup_enabled?: boolean;
   id: number;
   name: string;
   slug: string;
@@ -1276,6 +1304,30 @@ export interface Advantage {
   priority?: number;
 }
 
+export interface PublicDocumentFile {
+  id: number;
+  name: string;
+  format: string;
+  size_bytes: number;
+  can_preview: boolean;
+  has_file?: boolean;
+  has_body?: boolean;
+  revision?: number | null;
+  published_at?: string | null;
+  archived_at?: string | null;
+  legacy?: boolean;
+  kind?: string;
+  registration_number?: string | null;
+  registry_url?: string | null;
+  valid_from?: string | null;
+  valid_until?: string | null;
+}
+
+export interface LegalDocumentRevision extends PublicDocumentFile {
+  body: string;
+  content_sha256: string;
+}
+
 export interface DocumentsPageResponse {
   page: {
     hero_title: string;
@@ -1294,13 +1346,8 @@ export interface DocumentsPageResponse {
     title: string;
     icon: string;
     color: string;
-    files: Array<{
-      id: number;
-      name: string;
-      format: string;
-      size_bytes: number;
-      can_preview: boolean;
-    }>;
+    files: PublicDocumentFile[];
+    archived_files?: PublicDocumentFile[];
   }>;
 }
 

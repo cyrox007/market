@@ -1,16 +1,12 @@
-import useSWR from 'swr';
-import { api } from '../../lib/api';
+import { usePublicContact } from '../../hooks/usePublicContact';
+import { canonicalPhone, contactRowValue, validEmail } from '../../lib/public-contact';
 
 export default function LegalContactDetails({ heading }: { heading: string }) {
-  const { data } = useSWR('/contact', () => api.contact.get(), {
-    revalidateOnFocus: false,
-    dedupingInterval: 300_000,
-  });
-  const contact = data?.contact;
+  const { contact } = usePublicContact();
   const company = contact?.company_name?.trim();
   const address = contact?.address?.trim();
-  const phones = contact?.phones.map(({ phone }) => phone?.trim() || '').filter(Boolean) ?? [];
-  const emails = contact?.emails.map(({ email }) => email?.trim() || '').filter(Boolean) ?? [];
+  const phones = contact?.phones.map(row => contactRowValue(row,'phone')).filter(value=>canonicalPhone(value)) ?? [];
+  const emails = contact?.emails.map(row => contactRowValue(row,'email')).filter(value=>validEmail(value)) ?? [];
 
   if (!company && !address && phones.length === 0 && emails.length === 0) return null;
 
@@ -21,7 +17,7 @@ export default function LegalContactDetails({ heading }: { heading: string }) {
       {address && <p>Адрес — {address}</p>}
       {phones.map((phone) => (
         <p key={phone}>
-          Телефон — <a href={`tel:${phone.replace(/[^+\d]/g, '')}`}>{phone}</a>
+          Телефон — <a href={`tel:${canonicalPhone(phone)}`}>{phone}</a>
         </p>
       ))}
       {emails.map((email) => (

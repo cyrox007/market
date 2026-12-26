@@ -28,7 +28,7 @@ class OrderItemDisplayAndContactTest extends TestCase
 
     private function contacts(): void
     {
-        ContactSettings::updateOrCreate(['id' => 1], ['phones' => [['phone' => '+78002228586']], 'emails' => [['email' => 'global@example.test']],
+        ContactSettings::getInstance()->update(['phones' => [['phone' => '+78002228586']], 'emails' => [['email' => 'global@example.test']],
             'working_hours' => ['Ежедневно 09:00–21:00']]);
     }
 
@@ -60,7 +60,16 @@ class OrderItemDisplayAndContactTest extends TestCase
         $offer->update(['name' => 'Другое имя', 'external_id' => '999999']);
         $white->update(['name' => 'Другой цвет']);
         $parent->attributes()->updateExistingPivot($material->id, ['custom_value' => 'Массив']);
-        $this->assertSame($view, app(OrderItemDisplay::class)->present($item->fresh()));
+        // Native MySQL JSON normalizes object key order. Preserve list order and strict leaf types.
+        $this->assertSame($this->canonicalJsonObjects($view),
+            $this->canonicalJsonObjects(app(OrderItemDisplay::class)->present($item->fresh())));
+    }
+
+    private function canonicalJsonObjects(mixed $value): mixed
+    {
+        if (!is_array($value)) { return $value; }
+        if (!array_is_list($value)) { ksort($value, SORT_STRING); }
+        return array_map(fn (mixed $entry): mixed => $this->canonicalJsonObjects($entry), $value);
     }
 
     public function test_own_material_overrides_parent_and_bundle_remains_in_snapshot(): void

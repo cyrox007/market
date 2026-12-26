@@ -1,0 +1,99 @@
+name: Legal settings MySQL 5.7 (conditional explicit timestamp defaults)
+
+on:
+  pull_request:
+    paths:
+      - 'services/backend/app/Models/Settings/ContactSettings.php'
+      - 'services/backend/app/Filament/Pages/ContactSettingsPage.php'
+      - 'services/backend/database/migrations/2026_12_25_110000_extend_contact_settings_organization.php'
+      - 'services/backend/database/migrations/2026_12_25_120000_extend_site_document_revisions.php'
+      - 'services/backend/tests/Feature/Admin/OrganizationSettingsTest.php'
+      - 'services/backend/tests/Feature/DocumentRevisionsTest.php'
+      - '.github/workflows/legal-settings-mysql57.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'services/backend/app/Models/Settings/ContactSettings.php'
+      - 'services/backend/app/Filament/Pages/ContactSettingsPage.php'
+      - 'services/backend/database/migrations/2026_12_25_110000_extend_contact_settings_organization.php'
+      - 'services/backend/database/migrations/2026_12_25_120000_extend_site_document_revisions.php'
+      - 'services/backend/tests/Feature/Admin/OrganizationSettingsTest.php'
+      - 'services/backend/tests/Feature/DocumentRevisionsTest.php'
+      - '.github/workflows/legal-settings-mysql57.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  legal-settings-mysql57:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      MYSQL57_CONTAINER: legal-settings-mysql57-${{ github.run_id }}-${{ github.run_attempt }}
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: legal_settings_ci
+      DB_USERNAME: legal_test
+      DB_PASSWORD: legal_test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+      ADDRESS_DIRECTORY_BASE_URL: http://127.0.0.1:9
+    steps:
+      - uses: actions/checkout@v4
+      # Compatibility evidence only, not a claim about the deployed host.
+      - name: Start isolated MySQL 5.7.44 with explicit timestamp defaults
+        run: |
+          docker run -d --name "$MYSQL57_CONTAINER" \
+            -e MYSQL_ROOT_PASSWORD=legal_test_root -e MYSQL_DATABASE=legal_settings_ci \
+            -e MYSQL_USER=legal_test -e MYSQL_PASSWORD=legal_test \
+            -p 127.0.0.1:3306:3306 \
+            --health-cmd='mysqladmin ping -h 127.0.0.1 --silent' \
+            --health-interval=2s --health-timeout=5s --health-retries=60 \
+            mysql:5.7.44 --explicit-defaults-for-timestamp=ON >/dev/null
+          for i in {1..60}; do
+            if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$MYSQL57_CONTAINER")" = healthy ]]; then exit 0; fi
+            sleep 2
+          done
+          echo 'Isolated MySQL service did not become ready' >&2
+          exit 1
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Verify isolated MySQL prerequisite and migration
+        run: |
+          if [[ "$APP_ENV" != testing || "$DB_HOST" != 127.0.0.1 || "$DB_DATABASE" != legal_settings_ci ]]; then exit 1; fi
+          read_mode() {
+            php -r 'require "vendor/autoload.php"; $app=require "bootstrap/app.php"; $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap(); $r=Illuminate\Support\Facades\DB::selectOne("SELECT VERSION() AS version, @@SESSION.explicit_defaults_for_timestamp AS explicit_defaults, @@SESSION.sql_mode AS sql_mode"); if (!str_starts_with($r->version,"5.7.44") || (int)$r->explicit_defaults!==1 || !preg_match("/(^|,)STRICT_(ALL|TRANS)_TABLES(,|$)/",$r->sql_mode)) exit(1); echo $r->sql_mode;'
+          }
+          mode_before=$(read_mode)
+          echo "Conditional MySQL 5.7.44 with explicit_defaults_for_timestamp=ON and strict SQL mode: $mode_before"
+          php artisan migrate:fresh --force
+          test "$mode_before" = "$(read_mode)"
+          php tests/Manual/LegalSettingsMysqlMigration.php
+          test "$mode_before" = "$(read_mode)"
+      - name: Legal settings, documents and established API on MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Admin/OrganizationSettingsTest.php
+          vendor/bin/phpunit tests/Feature/Admin/ContactSettingsPageTest.php
+          vendor/bin/phpunit tests/Feature/Api/ContactControllerTest.php
+          vendor/bin/phpunit tests/Feature/Api/OrderItemDisplayAndContactTest.php
+          vendor/bin/phpunit tests/Feature/DocumentRevisionsTest.php
+          vendor/bin/phpunit tests/Feature/DocumentsPageTest.php
+          vendor/bin/phpunit tests/Feature/Api/ProductDocumentsApiTest.php
+          vendor/bin/phpunit tests/Feature/Admin/ProductDocumentsFormTest.php
+      - name: Stop only isolated MySQL test container
+        if: always()
+        run: docker rm -f "$MYSQL57_CONTAINER" >/dev/null 2>&1 || true
