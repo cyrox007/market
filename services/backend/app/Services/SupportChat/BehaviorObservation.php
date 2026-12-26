@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\PhpExecutableFinder;
 use Symfony\Component\Process\Process;
 
@@ -74,22 +75,33 @@ final class BehaviorObservation
     {
         $process = null;
         try {
-            if (! $this->ingressEnabled() || now()->timestamp >= $payload[5] || ! function_exists('proc_open')) { return; }
+            if (! $this->ingressEnabled() || now()->timestamp >= $payload[5]) { $this->ingressFixtureStatus('disabled_or_expired'); return; }
+            if (! function_exists('proc_open')) { $this->ingressFixtureStatus('proc_open_unavailable'); return; }
             // Unsupported HTTP SAPIs without a response finish primitive skip optional work.
             if (PHP_SAPI !== 'cli-server' && ! function_exists('fastcgi_finish_request') && ! function_exists('litespeed_finish_request')) { return; }
             $candidate = (new PhpExecutableFinder())->find(false);
             $binary = $candidate ? realpath($candidate) : false;
             // PHP-FPM's PHP_BINARY can be the FPM daemon; accept only the standard CLI executable.
-            if (! $binary || ! is_executable($binary) || ! preg_match('/^php(?:[0-9]+(?:\.[0-9]+)*)?(?:\.exe)?$/iD', basename($binary))) { return; }
+            if (! $binary || ! is_executable($binary) || ! preg_match('/^php(?:[0-9]+(?:\.[0-9]+)*)?(?:\.exe)?$/iD', basename($binary))) { $this->ingressFixtureStatus('cli_unavailable'); return; }
             $process = new Process([$binary, base_path('artisan'), 'support-chat:enqueue-behavior-shadow', '--no-interaction'],
                 base_path(), null, json_encode($payload, JSON_THROW_ON_ERROR), self::INGRESS_TIMEOUT_SECONDS);
             $process->disableOutput();
-            $process->run(); // Symfony enforces the deadline and kills/reaps the fixed command on timeout.
+            $exit = $process->run(); // Symfony enforces the deadline and kills/reaps the fixed command on timeout.
+            $this->ingressFixtureStatus($exit === 0 ? 'child_exit_ok' : 'child_exit_nonzero');
+        } catch (ProcessTimedOutException) {
+            $this->ingressFixtureStatus('child_timeout');
         } catch (\Throwable) {
+            $this->ingressFixtureStatus('child_unavailable');
             // No sync fallback, retry or potentially blocking parent log. The child logs its typed storage failure.
         } finally {
             try { if ($process?->isRunning()) { $process->stop(0); } } catch (\Throwable) { /* Optional, never break termination. */ }
         }
+    }
+
+    /** Synthetic CLI-server diagnostics only; never log envelopes, paths, exceptions or production failures here. */
+    private function ingressFixtureStatus(string $status): void
+    {
+        if (PHP_SAPI === 'cli-server' && app()->environment('testing')) { error_log('SUPPORT_INGRESS_FIXTURE result='.$status); }
     }
 
     /** Called by the dedicated CLI ingress and console fixtures; observation is still the existing queue worker. */

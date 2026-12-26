@@ -135,6 +135,7 @@ jobs:
           done
           if ! python3 -u tests/Manual/customer-support-long-poll.py --f02-only | tee /tmp/support-f02-mysql57-result.log; then
             grep -F 'SUPPORT_FIXTURE_EXCEPTION ' /tmp/support-f02-mysql57-http.log || true
+            grep -F 'SUPPORT_INGRESS_FIXTURE ' /tmp/support-f02-mysql57-http.log || true
             exit 1
           fi
           grep -Fxq CUSTOMER_SUPPORT_F02_HTTP_PASS /tmp/support-f02-mysql57-result.log
