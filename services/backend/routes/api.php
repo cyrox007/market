@@ -38,6 +38,10 @@ use Illuminate\Support\Facades\Route;
 
 // API v1 routes
 Route::prefix('v1')->group(function () {
+    // Authenticated machine webhook; no customer session or implicit account link.
+    Route::post('/integration/telegram/{telegramProfile}/webhook', \App\Http\Controllers\Api\TelegramWebhookController::class)
+        ->where('telegramProfile', 'test|production')->middleware('throttle:120,1');
+
     // Machine-only READ endpoint; never use session/customer authentication.
     Route::get('/integration/1c/orders', [\App\Http\Controllers\Api\OneCOrdersReadController::class, 'index'])
         ->middleware([\App\Http\Middleware\AuthorizeOneCOrdersRead::class]);

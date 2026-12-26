@@ -19,6 +19,31 @@ if (config('local_sber.enabled')) {
     return;
 }
 
+if (config('telegram.enabled')) {
+    Schedule::call(fn () => app(\App\Services\Telegram\ReplyDelivery::class)->recover())
+        ->name('telegram:recover')->everyMinute()->withoutOverlapping(5);
+}
+Artisan::command('telegram:status', function () {
+    // Operator-only aggregate diagnostics; no chat identifiers, tokens or message contents.
+    $this->line('enabled: '.(config('telegram.enabled') ? 'yes' : 'no'));
+    $this->line('new_orders_configured: '.(config('telegram.checkout_enabled') === true ? 'yes' : 'no'));
+    $this->line('legal_reference_valid: '.(app(\App\Services\Telegram\TelegramLegalTerms::class)->current() !== null ? 'yes' : 'no'));
+    $configured = false;
+    $profile = app()->environment('production') ? 'production' : 'test';
+    try { \App\Services\Telegram\BotProfile::fromConfig($profile); $configured = true; } catch (\LogicException) {}
+    $this->line('profile_configuration_valid: '.($configured ? 'yes' : 'no'));
+    $this->line('new_orders_gate: '.($configured && app(\App\Services\Telegram\TelegramLegalTerms::class)->current() !== null ? 'open' : 'closed'));
+    $this->line('orders_created_24h: '.\App\Models\Order\Order::query()->where('source', 'telegram')->where('created_at', '>=', now()->subDay())->count());
+    $this->line('active_checkout_drafts: '.\App\Models\TelegramDialogue::query()->where('checkout_expires_at', '>', now())->count());
+    $this->line('pending_due: '.\App\Models\TelegramReply::query()->where('state', 'pending')->where('available_at', '<=', now())->count());
+    $this->line('expired_leases: '.\App\Models\TelegramReply::query()->where('state', 'sending')->where('lease_until', '<=', now())->count());
+    foreach (['pending', 'sending', 'sent', 'failed', 'unknown', 'skipped'] as $state) {
+        $this->line($state.': '.\App\Models\TelegramReply::query()->where('state', $state)->count());
+    }
+})->purpose('Показать агрегированное состояние очереди Telegram без персональных данных');
+Schedule::call(fn () => app(\App\Services\Telegram\ReplyDelivery::class)->prune())
+    ->name('telegram:prune')->hourly()->withoutOverlapping(10);
+
 if (config('customer_notifications.recovery_enabled')) {
     Schedule::call(fn () => app(\App\Services\CustomerNotifications\Deliveries::class)->recover())
         ->name('customer-notifications:recover')->everyMinute()->withoutOverlapping(10);
