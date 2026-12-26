@@ -4,6 +4,7 @@ namespace App\Policies;
 
 use App\Models\Page\DocumentCategory;
 use App\Models\Page\DocumentsPage;
+use App\Models\Page\SiteDocument;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 
@@ -38,6 +39,7 @@ class DocumentContentPolicy
     public function delete(User $user, Model $record): bool
     {
         return $this->allowed($user) && ! ($record instanceof DocumentsPage)
-            && ! ($record instanceof DocumentCategory && $record->documents()->exists());
+            && ! ($record instanceof DocumentCategory && $record->documents()->exists())
+            && ! ($record instanceof SiteDocument && $record->sealed);
     }
 }

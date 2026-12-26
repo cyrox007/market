@@ -13,10 +13,16 @@ const Sets = lazy(() => import('../pages/sets/page'));
 const SetPage = lazy(() => import('../pages/set/page'));
 const Stores = lazy(() => import('../pages/stores/page'));
 const Delivery = lazy(() => import('../pages/delivery/page'));
+const Pickup = lazy(() => import('../pages/pickup/page'));
+const Payment = lazy(() => import('../pages/payment/page'));
 const Returns = lazy(() => import('../pages/returns/page'));
+const Guarantee = lazy(() => import('../pages/guarantee/page'));
 const Rental = lazy(() => import('../pages/rental/page'));
 const Careers = lazy(() => import('../pages/careers/page'));
+const Suppliers = lazy(() => import('../pages/suppliers/page'));
+const Requisites = lazy(() => import('../pages/requisites/page'));
 const Documents = lazy(() => import('../pages/documents/page'));
+const DocumentRevision = lazy(() => import('../pages/documents/revision'));
 const Privacy = lazy(() => import('../pages/privacy/page'));
 const Oferta = lazy(() => import('../pages/oferta/page'));
 const Cookies = lazy(() => import('../pages/cookies/page'));
@@ -85,10 +91,16 @@ const routes: RouteObject[] = [
       { path: 'set/:id', element: <SetPage /> },
       { path: 'stores', element: <Stores /> },
       { path: 'delivery', element: <Delivery /> },
+      { path: 'pickup', element: <Pickup /> },
+      { path: 'payment', element: <Payment /> },
       { path: 'returns', element: <Returns /> },
+      { path: 'guarantee', element: <Guarantee /> },
       { path: 'rental', element: <Rental /> },
       { path: 'careers', element: <Careers /> },
+      { path: 'suppliers', element: <Suppliers /> },
+      { path: 'requisites', element: <Requisites /> },
       { path: 'documents', element: <Documents /> },
+      { path: 'documents/versions/:id', element: <DocumentRevision /> },
       { path: 'privacy', element: <Privacy /> },
       { path: 'oferta', element: <Oferta /> },
       { path: 'cookies', element: <Cookies /> },

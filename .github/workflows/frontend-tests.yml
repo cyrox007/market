@@ -71,6 +71,17 @@ jobs:
           npm exec -- vite build --outDir dist/client --manifest
           npm exec -- vite build --ssr src/entry-server.tsx --outDir dist/server
           npm exec -- vite build --ssr src/lib/api-ssr.ts --outDir dist/server/lib
+      - name: Check first-visit city and regional context on isolated Chromium
+        env:
+          CITY_API_PORT: '19450'
+          CITY_EVIDENCE_DIR: ${{ runner.temp }}/market-city-evidence
+        run: node apps/frontend/scripts/check-initial-city.mjs
+      - name: Upload city evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-initial-city
+          path: ${{ runner.temp }}/market-city-evidence
       - name: Build WebKit reference and optionally measure the pre-A08 storefront
         run: |
           baseline=41baee6977fd0ac2770778f2708595916549e9b1

@@ -7,12 +7,14 @@ import { usePageSeo } from '../../hooks/usePageSeo';
 import Button from '../../components/ui/primitives/Button';
 import { PAGE_CONTAINER } from '../../lib/layout';
 import { ChevronRight, MessageCircle } from 'lucide-react';
+import ServiceOrderSelect from '../../components/support/ServiceOrderSelect';
+import { parseServiceTopic, SERVICE_TOPICS, supportMessagePrefix, type ServiceTopic } from '../../components/support/service-topics';
 
 const labels = { new: 'Новое', in_progress: 'В работе', closed: 'Закрыто' };
 const merge = (a: SupportMessage[], b: SupportMessage[]) => [...new Map([...a, ...b].map(row => [row.id, row])).values()].sort((x, y) => x.id.length - y.id.length || x.id.localeCompare(y.id));
 const emptyGuestContact = (): SupportGuestContact => ({ first_name: '', email: '', last_name: '', patronymic: '' });
-export interface SupportChatDraft { text: string; nonce: string | null; conversation: string | null | undefined; guestContact?: SupportGuestContact; }
-export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.MutableRefObject<SupportChatDraft> }) {
+export interface SupportChatDraft { text: string; nonce: string | null; conversation: string | null | undefined; guestContact?: SupportGuestContact; orderNumber?: string | null; }
+export function Chat({ popup = false, draft, popupTopic }: { popup?: boolean; draft?: React.MutableRefObject<SupportChatDraft>; popupTopic?: ServiceTopic }) {
   const [params, setParams] = useSearchParams();
   const { user } = useAuth();
   const [guestContact, setGuestContact] = useState<SupportGuestContact>(() => draft?.current.guestContact ?? emptyGuestContact());
@@ -20,6 +22,7 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
   const [conversations, setConversations] = useState<SupportConversation[]>([]);
   const [listBefore, setListBefore] = useState<string | null>(null);
   const [selected, setSelected] = useState<SupportConversation>();
+  const [orderNumber, setOrderNumber] = useState<string | null>(draft?.current.orderNumber ?? null);
   const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [before, setBefore] = useState<string | null>(null);
   const [ready, setReady] = useState<string | null>(null);
@@ -49,13 +52,16 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
   const [visible, setVisible] = useState(typeof document === 'undefined' || !document.hidden);
   const active = selected?.id;
   const requested = popup ? draft?.current.conversation : params.get('conversation');
-  const lastRoute = useRef(requested);
+  const topic = popup ? popupTopic ?? null : !params.has('conversation') ? parseServiceTopic(params.get('topic')) : null;
+  const lastRoute = useRef({ requested, topic });
+  const prefix = supportMessagePrefix(!active ? topic : null, session?.authenticated && user ? orderNumber : null);
+  const messageLimit = 2000 - prefix.length;
   const scope = (g: number, version: number, id: string | null) => generation.current === g && selection.current === version && activeId.current === id;
   const cancelled = () => new DOMException('Запрос больше не актуален', 'AbortError');
   const validId = (id: string) => /^[1-9][0-9]{0,18}$/.test(id) && (id.length < 19 || id <= '9223372036854775807');
   const updateList = (row: SupportConversation) => setConversations(rows => rows.some(item => item.id === row.id) ? rows.map(item => item.id === row.id ? row : item) : [row, ...rows]);
   const clearText = (id: string | null) => {
-    textRef.current = ''; setText(''); setAnswer(''); setGuestContact(emptyGuestContact()); nonce.current = null;
+    textRef.current = ''; setText(''); setAnswer(''); setGuestContact(emptyGuestContact()); setOrderNumber(null); nonce.current = null;
     if (draft) draft.current = { text: '', nonce: null, conversation: id };
   };
   const changeGuestContact = (field: keyof SupportGuestContact, value: string) => {
@@ -128,22 +134,25 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
       if (current !== generation.current) return;
       setSession(s); setConversations(list.data); setListBefore(list.next_before);
       // Explicit links never fall back to another conversation, including beyond the first page.
-      const id = typeof desired === 'string' ? desired : popup && desired === null ? null : list.data[0]?.id ?? null;
+      const id = typeof desired === 'string' ? desired : (topic !== null || (popup && desired === null)) ? null : list.data[0]?.id ?? null;
       const preserve = draft ? draft.current.conversation === id : priorId === id;
       openConversation(id, list.data.find(row => row.id === id), s, preserve);
     } catch { if (current === generation.current) { setOpening(false); setError('Не удалось открыть чат. Повторите попытку.'); } }
   }
   useEffect(() => { void load(); return () => { generation.current++; selection.current++; listAbort.current?.abort(); selectionAbort.current?.abort(); }; /* lifetime */ }, []);
   useEffect(() => {
-    if (popup || lastRoute.current === requested) return;
-    lastRoute.current = requested;
-    if (activeId.current === requested || generation.current === 0) return;
+    if (popup || (lastRoute.current.requested === requested && lastRoute.current.topic === topic)) return;
+    const topicChanged = lastRoute.current.topic !== topic;
+    lastRoute.current = { requested, topic };
+    if ((activeId.current === requested && (requested !== null || !topicChanged)) || generation.current === 0) return;
+    // Новая сервисная ссылка открывает новое обращение, не переключает
+    // историю на произвольный номер и не отправляет сообщение автоматически.
     if (session) openConversation(typeof requested === 'string' ? requested : null, conversations.find(row => row.id === requested), session);
     else void load();
     // Route changes are a separate selection; local choose has already set activeId.
-  }, [popup, requested]);
+  }, [popup, requested, topic]);
   const choose = (row?: SupportConversation) => {
-    if (!session || pendingRef.current || (row?.id ?? null) === activeId.current && !unavailable) return;
+    if (!session || pendingRef.current || ((row?.id ?? null) === activeId.current && !unavailable && !(!row && topic))) return;
     openConversation(row?.id ?? null, row, session);
     if (!popup) setParams(row ? { conversation: row.id } : {}, { replace: true });
   };
@@ -211,10 +220,10 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     const id = activeId.current; const g = generation.current; const version = selection.current; const controller = selectionAbort.current;
-    if (!session || id === undefined || !controller || !selectionReady.current || opening || unavailable || (id !== null && ready !== id) || !textRef.current.trim() || pendingRef.current) return;
+    if (!session || id === undefined || !controller || !selectionReady.current || opening || unavailable || (id !== null && ready !== id) || !textRef.current.trim() || textRef.current.trim().length > messageLimit || pendingRef.current) return;
     if (id === null && !session.authenticated && (!guestContact.first_name.trim() || !guestContact.email.trim())) return;
     pendingRef.current = true; setPending(true); setError('');
-    const key = nonce.current ?? crypto.randomUUID(); const body = textRef.current.trim(); nonce.current = key; if (draft) draft.current.nonce = key;
+    const key = nonce.current ?? crypto.randomUUID(); const body = prefix + textRef.current.trim(); nonce.current = key; if (draft) draft.current.nonce = key;
     const current = () => scope(g, version, id) && !controller.signal.aborted;
     try {
       if (id !== null) {
@@ -255,6 +264,13 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
         {before && active && <Button size="xs" variant="outline" disabled={historyBusy} onClick={() => void moreMessages()}>Предыдущие сообщения</Button>}
         <ul className={popup ? "space-y-2 max-h-[30dvh] overflow-y-auto overscroll-contain" : "space-y-3 max-h-[50vh] overflow-y-auto"} aria-live="polite">{messages.map(row => <li key={row.id} className={`rounded-btn p-3 min-w-0 ${row.author === 'manager' ? 'bg-surface-grey' : 'border'}`}><p className="font-semibold text-14">{row.author === 'manager' ? 'Менеджер' : 'Вы'}</p><p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{row.body}</p><time className="text-12 text-ink-secondary" dateTime={row.created_at}>{new Date(row.created_at).toLocaleString('ru-RU')}</time></li>)}</ul>
         {opening ? <p role="status">Загружаем переписку…</p> : unavailable ? <p>Выберите другое обращение или начните новое.</p> : selected?.state === 'closed' ? <p>Обращение закрыто. При необходимости начните новое.</p> : <form onSubmit={submit} className="space-y-3">
+          {!selected && topic && <div className="rounded-btn bg-surface-grey p-3 space-y-2" aria-label="Тема обращения">
+            <p className="text-14"><strong>Тема:</strong> {SERVICE_TOPICS[topic]}</p>
+            <p className="text-12 text-ink-secondary">Менеджер получит сообщение с выбранной темой. Отправка не отменяет заказ и не запускает возврат денег. Не передавайте банковские коды, пароли и реквизиты карты.</p>
+            {!popup && <p className="text-12"><Link to={topic === 'warranty' ? '/guarantee' : '/returns'} className="underline">Условия и другие способы обращения</Link></p>}
+          </div>}
+          {!selected && topic && session.authenticated && user && <ServiceOrderSelect key={user.id + ':' + topic} userId={user.id} selected={orderNumber} disabled={pending} onSelect={number => { setOrderNumber(number); nonce.current = null; if (draft) { draft.current.orderNumber = number; draft.current.nonce = null; } }} />}
+          {!selected && topic && !session.authenticated && <p className="text-12 text-ink-secondary">Если номер заказа известен, напишите его в сообщении. Вход в аккаунт не обязателен.</p>}
           {!selected && !session.authenticated && <fieldset className="space-y-2 rounded-btn bg-surface-grey p-3">
             <legend className="text-14 font-semibold">Контакты гостя</legend>
             <div className="grid gap-2 sm:grid-cols-2 max-vsm:grid-cols-1">
@@ -265,9 +281,10 @@ export function Chat({ popup = false, draft }: { popup?: boolean; draft?: React.
             </div>
             <p className="text-12 text-ink-secondary">* Обязательные поля. Email передаётся менеджеру как непроверенный контакт и не оформляет подписку на рассылку.</p>
           </fieldset>}
-          <label className="block" htmlFor="support-message">Сообщение</label><textarea id="support-message" className="block w-full resize-y scroll-mb-28 rounded-btn border border-surface-border bg-surface px-5 py-3.5 text-14 outline-none focus:border-brand-green" maxLength={2000} rows={popup ? 3 : 4} value={text} onChange={e => { textRef.current = e.target.value; setText(e.target.value); nonce.current = null; if (draft) { draft.current.text = e.target.value; draft.current.nonce = null; } }} disabled={pending} required />
+          <label className="block" htmlFor="support-message">Сообщение</label><textarea id="support-message" className="block w-full resize-y scroll-mb-28 rounded-btn border border-surface-border bg-surface px-5 py-3.5 text-14 outline-none focus:border-brand-green" maxLength={messageLimit} rows={popup ? 3 : 4} value={text} onChange={e => { textRef.current = e.target.value; setText(e.target.value); nonce.current = null; if (draft) { draft.current.text = e.target.value; draft.current.nonce = null; } }} disabled={pending} required />
           {!selected && session.challenge && <label className="block">{session.challenge.question}<input className="block w-full max-w-[180px] rounded-btn border border-surface-border bg-surface px-4 py-2 text-14" type="text" inputMode="numeric" pattern="[0-9]{1,2}" required value={answer} onChange={e => setAnswer(e.target.value)} /></label>}
-          <Button type="submit" size="sm" className="scroll-mb-28" disabled={pending || !text.trim() || (!selected && !session.authenticated && (!guestContact.first_name.trim() || !guestContact.email.trim()))} isLoading={pending}>Отправить</Button></form>}
+          {text.trim().length > messageLimit && <p role="status" className="text-14 text-brand-red">Сократите сообщение: часть длины занимает тема или номер заказа.</p>}
+          <Button type="submit" size="sm" className="scroll-mb-28" disabled={pending || !text.trim() || text.trim().length > messageLimit || (!selected && !session.authenticated && (!guestContact.first_name.trim() || !guestContact.email.trim()))} isLoading={pending}>Отправить</Button></form>}
       </section>
     </div>}
     {!popup && <Link to="/contacts" className="underline">Другие способы связи</Link>}

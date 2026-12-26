@@ -6,16 +6,11 @@ import FeaturedProducts from './components/FeaturedProducts';
 
 import { usePageSeo } from '../../hooks/usePageSeo';
 import { buildTitle } from '../../constants/seo';
-import useSWR from 'swr';
-import { useSSR } from '../../contexts/ssr-context';
-import { api } from '../../lib/api';
+import { usePublicContact } from '../../hooks/usePublicContact';
 
 export default function Home() {
-  const initial = useSSR()?.home?.contact;
-  const { data } = useSWR('/contact', () => api.contact.get(), {
-    revalidateIfStale: initial === undefined,
-  });
-  const title = data?.contact.home_meta_title?.trim() || buildTitle('Главная');
+  const { contact } = usePublicContact();
+  const title = contact?.home_meta_title?.trim() || buildTitle('Главная');
 
   usePageSeo({
     title,

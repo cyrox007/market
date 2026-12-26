@@ -22,6 +22,7 @@ final class CheckoutPriceIdentity
                 'primary_sku_id' => isset($bundle['primary_sku_id']) ? (int) $bundle['primary_sku_id'] : null,
                 'bundle_quantity' => isset($bundle['bundle_quantity']) ? (int) $bundle['bundle_quantity'] : null,
                 'private_offer_id' => isset($snapshot['private_offer_id']) ? (int) $snapshot['private_offer_id'] : null,
+                ...(isset($snapshot['prepared_offer_line_id']) ? ['prepared_offer_line_id' => (int)$snapshot['prepared_offer_line_id']] : []),
                 'expired_offer' => (bool) ($line['expired_offer'] ?? false),
             ];
         }, $pricedItems);
