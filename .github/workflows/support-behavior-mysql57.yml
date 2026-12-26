@@ -5,6 +5,7 @@ on:
     paths:
       - 'services/backend/app/Services/SupportChat/**'
       - 'services/backend/app/Jobs/ObserveSupportBehavior.php'
+      - 'services/backend/app/Console/Commands/EnqueueSupportBehaviorObservation.php'
       - 'services/backend/app/Models/SupportBehaviorObservation.php'
       - 'services/backend/config/support_chat.php'
       - 'services/backend/database/migrations/2026_12_25_080000_create_support_behavior_observations.php'
@@ -13,6 +14,8 @@ on:
       - 'services/backend/tests/Feature/Services/SupportBehaviorObservationTest.php'
       - 'services/backend/tests/Manual/CustomerSupportMysqlRace.php'
       - 'services/backend/tests/Manual/CustomerSupportHttpRouter.php'
+      - 'services/backend/tests/Manual/CustomerSupportIngressLock.php'
+      - 'services/backend/tests/Manual/customer-support-ingress-http.py'
       - 'services/backend/tests/Manual/customer-support-long-poll.py'
       - '.github/workflows/support-behavior-mysql57.yml'
   push:
@@ -20,6 +23,7 @@ on:
     paths:
       - 'services/backend/app/Services/SupportChat/**'
       - 'services/backend/app/Jobs/ObserveSupportBehavior.php'
+      - 'services/backend/app/Console/Commands/EnqueueSupportBehaviorObservation.php'
       - 'services/backend/app/Models/SupportBehaviorObservation.php'
       - 'services/backend/config/support_chat.php'
       - 'services/backend/database/migrations/2026_12_25_080000_create_support_behavior_observations.php'
@@ -28,6 +32,8 @@ on:
       - 'services/backend/tests/Feature/Services/SupportBehaviorObservationTest.php'
       - 'services/backend/tests/Manual/CustomerSupportMysqlRace.php'
       - 'services/backend/tests/Manual/CustomerSupportHttpRouter.php'
+      - 'services/backend/tests/Manual/CustomerSupportIngressLock.php'
+      - 'services/backend/tests/Manual/customer-support-ingress-http.py'
       - 'services/backend/tests/Manual/customer-support-long-poll.py'
       - '.github/workflows/support-behavior-mysql57.yml'
   workflow_dispatch:
@@ -132,6 +138,8 @@ jobs:
             exit 1
           fi
           grep -Fxq CUSTOMER_SUPPORT_F02_HTTP_PASS /tmp/support-f02-mysql57-result.log
+          python3 -u tests/Manual/customer-support-ingress-http.py | tee /tmp/support-f02-mysql57-ingress.log
+          grep -Fxq CUSTOMER_SUPPORT_INGRESS_HTTP_PASS /tmp/support-f02-mysql57-ingress.log
       - name: Stop only isolated MySQL 5.7 test container
         if: always()
         run: docker rm -f "$MYSQL57_CONTAINER" >/dev/null 2>&1 || true
