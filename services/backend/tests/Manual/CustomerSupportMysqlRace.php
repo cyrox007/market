@@ -65,6 +65,15 @@ if (isset($argv[1]) && ! $f02Only) {
                 $nonce, 'ordinary', 'reviewed_context', $phase === 'dataset-label' ? 0 : 1, $row->last_customer_id);
             echo 'labeled';
         } catch (ValidationException) { echo 'stale'; }
+    } elseif ($phase === 'dataset-stale-manager') {
+        config(['support_chat.dataset_labeling_enabled'=>true]);
+        // The form's context was captured before the manager transaction began.
+        touch($barrier.'.attempting');
+        try {
+            app(\App\Services\SupportChat\TrainingDataset::class)->label((int)$subject, User::findOrFail((int)$actor),
+                'product', 'ordinary', 'reviewed_context', 0, (int)$nonce);
+            echo 'labeled';
+        } catch (ValidationException) { echo 'stale'; }
     } elseif ($phase === 'review') {
         app(\App\Services\SupportChat\ModerationRouting::class)->requestReview((int)$subject,User::findOrFail((int)$actor));
         echo 'reviewed';
@@ -178,6 +187,26 @@ if (! $f02Only) {
     check($curated->datasetSample()->firstOrFail()->partition === $partition && $curated->fresh()->moderation_state === 'normal'
         && $curated->trainingSample()->count() === 0 && \App\Models\SupportClassifierState::find(1)?->version === $legacyVersion,
         'F03 frozen group and no change to legacy classifier/routing');
+    // An independent writer with the form's old cursor overlaps a manager reply.
+    $contextRow = app(Conversations::class)->start($shadowBuyer->id,'unused','Синтетическое продолжение',(string)Str::uuid())->fresh();
+    $context = $contextRow->last_customer_id;
+    $barrier = tempnam(sys_get_temp_dir(), 'customer-race-'); $worker = null;
+    try {
+        DB::transaction(function () use ($contextRow, $context, $actor, $barrier, &$worker): void {
+            app(Conversations::class)->managerMessage($contextRow->id, $actor[0], 'Синтетический ответ оператора', (string)Str::uuid());
+            // Outer transaction keeps the conversation row locked until the independent worker attempts its old form.
+            $worker = new Process([PHP_BINARY, __FILE__, 'dataset-stale-manager', (string)$contextRow->id,
+                (string)$actor[1]->id, (string)$context, $barrier, '0']);
+            $worker->setTimeout(20)->start(); awaitFiles([$barrier.'.0.ready']); touch($barrier.'.go');
+            awaitFiles([$barrier.'.attempting']);
+        });
+        $worker->wait();
+        check($worker->isSuccessful() && $worker->getOutput()==='stale'
+            && $contextRow->fresh()->last_manager_id > $context
+            && $contextRow->datasetSample()->count() === 0
+            && $contextRow->moderationActions()->where('action','dataset_label')->count() === 0,
+            'F03 old context rejected after concurrent manager transaction commits');
+    } finally { if ($worker?->isRunning()) $worker->stop(); foreach(glob($barrier.'*') as $file) unlink($file); }
     // MySQL DDL is a real separate operation, not part of a PHPUnit rollback transaction.
     $legacyBefore = \App\Models\SupportClassifierState::findOrFail(1)->statistics;
     $legacyAuditBefore = \App\Models\SupportModerationAction::where('action','!=','dataset_label')->count();

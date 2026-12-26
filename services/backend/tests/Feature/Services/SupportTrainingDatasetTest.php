@@ -58,7 +58,7 @@ final class SupportTrainingDatasetTest extends TestCase
 
     private function label(SupportConversation $row, User $actor, string $purpose = 'product', string $safety = 'ordinary', int $revision = 0): void
     {
-        app(TrainingDataset::class)->label($row->id, $actor, $purpose, $safety, 'reviewed_context', $revision, $row->last_customer_id);
+        app(TrainingDataset::class)->label($row->id, $actor, $purpose, $safety, 'reviewed_context', $revision, max($row->last_customer_id, $row->last_manager_id));
     }
 
     public function test_manual_livewire_labels_do_not_change_legacy_decisions_or_expose_private_data(): void
@@ -315,6 +315,31 @@ final class SupportTrainingDatasetTest extends TestCase
         foreach (['dataset_label','dataset_version','source_message_id','reviewed_context','partition','synthetic-v1-'] as $private) {
             $this->assertStringNotContainsString($private,$response);
         }
+    }
+
+    public function test_livewire_rejects_manager_reply_after_annotation_form_opened(): void
+    {
+        $this->enable();
+        $moderator = $this->actor();
+        $manager = $this->actor(false);
+        $row = $this->conversation(User::factory()->create());
+        $this->label($row, $moderator);
+        Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
+        $this->actingAs($moderator, 'web');
+        $page = Livewire::test(ViewConversation::class, ['record' => $row->id]);
+        $reply = app(Conversations::class)->managerMessage($row->id, $manager, 'Новый синтетический ответ', (string) Str::uuid());
+        // Even a replay of the same labels cannot bypass the stale conversation context.
+        $page->call('saveDataset')->assertHasErrors(['dataset'])->assertSee('Переписка или метка изменились');
+        $page->set('datasetPurpose', 'delivery')->call('saveDataset')->assertHasErrors(['dataset']);
+        $this->assertSame(1, $row->datasetSample()->firstOrFail()->revision);
+        $this->assertSame(1, $row->moderationActions()->where('action','dataset_label')->count());
+        $page->call('reloadDataset')->set('datasetPurpose', 'delivery')->call('saveDataset')->assertHasNoErrors();
+        $sample = $row->datasetSample()->firstOrFail();
+        $this->assertSame(2, $sample->revision);
+        $this->assertSame($reply->id, $sample->source_message_id);
+        $this->assertSame(2, $row->moderationActions()->where('action','dataset_label')->count());
+        $page->call('saveDataset')->assertHasNoErrors();
+        $this->assertSame(2, $row->moderationActions()->where('action','dataset_label')->count());
     }
 
     public function test_async_shadow_pending_does_not_invent_or_update_a_confirmed_sample(): void

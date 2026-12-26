@@ -93,7 +93,7 @@ final class SpamClassifier
             Gate::forUser($actor->fresh())->authorize('moderate', $conversation);
             $sample = $conversation->trainingSample()->first();
             if ($sample && $sample->spam === $spam) {
-                $this->routing->applyLabel($conversation,$actor,$spam,(int)$sample->version,false);
+                $this->routing->applyLabel($conversation,$actor,$spam,(int)$sample->version,false,$sample->trained_at);
                 return $conversation;
             }
             if ($sample && $conversation->purged_at) { $features = $sample->features; }
@@ -110,7 +110,7 @@ final class SpamClassifier
             $version = ($sample?->version ?? 0) + 1;
             $trainedAt = now();
             SupportTrainingSample::query()->updateOrCreate(['conversation_id' => $id], ['spam' => $spam, 'features' => $features, 'version' => $version, 'trained_at' => $trainedAt]);
-            $this->routing->applyLabel($conversation,$actor,$spam,$version,true);
+            $this->routing->applyLabel($conversation,$actor,$spam,$version,true,$trainedAt);
             return $conversation;
         });
     }

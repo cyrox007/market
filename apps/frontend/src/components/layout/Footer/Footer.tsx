@@ -6,6 +6,7 @@ import { VkIcon, WhatsAppIcon } from '../../ui/icons/brands';
 import { organizationRequisites } from '../../../data/organizationRequisites';
 import { api } from '../../../lib/api';
 import { FOOTER_COLUMNS, FOOTER_CONTACTS } from './lib/links';
+import { PwaControls } from '../../pwa/PwaControls';
 import { SupportLauncher } from '../../support/SupportLauncher';
 
 /**
@@ -58,6 +59,7 @@ export default function Footer() {
           </div>
         </div>
 
+        <PwaControls />
         <div className="h-px w-full bg-ink-inverse/[0.24]" />
 
         <div className="text-14 font-semibold leading-none text-ink-inverse/[0.46]">
