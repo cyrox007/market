@@ -25,9 +25,11 @@ class AutomaticRefundsTest extends TestCase
         $service = app(AutomaticOrderRefunds::class);
         $service->execute($order->id);
         $this->assertDatabaseHas('order_refund_tasks', ['order_id' => $order->id, 'status' => 'manual_review']);
+        $this->assertDatabaseMissing('customer_notification_events', ['order_id' => $order->id, 'type' => 'order.refund_confirmed']);
         $service->execute($order->id);
         $service->execute($order->id);
         $this->assertDatabaseCount('payment_refunds', 1);
         $this->assertDatabaseHas('order_refund_tasks', ['order_id' => $order->id, 'status' => 'completed', 'amount' => 0]);
+        $this->assertSame(1, \App\Models\CustomerNotificationEvent::where('order_id', $order->id)->where('type', 'order.refund_confirmed')->count());
     }
 }

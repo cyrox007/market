@@ -64,3 +64,17 @@ it('groups dated rows and refreshes the other filter after the server confirms t
   fireEvent.click(screen.getByRole('button', { name: 'Непрочитанные' }));
   await screen.findByRole('heading', { name: 'Заказ оформлен' });
 });
+
+it('renders distinct payment, delivery, cancellation review and refund facts on the actual order link', async () => {
+  const facts = [
+    ['order.paid', 'Оплата заказа подтверждена'], ['order.shipped', 'Заказ передан в доставку'],
+    ['order.cancellation_requested', 'Заявка на отмену заказа принята'],
+    ['order.cancellation_reviewed', 'Заявка на отмену заказа рассмотрена'],
+    ['order.cancelled', 'Заказ отменён'], ['order.refund_confirmed', 'Возврат по заказу подтверждён'],
+  ];
+  vi.mocked(api.customerNotifications.list).mockResolvedValue(page(facts.map(([type, title], index) => ({ ...row, type, title, id: String(100 + index) }))));
+  open();
+  for (const [, title] of facts) expect(await screen.findByRole('heading', { name: title })).toBeVisible();
+  expect(screen.getAllByRole('link', { name: 'Открыть заказ' })).toHaveLength(facts.length);
+  expect(screen.getAllByRole('link', { name: 'Открыть заказ' }).every(link => link.getAttribute('href') === '/orders/21')).toBe(true);
+});
