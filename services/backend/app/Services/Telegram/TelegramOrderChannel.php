@@ -7,6 +7,7 @@ use App\Models\Order\Order;
 use App\Models\TelegramDialogue;
 use App\Models\TelegramOrderSubject;
 use App\Services\CustomerNotifications\Deliveries;
+use App\Services\CustomerNotifications\OrderFactApplicability;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
@@ -118,7 +119,7 @@ final class TelegramOrderChannel
             || $event->id <= $subject->after_event_id || ! ctype_digit((string)$subject->destination)) { return null; }
         $chat = (int)$subject->destination;
         if ($chat <= 0 || ! hash_equals($subject->subject_digest,$this->chatDigest($subject->profile,$subject->bot_id,$chat))) { return null; }
-        if ($event->type !== 'order.created' && ($event->type === 'order.preparing' ? ! in_array($order->status,['accepted','assembling'],true) : $event->new_status !== $order->status)) { return null; }
+        if (! OrderFactApplicability::forOrder($event, $order)) { return null; }
         try { $bot=BotProfile::fromConfig($subject->profile); } catch (LogicException) { return null; }
         if ($bot->botId !== $subject->bot_id) { return null; }
         // Existing fact title, not a duplicated order/status database or arbitrary personal payload.

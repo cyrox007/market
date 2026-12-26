@@ -88,7 +88,12 @@ jobs:
           grep -Fxq TELEGRAM_CATALOG_MYSQL_RACE_PASS /tmp/telegram-catalog-mysql.log
       - name: Telegram checkout on isolated MySQL
         run: |
-          vendor/bin/phpunit tests/Feature/TelegramSharedCheckoutTest.php tests/Feature/TelegramCheckoutDialogueTest.php
+          vendor/bin/phpunit tests/Feature/TelegramSharedCheckoutTest.php tests/Feature/TelegramCheckoutDialogueTest.php tests/Feature/TelegramOrderLifecycleFactTest.php
+          if [ -f app/Services/CustomerNotifications/ConfirmedRefund.php ]; then
+            vendor/bin/phpunit tests/Manual/TelegramCustomerLifecycleIntegrationTest.php
+          else
+            echo "Combined #312 lifecycle producers not present on this branch; integration run required after combining."
+          fi
           php artisan migrate:fresh --force
           php artisan migrate:rollback --step=3 --force
           php artisan migrate --force
