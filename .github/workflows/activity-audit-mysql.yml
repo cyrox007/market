@@ -81,7 +81,7 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/TelegramCatalogReadTest.php tests/Feature/TelegramCatalogDialogueTest.php
           php artisan migrate:fresh --force
-          php artisan migrate:rollback --step=4 --force
+          php artisan migrate:rollback --step=5 --force
           php artisan migrate --force
           set -o pipefail
           php tests/Manual/TelegramCatalogMysqlRace.php | tee /tmp/telegram-catalog-mysql.log
@@ -95,7 +95,7 @@ jobs:
             echo "Combined #312 lifecycle producers not present on this branch; integration run required after combining."
           fi
           php artisan migrate:fresh --force
-          php artisan migrate:rollback --step=4 --force
+          php artisan migrate:rollback --step=5 --force
           php artisan migrate --force
           set -o pipefail
           php tests/Manual/TelegramCheckoutMysqlRace.php | tee /tmp/telegram-checkout-mysql.log
@@ -213,7 +213,8 @@ jobs:
       - name: Служебные уведомления на MySQL
         run: |
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php --exclude-group n06
-          vendor/bin/phpunit tests/Feature/Services/StaffMailDeliveryTest.php
+          vendor/bin/phpunit tests/Feature/Services/StaffMailDeliveryTest.php tests/Feature/Services/StaffWebPushTest.php
+          node --test tests/Manual/StaffPushWorkerTest.mjs
           vendor/bin/phpunit tests/Feature/Admin/StaffNotificationPreferencesTest.php
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationInboxTest.php
           vendor/bin/phpunit tests/Feature/Services/NewOrderStaffNotificationTest.php
@@ -224,6 +225,9 @@ jobs:
           fi
           php artisan migrate:fresh --force
           set -o pipefail
+          php tests/Manual/StaffWebPushMysqlRace.php | tee /tmp/staff-web-push-mysql.log
+          grep -Fxq STAFF_WEB_PUSH_MYSQL_RACE_PASS /tmp/staff-web-push-mysql.log
+          php artisan migrate:fresh --force
           export STAFF_MAIL_SMOKE=1
           export STAFF_MAIL_SMOKE_CAPTURE="$(mktemp "$RUNNER_TEMP/n04-mail-capture.XXXXXX")"
           export STAFF_SUBSCRIPTION_SMTP_BARRIER="$RUNNER_TEMP/n05r01-smtp"

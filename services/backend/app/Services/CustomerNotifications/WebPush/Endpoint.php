@@ -19,6 +19,13 @@ final class Endpoint
         return $parts['host'];
     }
 
+    /** Same endpoint separation across the two authorization domains, preserving #281 digests. */
+    public static function digestForAudience(string $audience,string $endpoint): string
+    {
+        $prefix=match($audience){'customer'=>'push-endpoint:','staff'=>'staff-push-endpoint:',default=>throw new \InvalidArgumentException('Unknown push audience')};
+        return hash_hmac('sha256',$prefix.$endpoint,(string)config('app.key'));
+    }
+
     public static function base64url(string $value, int $length, bool $public = false): bool
     {
         if (! preg_match('/\A[A-Za-z0-9_-]+\z/', $value)) { return false; }

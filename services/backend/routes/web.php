@@ -10,6 +10,14 @@ Route::post('/office/operator-diagnostics', \App\Http\Controllers\Admin\Operator
     ->middleware(['auth:web', 'throttle:60,1'])->name('admin.operator-diagnostics');
 
 // Отдельный безопасный GET для счётчика; история не загружается в фоне.
+Route::get('/office/staff-push-worker.js', [\App\Http\Controllers\Admin\StaffPushController::class, 'worker']);
+Route::middleware(['auth:web', 'throttle:10,1,staff-push'])->prefix('office/staff-notifications/push')->group(function () {
+    Route::get('/', [\App\Http\Controllers\Admin\StaffPushController::class, 'status'])->name('admin.staff-push.status');
+    Route::post('/', [\App\Http\Controllers\Admin\StaffPushController::class, 'subscribe']);
+    Route::delete('/', [\App\Http\Controllers\Admin\StaffPushController::class, 'revoke']);
+    Route::post('/resolve', [\App\Http\Controllers\Admin\StaffPushController::class, 'resolve'])->name('admin.staff-push.resolve');
+});
+
 Route::get('/office/staff-notifications/unread', \App\Http\Controllers\Admin\StaffNotificationCountController::class)
     ->middleware(['auth:web', 'throttle:120,1,staff-notifications'])->name('admin.staff-notifications.unread');
 

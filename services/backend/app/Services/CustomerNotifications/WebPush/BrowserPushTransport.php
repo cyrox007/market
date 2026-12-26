@@ -16,7 +16,7 @@ final class BrowserPushTransport implements PushTransport
         $client = $this->provider->forEndpoint($prepared['endpoint']);
         if (! $client) { return 'not_started'; }
         $factory = new HttpFactory;
-        $webPush = new WebPush(['VAPID' => PushChannel::vapid()], ['TTL' => 300, 'urgency' => 'normal'], $client, $factory, $factory);
+        $webPush = new WebPush(['VAPID' => ($prepared['vapid'] ?? PushChannel::vapid())], ['TTL' => 300, 'urgency' => 'normal'], $client, $factory, $factory);
         $subscription = new Subscription($prepared['endpoint'], $prepared['public_key'], $prepared['auth_token'], 'aes128gcm');
         $result = $webPush->sendOneNotification($subscription, $prepared['payload']);
         $status = $result->getResponse()?->getStatusCode();

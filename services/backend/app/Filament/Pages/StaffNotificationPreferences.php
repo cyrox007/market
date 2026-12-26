@@ -100,7 +100,7 @@ final class StaffNotificationPreferences extends Page
             ];
         }
 
-        return ['categories' => $categories];
+        return ['categories' => $categories, 'staffPushAvailable' => app(\App\Services\StaffNotifications\WebPush\StaffPushDevices::class)->maySubscribe($recipient) && (\App\Services\StaffNotifications\WebPush\StaffPushActivation::current() !== null || request()->cookie(\App\Services\StaffNotifications\WebPush\StaffPushDevices::COOKIE))];
     }
 
     private function recipient(): User
