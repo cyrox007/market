@@ -13,6 +13,8 @@ import { useRoomTree } from '../../../hooks/useRoomTree';
 import { useCounters } from '../../../hooks/useCounters';
 import ProfileMenu, { type AccountMenuLevel } from './menu/ProfileMenu';
 import { useRegion } from '../../../hooks/useRegion';
+import { usePublicContact } from '../../../hooks/usePublicContact';
+import { resolvePublicContact } from '../../../lib/public-contact';
 import type { Category } from '../../../lib/api';
 import type { AuthMode } from '../../auth/AuthSheet';
 
@@ -36,6 +38,8 @@ export default function HeaderConnected({ onAuth, accountLevel, onAccountLevel, 
   const { rooms } = useRoomTree();
   const { cartCount, wishlistCount, compareCount } = useCounters();
   const { locality, region } = useRegion();
+  const { contact } = usePublicContact();
+  const publicContact = resolvePublicContact(contact);
   const [isCityModalOpen, setCityModalOpen] = useState(false);
   const manual = useLocalityCommerceHold();
   const openCity = () => { manual.acquire(); onAccountLevel?.(null); setCityModalOpen(true); };
@@ -57,6 +61,9 @@ export default function HeaderConnected({ onAuth, accountLevel, onAccountLevel, 
   return (
     <>
       <Header
+        phone={publicContact.phone}
+        phoneHref={publicContact.phoneHref}
+        schedule={publicContact.hours.join(' · ') || null}
         city={locality?.name ?? region?.name ?? 'Выберите город'}
         cityNotice={<FirstVisitRegionModal pathname={pathname} paused={isCityModalOpen || cart.isOpen} onChoose={openCity} />}
         onCityClick={openCity}

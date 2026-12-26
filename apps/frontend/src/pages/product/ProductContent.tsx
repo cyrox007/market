@@ -7,6 +7,7 @@ import { useRegion } from '../../hooks/useRegion';
 import { useLocalityCommerceHold } from '../../hooks/useLocalityCommerceHold';
 import BuyBlock from './components/BuyBlock';
 import DeliveryInfo from './components/DeliveryInfo';
+import ConformityDocuments from './components/ConformityDocuments';
 import Gallery from './components/Gallery';
 import PhotoViewer from './components/PhotoViewer';
 import OneClickModal from './components/OneClickModal';
@@ -156,6 +157,8 @@ export default function ProductContent({ product, isRefreshing }: Props) {
             )
           }
         />
+
+        <ConformityDocuments key={oneClickSku ?? 'none'} productId={oneClickSku} />
 
         <ProductContacts contacts={contacts} />
 
