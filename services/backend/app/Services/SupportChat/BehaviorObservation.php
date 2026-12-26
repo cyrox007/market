@@ -251,6 +251,20 @@ final class BehaviorObservation
         }
     }
 
+    /** Current snapshot for either consumer, with the same message, feature version, lifetime and owner context. */
+    public function currentObservation(SupportConversation $current): ?SupportBehaviorObservation
+    {
+        if (! config('support_chat.behavior_shadow_enabled', false) || $current->purged_at) {
+            return null;
+        }
+        $observation = SupportBehaviorObservation::query()->where('conversation_id', $current->id)
+            ->where('message_id', $current->last_customer_id)->where('feature_version', self::VERSION)
+            ->where('expires_at', '>', now())->first();
+
+        return $observation && $observation->source_type === ($current->owner_id === null ? 'guest' : 'buyer')
+            ? $observation : null;
+    }
+
     /**
      * Только модератор с актуальным правом на это обращение. Нет чисел, внутренних порогов и технических ключей.
      * @return array{summary:string,reasons:list<string>}|null
@@ -266,10 +280,8 @@ final class BehaviorObservation
             if (! $current || ! $user || $current->purged_at || Gate::forUser($user)->denies('moderate', $current)) {
                 return null;
             }
-            $observation = SupportBehaviorObservation::query()->where('conversation_id', $current->id)
-                ->where('message_id', $current->last_customer_id)->where('feature_version', self::VERSION)
-                ->where('expires_at', '>', now())->first();
-            if (! $observation || $observation->source_type !== ($current->owner_id === null ? 'guest' : 'buyer') || ! is_array($observation->signals)) {
+            $observation = $this->currentObservation($current);
+            if (! $observation || ! is_array($observation->signals)) {
                 return null;
             }
             // Повреждённая или неизвестная структура не превращается в заключение «признаков нет».
