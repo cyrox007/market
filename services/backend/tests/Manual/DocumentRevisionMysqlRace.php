@@ -20,9 +20,19 @@ use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 use Symfony\Component\Process\Process;
 
+final class DocumentRevisionRaceFailure extends RuntimeException {}
+
+// A standalone Laravel bootstrap can render an uncaught exception without a
+// failing process exit. This fixture must never report success on that path.
+set_exception_handler(static function (Throwable $error): never {
+    $detail = $error instanceof DocumentRevisionRaceFailure ? $error->getMessage() : get_class($error);
+    fwrite(STDERR, 'LEGAL_DOCUMENT_REVISION_RACE_ERROR '.$detail."\n");
+    exit(1);
+});
+
 function checkRace(bool $ok, string $message): void
 {
-    if (! $ok) { throw new RuntimeException($message); }
+    if (! $ok) { throw new DocumentRevisionRaceFailure($message); }
 }
 
 $connection = DB::connection();
@@ -38,7 +48,6 @@ checkRace(strtoupper((string) DB::selectOne('SELECT @@transaction_isolation AS i
 $mediaRoot = getenv('MARKET_DOCUMENT_RACE_MEDIA_ROOT');
 if (($argv[1] ?? null) !== '--worker') {
     $mediaRoot = storage_path('framework/testing/document-race-'.bin2hex(random_bytes(12)));
-    putenv('MARKET_DOCUMENT_RACE_MEDIA_ROOT='.$mediaRoot);
 }
 checkRace(is_string($mediaRoot) && str_starts_with($mediaRoot, storage_path('framework/testing/document-race-')), 'Isolated media root required');
 config(['filesystems.disks.local.root' => $mediaRoot]);
@@ -52,7 +61,7 @@ function awaitSignal(string $path): void
         if (is_file($path)) { return; }
         usleep(20000);
     }
-    throw new RuntimeException('Timed out waiting for isolated worker barrier');
+    throw new DocumentRevisionRaceFailure('Timed out waiting for isolated worker barrier');
 }
 
 if (($argv[1] ?? null) === '--worker') {
@@ -110,24 +119,39 @@ $service = app(DocumentRevisions::class);
 $workers = [];
 $barriers = [];
 
+function workerDiagnostic(Process $worker): string
+{
+    $error = $worker->getErrorOutput();
+    $diagnostic = preg_match('/^LEGAL_DOCUMENT_REVISION_RACE_ERROR ([^\r\n]+)$/m', $error, $match) === 1
+        ? substr($match[1], 0, 200) : 'no controlled worker error';
+    return ' (exit '.($worker->getExitCode() ?? 'running').'; '.$diagnostic.')';
+}
+
 function awaitWorkerOutput(Process $worker, string $pattern, string $message): string
 {
     $until = microtime(true) + 10;
     while (microtime(true) < $until) {
         $output = $worker->getOutput();
         if (preg_match($pattern, $output) === 1) { return $output; }
-        checkRace($worker->isRunning(), $message);
+        if (! $worker->isRunning()) {
+            throw new DocumentRevisionRaceFailure($message.workerDiagnostic($worker));
+        }
         usleep(20000);
     }
-    throw new RuntimeException($message);
+    throw new DocumentRevisionRaceFailure($message);
 }
 
 function newWorker(string $mode, SiteDocument $draft, User $admin): array
 {
-    global $workers, $barriers;
+    global $workers, $barriers, $mediaRoot;
     $barrier = sys_get_temp_dir().'/market-document-race-'.bin2hex(random_bytes(12));
     $barriers[] = $barrier;
-    $worker = new Process([PHP_BINARY, __FILE__, '--worker', $mode, (string) $draft->id, (string) $admin->id, $barrier]);
+    // Symfony Process's default environment filters getenv() through $_SERVER;
+    // newly added putenv() keys are not reliably inherited. Pass this one
+    // synthetic per-run path explicitly, leaving inherited CI config unchanged.
+    $worker = new Process([PHP_BINARY, __FILE__, '--worker', $mode, (string) $draft->id, (string) $admin->id, $barrier], null, [
+        'MARKET_DOCUMENT_RACE_MEDIA_ROOT' => $mediaRoot,
+    ]);
     $worker->setTimeout(30);
     $worker->start();
     $workers[] = $worker;
@@ -153,7 +177,7 @@ function awaitRowLock(Process $worker, int $connectionId): void
         checkRace($worker->isRunning(), 'Worker exited before overlapping the revision lock');
         usleep(20000);
     }
-    throw new RuntimeException('No concurrent revision SQL observed');
+    throw new DocumentRevisionRaceFailure('No concurrent revision SQL observed');
 }
 
 function assertPublished(SiteDocument $draft, string $body): void
@@ -178,9 +202,10 @@ try {
     awaitRowLock($editor, $editorId);
     DB::commit();
     checkRace($editor->wait() === 0 && str_contains($editor->getOutput(), 'STALE_EDITOR_REJECTED')
-        && ! str_contains($editor->getOutput(), 'EDIT_SAVED'), 'Stale editor was not rejected after concurrent publication');
+        && ! str_contains($editor->getOutput(), 'EDIT_SAVED'), 'Stale editor was not rejected after concurrent publication'.workerDiagnostic($editor));
     assertPublished($draft, 'SYNTHETIC original');
     $historicalHash = $published->content_sha256;
+    echo "LEGAL_DOCUMENT_RACE_PUBLISH_FIRST_PASS\n";
 
     // 2/3. Editor holds its transaction while publication starts; committed
     // edits are sealed, rolled-back edits are never included in the hash.
@@ -193,9 +218,10 @@ try {
         touch($publisherBarrier.'-go');
         awaitRowLock($publisher, $publisherId);
         touch($editorBarrier.'-release');
-        checkRace($editor->wait() === 0 && str_contains($editor->getOutput(), 'EDIT_FINISHED'), 'Editor failed to resolve its transaction');
-        checkRace($publisher->wait() === 0 && str_contains($publisher->getOutput(), 'PUBLISHED '), 'Publisher failed after editor completed');
+        checkRace($editor->wait() === 0 && str_contains($editor->getOutput(), 'EDIT_FINISHED'), 'Editor failed to resolve its transaction'.workerDiagnostic($editor));
+        checkRace($publisher->wait() === 0 && str_contains($publisher->getOutput(), 'PUBLISHED '), 'Publisher failed after editor completed'.workerDiagnostic($publisher));
         assertPublished($draft, $mode === 'edit-commit' ? 'SYNTHETIC edited draft' : 'SYNTHETIC original');
+        echo $mode === 'edit-commit' ? "LEGAL_DOCUMENT_RACE_EDIT_FIRST_COMMIT_PASS\n" : "LEGAL_DOCUMENT_RACE_EDIT_FIRST_ROLLBACK_PASS\n";
     }
     // The publication transaction starts while an editor's replacement is
     // uncommitted. Under REPEATABLE READ the preliminary category query can
@@ -211,13 +237,14 @@ try {
     touch($publisherBarrier.'-go');
     awaitRowLock($publisher, $publisherId);
     touch($editorBarrier.'-release');
-    checkRace($editor->wait() === 0 && str_contains($editor->getOutput(), 'EDIT_FINISHED'), 'Replacement failed to commit');
-    checkRace($publisher->wait() === 0 && str_contains($publisher->getOutput(), 'PUBLISHED '), 'Publication did not read the committed replacement');
+    checkRace($editor->wait() === 0 && str_contains($editor->getOutput(), 'EDIT_FINISHED'), 'Replacement failed to commit'.workerDiagnostic($editor));
+    checkRace($publisher->wait() === 0 && str_contains($publisher->getOutput(), 'PUBLISHED '), 'Publication did not read the committed replacement'.workerDiagnostic($publisher));
     assertPublished($replacementDraft, 'SYNTHETIC edited draft');
     $replacement = $replacementDraft->fresh();
     checkRace($replacement->sealed_media_id !== $oldFile->id && $replacement->file_sha256 === hash('sha256', $newBytes)
         && $replacement->file_sha256 !== hash('sha256', $originalBytes)
         && Storage::disk('local')->get($replacement->file()->getPathRelativeToRoot()) === $newBytes, 'Publication did not seal the current file bytes');
+    echo "LEGAL_DOCUMENT_RACE_REPLACEMENT_PASS\n";
 
     // A media mutation is subject to the same lock before metadata/filesystem effects.
     $mediaDraft = $category->documents()->create(['title' => 'SYNTHETIC media race', 'document_kind' => 'claims', 'body' => 'SYNTHETIC media body']);
@@ -230,10 +257,11 @@ try {
     awaitRowLock($editor, $editorId);
     DB::commit();
     checkRace($editor->wait() === 0 && str_contains($editor->getOutput(), 'STALE_EDITOR_REJECTED')
-        && ! str_contains($editor->getOutput(), 'MEDIA_DELETED'), 'Stale media deletion was not rejected');
+        && ! str_contains($editor->getOutput(), 'MEDIA_DELETED'), 'Stale media deletion was not rejected'.workerDiagnostic($editor));
     assertPublished($mediaDraft, 'SYNTHETIC media body');
     checkRace($mediaPublished->fresh()->sealed_media_id === $file->id && $mediaPublished->file_sha256 === hash('sha256', $bytes)
         && Storage::disk('local')->get($file->getPathRelativeToRoot()) === $bytes, 'Published file or hash changed');
+    echo "LEGAL_DOCUMENT_RACE_STALE_MEDIA_PASS\n";
     checkRace($published->fresh()->content_sha256 === $historicalHash && DocumentRevisions::matchesContentHash($published->fresh()), 'Historical revision changed');
     echo "LEGAL_DOCUMENT_REVISION_MYSQL_RACE_PASS\n";
 } finally {

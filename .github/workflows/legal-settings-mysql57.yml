@@ -93,7 +93,9 @@ jobs:
           php artisan migrate:fresh --force
           test "$mode_before" = "$(read_mode)"
           php tests/Manual/LegalSettingsMysqlMigration.php
-          php tests/Manual/DocumentRevisionMysqlRace.php
+          set -o pipefail
+          php tests/Manual/DocumentRevisionMysqlRace.php | tee /tmp/legal-document-revision-race.log
+          grep -Fxq LEGAL_DOCUMENT_REVISION_MYSQL_RACE_PASS /tmp/legal-document-revision-race.log
           php artisan migrate:fresh --force
           test "$mode_before" = "$(read_mode)"
       - name: Legal settings, documents and established API on MySQL
