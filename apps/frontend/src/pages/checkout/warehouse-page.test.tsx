@@ -831,6 +831,37 @@ it('prepares the manager-selected goods independently of the ordinary cart and s
   expect(reload).not.toHaveBeenCalled();
 });
 
+it('distinguishes equal-name equal-price selected offer variants by the actual SKU and size', async () => {
+  const base = preparedOfferFixture();
+  const offer = {
+    ...base, subtotal: 15000,
+    offer_items: [
+      { ...base.offer_items[0], name: 'Одинаковый шкаф', sku: 'FIXTURE-120', unit_price: 7500, total: 7500,
+        variation_attributes: [{ attribute_slug: 'size', value_slug: '120-200', value_name: '120 × 200 см' }] },
+      { ...base.offer_items[1], name: 'Одинаковый шкаф', sku: 'FIXTURE-160', unit_price: 7500, total: 7500,
+        variation_attributes: [{ attribute_slug: 'size', value_slug: '160-200', value_name: '160 × 200 см' }],
+        bundle_components: [{ product_id: 23, name: 'Тестовая деталь', quantity_per_bundle: 1 }] },
+    ],
+  };
+  vi.mocked(api.orders.prepareOffer).mockResolvedValue(offer);
+  vi.mocked(api.shipping.quote).mockResolvedValue(preparedDelivery(offer));
+  render(<MemoryRouter initialEntries={['/checkout?offer=81&prepared=1']}><Checkout/></MemoryRouter>);
+  expect(await screen.findAllByText('Одинаковый шкаф')).toHaveLength(2);
+  const first = screen.getByText('Артикул: FIXTURE-120').parentElement!;
+  const second = screen.getByText('Артикул: FIXTURE-160').parentElement!;
+  expect(first).toHaveTextContent('120 × 200 см');
+  expect(first).not.toHaveTextContent('160 × 200 см');
+  expect(second).toHaveTextContent('160 × 200 см');
+  expect(second).not.toHaveTextContent('120 × 200 см');
+  expect(second).toHaveTextContent('Комплектация: Тестовая деталь');
+  expect(screen.queryByText('Стол', { exact: true })).not.toBeInTheDocument();
+  await contacts();fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(()=>expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/18\s100/));
+  expect(screen.getByText('Артикул: FIXTURE-120').parentElement).toHaveTextContent('120 × 200 см');
+  expect(screen.getByText('Артикул: FIXTURE-160').parentElement).toHaveTextContent('160 × 200 см');
+  expect(reload).not.toHaveBeenCalled();
+});
+
 it('reconciles an equal-total replacement in the prepared offer before explicit confirmation',async()=>{
   const offer=preparedOfferFixture();
   const replacement=preparedOfferFixture({id:43,product_id:23,sku:'FIXTURE-C',name:'Тестовая тумба',quantity:1,unit_price:7500,total:7500,bundle_components:[]},'b'.repeat(64));

@@ -32,8 +32,8 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
   const directComponents = c.quote?.priced_components ?? c.prepared?.priced_components;
   const cartQuoteRows = !c.direct && c.quote && matchesCartQuote(c.cart, c.quote) ? c.quote.priced_cart_items : undefined;
   const offerRows = c.prepared?.offer_items?.map((row)=>({
-    id:row.id,name:row.name,colors:row.colors,price:row.unit_price,quantity:row.quantity,total:row.total,image:row.image??null,
-    variation_attributes:[],bundle_components:row.bundle_components,old_total:null,discount_amount:0,
+    id:row.id,name:row.name,offerSku:row.sku,colors:row.colors,price:row.unit_price,quantity:row.quantity,total:row.total,image:row.image??null,
+    variation_attributes:row.variation_attributes??[],bundle_components:row.bundle_components,old_total:null,discount_amount:0,
   }));
   const rows = offerRows ?? (!c.direct
     ? (c.cart?.items ?? []).map(item => {
@@ -102,6 +102,9 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
             </div>
             <div className="min-w-0 flex-1 space-y-1.5">
               <p className="break-words text-16 font-medium max-vsm:text-14">{item.name}</p>
+              {'offerSku' in item && item.offerSku && (
+                <p className="break-all text-12 text-ink-secondary">Артикул: {item.offerSku}</p>
+              )}
               <SelectedColors colors={item.colors} />
               {!!item.variation_attributes?.length && (
                 <p className="text-14 text-ink-secondary">

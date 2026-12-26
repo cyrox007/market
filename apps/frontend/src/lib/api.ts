@@ -1538,7 +1538,7 @@ export interface WarehouseOption {
   };
 }
 export interface BundlePricedComponent { colors?: ProductColorRow[]; product_id: number; name: string; sku: string; quantity: number; unit_price: number; total: number; price_allocations?: Array<{ quantity: number; unit_price: number }> }
-export interface PreparedOfferItem { id: number; product_id: number; sku: string; name: string; image?: string | null; quantity: number; unit_price: number; total: number; colors?: ProductColorRow[]; bundle_components: Array<{ name: string; product_id: number; quantity_per_bundle: number }> }
+export interface PreparedOfferItem { id: number; product_id: number; sku: string; name: string; image?: string | null; quantity: number; unit_price: number; total: number; colors?: ProductColorRow[]; variation_attributes?: SelectedVariationItem[]; bundle_components: Array<{ name: string; product_id: number; quantity_per_bundle: number }> }
 export interface PreparedOfferQuote { mode: 'prepared_offer_checkout'; offer_id: number; items: Array<{ product_id: number; quantity: number }>; offer_items: PreparedOfferItem[]; subtotal: number; pricing_signature: string }
 export interface WarehouseQuote { prepared_offer?: PreparedOfferQuote; available: boolean; subtotal: number; selected: WarehouseOption | null; options: WarehouseOption[]; reason_code?: 'address_point_unknown' | null; priced_components?: BundlePricedComponent[]; pricing_signature?: string; cart_composition_signature?: string; priced_cart_items?: Array<{ id: number; product_id?: number; private_offer_id?: number | null; quantity: number; price: number; total: number }> }
 

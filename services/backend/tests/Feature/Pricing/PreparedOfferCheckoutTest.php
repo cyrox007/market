@@ -9,6 +9,8 @@ use App\Models\Payment\PaymentMethod;
 use App\Models\Pricing\PrivatePriceLink;
 use App\Models\Pricing\PricingRule;
 use App\Models\Product\Product;
+use App\Models\Product\Attribute;
+use App\Models\Product\AttributeValue;
 use App\Services\Order\PreparedOfferCheckout;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -89,6 +91,34 @@ class PreparedOfferCheckoutTest extends TestCase
         $this->assertSame(2363000,array_sum(array_map(fn($line)=>(int)round($line['promoPrice']*100)*$line['quantity'],$payload['products'])));
     }
 
+    public function test_equal_price_same_name_variants_expose_only_selected_public_characteristics(): void
+    {
+        [$offer,$a,$b,$w,$token]=$this->fixture();
+        $parent=Product::factory()->create(['name'=>'Одинаковый шкаф','is_variable'=>true,'price'=>0]);
+        $a->update(['name'=>'Одинаковый шкаф','parent_product_id'=>$parent->id]);
+        $b->update(['name'=>'Одинаковый шкаф','parent_product_id'=>$parent->id]);
+        $size=Attribute::query()->firstOrCreate(['slug'=>'size'],['name'=>'Размер','type'=>'select','is_use_in_variations'=>true,'allow_custom_value'=>true]);
+        $size->update(['is_use_in_variations'=>true]);
+        $value=AttributeValue::query()->create(['attribute_id'=>$size->id,'value'=>'120 × 200 см','slug'=>'120-200']);
+        $a->attributes()->attach($size->id,['attribute_value_id'=>$value->id,'custom_value'=>null]);
+        $b->attributes()->attach($size->id,['attribute_value_id'=>null,'custom_value'=>'160 × 200 см']);
+        $private=Attribute::query()->create(['name'=>'Служебное поле','slug'=>'fixture-internal','type'=>'text','is_use_in_variations'=>false,'allow_custom_value'=>true]);
+        $a->attributes()->attach($private->id,['attribute_value_id'=>null,'custom_value'=>'Не показывать']);
+        $offer->items()->update(['price'=>7500]);
+        $this->postJson('/api/v1/cart',['product_id'=>$a->id,'quantity'=>1])->assertCreated();
+        $cart=$this->getJson('/api/v1/cart')->assertOk()->json('items');
+        $this->postJson('/api/v1/private-offers/activate',['token'=>$token])->assertOk();
+        $p=$this->prepare($offer)->assertOk()->assertJsonPath('subtotal',15000)->json();
+        $this->assertSame([$a->sku,$b->sku],array_column($p['offer_items'],'sku'));
+        $this->assertSame(['Одинаковый шкаф','Одинаковый шкаф'],array_column($p['offer_items'],'name'));
+        $this->assertSame([['attribute_slug'=>'size','value_slug'=>'120-200','value_name'=>'120 × 200 см']],$p['offer_items'][0]['variation_attributes']);
+        $this->assertSame([['attribute_slug'=>'size','value_slug'=>'160-200-sm','value_name'=>'160 × 200 см']],$p['offer_items'][1]['variation_attributes']);
+        $delivery=$this->postJson('/api/v1/shipping/quote',['prepared_offer_id'=>$offer->id,'directory_external_id'=>'house','warehouse_id'=>$w->id])->assertOk()->assertJsonPath('subtotal',15000)->json('prepared_offer');
+        $this->assertSame($p['offer_items'],$delivery['offer_items']);
+        $this->assertSame($p['pricing_signature'],$delivery['pricing_signature']);
+        $this->assertSame($cart,$this->getJson('/api/v1/cart')->assertOk()->json('items'));
+    }
+
     public function test_edit_revoke_and_missing_stock_fail_closed_with_no_partial_order(): void
     {
         [$offer,$a,$b,$w,$token]=$this->fixture();
@@ -123,6 +153,34 @@ class PreparedOfferCheckoutTest extends TestCase
         $payload=app(BuildOrderSyncPayloadAction::class)->execute($order);
         $this->assertSame(3976002,array_sum(array_map(fn($row)=>(int)round($row['promoPrice']*100)*$row['quantity'],$payload['products'])));
     }
+    public function test_selected_virtual_bundle_variant_exposes_own_size_and_existing_composition(): void
+    {
+        [$offer,$a,$b,$w,$token]=$this->fixture();
+        $root=Product::factory()->create(['name'=>'Вариативный комплект','is_variable'=>true,'is_sellable_bundle'=>true,'price'=>0]);
+        $root->sellableBundleGroups()->attach([$a->id=>['sort_order'=>0],$b->id=>['sort_order'=>1]]);
+        $kit=Product::factory()->create(['name'=>'Комплект','sku'=>'PREPARED-KIT-180','parent_product_id'=>$root->id,'is_variable'=>false,'price'=>0,'stock'=>0]);
+        app(\App\Services\Product\SellableBundle::class)->saveOfferComposition($kit,[
+            ['group_id'=>$a->id,'product_id'=>$a->id,'quantity'=>1],
+            ['group_id'=>$b->id,'product_id'=>$b->id,'quantity'=>1],
+        ]);
+        $size=Attribute::query()->firstOrCreate(['slug'=>'size'],['name'=>'Размер','type'=>'select','is_use_in_variations'=>true,'allow_custom_value'=>true]);
+        $size->update(['is_use_in_variations'=>true]);
+        $kit->attributes()->attach($size->id,['attribute_value_id'=>null,'custom_value'=>'180 × 200 см']);
+        $service=app(PreparedOfferCheckout::class);
+        $service->syncManagerRows($offer,$service->managerRows([
+            ['product_id'=>$kit->id,'quantity'=>2,'price'=>16130.01],['product_id'=>$b->id,'quantity'=>1,'price'=>7500],
+        ]));
+        $this->postJson('/api/v1/private-offers/activate',['token'=>$token])->assertOk();
+        $p=$this->prepare($offer)->assertOk()->assertJsonPath('subtotal',39760.02)->assertJsonCount(2,'offer_items')
+            ->assertJsonPath('offer_items.0.sku',$kit->sku)->assertJsonPath('offer_items.0.variation_attributes.0.value_name','180 × 200 см')->json();
+        $this->assertSame([$a->id,$b->id],array_column($p['offer_items'][0]['bundle_components'],'product_id'));
+        $this->assertSame([], $p['offer_items'][1]['variation_attributes']);
+        $this->assertNotContains($kit->id,array_column($p['items'],'product_id'));
+        $delivery=$this->postJson('/api/v1/shipping/quote',['prepared_offer_id'=>$offer->id,'directory_external_id'=>'house','warehouse_id'=>$w->id])->assertOk()->json('prepared_offer');
+        $this->assertSame($p['offer_items'],$delivery['offer_items']);
+        $this->assertSame($p['pricing_signature'],$delivery['pricing_signature']);
+    }
+
     public function test_pickup_and_two_offer_contexts_do_not_mix(): void
     {
         [$offer,$a,$b,$w,$token]=$this->fixture();

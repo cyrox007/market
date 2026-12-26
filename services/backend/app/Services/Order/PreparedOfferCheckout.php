@@ -144,7 +144,8 @@ class PreparedOfferCheckout
             array_push($priced,...$linePrices);
             $public[]=['id'=>(int)$row->id,'product_id'=>(int)$sku->id,'sku'=>$sku->sku,'name'=>$sku->name,
                 'quantity'=>$quantity,'unit_price'=>$unit/100,'total'=>$total,
-                'image'=>$sku->thumbnail_url??$sku->main_image_url??null, 'colors'=>app(ProductColors::class)->rows($sku), 'bundle_components'=>$composition['components']??[]];
+                'image'=>$sku->thumbnail_url??$sku->main_image_url??null, 'colors'=>app(ProductColors::class)->rows($sku),
+                'variation_attributes'=>$sku->getVariationAttributesForApi(), 'bundle_components'=>$composition['components']??[]];
         }
         $identity=app(CheckoutPriceIdentity::class); $subtotal=$identity->subtotal($priced);
         if ($physical->count()>self::MAX_ROWS || (int)round($subtotal*100)>self::MAX_TOTAL_CENTS) {

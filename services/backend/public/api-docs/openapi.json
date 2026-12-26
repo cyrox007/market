@@ -10676,7 +10676,7 @@
         },
         "responses": {
           "200": {
-            "description": "Подготовка оформления. В ответ включается pricing_signature для подтверждения актуального расчёта, colors выбранного SKU; для комплектов priced_components[].colors. items[] остаётся массивом физических SKU и количеств. При prepared_offer_id: mode=prepared_offer_checkout, offer_id, items (физические SKU только для отображения), offer_items (позиции менеджера с quantity, unit_price, total, colors, bundle_components), subtotal и pricing_signature.",
+            "description": "Подготовка оформления. В ответ включается pricing_signature для подтверждения актуального расчёта, colors выбранного SKU; для комплектов priced_components[].colors. items[] остаётся массивом физических SKU и количеств. При prepared_offer_id: mode=prepared_offer_checkout, offer_id, items (физические SKU только для отображения), offer_items (позиции менеджера с sku, name, quantity, unit_price, total, colors, variation_attributes выбранного SKU в формате SelectedVariationItem и bundle_components), subtotal и pricing_signature.",
             "content": {
               "application/json": {
                 "example": {
