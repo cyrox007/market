@@ -1,0 +1,47 @@
+name: Mobile native feasibility
+
+on:
+  pull_request:
+    paths:
+      - 'prototypes/mobile-market/**'
+      - '.github/workflows/mobile-native-feasibility.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'prototypes/mobile-market/**'
+      - '.github/workflows/mobile-native-feasibility.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-contract-and-bundles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: prototypes/mobile-market
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_OFFLINE: '1'
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: prototypes/mobile-market/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run typecheck
+      - name: Verify installed stable SDK compatibility
+        run: |
+          node -e "const actual=require('./package.json').dependencies; const expected=require('expo/bundledNativeModules.json'); for(const name of ['react','react-native']) { if(actual[name]!==expected[name] || require(name+'/package.json').version!==expected[name]) throw Error(name+' version mismatch'); }"
+          npm exec -- expo install --check
+      - name: Export Android and iOS JavaScript bundles (not native binaries)
+        run: |
+          npm run bundle:android
+          npm run bundle:ios
+          test -s dist/android/metadata.json
+          test -s dist/ios/metadata.json
