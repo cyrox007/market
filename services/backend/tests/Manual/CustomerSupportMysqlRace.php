@@ -188,7 +188,13 @@ if (! $f02Only) {
         && $curated->trainingSample()->count() === 0 && \App\Models\SupportClassifierState::find(1)?->version === $legacyVersion,
         'F03 frozen group and no change to legacy classifier/routing');
     // An independent writer with the form's old cursor overlaps a manager reply.
+    check(DB::table('jobs')->count() === 0, 'F03 existing fixture queue empty before new context');
     $contextRow = app(Conversations::class)->start($shadowBuyer->id,'unused','Синтетическое продолжение',(string)Str::uuid())->fresh();
+    check(DB::table('jobs')->count() === 1, 'F03 new context owns one optional pending observation');
+    drainShadowQueue();
+    check(DB::table('jobs')->count() === 0
+        && \App\Models\SupportBehaviorObservation::whereKey($contextRow->id)->sole()->message_id === $contextRow->last_customer_id,
+        'F03 new context observation processed before independent HTTP fixture');
     $context = $contextRow->last_customer_id;
     $barrier = tempnam(sys_get_temp_dir(), 'customer-race-'); $worker = null;
     try {
