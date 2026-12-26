@@ -1,16 +1,19 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
+import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { api, type SupportMessages, type SupportMessage } from '../../lib/api';
 import Support from './page';
 
-vi.mock('../../hooks/useAuth', () => ({ useAuth: () => ({ user: null }) }));
+const auth = vi.hoisted(() => ({ user: null as null | { id: number; name: string } }));
+vi.mock('../../hooks/useAuth', () => ({ useAuth: () => ({ user: auth.user }) }));
 vi.mock('../../hooks/usePageSeo', () => ({ usePageSeo: vi.fn() }));
-vi.mock('../../lib/api', () => ({ api: { support: { session: vi.fn(), list: vi.fn(), start: vi.fn(), send: vi.fn(), messages: vi.fn(), read: vi.fn(), poll: vi.fn() } } }));
+vi.mock('../../lib/api', () => ({ api: { orders: { listCompact: vi.fn() }, support: { session: vi.fn(), list: vi.fn(), start: vi.fn(), send: vi.fn(), messages: vi.fn(), read: vi.fn(), poll: vi.fn() } } }));
 const conversation = { id: '12', state: 'new' as const, unread: false, updated_at: '2026-12-24T11:00:00Z' };
 const message = { id: '21', author: 'customer' as const, body: 'Где заказ?', created_at: '2026-12-24T11:00:00Z' };
 beforeEach(() => {
   vi.resetAllMocks();
+  auth.user = null;
   vi.mocked(api.support.session).mockResolvedValue({ csrf: 'synthetic', authenticated: false, challenge: { id: 'challenge', question: 'Сколько будет 2 + 3?' } });
   vi.mocked(api.support.list).mockResolvedValue({ data: [], next_before: null });
   vi.mocked(api.support.start).mockResolvedValue({ conversation });
@@ -193,4 +196,86 @@ it('drains delayed pages after closure, resumes a cancelled page on visibility c
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 1100)); });
     expect(api.support.poll).toHaveBeenCalledTimes(4);
   } finally { hidden.mockRestore(); }
+});
+
+it('starts a new topic instead of selecting the latest conversation or trusting an order from URL', async () => {
+  twoConversations();
+  render(<MemoryRouter initialEntries={['/support?topic=quality-return&order=999']}><Support /></MemoryRouter>);
+  expect(await screen.findByText('Возврат товара надлежащего качества')).toBeVisible();
+  expect(screen.getByLabelText('Сообщение')).toHaveValue('');
+  expect(api.support.messages).not.toHaveBeenCalled();
+  expect(api.orders.listCompact).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText('Выбрать из моих заказов')).not.toBeInTheDocument();
+  expect(api.support.start).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Синтетическое обращение' } });
+  fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Гость' } });
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'guest@example.test' } });
+  fireEvent.change(screen.getByLabelText('Сколько будет 2 + 3?'), { target: { value: '5' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+  await waitFor(() => expect(api.support.start).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(api.support.start).mock.calls[0][1].body).toBe('Тема: Возврат товара надлежащего качества\n\nСинтетическое обращение');
+  expect(api.support.send).not.toHaveBeenCalled();
+});
+
+it('explicit conversation takes precedence over a service topic, unknown topic has no effect', async () => {
+  twoConversations();
+  const view = render(<MemoryRouter initialEntries={['/support?conversation=12&topic=warranty']}><Support /></MemoryRouter>);
+  expect(await screen.findByText('Текст 12')).toBeVisible();
+  expect(screen.queryByLabelText('Тема обращения')).not.toBeInTheDocument();
+  view.unmount();
+  render(<MemoryRouter initialEntries={['/support?topic=arbitrary&order=999']}><Support /></MemoryRouter>);
+  expect(await screen.findByText('Текст 12')).toBeVisible();
+  expect(screen.queryByLabelText('Тема обращения')).not.toBeInTheDocument();
+  expect(api.orders.listCompact).not.toHaveBeenCalled();
+});
+
+it('offers only the authenticated compact order list and adds the chosen number to a normal message', async () => {
+  auth.user = { id: 7, name: 'Тестовый покупатель' };
+  vi.mocked(api.support.session).mockResolvedValue({ csrf: 'synthetic', authenticated: true, challenge: null });
+  vi.mocked(api.orders.listCompact).mockResolvedValue({ data: [
+    { id: 71, number: 'OWN-71' }, { id: 72, number: 'OWN-72' },
+  ] as Awaited<ReturnType<typeof api.orders.listCompact>>['data'], meta: { current_page: 1, last_page: 1, per_page: 10, total: 2 }, links: { first: '', last: '', prev: null, next: null } });
+  render(<SWRConfig value={{ provider: () => new Map() }}><MemoryRouter initialEntries={['/support?topic=warranty&order=999']}><Support /></MemoryRouter></SWRConfig>);
+  const select = await screen.findByLabelText('Выбрать из моих заказов');
+  expect(select).toHaveValue('');
+  expect(screen.getByRole('option', { name: '№OWN-71' })).toBeVisible();
+  expect(screen.queryByRole('option', { name: /999/ })).not.toBeInTheDocument();
+  expect(api.orders.listCompact).toHaveBeenCalledWith({ page: 1, per_page: 10 });
+  fireEvent.change(select, { target: { value: '71' } });
+  expect(screen.getByText('Выбран заказ №OWN-71', { exact: false })).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Синтетический вопрос' } });
+  expect(api.support.start).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+  await waitFor(() => expect(api.support.start).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(api.support.start).mock.calls[0][1]).toEqual(expect.objectContaining({ body: 'Тема: Гарантийное обращение\nЗаказ №OWN-71\n\nСинтетический вопрос' }));
+  expect(api.support.send).not.toHaveBeenCalled();
+});
+
+it('does not require an order selection when the authenticated order list is unavailable', async () => {
+  auth.user = { id: 8, name: 'Покупатель' };
+  vi.mocked(api.support.session).mockResolvedValue({ csrf: 'synthetic', authenticated: true, challenge: null });
+  vi.mocked(api.orders.listCompact).mockRejectedValue(new Error('offline'));
+  render(<SWRConfig value={{ provider: () => new Map() }}><MemoryRouter initialEntries={['/support?topic=damaged-item']}><Support /></MemoryRouter></SWRConfig>);
+  expect(await screen.findByText('Не удалось загрузить заказы.', { exact: false })).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Синтетическое описание' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+  await waitFor(() => expect(api.support.start).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(api.support.start).mock.calls[0][1].body).toBe('Тема: Получен повреждённый товар\n\nСинтетическое описание');
+});
+
+it('changes a service topic on the same route without sending or retaining the previous request text', async () => {
+  function TopicHost() {
+    const navigate = useNavigate();
+    return <><button onClick={() => navigate('/support?topic=missing-parts')}>Другая тема</button><Support /></>;
+  }
+  twoConversations();
+  render(<MemoryRouter initialEntries={['/support?topic=warranty']}><TopicHost /></MemoryRouter>);
+  expect(await screen.findByText('Гарантийное обращение')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Старый синтетический текст' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Другая тема' }));
+  expect(await screen.findByText('Недокомплект заказа')).toBeVisible();
+  expect(screen.getByLabelText('Сообщение')).toHaveValue('');
+  expect(api.support.start).not.toHaveBeenCalled();
+  expect(api.support.send).not.toHaveBeenCalled();
+  expect(api.support.messages).not.toHaveBeenCalled();
 });
