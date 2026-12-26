@@ -186,4 +186,28 @@ final class StaffWebPushTest extends TestCase
         self::assertSame(0,StaffPushSubscription::count());
     }
 
+    public function test_historical_staff_core_rollback_reapply_includes_current_push_schema(): void
+    {
+        $user=$this->recipient();
+        $migration=require database_path('migrations/2026_12_21_130000_create_staff_notification_core.php');
+        $leases=require database_path('migrations/2026_12_21_130200_add_staff_notification_delivery_leases.php');
+        $activation=require database_path('migrations/2026_12_22_130100_add_staff_mail_activation_to_events.php');
+        $watermarks=require database_path('migrations/2026_12_22_130200_add_staff_subscription_watermarks.php');
+        $reasons=require database_path('migrations/2026_12_22_150000_add_staff_notification_diagnostic_reasons.php');
+        $push=require database_path('migrations/2026_12_27_020000_add_staff_web_push.php');
+        $push->down(); $reasons->down(); $watermarks->down(); $activation->down(); $leases->down(); $migration->down();
+        $migration->up(); $leases->up();
+        $id=DB::table('staff_notification_events')->insertGetId(['event_key'=>'legacy:staff-push','type'=>'order.created','payload'=>'{}','available_at'=>now()]);
+        $activation->up(); $watermarks->up(); $reasons->up(); $push->up();
+        self::assertTrue(\Illuminate\Support\Facades\Schema::hasColumn('staff_notification_events','web_push_activation_id'));
+        self::assertTrue(\Illuminate\Support\Facades\Schema::hasColumn('staff_notification_deliveries','recipient_key'));
+        self::assertNull(DB::table('staff_notification_events')->where('id',$id)->value('web_push_activation_id'));
+        self::assertNotNull($user->fresh());
+        $this->device($user,'staff-restored');
+        app(StaffNotificationSubscriptions::class)->setChannelEnabled($user,NewOrderEvent::CODE,'web_push',true,false);
+        $event=$this->event();
+        self::assertNotNull($event->fresh()->processed_at);
+        self::assertSame(1,StaffNotificationDelivery::where('channel','web_push')->count());
+    }
+
 }

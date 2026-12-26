@@ -226,6 +226,8 @@ try {
     $activation = require database_path('migrations/2026_12_22_130100_add_staff_mail_activation_to_events.php');
     $watermarks = require database_path('migrations/2026_12_22_130200_add_staff_subscription_watermarks.php');
     $reasons = require database_path('migrations/2026_12_22_150000_add_staff_notification_diagnostic_reasons.php');
+    $push = require database_path('migrations/2026_12_27_020000_add_staff_web_push.php');
+    $push->down();
     $reasons->down();
     $watermarks->down();
     $activation->down();
@@ -247,11 +249,16 @@ try {
     $activation->up();
     $watermarks->up();
     $reasons->up();
+    $push->up();
     $legacy = StaffNotificationEvent::find($legacyId);
     $check(\Illuminate\Support\Facades\Schema::hasColumn('staff_notification_events', 'mail_activation_id')
         && $legacy !== null && $legacy->mail_activation_id === null
         && $legacy->event_key === 'test.created:legacy-'.$subject && $legacy->payload === ['id' => 135],
         'N04-R01: миграция заполненной схемы сохраняет событие с NULL эпохой');
+    $check(\Illuminate\Support\Facades\Schema::hasColumn('staff_notification_events', 'web_push_activation_id')
+        && \Illuminate\Support\Facades\Schema::hasColumn('staff_notification_deliveries', 'recipient_key')
+        && $legacy->getRawOriginal('web_push_activation_id') === null,
+        'N07: restored staff Push schema preserves legacy NULL epoch');
     $check($legacy->reason_code === null && $legacy->reason_at === null,
         'N06: прежняя запись сохраняется без выдуманной диагностической причины');
     $legacyPreference = \App\Models\StaffNotificationPreference::query()->findOrFail($legacyPreferenceId);
