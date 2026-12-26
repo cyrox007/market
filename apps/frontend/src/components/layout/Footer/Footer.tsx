@@ -6,6 +6,7 @@ import { Clock, Mail, Phone, Users } from 'lucide-react';
 import { VkIcon, WhatsAppIcon } from '../../ui/icons/brands';
 import { organizationRequisites } from '../../../data/organizationRequisites';
 import { FOOTER_COLUMNS } from './lib/links';
+import { PwaControls } from '../../pwa/PwaControls';
 import { SupportLauncher } from '../../support/SupportLauncher';
 
 /**
@@ -66,6 +67,7 @@ export default function Footer() {
           </div>
         </div>
 
+        <PwaControls />
         <div className="h-px w-full bg-ink-inverse/[0.24]" />
 
         <div className="break-words text-14 font-semibold leading-snug text-ink-inverse/[0.68]">

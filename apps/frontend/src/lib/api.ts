@@ -1,3 +1,4 @@
+import { PWA_NETWORK_UNAVAILABLE } from './pwa-client';
 import type { DimensionKey } from './catalog-query';
 import { checkoutIdempotencyKey } from './checkout-idempotency';
 import { guestOrderHeaders, saveGuestOrderToken } from './guest-order-access';
@@ -71,8 +72,10 @@ async function request<T>(
   const offer = privateOffer === undefined && typeof window !== 'undefined'
     ? new URLSearchParams(window.location.search).get('offer')
     : privateOffer;
-  const response = await fetch(url, {
+  let response: Response;
+  try { response = await fetch(url, {
     ...options,
+    ...(__MARKET_PWA_ENABLED__ ? { cache: 'no-store' as const } : {}),
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
@@ -80,7 +83,12 @@ async function request<T>(
       ...options?.headers,
     },
     credentials: 'include', // Для поддержки Sanctum cookie-based auth
-  });
+  }); } catch (error) {
+    if (__MARKET_PWA_ENABLED__ && typeof window !== 'undefined' && error instanceof TypeError && !options?.signal?.aborted) {
+      window.dispatchEvent(new Event(PWA_NETWORK_UNAVAILABLE));
+    }
+    throw error;
+  }
   const responseHeaders = { get: (name: string) => response.headers?.get?.(name) ?? null };
 
   if (!response.ok) {
