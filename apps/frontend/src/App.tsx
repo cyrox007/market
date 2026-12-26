@@ -11,7 +11,6 @@ import { createSwrConfig } from './lib/swr-config';
 import { ssrToSwrFallback } from './utils/ssr-to-swr';
 import { subscribeToRevalidate, revalidateCache } from './lib/revalidate-cache';
 import type { SSRContext } from './types/ssr';
-import FirstVisitRegionModal from './components/FirstVisitRegionModal';
 import { CartToastProvider } from './contexts/CartToastContext';
 import { CartPanelProvider } from './contexts/CartPanelContext';
 
@@ -51,7 +50,6 @@ function App({ ssrContext, Router, routerProps = {} }: AppProps = {}) {
                       <Suspense fallback={<PageContentFallback />}>
                         <AppRoutes />
                       </Suspense>
-                      <FirstVisitRegionModal />
                     </CartToastProvider>
                   </CartPanelProvider>
                 </RegionProvider>

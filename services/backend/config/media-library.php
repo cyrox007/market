@@ -44,7 +44,7 @@ return [
     /*
      * The fully qualified class name of the media observer.
      */
-    'media_observer' => Spatie\MediaLibrary\MediaCollections\Models\Observers\MediaObserver::class,
+    'media_observer' => App\Observers\SiteDocumentMediaObserver::class,
 
     /*
      * When enabled, media collections will be serialised using the default
@@ -92,6 +92,7 @@ return [
      * Here you can specify which path generator should be used for the given class.
      */
     'custom_path_generators' => [
+        App\Models\Page\SiteDocument::class => App\Services\Documents\DocumentMediaPathGenerator::class,
         // Model::class => PathGenerator::class
         // or
         // 'model_morph_alias' => PathGenerator::class

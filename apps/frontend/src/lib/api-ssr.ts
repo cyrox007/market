@@ -131,7 +131,10 @@ export function createSSRApi(req: IncomingMessage, onRequest?: () => void) {
 
   return {
     storefront: { summary: () => fetchAPI<StorefrontSummary>('/storefront/bootstrap?summary=1') },
-    documents: { get: () => fetchAPI<DocumentsPageResponse>('/documents') },
+    documents: {
+      get: () => fetchAPI<DocumentsPageResponse>('/documents'),
+      revision: (id: number) => fetchAPI<{ document: { id: number } }>(`/documents/${id}/revision`),
+    },
     contact: {
       get: () => fetchAPI<{ contact: ContactInfo }>('/contact'),
     },

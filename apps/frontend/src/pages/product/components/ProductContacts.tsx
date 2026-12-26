@@ -11,28 +11,29 @@ const SOCIAL: Record<SocialKind, { label: string; Icon: typeof VkIcon }> = {
 
 /** Серый блок под вкладками (Figma 919:75784; < 980 — друг под другом, 919:76331, 919:76839) */
 export default function ProductContacts({ contacts }: { contacts: Contacts }) {
-  const { phone, phoneHours, store, social } = contacts;
+  const { phone, phoneHref, phoneHours, store, social } = contacts;
+  if (!phone && !store && !social.length) return null;
   return (
     <section
       aria-label="Контакты"
       className="mb-6 flex items-start justify-between gap-6 rounded-[8px] bg-surface-grey px-6 py-5 max-md:flex-col max-vsm:p-4"
     >
-      <Column title="Остались вопросы? Звоните нам:">
+      {phone && phoneHref && <Column title="Остались вопросы? Звоните нам:">
         <Item icon={phoneIcon} sub={phoneHours}>
           <a
-            href={`tel:${phone.replace(/[^\d+]/g, '')}`}
+            href={phoneHref}
             className="transition-colors hover:text-brand-green"
           >
             {phone}
           </a>
         </Item>
-      </Column>
-      <Column title="Посещайте наши магазины">
+      </Column>}
+      {store && <Column title="Посещайте наши магазины">
         <Item icon={mapPinIcon} sub={store.hours}>
           {store.address}
         </Item>
-      </Column>
-      <Column title="Присоединяйтесь к нам в соц. сетях">
+      </Column>}
+      {social.length>0 && <Column title="Присоединяйтесь к нам в соц. сетях">
         <div className="flex gap-2">
           {social.map(({ kind, url }) => {
             const { label, Icon } = SOCIAL[kind];
@@ -50,7 +51,7 @@ export default function ProductContacts({ contacts }: { contacts: Contacts }) {
             );
           })}
         </div>
-      </Column>
+      </Column>}
     </section>
   );
 }

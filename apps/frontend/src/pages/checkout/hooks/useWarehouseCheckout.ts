@@ -10,6 +10,8 @@ import {
   type PaymentMethod,
   type PickupOption,
   type ProductDetail,
+  type PreparedOfferQuote,
+  type PreparedOfferItem,
   type ProductColorRow,
   type WarehouseQuote,
   type User,
@@ -24,11 +26,14 @@ import { checkoutContactErrors, normalizeCheckoutPhone } from '../contactValidat
 export const selectable = (method?: PaymentMethod) =>
   !!method && method.is_active !== false && !method.is_coming_soon && method.selectable !== false;
 type Prepared = {
+  mode?: 'prepared_offer_checkout';
+  offer_id?: number;
   colors?: ProductColorRow[];
   items: Array<{ product_id: number; quantity: number }>;
   subtotal: number;
   unit_price?: number;
   priced_components?: BundlePricedComponent[];
+  offer_items?: PreparedOfferItem[];
   pricing_signature?: string;
 };
 const contactFrom = (user: User | null | undefined, phone: string, email: string): CheckoutContact => {
@@ -69,18 +74,22 @@ export function useWarehouseCheckout() {
   const bundleId = Number(search.get('bundle_id'));
   const primarySkuId = Number(search.get('primary_sku_id'));
   const quantity = Number(search.get('quantity') || 1);
-  const isBundle = Number.isSafeInteger(bundleId) && bundleId > 0;
-  const direct = isBundle || (Number.isSafeInteger(product) && product > 0);
-  const directKey = `${product}:${bundleId}:${primarySkuId}:${quantity}:${offerContext || ''}:${regionId ?? ''}`;
+  const isPreparedOffer = search.get('prepared') === '1';
+  const preparedOfferId = Number(offerContext);
+  const isBundle = !isPreparedOffer && Number.isSafeInteger(bundleId) && bundleId > 0;
+  const direct = isPreparedOffer || isBundle || (Number.isSafeInteger(product) && product > 0);
+  const directKey = `${isPreparedOffer}:${product}:${bundleId}:${primarySkuId}:${quantity}:${offerContext || ''}:${regionId ?? ''}`;
   const [preparation, setPreparation] = useState<{ key: string; data: Prepared } | null>(null);
   const prepared = preparation?.key === directKey ? preparation.data : null;
   const setPrepared = (data: Prepared) => setPreparation({ key: directKey, data });
-  const prepare = useCallback(
+  const prepare = useCallback<() => Promise<Prepared>>(
     () =>
-      isBundle
+      isPreparedOffer
+        ? (Number.isSafeInteger(preparedOfferId) && preparedOfferId > 0 ? api.orders.prepareOffer(preparedOfferId, regionId) : Promise.reject(new Error('Invalid prepared offer')))
+        : isBundle
         ? api.orders.prepareBundle(bundleId, primarySkuId, quantity, regionId, offerContext)
         : api.orders.prepare(product, quantity, regionId, offerContext),
-    [isBundle, bundleId, primarySkuId, product, quantity, regionId, offerContext],
+    [isPreparedOffer, preparedOfferId, isBundle, bundleId, primarySkuId, product, quantity, regionId, offerContext],
   );
   const [directProduct, setDirectProduct] = useState<ProductDetail | null>(null);
   const items = useMemo(
@@ -103,7 +112,8 @@ export function useWarehouseCheckout() {
   const [points, setPoints] = useState<{ key: string; data: PickupOption[] | null } | null>(null);
   const [pickupAttempt, setPickupAttempt] = useState(0);
   const pickupFrom = locality?.externalId || building || null;
-  const pickupKey = JSON.stringify([pickupFrom, itemsKey, pickupAttempt]);
+  const preparedPickupMode = isPreparedOffer ? mode : null;
+  const pickupKey = JSON.stringify([pickupFrom, itemsKey, pickupAttempt, isPreparedOffer ? directKey : null, isPreparedOffer ? prepared?.pricing_signature : null, preparedPickupMode]);
   const pickupResult = points?.key === pickupKey ? points : null;
   const pickup = pickupResult?.data ?? [];
   const pickupLoading = !!pickupFrom && items.length > 0 && !pickupResult;
@@ -157,6 +167,7 @@ export function useWarehouseCheckout() {
     building,
     direct,
     direct ? directKey : null,
+    isPreparedOffer ? prepared?.pricing_signature : null,
     regionId,
     itemsKey,
     cartCompositionKey,
@@ -188,7 +199,7 @@ export function useWarehouseCheckout() {
   useEffect(() => {
     if (basePriceKey !== null) setAcceptedPrice(previous => previous ?? basePriceKey);
   }, [basePriceKey]);
-  const priceReady = !!effectivePriceKey && !calculating && !busy && !refreshFailed
+  const priceReady = !!effectivePriceKey && (!isPreparedOffer || !!effectiveSignature) && !calculating && !busy && !refreshFailed
     && (mode === 'delivery' ? !!selected : !!pickupPoint);
   const needsReview = forcedReview || (acceptedPrice !== null && effectivePriceKey !== null && acceptedPrice !== effectivePriceKey);
   function confirmNewPrice() {
@@ -228,15 +239,18 @@ export function useWarehouseCheckout() {
     runSessionTask(prepare)
       .then((response) => {
         if (active) {
+          if (isPreparedOffer && (!('offer_id' in response) || response.offer_id !== preparedOfferId || !response.pricing_signature || !('offer_items' in response))) {
+            setPreparation(null);setError('Предложение недоступно.');return;
+          }
           setPreparation({ key: directKey, data: response });
           setError('');
         }
       })
       .catch(() => {
-        if (active) setError('Товар или состав комплекта недоступен или изменился.');
+        if (active) setError(isPreparedOffer ? 'Персональное предложение недоступно. Обратитесь к менеджеру.' : 'Товар или состав комплекта недоступен или изменился.');
       });
     // Метаданные нужны только для строки в деталях, цены берём из подготовки/расчёта.
-    if (api.products?.get)
+    if (!isPreparedOffer && api.products?.get)
       api.products
         .get(String(isBundle ? primarySkuId || bundleId : product))
         .then((response) => {
@@ -246,14 +260,28 @@ export function useWarehouseCheckout() {
     return () => {
       active = false;
     };
-  }, [direct, directKey, prepare, isBundle, bundleId, primarySkuId, product]);
+  }, [direct, directKey, prepare, isPreparedOffer, isBundle, bundleId, primarySkuId, product]);
   useEffect(() => {
     let active = true;
     setPoint('');
-    if (items.length && pickupFrom)
-      runSessionRead(() => api.shipping.pickupOptions(items, pickupFrom))
+    if (items.length && pickupFrom && (!isPreparedOffer || preparedPickupMode === 'pickup'))
+      runSessionRead(() => isPreparedOffer ? api.shipping.pickupPreparedOffer(preparedOfferId, pickupFrom) : api.shipping.pickupOptions(items, pickupFrom))
         .then((response) => {
-          if (active) setPoints({ key: pickupKey, data: response.pickup });
+          if (active) {
+            if (isPreparedOffer) {
+              const latest = 'prepared_offer' in response ? response.prepared_offer as PreparedOfferQuote : null;
+              if (!latest || latest.offer_id !== preparedOfferId || !latest.pricing_signature) { setPoints({key:pickupKey,data:null}); return; }
+              if (latest.pricing_signature !== prepared?.pricing_signature) {
+                setForcedReview(true);
+                if (++reconcileAttempts.current>2) {setRefreshFailed(true);setPoints({key:pickupKey,data:null});setError('Предложение изменяется. Повторите расчёт.');return;}
+                setPreparation({key:directKey,data:latest});
+                setCalculation(null);
+                return;
+              }
+            }
+            if (isPreparedOffer) {reconcileAttempts.current=0;setRefreshFailed(false);}
+            setPoints({ key: pickupKey, data: response.pickup });
+          }
         })
         .catch(() => {
           if (active) setPoints({ key: pickupKey, data: null });
@@ -261,7 +289,7 @@ export function useWarehouseCheckout() {
     return () => {
       active = false;
     };
-  }, [pickupKey, pickupFrom, items]);
+  }, [pickupKey, pickupFrom, items, isPreparedOffer, preparedOfferId, directKey, prepared?.pricing_signature, preparedPickupMode]);
   useEffect(() => {
     if (mode !== 'delivery' || (!building && !addressId) || !items.length) {
       setCalculatingKey(null);
@@ -274,7 +302,7 @@ export function useWarehouseCheckout() {
     const quoteRequest = {
         ...destination,
         region_id: regionId,
-        ...(direct ? { items } : {}),
+        ...(isPreparedOffer ? { prepared_offer_id: preparedOfferId } : direct ? { items } : {}),
         ...(isBundle ? { bundle_id: bundleId, primary_sku_id: primarySkuId, bundle_quantity: quantity } : {}),
         warehouse_id: warehouse,
         requires_assembly: assembly,
@@ -310,6 +338,18 @@ export function useWarehouseCheckout() {
       .then(async (response) => {
         if (active) {
           if (!direct && !matchesCartQuote(cart, response)) { await reconcileCart(); return; }
+          if (isPreparedOffer) {
+            const latest=response.prepared_offer;
+            if (!latest || latest.offer_id !== preparedOfferId || !latest.pricing_signature || response.pricing_signature !== latest.pricing_signature) {
+              setRefreshFailed(true);setFailedQuoteKey(quoteKey);setError('Не удалось подтвердить состав предложения. Повторите расчёт.');return;
+            }
+            if (latest.pricing_signature !== prepared?.pricing_signature) {
+              setForcedReview(true);setCalculation(null);
+              if (++reconcileAttempts.current>2) {setRefreshFailed(true);setFailedQuoteKey(quoteKey);setError('Предложение изменяется. Повторите расчёт.');return;}
+              setPreparation({key:directKey,data:latest});
+              return;
+            }
+          }
           reconcileAttempts.current = 0;
           setRefreshFailed(false);
           setCalculation({ key: quoteKey, data: response });
@@ -350,6 +390,10 @@ export function useWarehouseCheckout() {
     destination,
     direct,
     isBundle,
+    isPreparedOffer,
+    preparedOfferId,
+    directKey,
+    prepared?.pricing_signature,
     bundleId,
     primarySkuId,
     quantity,
@@ -389,6 +433,7 @@ export function useWarehouseCheckout() {
     !refreshFailed &&
     !needsReview &&
     acceptedPrice !== null &&
+    (!isPreparedOffer || !!effectiveSignature) &&
     (direct || !cartError) &&
     !busy &&
     !calculating &&
@@ -423,7 +468,7 @@ export function useWarehouseCheckout() {
           ...(effectiveSignature ? { expected_pricing_signature: effectiveSignature, expected_fulfillment_cost: fulfillment ?? 0 } : {}),
           region_id: regionId,
           ...(comment.trim() ? { comment: comment.trim() } : {}),
-          ...(direct ? { items } : {}),
+          ...(isPreparedOffer ? { prepared_offer_id: preparedOfferId } : direct ? { items } : {}),
           ...(isBundle
             ? { bundle_id: bundleId, primary_sku_id: primarySkuId, bundle_quantity: quantity }
             : {}),
@@ -466,6 +511,7 @@ export function useWarehouseCheckout() {
         setQuoteRevision((revision) => revision + 1);
 
       } else {
+        if (isPreparedOffer && (p.status === 404 || (p.status === 422 && p.data?.errors?.offer_items))) {setPreparation(null);setCalculation(null);setPoint('');setRefreshFailed(true);}
         if (p.status === 503) {
           setCalculation(null);
           setFailedQuoteKey(quoteKey);
@@ -490,6 +536,7 @@ export function useWarehouseCheckout() {
     user,
     isLoading,
     direct,
+    isPreparedOffer,
     isBundle,
     prepared,
     directProduct,
@@ -507,7 +554,7 @@ export function useWarehouseCheckout() {
     pickupFrom,
     pickupLoading,
     pickupFailed,
-    retryPickup: () => setPickupAttempt((attempt) => attempt + 1),
+    retryPickup: () => {if(isPreparedOffer){reconcileAttempts.current=0;setRefreshFailed(false);}setPickupAttempt((attempt) => attempt + 1);},
     pickupPoint,
     point,
     setPoint,
