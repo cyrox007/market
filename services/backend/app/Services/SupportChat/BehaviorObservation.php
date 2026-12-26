@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
+use Symfony\Component\Process\PhpExecutableFinder;
+use Symfony\Component\Process\Process;
 
 /**
  * F02: наблюдение без влияния на существующее решение F01.
@@ -27,59 +29,92 @@ final class BehaviorObservation
 
     public const MAX_QUEUE_DEPTH = 100;
 
+    public const INGRESS_TIMEOUT_SECONDS = 2;
+
     private const LABELS = [
         'message_activity' => 'Повышенная частота сообщений',
         'repetition_activity' => 'Повторы сообщений',
         'conversation_activity' => 'Несколько недавних обращений',
     ];
 
-    /** Только после фиксации обычного обращения. Сбой этой необязательной части не откатывает принятый ответ. */
+    /** Register only a coarse optional envelope while committing the ordinary message. */
     public function afterCustomerMessage(int $conversationId, int $messageId, int $recent, int $repeats, bool $guest): void
     {
-        if (! config('support_chat.behavior_shadow_enabled', false)) {
+        if (! $this->ingressEnabled()) {
             return;
         }
+        $payload = [$conversationId, $messageId, $recent >= 4, $repeats >= 1, $guest, now()->timestamp + self::JOB_TTL_SECONDS];
         try {
-            DB::afterCommit(function () use ($conversationId, $messageId, $recent, $repeats, $guest): void {
-                try {
-                    // Только уже обслуживаемая асинхронная очередь; sync/deferred не заменяют worker.
-                    $connection = (string) config('queue_workers.connection', 'database');
-                    if (! in_array(config('queue.connections.'.$connection.'.driver'), ['database', 'redis'], true)
-                        || ! in_array('default', config('queue_workers.queues', []), true)) {
-                        return;
-                    }
-                    $store = (string) config('cache.default');
-                    if (! in_array(config('cache.stores.'.$store.'.driver'), ['database', 'redis'], true)) {
-                        return;
-                    }
-                    // Ограничиваем только необязательный ingress; обычные сообщения и доставки не ждут эту аренду.
-                    $admission = Cache::store($store)->lock('support_behavior_ingress_v1', 5);
-                    if (! $admission->get()) {
-                        return;
-                    }
-                    try {
-                        if ($this->queueBacklogged($connection)) {
-                            return;
-                        }
-                        // Пока один снимок уже ожидает, необязательный следующий можно пропустить.
-                        $lock = Cache::store($store)->lock(self::jobKey($conversationId), self::JOB_TTL_SECONDS);
-                        if (! $lock->get()) {
-                            return;
-                        }
-                        try {
-                            ObserveSupportBehavior::dispatch($conversationId, $messageId, $recent >= 4, $repeats >= 1, $guest,
-                                now()->timestamp + self::JOB_TTL_SECONDS, $store, $lock->owner())->onConnection($connection)->onQueue('default');
-                        } catch (\Throwable $failure) {
-                            $lock->release();
-                            throw $failure;
-                        }
-                    } finally {
-                        $admission->release();
-                    }
-                } catch (\Throwable $failure) {
-                    $this->reportFailure($failure);
+            DB::afterCommit(function () use ($payload): void {
+                if (app()->runningInConsole()) {
+                    $this->enqueue(...$payload);
+                    return;
                 }
+                // Laravel sends/flushed the response before application termination (FPM: fastcgi_finish_request).
+                // No optional cache lock, queue I/O or diagnostics in the customer's request transaction.
+                app()->terminating(fn () => $this->dispatchBounded($payload));
             });
+        } catch (\Throwable $failure) {
+            if (app()->runningInConsole()) { $this->reportFailure($failure); }
+        }
+    }
+
+    private function ingressEnabled(): bool
+    {
+        $connection = (string) config('queue_workers.connection', 'database');
+        $store = (string) config('cache.default');
+        return (bool) config('support_chat.behavior_shadow_enabled', false)
+            && in_array(config('queue.connections.'.$connection.'.driver'), ['database', 'redis'], true)
+            && in_array('default', (array) config('queue_workers.queues', []), true)
+            && in_array(config('cache.stores.'.$store.'.driver'), ['database', 'redis'], true);
+    }
+
+    /** The optional ingress child alone may touch queue/cache; enforce a wall-clock budget, not a DB lock hint. */
+    private function dispatchBounded(array $payload): void
+    {
+        $process = null;
+        try {
+            if (! $this->ingressEnabled() || now()->timestamp >= $payload[5] || ! function_exists('proc_open')) { return; }
+            // Unsupported HTTP SAPIs without a response finish primitive skip optional work.
+            if (PHP_SAPI !== 'cli-server' && ! function_exists('fastcgi_finish_request') && ! function_exists('litespeed_finish_request')) { return; }
+            $candidate = (new PhpExecutableFinder())->find(false);
+            $binary = $candidate ? realpath($candidate) : false;
+            // PHP-FPM's PHP_BINARY can be the FPM daemon; accept only the standard CLI executable.
+            if (! $binary || ! is_executable($binary) || ! preg_match('/^php(?:[0-9]+(?:\.[0-9]+)*)?(?:\.exe)?$/iD', basename($binary))) { return; }
+            $process = new Process([$binary, base_path('artisan'), 'support-chat:enqueue-behavior-shadow', '--no-interaction'],
+                base_path(), null, json_encode($payload, JSON_THROW_ON_ERROR), self::INGRESS_TIMEOUT_SECONDS);
+            $process->disableOutput();
+            $process->run(); // Symfony enforces the deadline and kills/reaps the fixed command on timeout.
+        } catch (\Throwable) {
+            // No sync fallback, retry or potentially blocking parent log. The child logs its typed storage failure.
+        } finally {
+            try { if ($process?->isRunning()) { $process->stop(0); } } catch (\Throwable) { /* Optional, never break termination. */ }
+        }
+    }
+
+    /** Called by the dedicated CLI ingress and console fixtures; observation is still the existing queue worker. */
+    public function enqueue(int $conversationId, int $messageId, bool $activity, bool $repetition, bool $guest, int $expiresAt): void
+    {
+        if (! $this->ingressEnabled() || $expiresAt <= now()->timestamp || $expiresAt > now()->timestamp + self::JOB_TTL_SECONDS) { return; }
+        try {
+            $connection = (string) config('queue_workers.connection', 'database');
+            $store = (string) config('cache.default');
+            $admission = Cache::store($store)->lock('support_behavior_ingress_v1', 5);
+            if (! $admission->get()) { return; }
+            try {
+                if ($this->queueBacklogged($connection)) { return; }
+                $lock = Cache::store($store)->lock(self::jobKey($conversationId), self::JOB_TTL_SECONDS);
+                if (! $lock->get()) { return; }
+                try {
+                    ObserveSupportBehavior::dispatch($conversationId, $messageId, $activity, $repetition, $guest,
+                        $expiresAt, $store, $lock->owner())->onConnection($connection)->onQueue('default');
+                } catch (\Throwable $failure) {
+                    $lock->release();
+                    throw $failure;
+                }
+            } finally {
+                $admission->release();
+            }
         } catch (\Throwable $failure) {
             $this->reportFailure($failure);
         }
