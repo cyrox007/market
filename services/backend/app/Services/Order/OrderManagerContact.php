@@ -16,13 +16,13 @@ class OrderManagerContact
         $phone = $this->phone($store?->phone);
         $phoneSource = $phone ? 'regional_store' : null;
         if (! $phone) {
-            $phone = collect($global?->phones ?? [])->map(fn ($v) => $this->phone(is_array($v) ? ($v['phone'] ?? null) : $v))->first(fn ($v) => $v !== null);
+            $phone = $this->phone($global?->contactForPurpose('phones','orders') ?? $global?->primaryContact('phones'));
             $phoneSource = $phone ? 'global' : null;
         }
         $email = $this->email($store?->email);
         $emailSource = $email ? 'regional_store' : null;
         if (! $email) {
-            $email = collect($global?->emails ?? [])->map(fn ($v) => $this->email(is_array($v) ? ($v['email'] ?? null) : $v))->first(fn ($v) => $v !== null);
+            $email = $this->email($global?->contactForPurpose('emails','orders') ?? $global?->primaryContact('emails'));
             $emailSource = $email ? 'global' : null;
         }
         $actions = [];

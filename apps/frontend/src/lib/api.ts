@@ -271,9 +271,9 @@ export const api = {
         body: JSON.stringify({ latitude, longitude }),
         signal,
       }),
-    get: (id: string) =>
+    get: (id: string, signal?: AbortSignal) =>
       fetchAPI<{ data: CustomerLocality; shippingLocation: ShippingLocation | null }>(
-        `/localities/${encodeURIComponent(id)}`,
+        `/localities/${encodeURIComponent(id)}`, signal ? { signal } : undefined,
       ),
   },
   shipping: {
@@ -289,6 +289,10 @@ export const api = {
       fetchAPI<{ pickup: PickupOption[] }>('/shipping/pickup-options', {
         method: 'POST',
         body: JSON.stringify({ items, directory_external_id: directoryExternalId }),
+      }),
+    pickupPreparedOffer: (prepared_offer_id: number, directoryExternalId: string) =>
+      fetchAPI<{ pickup: PickupOption[]; prepared_offer: PreparedOfferQuote }>('/shipping/pickup-options', {
+        method: 'POST', body: JSON.stringify({ prepared_offer_id, directory_external_id: directoryExternalId }),
       }),
   },
   cart: {
@@ -339,6 +343,7 @@ export const api = {
     count: () => fetchAPI<{ count: number }>('/cart/count'),
   },
   orders: {
+    prepareOffer: (prepared_offer_id: number, region_id?: number) => fetchAPI<PreparedOfferQuote>('/orders/one-click', { method: 'POST', body: JSON.stringify({ prepared_offer_id, region_id }) }),
     prepare: (product_id: number, quantity: number, region_id?: number, privateOffer?: string | null) => fetchAPI<{ items: Array<{ product_id: number; quantity: number }>; subtotal: number; unit_price?: number; pricing_signature?: string; colors?: ProductColorRow[] }>('/orders/one-click', { method: 'POST', body: JSON.stringify({ product_id, quantity, region_id }) }, privateOffer),
     prepareBundle: (bundle_id: number, primary_sku_id: number, quantity: number, region_id?: number, privateOffer?: string | null) => fetchAPI<{
       items: Array<{ product_id: number; quantity: number }>;
@@ -645,6 +650,9 @@ export const api = {
   },
   documents: {
     get: () => fetchAPI<DocumentsPageResponse>('/documents'),
+    revision: (id: number) => fetchAPI<{ document: LegalDocumentRevision }>(`/documents/${id}/revision`),
+    conformity: (productId: number) => fetchAPI<{ documents: PublicDocumentFile[] }>(`/documents/products/${productId}/conformity`),
+
     fileUrl: (id: number, mode: 'view' | 'download') =>
       `${API_BASE_URL.replace(/\/$/, '')}/documents/${id}/${mode}`,
   },
@@ -1162,18 +1170,43 @@ export interface Article {
 }
 
 /** `GET /contact` — настройки «Контакты» из админки; поля, которые не заполнены, — пустые массивы и null */
+export interface PublicOrganization {
+  full_name: string | null;
+  short_name: string | null;
+  inn: string | null;
+  kpp: string | null;
+  ogrn: string | null;
+  okpo: string | null;
+  legal_address: string | null;
+  factual_address: string | null;
+  postal_address: string | null;
+  director: string | null;
+}
+
 export interface ContactInfo {
+  organization?: PublicOrganization;
+  primary_phone?: string | null;
+  primary_phone_e164?: string | null;
+  primary_email?: string | null;
+  phones_configured?: boolean;
+  emails_configured?: boolean;
+  working_hours_configured?: boolean;
   home_meta_title?: string | null;
   company_name: string | null;
   address: string | null;
-  phones: { phone?: string | null }[];
-  emails: { email?: string | null }[];
+  phones: { phone?: string | null; label?: string | null; purpose?: string | null; is_primary?: boolean }[];
+  emails: { email?: string | null; label?: string | null; purpose?: string | null; is_primary?: boolean }[];
   social_networks: { name?: string | null; url?: string | null }[];
   map_embed: string | null;
   working_hours: { day?: string | null; hours?: string | null }[];
 }
 
 export interface Store {
+  email?: string | null;
+  opening_hours?: { day: number; is_closed: boolean; intervals: { opens: string; closes: string }[] }[] | null;
+  timezone?: string | null;
+  has_own_stock?: boolean;
+  pickup_enabled?: boolean;
   id: number;
   name: string;
   slug: string;
@@ -1284,6 +1317,30 @@ export interface Advantage {
   priority?: number;
 }
 
+export interface PublicDocumentFile {
+  id: number;
+  name: string;
+  format: string;
+  size_bytes: number;
+  can_preview: boolean;
+  has_file?: boolean;
+  has_body?: boolean;
+  revision?: number | null;
+  published_at?: string | null;
+  archived_at?: string | null;
+  legacy?: boolean;
+  kind?: string;
+  registration_number?: string | null;
+  registry_url?: string | null;
+  valid_from?: string | null;
+  valid_until?: string | null;
+}
+
+export interface LegalDocumentRevision extends PublicDocumentFile {
+  body: string;
+  content_sha256: string;
+}
+
 export interface DocumentsPageResponse {
   page: {
     hero_title: string;
@@ -1302,13 +1359,8 @@ export interface DocumentsPageResponse {
     title: string;
     icon: string;
     color: string;
-    files: Array<{
-      id: number;
-      name: string;
-      format: string;
-      size_bytes: number;
-      can_preview: boolean;
-    }>;
+    files: PublicDocumentFile[];
+    archived_files?: PublicDocumentFile[];
   }>;
 }
 
@@ -1533,7 +1585,9 @@ export interface WarehouseOption {
   };
 }
 export interface BundlePricedComponent { colors?: ProductColorRow[]; product_id: number; name: string; sku: string; quantity: number; unit_price: number; total: number; price_allocations?: Array<{ quantity: number; unit_price: number }> }
-export interface WarehouseQuote { available: boolean; subtotal: number; selected: WarehouseOption | null; options: WarehouseOption[]; reason_code?: 'address_point_unknown' | null; priced_components?: BundlePricedComponent[]; pricing_signature?: string; cart_composition_signature?: string; priced_cart_items?: Array<{ id: number; product_id?: number; private_offer_id?: number | null; quantity: number; price: number; total: number }> }
+export interface PreparedOfferItem { id: number; product_id: number; sku: string; name: string; image?: string | null; quantity: number; unit_price: number; total: number; colors?: ProductColorRow[]; variation_attributes?: SelectedVariationItem[]; bundle_components: Array<{ name: string; product_id: number; quantity_per_bundle: number }> }
+export interface PreparedOfferQuote { mode: 'prepared_offer_checkout'; offer_id: number; items: Array<{ product_id: number; quantity: number }>; offer_items: PreparedOfferItem[]; subtotal: number; pricing_signature: string }
+export interface WarehouseQuote { prepared_offer?: PreparedOfferQuote; available: boolean; subtotal: number; selected: WarehouseOption | null; options: WarehouseOption[]; reason_code?: 'address_point_unknown' | null; priced_components?: BundlePricedComponent[]; pricing_signature?: string; cart_composition_signature?: string; priced_cart_items?: Array<{ id: number; product_id?: number; private_offer_id?: number | null; quantity: number; price: number; total: number }> }
 
 export interface OrderItem {
   id: number;

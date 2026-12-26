@@ -127,6 +127,9 @@ jobs:
           vendor/bin/phpunit tests/Feature/Pricing/CheckoutPriceConfirmationTest.php
           php artisan migrate:fresh --force
           vendor/bin/phpunit tests/Manual/CheckoutPriceRaceMysqlTest.php
+          php artisan migrate:fresh --force
+          vendor/bin/phpunit tests/Manual/PreparedOfferRaceMysqlTest.php
+          vendor/bin/phpunit tests/Feature/Pricing/PreparedOfferCheckoutTest.php
           vendor/bin/phpunit tests/Feature/Admin/PrivatePriceLinkFormTest.php
       - name: Upload aggregate MySQL evidence
         if: always()
@@ -154,6 +157,21 @@ jobs:
           vendor/bin/phpunit tests/Feature/Services/CustomerOrderFactsTest.php
           vendor/bin/phpunit tests/Feature/Services/CustomerDeliveryTest.php
           vendor/bin/phpunit tests/Feature/Services/CustomerOrderMailCutoverTest.php
+          php artisan migrate:fresh --force
+          php tests/Manual/LegalSettingsMysqlMigration.php
+          set -o pipefail
+          php tests/Manual/DocumentRevisionMysqlRace.php | tee /tmp/legal-document-revision-race.log
+          grep -Fxq LEGAL_DOCUMENT_RACE_REPLACEMENT_ROLLBACK_PASS /tmp/legal-document-revision-race.log
+          grep -Fxq LEGAL_DOCUMENT_REVISION_MYSQL_RACE_PASS /tmp/legal-document-revision-race.log
+          php artisan migrate:fresh --force
+          vendor/bin/phpunit tests/Feature/Admin/OrganizationSettingsTest.php
+          vendor/bin/phpunit tests/Feature/Admin/ContactSettingsPageTest.php
+          vendor/bin/phpunit tests/Feature/Api/ContactControllerTest.php
+          vendor/bin/phpunit tests/Feature/Api/OrderItemDisplayAndContactTest.php
+          vendor/bin/phpunit tests/Feature/DocumentRevisionsTest.php
+          vendor/bin/phpunit tests/Feature/DocumentsPageTest.php
+          vendor/bin/phpunit tests/Feature/Api/ProductDocumentsApiTest.php
+          vendor/bin/phpunit tests/Feature/Admin/ProductDocumentsFormTest.php
           vendor/bin/phpunit tests/Feature/Api/CustomerNotificationTest.php
           vendor/bin/phpunit tests/Feature/Api/SupportChatTest.php
           vendor/bin/phpunit tests/Feature/Admin/SupportConversationTest.php

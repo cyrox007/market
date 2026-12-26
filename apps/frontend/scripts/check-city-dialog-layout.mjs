@@ -80,7 +80,10 @@ try {
                 page.setDefaultTimeout(12000);
                 const errors = [];
                 page.on('pageerror',error=>errors.push(error.message));
+                await context.addInitScript(() => localStorage.setItem('customer_locality_initial_attempt','1'));
                 await page.goto(fixture);
+                assert.equal(await page.getByRole('dialog',{name:'Выберите город доставки'}).count(),0,'Первый визит не блокирует интерфейс');
+                await page.getByRole('button',{name:'Выбрать город'}).click();
                 const dialog = page.getByRole('dialog',{name:'Выберите город доставки'});
                 const search = dialog.getByRole('textbox',{name:'Населённый пункт'});
                 await dialog.waitFor();
@@ -101,6 +104,7 @@ try {
                     };
                 });
                 const initial = await snapshot();
+                await dialog.getByRole('button',{name:'Определить моё местоположение'}).click();
                 await dialog.getByText('Координаты получены. Ищем ближайшие населённые пункты…',{exact:true}).waitFor();
                 const pending = await snapshot();
                 directoryGate.release();

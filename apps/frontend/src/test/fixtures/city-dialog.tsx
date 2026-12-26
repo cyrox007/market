@@ -13,7 +13,7 @@ export function Harness() {
         <h1>Товар</h1>
         <button type="button" onClick={() => setManualOpen(true)}>Выбрать город</button>
       </main>
-      <FirstVisitRegionModal />
+      <FirstVisitRegionModal pathname="/" paused={manualOpen} onChoose={() => setManualOpen(true)} />
       <LocationModal isOpen={manualOpen} onClose={() => setManualOpen(false)} />
     </RegionProvider>
   );
