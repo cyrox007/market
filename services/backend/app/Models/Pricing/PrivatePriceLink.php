@@ -8,7 +8,7 @@ class PrivatePriceLink extends Model
 {
     protected $guarded = ['id'];
     protected $hidden = ['token_hash', 'token_ciphertext'];
-    protected $casts = ['token_ciphertext' => 'encrypted', 'price' => 'decimal:2', 'is_active' => 'boolean', 'starts_at' => 'datetime', 'expires_at' => 'datetime'];
+    protected $casts = ['token_ciphertext' => 'encrypted', 'price' => 'decimal:2', 'is_active' => 'boolean', 'is_prepared' => 'boolean', 'starts_at' => 'datetime', 'expires_at' => 'datetime'];
 
     public function shareUrl(): ?string
     {
@@ -18,6 +18,11 @@ class PrivatePriceLink extends Model
     public function product(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
         return $this->belongsTo(\App\Models\Product\Product::class);
+    }
+
+    public function items(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(PrivatePriceLinkItem::class)->orderBy('position')->orderBy('id');
     }
 
     public function activeNow(): bool

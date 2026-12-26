@@ -18,8 +18,7 @@ export default function WarehouseCheckout() {
       >
         <Link to="/">Главная</Link>
         <ChevronRight aria-hidden="true" className="size-4" />
-        <CartLink>Корзина</CartLink>
-        <ChevronRight aria-hidden="true" className="size-4" />
+        {!checkout.isPreparedOffer && <><CartLink>Корзина</CartLink><ChevronRight aria-hidden="true" className="size-4" /></>}
         <span aria-current="page" className="text-ink-secondary">
           Оформление заказа
         </span>
@@ -31,6 +30,7 @@ export default function WarehouseCheckout() {
       >
         {checkout.user ? 'Оформление заказа' : 'Оформление без регистрации'}
       </h1>
+      {checkout.isPreparedOffer && <p className="mb-6 rounded-card bg-surface-grey p-4 text-14 text-ink-secondary">Персональное предложение менеджера. Состав и цены зафиксированы предложением; обычная корзина не изменяется. Доставка и услуги рассчитываются отдельно.</p>}
       {checkout.error && (
         <p role="alert" className="mb-6 rounded-btn bg-brand-red/10 p-4 text-14 text-brand-red">
           {checkout.error}
@@ -43,8 +43,7 @@ export default function WarehouseCheckout() {
             'Загружаем товары для оформления…'
           ) : (
             <>
-              Нет товаров для оформления.{' '}
-              <CartLink className="underline">Перейти в корзину</CartLink>
+              {checkout.isPreparedOffer ? 'Предложение недоступно. Обратитесь к менеджеру.' : <>Нет товаров для оформления.{' '}<CartLink className="underline">Перейти в корзину</CartLink></>}
             </>
           )}
         </p>

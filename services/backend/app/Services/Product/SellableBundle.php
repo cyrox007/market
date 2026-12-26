@@ -146,13 +146,13 @@ class SellableBundle
     }
 
     /** @return array{bundle_id:int,primary_sku_id:int,bundle_quantity:int,items:array,components:array} */
-    public function composition(int $bundleId, ?int $primarySkuId, int $quantity = 1): array
+    public function composition(int $bundleId, ?int $primarySkuId, int $quantity = 1, bool $lockWhenTransaction = true): array
     {
         if ($quantity < 1 || $quantity > 1000) {
             throw ValidationException::withMessages(['quantity' => 'Количество комплекта должно быть от 1 до 1000.']);
         }
         $root = Product::query()->active()->whereNull('parent_product_id')
-            ->when(DB::transactionLevel() > 0, fn ($q) => $q->lockForUpdate())
+            ->when($lockWhenTransaction && DB::transactionLevel() > 0, fn ($q) => $q->lockForUpdate())
             ->findOrFail($bundleId);
         if (! $root->is_sellable_bundle) {
             throw ValidationException::withMessages(['bundle_id' => 'Этот товар не продаётся комплектом.']);
@@ -161,18 +161,18 @@ class SellableBundle
         if ($variable) {
             $offer = $primarySkuId ? Product::query()->active()
                 ->where('parent_product_id', $root->id)
-                ->when(DB::transactionLevel() > 0, fn ($q) => $q->lockForUpdate())
+                ->when($lockWhenTransaction && DB::transactionLevel() > 0, fn ($q) => $q->lockForUpdate())
                 ->find($primarySkuId) : null;
             if (! $offer) {
                 throw ValidationException::withMessages(['primary_sku_id' => 'Выберите торговое предложение комплекта.']);
             }
             $groups = $root->sellableBundleGroups()
-                ->when(DB::transactionLevel() > 0, fn ($q) => $q->lockForUpdate())->get();
+                ->when($lockWhenTransaction && DB::transactionLevel() > 0, fn ($q) => $q->lockForUpdate())->get();
             if ($groups->isEmpty() || $groups->count() > 29) {
                 throw ValidationException::withMessages(['bundle_id' => 'Для комплекта не настроены группы составляющих.']);
             }
             $parts = $offer->sellableBundleComponents()->with('parentProduct')
-                ->when(DB::transactionLevel() > 0, fn ($q) => $q->lockForUpdate())->get();
+                ->when($lockWhenTransaction && DB::transactionLevel() > 0, fn ($q) => $q->lockForUpdate())->get();
             if ($parts->count() !== $groups->count()) {
                 throw ValidationException::withMessages(['primary_sku_id' => 'Состав этого торгового предложения не заполнен.']);
             }
@@ -204,7 +204,7 @@ class SellableBundle
         $components = [];
         $this->appendComponent($items, $components, $root, 1, $quantity, (int) $root->id, 'primary');
         $parts = $root->sellableBundleComponents()->with('parentProduct')
-            ->when(DB::transactionLevel() > 0, fn ($q) => $q->lockForUpdate())->get();
+            ->when($lockWhenTransaction && DB::transactionLevel() > 0, fn ($q) => $q->lockForUpdate())->get();
         if ($parts->isEmpty() || $parts->count() > 29) {
             throw ValidationException::withMessages(['bundle_id' => 'Не задан корректный состав комплекта.']);
         }
