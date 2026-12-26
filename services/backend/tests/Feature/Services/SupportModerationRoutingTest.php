@@ -117,6 +117,31 @@ class SupportModerationRoutingTest extends TestCase
         $this->assertSame(3,$this->event(SupportNewEvent::CODE,$row)->count());
     }
 
+    public function test_quarantine_and_training_share_one_decision_second_across_boundary(): void
+    {
+        $this->isolate();
+        config(['support_chat.quarantine_days' => 7]);
+        $actor = $this->actor(true);
+        $row = app(Conversations::class)->start(null, 'clock-fixture', 'Синтетическое обращение', (string) Str::uuid());
+        $decision = now()->startOfSecond();
+        $this->travelTo($decision);
+        // Force a real DB write callback to cross the second boundary before routing.
+        SupportTrainingSample::saved(function () use ($decision): void {
+            $this->travelTo($decision->copy()->addSecond());
+        });
+        $classifier = app(SpamClassifier::class);
+        $classifier->label($row->id, $actor, true);
+        $this->assertEquals($decision, $row->fresh()->spam_at);
+        $this->assertEquals($row->fresh()->spam_at, $row->trainingSample()->firstOrFail()->trained_at);
+        $this->travelTo($decision->copy()->addDays(7)->subSecond());
+        $this->assertSame(0, $classifier->purge());
+        $this->assertSame(1, $row->messages()->count());
+        $this->travelTo($decision->copy()->addDays(7));
+        $this->assertSame(1, $classifier->purge());
+        $this->assertSame(0, $row->messages()->count());
+        $this->assertSame(0, $classifier->purge());
+    }
+
     public function test_quarantine_is_human_confirmed_guest_claim_restore_and_closed_preserved(): void
     {
         $this->isolate(); $moderator=$this->actor(true); $buyer=User::factory()->create();
