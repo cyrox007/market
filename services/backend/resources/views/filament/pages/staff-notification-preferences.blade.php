@@ -48,6 +48,21 @@
             Сохранение…
         </div>
 
+        @if ($staffPushAvailable)
+            <x-filament::section heading="Push на этом устройстве">
+                <div wire:ignore data-staff-push data-url="{{ route('admin.staff-push.status', absolute: false) }}"
+                     data-resolve="{{ route('admin.staff-push.resolve', absolute: false) }}" class="space-y-3">
+                    <p class="text-sm text-gray-600 dark:text-gray-400">Отдельное разрешение браузера для админки. Выберите нужные события ниже.</p>
+                    <p data-push-status role="status" aria-live="polite" class="text-sm">Проверка…</p>
+                    <div class="flex flex-wrap gap-2">
+                        <x-filament::button type="button" data-push-action="subscribe" disabled>Подключить устройство</x-filament::button>
+                        <x-filament::button type="button" data-push-action="revoke" color="gray" disabled>Отключить устройство</x-filament::button>
+                        <x-filament::button type="button" data-push-action="all" color="gray" disabled>Отключить все устройства</x-filament::button>
+                    </div>
+                </div>
+            </x-filament::section>
+        @endif
+
         <fieldset wire:loading.attr="disabled" class="min-w-0 space-y-3" aria-label="Персональные подписки">
             @forelse ($categories as $category => $events)
                 <x-filament::section :heading="$category">

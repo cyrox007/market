@@ -55,7 +55,6 @@ it('saves only one pending intent through SWR while preserving all unrelated ser
   fireEvent.click(screen.getByRole('checkbox', { name: 'Статус заказа на email' }));
   await waitFor(() => expect(api.auth.updateNotificationSettings).toHaveBeenCalledTimes(1));
   expect(api.auth.updateNotificationSettings).toHaveBeenCalledWith({
-    ...settings,
     email_promotions: true,
   });
   await act(async () =>
@@ -86,7 +85,6 @@ it('rolls back a failed preference with real SWR and retries only that intent', 
   expect(email).toBeChecked();
   expect(api.auth.updateNotificationSettings).toHaveBeenCalledTimes(2);
   expect(api.auth.updateNotificationSettings).toHaveBeenLastCalledWith({
-    ...settings,
     email_promotions: true,
   });
 });
@@ -100,7 +98,7 @@ it('saves email order notifications without changing marketing or legacy channel
   expect(screen.getByRole('checkbox', { name: 'Статус заказа на email' })).not.toBeChecked();
   expect(screen.getByRole('checkbox', { name: 'Акции и скидки на email' })).not.toBeChecked();
   expect(api.auth.updateNotificationSettings).toHaveBeenCalledExactlyOnceWith({
-    ...settings, email_order_notifications: false,
+    email_order_notifications: false,
   });
 });
 it('shows loading and failed reads without inventing unchecked preferences, then retries', async () => {

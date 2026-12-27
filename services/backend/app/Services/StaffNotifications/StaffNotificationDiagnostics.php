@@ -96,7 +96,7 @@ final class StaffNotificationDiagnostics
         elseif ($state !== 'all') { $query->where('diagnostic_state', $state); }
         return $query->orderByDesc('id')->paginate($this->pageSize($perPage), page: $this->page($page))->through(function ($row): array {
             // Только закрытый перечень кодов причин; никогда тело, заголовок, адрес, токен, хэш получателя или ключ аренды.
-            $reason = in_array($row->reason, ['recipient_changed', 'not_applicable', 'prepare_database_error', 'prepare_error', 'transport_not_started', 'transport_outcome_unknown', 'expired_started_lease', 'attempt_limit', 'telegram_forbidden', 'telegram_rejected', 'telegram_retry_limit'], true) ? $row->reason : null;
+            $reason = in_array($row->reason, ['recipient_changed', 'not_applicable', 'prepare_database_error', 'prepare_error', 'transport_not_started', 'transport_outcome_unknown', 'expired_started_lease', 'attempt_limit', 'telegram_forbidden', 'telegram_rejected', 'telegram_retry_limit', 'push_subscription_expired', 'push_rejected'], true) ? $row->reason : null;
             return ['id' => (int) $row->id, 'event_id' => (int) $row->event_id, 'type' => $this->safeCode($row->type),
                 'channel' => $this->safeCode($row->channel, 40), 'status' => $this->safeCode($row->diagnostic_state), 'attempts' => (int) $row->attempts,
                 'mandatory' => (bool) $row->mandatory, 'reason' => $reason, 'created_at' => $row->created_at, 'available_at' => $row->available_at,

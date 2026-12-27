@@ -2,6 +2,8 @@
 
 Статус: изолированное исследование осуществимости, не мобильный релиз и не включение нового способа авторизации. База аудита develop `c287402cb67dc23859290ea0ed6a9318a3296a1a`. Продакшн, пользовательские данные, реальные токены, внешние push-провайдеры и магазины приложений не использовались.
 
+**Решение владельца от 27.12.2026:** нативный клиент Market развивается только для Android (#283 → #280 → #300). На iOS/iPadOS основной мобильный клиент — существующая [PWA](pwa-safe-offline.md) (#282), Web Push — независимый добровольный канал #281 после проверки на поддерживаемых целевых устройствах. Отдельная нативная iOS разработка, публикация в App Store и нативный iOS Push не входят в текущий план. Общий серверный API, очереди и границы доступа сохраняются.
+
 ## Фактический контракт API
 
 | Сценарий | Результат аудита | Следствие |
@@ -16,22 +18,22 @@
 
 ## Стек и границы
 
-Выбор: React Native + Expo (стабильный совместимый SDK, CNG), TypeScript, минимальный нативный экран. Expo 58.1.5, React Native 0.88.2, React 19.3.0; версии точно закреплены в `prototypes/mobile-market/package.json` и lockfile. Отдельный пакет вне workspace не меняет версии React/Vite действующей витрины. Общие бизнес-правила остаются на сервере; переносим дизайн-токены и типы после проверки, а не web-компоненты DOM. PWA и будущий нативный клиент независимы. Нет EAS-регистрации, автообновления через внешнего провайдера, регистрации реального устройства, OS push permission, production domain association, нового server API или хранения токенов.
+Выбор: React Native + Expo (стабильный совместимый SDK, CNG), TypeScript, минимальный нативный экран. Expo 58.1.5, React Native 0.88.2, React 19.3.0; версии точно закреплены в `prototypes/mobile-market/package.json` и lockfile. Отдельный пакет вне workspace не меняет версии React/Vite действующей витрины. Общие бизнес-правила остаются на сервере; переносим дизайн-токены и типы после проверки, а не web-компоненты DOM. PWA и будущий нативный Android-клиент независимы. Нет EAS-регистрации, автообновления через внешнего провайдера, регистрации реального устройства, OS push permission, production domain association, нового server API или хранения токенов.
 
-Прототип запускает два синтетических аккаунта, показывает свой заказ и счётчик уведомлений, обрабатывает типизированные test-only deep links, демонстрирует выход и локальный opt-in/отзыв фиктивной регистрации. Данные и handle живут только в памяти; запросы реализованы локальным fixture API, без сетевого транспорта. Проверки включают смену пользователя, поздние ответы, отзыв согласия, недопустимые ссылки и чужой заказ. Ссылки не содержат сессию, персональные данные или параметры подтверждения; настоящий App Links/Universal Links потребует отдельной настройки и проверки домена и подписанного приложения. Проект не заявляет защищённый нативный вход только на основании mock.
+Прототип запускает два синтетических аккаунта, показывает свой заказ и счётчик уведомлений, обрабатывает типизированные test-only deep links, демонстрирует выход и локальный opt-in/отзыв фиктивной регистрации. Данные и handle живут только в памяти; запросы реализованы локальным fixture API, без сетевого транспорта. Проверки включают смену пользователя, поздние ответы, отзыв согласия, недопустимые ссылки и чужой заказ. Ссылки не содержат сессию, персональные данные или параметры подтверждения; настоящие Android App Links потребуют отдельной настройки и проверки домена и подписанного Android-приложения. PWA использует действующий HTTPS-путь. Проект не заявляет защищённый нативный вход только на основании mock.
 
 ## Следующий этап #280
 
 1. Явно согласовать и реализовать защищённый нативный жизненный цикл существующей учётной записи: выдача ограниченной сессии, проверка, ротация/истечение, отзыв/выход, отказ без нарушения web guard; защищённое системное хранилище только после принятия контракта, никакого копирования web cookie.
 2. Первый пилот: вход, профиль/настройки, собственные заказы (список и карточка), центр уведомлений и индикатор, переходы по типизированным ссылкам; гостевой сценарий остаётся на web. Выход, смена аккаунта и отзыв устройства не должны сохранять старые данные.
 3. Реестр устройств/согласия, безопасная привязка и отзыв, idempotency/retry, общий событийный контур #275/#279. Не дублировать бизнес-логику и не включать маркетинг автоматически.
-4. Реальные Android/iOS сборки, тестовые устройства и test-only доставка после согласования инфраструктуры и владельцем. Отдельный журнал фактических испытаний, не смешивать bundle, native compile, установку и доставку.
+4. Реальные Android-сборки, тестовые устройства и test-only доставка после согласования инфраструктуры и владельцем. iOS PWA и добровольный Web Push принимаются отдельно в #282/#281. Отдельный журнал фактических испытаний, не смешивать bundle, native compile, установку и доставку.
 
-Оценка первого пилота после принятия архитектуры: 12–20 инженерных дней: жизненный цикл auth 3–5; UI и маршруты 3–4; устройство/согласие/интеграция доставки 3–5; регрессия, CI и физические испытания 3–6. Внешнее согласование, доступы, регистрация и модерация магазинов не включены. #280 зависит также от #279; публичный релиз #300 — отдельный этап после принятия #296. Каталог, корзина, оформление/оплата и полноценное мобильное приложение не входят в #283.
+Прежняя предварительная оценка первого пилота для первоначального двухплатформенного объёма (уточнить для Android-only, не считать новым обязательством): 12–20 инженерных дней: жизненный цикл auth 3–5; UI и маршруты 3–4; устройство/согласие/интеграция доставки 3–5; регрессия, CI и физические испытания 3–6. Внешнее согласование, доступы, регистрация и модерация магазинов не включены. #280 зависит также от #279; публичный нативный Android-релиз #300 — отдельный этап после приёмки технического пилота #280 и B2B #296. Каталог, корзина, оформление/оплата и полноценное мобильное приложение не входят в #283.
 
 ## Проверки и выпуск
 
-Локальные команды (Node как в `package.json`): `npm ci`, `npm test`, `npm run typecheck`, `npm run bundle:android`, `npm run bundle:ios` в `prototypes/mobile-market`. JavaScript/Hermes export не равен APK/AAB или сборке Xcode. На текущем Linux-процессе проверено отсутствие Android SDK/Gradle/adb/emulator/KVM и полного JDK (есть только Java 21 JRE), нет Xcode/macOS; физический телефон и рабочий Windows-ПК владельца не используются. Локально не следует имитировать APK. Реальная установка, OS permissions, работа на реальном Android/iOS и реальная доставка push — отдельные, пока неподтверждённые проверки.
+Локальная проверка сохранённого прототипа (Node как в `package.json`): `npm ci`, `npm test`, `npm run typecheck`, `npm run bundle:android` в `prototypes/mobile-market`. Команда `npm run bundle:ios` остаётся исторической проверкой ранее подготовленного двухплатформенного прототипа, а не новым требованием к нативному iOS-клиенту. JavaScript/Hermes export не равен APK/AAB или сборке Xcode.
 
 ### Воспроизводимая Android CNG/компиляция синтетического APK
 
@@ -56,29 +58,6 @@ bash scripts/android-proof.sh
 
 `assembleRelease` здесь означает **синтетический release-variant с embedded Hermes**, а не релиз магазина: используется только стандартная debug подпись из Expo-шаблона, ARM64 ABI. APK проверяется `aapt`, `apksigner`, сравнением SHA256 сертификата с локальным debug keystore, наличием реальных dex/native libs и embedded Hermes bytecode; дополнительно проверяются отсутствие INTERNET/POST_NOTIFICATIONS в результирующем APK и test package/scheme. Лишь после успешной проверки сохраняются `dist/native-proof/market-native-synthetic-arm64.apk` и `proof.json` с SHA256/размерами и exact Git SHA/tree. CI artifact хранится 3 дня; не включаются keystore, учётные данные или generated проект. `MARKET_NATIVE_ANDROID_APK_PASS` означает реальную компиляцию и проверку архива, **не установку, физический тест, реальный push или публичную сборку**. Ошибка инструментария/компиляции блокирует CI, а не заменяется export/заглушкой. Не выполнять `assembleDebug` как доказательство автономного бинарника: debug variant может рассчитывать на Metro.
 
-### Оставшиеся проверки iOS и физического устройства
-
-Нативный iOS compile требует macOS/Xcode/CocoaPods, отсутствующих в текущем облачном Linux. Обычная iOS JS bundle проверка сохранена. На отдельно согласованном macOS без магазинных подписей — CNG + симуляторный compile:
-
-```bash
-# Отдельный чистый checkout, каталог prototypes/mobile-market на macOS:
-npm ci
-EXPO_NO_TELEMETRY=1 CI=1 npm exec -- expo prebuild --platform ios --no-install
-(cd ios && pod install)
-(cd ios && xcodebuild -workspace MarketPrototype.xcworkspace -scheme MarketPrototype -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build)
-```
-
-Эти iOS команды не исполнялись, отсутствие поддерживаемой среды не выдаётся за PASS. ARM64 APK compile не доказывает запуск интерфейса на Android; установка и сценарии тестового входа A/B, выхода, внешнего test-only deep link, недоступного заказа и fake opt-in/revoke должны быть отдельно проведены на согласованном устройстве/симуляторе; фактическая регистрация устройства в push/provider и доставка не допускаются до принятого auth/consent контракта #280/#279 и разрешения владельца. #283 остаётся открытой до подтверждения реально требуемых испытаний. Ни Metro, ни симуляторная сборка не заменяют эти доказательства.
-
-Перед фактической публикацией нужно проверить актуальные SDK/target API, подписи и права владельца, App Links/Universal Links, политику приватности/удаление аккаунта и данные в карточке приложения, тестовый аккаунт для проверки. Google Play требует target API по актуальному графику, Apple — сборку актуальными SDK/Xcode. Требования изменяются; следующий этап обязан сверить их повторно. Никаких соглашений, подписей или отправки сборок в магазины на этом шаге.
-
-## Первичные источники
-
-- [Expo SDK](https://docs.expo.dev/versions/latest/), [локальная нативная разработка](https://docs.expo.dev/guides/local-app-development/), [deep linking](https://docs.expo.dev/linking/into-your-app/), [сборка для распространения](https://docs.expo.dev/deploy/build-project/).
-- [React Native: окружение](https://reactnative.dev/docs/set-up-your-environment).
-- [Google Play: target API](https://support.google.com/googleplay/android-developer/answer/11926878?hl=en-US), [удаление аккаунта](https://support.google.com/googleplay/android-developer/answer/13327111?hl=en).
-- [Apple: обязательные SDK](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a/), [App Review](https://developer.apple.com/app-store/review/guidelines/), [удаление аккаунта](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion/).
-
 ### Android: отдельная проверка запуска на эмуляторе
 
 Для проверки фактического запуска изолированного прототипа используется отдельный стандартный Linux runner GitHub Actions с аппаратным KVM и AOSP Android 16/API36 x86_64, без физического телефона владельца. Существующая ARM64 сборка не повторяется: из неизменных Expo/RN package/lock и CNG собирается только `x86_64` release-variant с embedded Hermes и синтетической debug-подписью. Перед установкой проверяются ABI/ELF, DEX, версия HBC99, подпись, SDK, пакет, test-only scheme и отсутствие INTERNET/POST_NOTIFICATIONS. Никаких production API, аккаунтов или реальных push.
@@ -86,3 +65,38 @@ EXPO_NO_TELEMETRY=1 CI=1 npm exec -- expo prebuild --platform ios --no-install
 `mobile-native-android-runtime.yml` подтверждает KVM и устанавливает только официальные пакеты SDK с предварительно принятыми лицензиями runner; при недоступности оборудования/образа завершает проверку ошибкой. APK устанавливается на выделенное виртуальное устройство в авиарежиме; UI проверяется через штатный ADB, Android UI Automator, активную Activity, PID, настоящие скриншоты и XML. Проверяем начальный экран, тёплую и холодную ссылку, некорректную ссылку, тестовый вход A/B, собственный и недоступный заказ, выход и отсутствие данных предыдущего аккаунта. `runtime-proof.json` создаётся только после всех проверок. Скриншоты, XML, APK и SHA сохраняются как временный CI artifact. Эмулятор не подтверждает физическое устройство, реальный вход/доставку, подпись магазина или релиз.
 
 Источники: [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [Android KVM](https://developer.android.com/studio/run/emulator-acceleration), [SDK Platform release notes](https://developer.android.com/tools/releases/platforms), [ADB](https://developer.android.com/tools/adb), [проверка deep links](https://developer.android.com/training/app-links/create-deeplinks).
+
+### Фактические результаты Android на 27.12.2026
+
+| Этап | Доказательство | Граница |
+| --- | --- | --- |
+| Нативный ARM64 APK | [#342](https://github.com/cyrox007/market/pull/342), `a3015d135da65aa23a09450463cbc920f189595f`, CI 3/3, [сборка](https://github.com/cyrox007/market/actions/runs/52004869599). JDK17, SDK37.0, NDK27.1.12297006, Gradle9.4.1, Expo58.1.5/RN0.88.2; реальный APK 20 576 401 B SHA256 `f401335fbf4a06058b05d5f8cb5becc6fc9a26dfd6135e8c723d518c4e7eddd3` | Готов к ревью, не слит; синтетический release-variant с debug-подписью, не магазинный релиз и не установка |
+| Нативный x86_64 APK и запуск | [#347](https://github.com/cyrox007/market/pull/347), `81e1fa71bb059eeedb50bef09a45a5596fdd06f2`, CI 2/2, [оригинальный прогон](https://github.com/cyrox007/market/actions/runs/52067702138). APK 21 070 649 B SHA256 `62c51c6d56cac7d41a8357e1578dfeabc7ed52269e66769c277cde12786cebcb`, настоящий Android 16/API36 x86_64/KVM, 10/10 проверок UI: запуск, тёплая/холодная/невалидная ссылка, вход A/B, свои и недоступный заказ, смена аккаунта и выход; PNG/XML, PID и хеши | Готов к ревью, зависит от #342, не слит; данные локальной модели, не физический телефон, реальные аккаунты или push |
+
+Обе сборки используют неизменный lockfile и встроенный Hermes HBC99, проверяют подпись, пакет, схему, нативные библиотеки, отсутствие INTERNET/POST_NOTIFICATIONS. Артефакты GitHub Actions имеют ограниченный срок хранения; оригинальные журналы и точные SHA закреплены. Никаких изменений production API, внешних провайдеров, реального магазина или телефона владельца. Синтетическая регистрация — только модель, реальная пробная регистрация устройства для push и эксплуатационная проверка целевого Android-устройства остаются отдельными критериями #283/#280; не закрывать их автоматически по CI. Перед #280 согласовать нативный auth/consent и инфраструктуру доставки; зависимости #279 и #283 сохраняются.
+
+### Сохранённое историческое исследование iOS (не входит в новый план)
+
+Ранее запланированные CNG/Xcode compile-only команды и источники сохраняются для воспроизводимости прежней ветки, а не как очередная задача. На первоначальном Linux-стенде без Xcode команды iOS не выполнялись; впоследствии отдельный стандартный macOS arm64 runner их подтвердил:
+
+```bash
+# Исторический двухплатформенный план, отдельный чистый checkout:
+npm ci
+EXPO_NO_TELEMETRY=1 CI=1 npm exec -- expo prebuild --platform android --no-install
+(cd android && ./gradlew :app:assembleDebug --no-daemon --max-workers=2)
+# Исторический план для macOS:
+EXPO_NO_TELEMETRY=1 CI=1 npm exec -- expo prebuild --platform ios --no-install
+(cd ios && pod install)
+(cd ios && xcodebuild -workspace MarketPrototype.xcworkspace -scheme MarketPrototype -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build)
+```
+
+Фактические более поздние результаты отличались от первоначального Debug-плана: [#345](https://github.com/cyrox007/market/pull/345) `79843bb84776d9808cceb818c6ae009e54af1bac`, [CI](https://github.com/cyrox007/market/actions/runs/52062761631) подтвердили реальную arm64 iOS Simulator `.app`, Xcode26.4.1, embedded Hermes HBC99, не IPA/публикация. [#346](https://github.com/cyrox007/market/pull/346) `c50eadaec1701df97dbc88a96014f70936611767`, [CI](https://github.com/cyrox007/market/actions/runs/52064936488) подтвердили фактические установку, запуск, foreground PID и первый экран iOS Simulator; полноценная проверка ссылок остановилась на штатном системном подтверждении Open. #345/#346 сохранены как исторические доказательства, отложены, не сливать в рамках текущего Android-only плана. Ни физического iOS, ни IPA, ни реального push не подтверждено.
+
+Перед фактической публикацией Android нужно проверить актуальные SDK/target API, подписи и права владельца, Android App Links, политику приватности/удаление аккаунта и данные в карточке приложения, тестовый аккаунт для проверки. Google Play требует target API по актуальному графику. Требования изменяются; следующий этап обязан сверить их повторно. Никаких соглашений, подписей или отправки сборок в магазины на этом шаге. Для iOS требуется отдельная эксплуатационная приёмка существующей PWA #282 и добровольного Web Push #281 на поддерживаемых устройствах; отсутствие нативной сборки больше не является блокером текущего плана.
+
+## Первичные источники
+
+- [Expo SDK](https://docs.expo.dev/versions/latest/), [локальная нативная разработка](https://docs.expo.dev/guides/local-app-development/), [deep linking](https://docs.expo.dev/linking/into-your-app/), [сборка для распространения](https://docs.expo.dev/deploy/build-project/).
+- [React Native: окружение](https://reactnative.dev/docs/set-up-your-environment).
+- [Google Play: target API](https://support.google.com/googleplay/android-developer/answer/11926878?hl=en-US), [удаление аккаунта](https://support.google.com/googleplay/android-developer/answer/13327111?hl=en).
+- Исторические источники прежнего нативного iOS исследования: [Apple: обязательные SDK](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a/), [App Review](https://developer.apple.com/app-store/review/guidelines/), [удаление аккаунта](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion/).
