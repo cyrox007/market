@@ -48,6 +48,11 @@
         "in": "header",
         "name": "X-1C-Orders-Token",
         "description": "Заголовок X-1C-Orders-Token. Токен выдаётся через Filament → Интеграции → Доступ 1С к заказам (роль super_admin), хранится только SHA-256; права orders:read для заказов, products:read для товаров и orders:status:write для подтверждения выгрузки выбираются независимо; ранее выпущенные токены чтения сохраняют доступ к товарам после миграции, срок действия, возможный whitelist IP и отзыв. Отдельный резервный статический секрет в .env допустим при ONEC_ORDERS_READ_ENABLED=true. Не использовать административную сессию и ONEC_API_KEY."
+      },
+      "androidPilotBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Только краткоживущий scoped Android pilot token; обычная web session и другие Sanctum токены не принимаются."
       }
     },
     "schemas": {
@@ -4734,6 +4739,10 @@
     {
       "name": "OrderAccess",
       "description": "Заказы владельца и гостя по защищённому токену"
+    },
+    {
+      "name": "Android pilot",
+      "description": "Default-OFF технический пилот Android; не коммерческий запуск."
     }
   ],
   "paths": {
@@ -13990,6 +13999,742 @@
           },
           "403": {
             "description": "Недействительная подпись"
+          }
+        }
+      }
+    },
+    "/api/v1/native-pilot/login": {
+      "post": {
+        "operationId": "androidPilotLogin",
+        "summary": "Тестовый вход покупателя",
+        "tags": [
+          "Android pilot"
+        ],
+        "description": "Технический Android pilot, private/no-store, без web-cookie и нативного push.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "description": "Одноразово выдаваемый scoped access token, только в памяти"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "user": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "name",
+                        "email"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": "string",
+                          "format": "email"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "expires_at",
+                    "user"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован/истёк или отозван токен"
+          },
+          "403": {
+            "description": "Вход выключен или требуется HTTPS"
+          },
+          "404": {
+            "description": "Пилот выключен или объект недоступен"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты или числа сессий"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "email",
+                  "password"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/native-pilot/me": {
+      "get": {
+        "operationId": "androidPilotMe",
+        "summary": "Текущий покупатель",
+        "tags": [
+          "Android pilot"
+        ],
+        "description": "Технический Android pilot, private/no-store, без web-cookie и нативного push.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "name",
+                        "email"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": "string",
+                          "format": "email"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "user"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован/истёк или отозван токен"
+          },
+          "403": {
+            "description": "Вход выключен или требуется HTTPS"
+          },
+          "404": {
+            "description": "Пилот выключен или объект недоступен"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты или числа сессий"
+          }
+        },
+        "security": [
+          {
+            "androidPilotBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/native-pilot/logout": {
+      "post": {
+        "operationId": "androidPilotLogout",
+        "summary": "Отзыв текущей Android сессии",
+        "tags": [
+          "Android pilot"
+        ],
+        "description": "Технический Android pilot, private/no-store, без web-cookie и нативного push.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован/истёк или отозван токен"
+          },
+          "403": {
+            "description": "Вход выключен или требуется HTTPS"
+          },
+          "404": {
+            "description": "Пилот выключен или объект недоступен"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты или числа сессий"
+          }
+        },
+        "security": [
+          {
+            "androidPilotBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/native-pilot/orders": {
+      "get": {
+        "operationId": "androidPilotOrders",
+        "summary": "Собственные заказы",
+        "tags": [
+          "Android pilot"
+        ],
+        "description": "Технический Android pilot, private/no-store, без web-cookie и нативного push.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerOrderPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован/истёк или отозван токен"
+          },
+          "403": {
+            "description": "Вход выключен или требуется HTTPS"
+          },
+          "404": {
+            "description": "Пилот выключен или объект недоступен"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты или числа сессий"
+          }
+        },
+        "security": [
+          {
+            "androidPilotBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Внутренний код; допускает будущие логистические статусы"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 10
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "completed",
+                "cancelled"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/native-pilot/orders/{id}": {
+      "get": {
+        "operationId": "androidPilotOrder",
+        "summary": "Собственный заказ без платёжной конфигурации",
+        "tags": [
+          "Android pilot"
+        ],
+        "description": "Технический Android pilot, private/no-store, без web-cookie и нативного push.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "order": {
+                      "$ref": "#/components/schemas/CustomerOrderCard"
+                    }
+                  },
+                  "required": [
+                    "order"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован/истёк или отозван токен"
+          },
+          "403": {
+            "description": "Вход выключен или требуется HTTPS"
+          },
+          "404": {
+            "description": "Пилот выключен или объект недоступен"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты или числа сессий"
+          }
+        },
+        "security": [
+          {
+            "androidPilotBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/native-pilot/notifications": {
+      "get": {
+        "operationId": "androidPilotNotifications",
+        "summary": "История покупательских уведомлений",
+        "tags": [
+          "Android pilot"
+        ],
+        "description": "Только текущий владелец, сортировка id DESC, opaque cursor привязан к пользователю/фильтру, private/no-store.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerNotification"
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "next_cursor": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "has_more": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "Запись отсутствует или недоступна"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "androidPilotBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          {
+            "name": "unread_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ],
+              "default": 0
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/native-pilot/notifications/summary": {
+      "get": {
+        "operationId": "androidPilotNotificationSummary",
+        "summary": "Количество непрочитанных",
+        "tags": [
+          "Android pilot"
+        ],
+        "description": "Точное число доступных непрочитанных записей.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "unread_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "Запись отсутствует или недоступна"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "androidPilotBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/native-pilot/notifications/{id}/read": {
+      "put": {
+        "operationId": "androidPilotNotificationRead",
+        "summary": "Отметить прочитанным или непрочитанным",
+        "tags": [
+          "Android pilot"
+        ],
+        "description": "Идемпотентно; первое read=true фиксирует дату; чужая запись 404.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]*$"
+                    },
+                    "read_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "unread_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "Запись отсутствует или недоступна"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "androidPilotBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "read": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "read"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/native-pilot/settings": {
+      "get": {
+        "operationId": "androidPilotSettings",
+        "summary": "Настройка сервисных писем заказа",
+        "tags": [
+          "Android pilot"
+        ],
+        "description": "Технический Android pilot, private/no-store, без web-cookie и нативного push.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "settings": {
+                      "type": "object",
+                      "properties": {
+                        "email_order_notifications": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "email_order_notifications"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "settings"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован/истёк или отозван токен"
+          },
+          "403": {
+            "description": "Вход выключен или требуется HTTPS"
+          },
+          "404": {
+            "description": "Пилот выключен или объект недоступен"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты или числа сессий"
+          }
+        },
+        "security": [
+          {
+            "androidPilotBearer": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "androidPilotUpdateSettings",
+        "summary": "Изменить настройку сервисных писем заказа",
+        "tags": [
+          "Android pilot"
+        ],
+        "description": "Технический Android pilot, private/no-store, без web-cookie и нативного push.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "settings": {
+                      "type": "object",
+                      "properties": {
+                        "email_order_notifications": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "email_order_notifications"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "settings"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован/истёк или отозван токен"
+          },
+          "403": {
+            "description": "Вход выключен или требуется HTTPS"
+          },
+          "404": {
+            "description": "Пилот выключен или объект недоступен"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты или числа сессий"
+          }
+        },
+        "security": [
+          {
+            "androidPilotBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email_order_notifications": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "email_order_notifications"
+                ],
+                "additionalProperties": false
+              }
+            }
           }
         }
       }

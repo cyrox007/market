@@ -84,6 +84,18 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Preserve Sanctum's built-in validity checks; scope pilot tokens to exact routes.
+        \Laravel\Sanctum\Sanctum::authenticateAccessTokensUsing([\App\Services\NativePilot\CustomerSession::class, 'authorizeSanctum']);
+        foreach ([\Spatie\Permission\Events\RoleAttached::class, \Spatie\Permission\Events\RoleDetached::class, \Spatie\Permission\Events\PermissionAttached::class, \Spatie\Permission\Events\PermissionDetached::class] as $securityEvent) {
+            \Illuminate\Support\Facades\Event::listen($securityEvent, static function ($event): void {
+                if ($event->model instanceof \App\Models\User && $event->model->exists && \Illuminate\Support\Facades\Schema::hasTable('personal_access_tokens')) {
+                    \Illuminate\Support\Facades\DB::transaction(function () use ($event): void {
+                        $user = \App\Models\User::query()->lockForUpdate()->find($event->model->id);
+                        if ($user) { \App\Services\NativePilot\CustomerSession::revoke($user); }
+                    });
+                }
+            });
+        }
         // Эти слушатели работают только в запросе, для которого создана диагностика.
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Routing\Events\RouteMatched::class, function ($event): void {
             HttpRequestTrace::current()?->routeMatched($event->route->uri(), $event->route->getName(), $event->route->parameters());

@@ -119,7 +119,8 @@ return [
      *
      * To enable, set to true, and then create listeners to watch these events.
      */
-    'events_enabled' => false,
+    // Security events revoke Android pilot credentials; no change to web sessions.
+    'events_enabled' => true,
 
     /*
      * Teams Feature.
