@@ -56,8 +56,20 @@ if ($operation === 'seed') {
     $privateLink->rotateToken();
     Product::factory()->create(['name' => 'Синтетический второй товар', 'sku' => 'AVITO-SMOKE-SECOND',
         'price' => 9000, 'is_variable' => false]);
+    $site = \App\Models\Inventory\PhysicalSite::create(['name'=>'Синтетическая площадка','address'=>'Тестовая улица, 10',
+        'city'=>'Тестовый город','address_external_id'=>'123','address_snapshot'=>['selectionId'=>'123::10','path'=>[
+            ['kind'=>'locality','name'=>'Тестовый город','label'=>'Тестовый город']]],'latitude'=>52.6,'longitude'=>39.6]);
+    $warehouse = \App\Models\Inventory\Warehouse::create(['name'=>'Тестовый склад (график)','source_type'=>'physical','stock_mode'=>'quantity',
+        'physical_site_id'=>$site->id,'pickup_enabled'=>true,'pickup_timezone'=>'Europe/Moscow','pickup_opening_hours'=>[
+            ['day'=>5,'is_closed'=>false,'intervals'=>[['opens'=>'09:00','closes'=>'12:00'],['opens'=>'13:00','closes'=>'17:30']]],
+            ['day'=>7,'is_closed'=>true,'intervals'=>[]]],'pickup_opening_exceptions'=>[
+            ['date'=>'2027-01-02','is_closed'=>false,'intervals'=>[['opens'=>'10:00','closes'=>'14:00']]]]]);
+    $store = \App\Models\Page\Store::create(['name'=>'Тестовый магазин (график)','slug'=>'weekly-browser-smoke','phone'=>'+79000000000',
+        'city'=>$site->city,'address'=>$site->address,'physical_site_id'=>$site->id,'warehouse_id'=>$warehouse->id,'timezone'=>'Europe/Moscow']);
     echo json_encode(['edit' => ProductResource::getUrl('edit', ['record' => $product], panel: 'admin_sv'),
-        'private_price_edit' => PrivatePriceLinkResource::getUrl('edit', ['record' => $privateLink], panel: 'admin_sv')], JSON_THROW_ON_ERROR);
+        'private_price_edit' => PrivatePriceLinkResource::getUrl('edit', ['record' => $privateLink], panel: 'admin_sv'),
+        'warehouse_edit'=>\App\Filament\Resources\Shipping\Warehouses\WarehouseResource::getUrl('edit',['record'=>$warehouse],panel:'admin_sv'),
+        'store_edit'=>\App\Filament\Resources\Stores\StoreResource::getUrl('edit',['record'=>$store],panel:'admin_sv')], JSON_THROW_ON_ERROR);
     exit(0);
 }
 
@@ -76,6 +88,22 @@ if ($operation === 'private-link-state') {
         ])->all()], JSON_THROW_ON_ERROR);
     exit(0);
 }
+if ($operation === 'weekly-warehouse-state' || $operation === 'weekly-store-state') {
+    $schedule = $operation === 'weekly-warehouse-state'
+        ? \App\Models\Inventory\Warehouse::query()->where('name','Тестовый склад (график)')->sole()->pickup_opening_hours
+        : \App\Models\Page\Store::query()->where('slug','weekly-browser-smoke')->sole()->opening_hours;
+    echo json_encode($schedule, JSON_THROW_ON_ERROR);
+    exit(0);
+}
+
+if ($operation === 'holiday-warehouse-state' || $operation === 'holiday-store-state') {
+    $exceptions = $operation === 'holiday-warehouse-state'
+        ? \App\Models\Inventory\Warehouse::query()->where('name','Тестовый склад (график)')->sole()->pickup_opening_exceptions
+        : \App\Models\Page\Store::query()->where('slug','weekly-browser-smoke')->sole()->opening_exceptions;
+    echo json_encode($exceptions, JSON_THROW_ON_ERROR);
+    exit(0);
+}
+
 if ($operation === 'name') {
     echo json_encode($product->name, JSON_THROW_ON_ERROR);
     exit(0);

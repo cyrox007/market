@@ -3,13 +3,14 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
 import { checkPrivatePriceClipboard, checkPrivatePriceComposition } from './private-price-copy-browser.mjs';
+import { checkWeeklySchedule } from './weekly-schedule-browser.mjs';
 
 const origin = 'http://127.0.0.1:19845';
 if (process.env.ADMIN_SESSION_BROWSER_SMOKE !== '1') throw new Error('Требуется изолированный стенд.');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
 const helper = 'tests/Manual/AdminSessionBrowserFixture.php';
 const fixture = mode => JSON.parse(execFileSync('php', [helper, mode], { encoding: 'utf8' }));
-const { edit, private_price_edit } = fixture('seed');
+const { edit, private_price_edit, warehouse_edit, store_edit } = fixture('seed');
 assert.equal(new URL(edit).origin, origin);
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 let holder;
@@ -109,6 +110,7 @@ try {
   await salesGroup.scrollIntoViewIfNeeded();
   await salesGroup.screenshot({path:'/tmp/staff-notifications-browser/sales-navigation-icons.png',animations:'disabled'});
   console.log('PASS: real order and sales menu SVG icons, original sidebar groups, no placeholder dots.');
+  await checkWeeklySchedule(page, warehouse_edit, store_edit, fixture);
 } finally {
   if (holder) holder.stdin.end('release\n');
   await browser.close();
