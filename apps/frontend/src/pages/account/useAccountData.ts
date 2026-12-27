@@ -29,7 +29,7 @@ export function useAccountData(userId: number | undefined, section: AccountSecti
     return notifications.mutate(
       async (current) => {
         if (!current) throw new Error('Настройки ещё не загружены');
-        const response = await runSessionTask(() => api.auth.updateNotificationSettings({ ...current, ...patch }));
+        const response = await runSessionTask(() => api.auth.updateNotificationSettings(patch));
         return response.settings;
       },
       {

@@ -18,7 +18,9 @@ return new class extends Migration
             $table->unsignedBigInteger('revision');
             $table->unsignedBigInteger('source_message_id');
             $table->json('signals')->nullable();
-            $table->timestamp('expires_at')->index();
+            // Required UTC TTL is supplied explicitly by the service; legacy TIMESTAMP
+            // defaults must never assign or change the expiry on unrelated updates.
+            $table->dateTime('expires_at')->index();
             $table->timestamps();
             $table->index(['dataset_version', 'partition', 'expires_at'], 'support_dataset_partition_expiry_idx');
         });

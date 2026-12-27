@@ -157,6 +157,7 @@ export function useWarehouseCheckout() {
   const [error, setError] = useState('');
   const [acceptedPrice, setAcceptedPrice] = useState<string | null>(null);
   const [forcedReview, setForcedReview] = useState(false);
+  const [pickupReview, setPickupReview] = useState(false);
   const destination = useMemo(
     () => (addressId ? { address_id: addressId } : { directory_external_id: building }),
     [addressId, building],
@@ -206,6 +207,7 @@ export function useWarehouseCheckout() {
     if (!priceReady || !needsReview || !effectivePriceKey) return;
     setAcceptedPrice(effectivePriceKey);
     setForcedReview(false);
+    setPickupReview(false);
   }
   const hasUnavailable = !direct && cartPanelTotals(cart?.items ?? []).hasUnavailable;
 
@@ -485,7 +487,8 @@ export function useWarehouseCheckout() {
                 delivery_floor: floor,
                 additional_services: additional.map((id) => ({ id })),
               }
-            : { warehouse_id: pickupPoint!.warehouse_id, store_id: pickupPoint!.store_id, pickup_directory_external_id: pickupFrom! }),
+            : { warehouse_id: pickupPoint!.warehouse_id, store_id: pickupPoint!.store_id, pickup_directory_external_id: pickupFrom!,
+                ...(pickupPoint!.pickup_signature ? { expected_pickup_signature: pickupPoint!.pickup_signature } : {}) }),
       };
       const response = await runSessionTask(() => direct && offerContext ? api.orders.create(payload, offerContext) : api.orders.create(payload));
       if (!response.order) throw new Error('Заказ не получен.');
@@ -494,11 +497,17 @@ export function useWarehouseCheckout() {
     } catch (problem) {
       const p = problem as {
         status?: number;
-        data?: { message?: string; errors?: Record<string, string[]> };
+        data?: { message?: string; code?: string; errors?: Record<string, string[]> };
       };
       if (p.status === 409) {
         setForcedReview(true);
         setCalculation(null);
+        if (mode === 'pickup') {
+          setPoint('');
+          setPoints(null);
+          setPickupAttempt((attempt) => attempt + 1);
+          if (p.data?.code === 'pickup_changed') setPickupReview(true);
+        }
         try {
           if (direct) setPrepared(await runSessionTask(prepare));
           else await reloadCart();
@@ -586,8 +595,9 @@ export function useWarehouseCheckout() {
     setDetails,
     busy,
     calculating,
-    error: [!direct && cartError, error, needsReview ? 'Цена изменилась. Проверьте сумму и подтвердите заказ повторно.' : ''].filter(Boolean).join(' '),
+    error: [!direct && cartError, error, needsReview ? (pickupReview ? 'Срок самовывоза изменился. Проверьте новые условия и подтвердите заказ повторно.' : 'Цена изменилась. Проверьте сумму и подтвердите заказ повторно.') : ''].filter(Boolean).join(' '),
     needsReview,
+    pickupReview,
     canConfirmPrice: priceReady,
     confirmNewPrice,
     quoteFailed: mode === 'delivery' && failedQuoteKey === quoteKey,
