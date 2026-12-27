@@ -51,7 +51,14 @@ xcodebuild -workspace ios/MarketPrototype.xcworkspace -scheme MarketPrototype -c
 app="$derived/Build/Products/Release-iphonesimulator/MarketPrototype.app"
 test -s "$app/MarketPrototype"
 test -s "$app/main.jsbundle"
-xcrun otool -L "$app/MarketPrototype"
+linked="$(xcrun otool -L "$app/MarketPrototype")"
+printf '%s\n' "$linked"
+grep -Fq '@rpath/hermesvm.framework/hermesvm' <<< "$linked"
+# Diagnostic evidence from the real compiled binary, not a reconstruction.
+xcrun vtool -show-build "$app/MarketPrototype"
+test -s "$app/Frameworks/hermesvm.framework/hermesvm"
+xcrun vtool -show-build "$app/Frameworks/hermesvm.framework/hermesvm"
+grep -E '^[[:space:]]*(PRODUCT_BUNDLE_IDENTIFIER|IPHONEOS_DEPLOYMENT_TARGET)[[:space:]]*=' ios/MarketPrototype.xcodeproj/project.pbxproj
 archive="$PWD/dist/native-ios-proof/market-native-synthetic-ios-simulator-arm64.zip"
 test ! -e "$archive"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"

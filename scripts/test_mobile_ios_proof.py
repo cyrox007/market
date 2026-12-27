@@ -6,8 +6,8 @@ import unittest
 import zipfile
 from pathlib import Path
 from verify_mobile_ios_proof import (
-    ARM64, HBC_MAGIC, HBC_VERSION, IDENTIFIER, IOS_SIMULATOR, MH_EXECUTE,
-    SCHEME, verify_app, verify_archive, verify_hbc, verify_macho,
+    ARM64, HBC_MAGIC, HBC_VERSION, IDENTIFIER, IOS_SIMULATOR, MH_EXECUTE, MH_DYLIB,
+    SCHEME, verify_app, verify_archive, verify_hbc, verify_macho, verify_pbx_setting,
 )
 
 
@@ -28,6 +28,9 @@ class IosProofVerifierTest(unittest.TestCase):
         self.app.mkdir()
         self.exe = self.app / "MarketPrototype"
         self.exe.write_bytes(macho())
+        self.framework = self.app / "Frameworks/hermesvm.framework/hermesvm"
+        self.framework.parent.mkdir(parents=True)
+        self.framework.write_bytes(macho(kind=MH_DYLIB, entry=False))
         self.hbc = self.app / "main.jsbundle"
         self.hbc.write_bytes(HBC_MAGIC + struct.pack("<I", HBC_VERSION) + bytes(20) + struct.pack("<I", 53) + b"synthetic fixture")
         (self.app / "Expo.plist").write_bytes(plistlib.dumps({"EXUpdatesEnabled": False}))
@@ -50,11 +53,30 @@ class IosProofVerifierTest(unittest.TestCase):
 
     def pack(self, corrupt=False):
         with zipfile.ZipFile(self.archive, "w") as archive:
-            for file in self.app.iterdir():
+            for file in self.app.rglob("*"):
+                if not file.is_file():
+                    continue
                 if corrupt and file == self.hbc:
-                    archive.writestr(self.app.name + "/" + file.name, b"incorrect")
+                    archive.writestr(self.app.name + "/" + str(file.relative_to(self.app)), b"incorrect")
                 else:
-                    archive.write(file, self.app.name + "/" + file.name)
+                    archive.write(file, self.app.name + "/" + str(file.relative_to(self.app)))
+
+    def test_openstep_quoted_and_unquoted_settings_are_exact(self):
+        for value in [IDENTIFIER, '"' + IDENTIFIER + '"']:
+            verify_pbx_setting(f"    PRODUCT_BUNDLE_IDENTIFIER = {value};\n", "PRODUCT_BUNDLE_IDENTIFIER", IDENTIFIER)
+        for text in ["", "    PRODUCT_BUNDLE_IDENTIFIER = test.market.nativeprototype.other;",
+                     '    PRODUCT_BUNDLE_IDENTIFIER = "test.market.nativeprototype;',
+                     "    PRODUCT_BUNDLE_IDENTIFIER = test.market.nativeprototype;\n    PRODUCT_BUNDLE_IDENTIFIER = other;"]:
+            with self.assertRaises(ValueError):
+                verify_pbx_setting(text, "PRODUCT_BUNDLE_IDENTIFIER", IDENTIFIER)
+
+    def test_missing_or_wrong_hermes_framework_not_accepted(self):
+        self.framework.unlink()
+        with self.assertRaises(ValueError):
+            verify_app(self.app, self.pods)
+        self.framework.write_bytes(macho(cpu=0x01000007, kind=MH_DYLIB, entry=False))
+        with self.assertRaises(ValueError):
+            verify_app(self.app, self.pods)
 
     def test_valid_synthetic_contract_and_archive(self):
         report = verify_app(self.app, self.pods)

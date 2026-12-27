@@ -112,12 +112,21 @@ def verify_plist(info, *, built):
         require(version_number(info.get("MinimumOSVersion", "0")) >= version_number(MIN_IOS), "unsupported minimum OS")
 
 
+def verify_pbx_setting(pbx, key, expected):
+    # CocoaPods' Xcodeproj/Nanaimo rewrites OpenStep strings and may remove
+    # unnecessary quotes (dots are valid in an unquoted string).
+    values = re.findall(r"^[ \t]*" + re.escape(key) + r"[ \t]*=[ \t]*([^;\r\n]+);[ \t]*$", pbx, re.M)
+    valid = {expected, '"' + expected + '"'}
+    require(bool(values) and all(value.strip() in valid for value in values),
+            f"missing or incorrect {key} in native project")
+
+
 def verify_prebuild(prototype):
     ios = prototype / "ios"
     app = ios / "MarketPrototype"
     pbx = (ios / "MarketPrototype.xcodeproj/project.pbxproj").read_text()
-    require(re.search(r'PRODUCT_BUNDLE_IDENTIFIER = "test\.market\.nativeprototype";', pbx), "synthetic native identifier missing")
-    require(re.search(r'IPHONEOS_DEPLOYMENT_TARGET = 16\.4;', pbx), "unexpected generated deployment target")
+    verify_pbx_setting(pbx, 'PRODUCT_BUNDLE_IDENTIFIER', IDENTIFIER)
+    verify_pbx_setting(pbx, 'IPHONEOS_DEPLOYMENT_TARGET', MIN_IOS)
     require((ios / "MarketPrototype.xcodeproj/xcshareddata/xcschemes/MarketPrototype.xcscheme").is_file(), "missing generated scheme")
     require(json.loads((ios / "Podfile.properties.json").read_text()).get("expo.jsEngine") == "hermes", "Hermes disabled in generated project")
     require(plist(app / "MarketPrototype.entitlements") == {}, "synthetic app declares entitlements")
@@ -139,21 +148,24 @@ def verify_app(app, podlock):
     bundle = verify_hbc(app / "main.jsbundle")
     updates = app / "Expo.plist"
     require(updates.is_file() and plist(updates).get("EXUpdatesEnabled") is False, "built Expo updates enabled or configuration missing")
-    # CocoaPods may link static libraries or embed a dynamic framework. Validate
-    # every actual hermesvm binary found; do not infer runtime loading from a name.
-    frameworks = {}
-    for framework in (app / "Frameworks").glob("hermesvm.framework/hermesvm"):
-        frameworks[str(framework.relative_to(app))] = verify_macho(framework, MH_DYLIB)
+    # Original Xcode 26.4.1 output links and embeds this exact Hermes framework.
+    framework = app / "Frameworks/hermesvm.framework/hermesvm"
+    require(framework.is_file(), "embedded Hermes VM absent")
+    frameworks = {str(framework.relative_to(app)): verify_macho(framework, MH_DYLIB)}
     return {"bundle_identifier": IDENTIFIER, "scheme": SCHEME, "executable": executable,
             "embedded_hermes": bundle, "resolved_hermes_pod": HERMES_VERSION, "podfile_lock": digest(podlock),
-            "embedded_hermes_frameworks": frameworks, "code_signing": "not distribution-signed"}
+            "embedded_hermes_frameworks": frameworks, "info_plist": digest(app / "Info.plist"),
+            "expo_plist": digest(updates), "code_signing": "not distribution-signed"}
 
 
 def verify_archive(archive, app, app_report):
     root = app.name + "/"
     with zipfile.ZipFile(archive) as value:
         files = value.namelist()
-        for relative, expected in (("MarketPrototype", app_report["executable"]), ("main.jsbundle", app_report["embedded_hermes"])):
+        verified_files = {"MarketPrototype": app_report["executable"], "main.jsbundle": app_report["embedded_hermes"],
+                          "Info.plist": app_report["info_plist"], "Expo.plist": app_report["expo_plist"],
+                          **app_report["embedded_hermes_frameworks"]}
+        for relative, expected in verified_files.items():
             name = root + relative
             require(files.count(name) == 1, "compiled executable or HBC absent/ambiguous in archive")
             require(value.getinfo(name).file_size == expected["bytes"], "archived size mismatch")
