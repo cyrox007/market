@@ -129,6 +129,9 @@ export async function checkPrivatePriceComposition(page, origin, edit, state) {
     {sku:'ADMIN-SESSION-SMOKE',price:'27123.00',quantity:1},
     {sku:'AVITO-SMOKE-SECOND',price:'7500.00',quantity:2},
   ]);
+  // Normal Save redirects to the list asynchronously after its Livewire response.
+  const list = new URL(edit).pathname.replace(/\/[^/]+\/edit$/, '');
+  await page.waitForURL(next => next.pathname === list, {waitUntil:'load'});
   await page.goto(edit);
   await rows.nth(1).waitFor();
   assert.equal(await url.inputValue(),previous);
