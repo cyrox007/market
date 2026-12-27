@@ -35,6 +35,29 @@
 
 Локальная проверка сохранённого прототипа (Node как в `package.json`): `npm ci`, `npm test`, `npm run typecheck`, `npm run bundle:android` в `prototypes/mobile-market`. Команда `npm run bundle:ios` остаётся исторической проверкой ранее подготовленного двухплатформенного прототипа, а не новым требованием к нативному iOS-клиенту. JavaScript/Hermes export не равен APK/AAB или сборке Xcode.
 
+### Воспроизводимая Android CNG/компиляция синтетического APK
+
+В существующем Expo SDK58.1.5/RN0.88.2 lockfile закреплены шаблон `expo/template.tgz`, Gradle wrapper 9.4.1, Android compile SDK37, target36, min24, build-tools37.0.0 и NDK27.1.12297006. Android permission INTERNET и POST_NOTIFICATIONS исключены из этого синтетического пакета (`test.market.nativeprototype`); локальная модель и fake push не требуют сети или реального разрешения. Auto-update отключён, backup отключён, действующий `market-prototype://` остаётся только тестовым deep link. Настоящие доменные ассоциации не настраиваются.
+
+Проверенный локально способ CNG без SDK и внешних запросов в отдельном чистом checkout:
+
+```bash
+cd prototypes/mobile-market
+npm ci
+bash scripts/android-proof.sh --prebuild-only
+```
+
+Скрипт проверяет точные зависимости, генерирует native-каталог из локального tar файла установленного Expo, не меняет package/lock, проверяет generated Android manifest/applicationId/scheme/signing/updates/backup/permission removals. `MARKET_NATIVE_ANDROID_CNG_PASS` означает только успешную генерацию, **не APK**. Для реальной компиляции нужен полный JDK17 (совместимый с AGP9.2), Android SDK с указанными пакетами и заранее принятыми лицензиями оператором. В обычном GitHub Actions Ubuntu job добавлена отдельная compile-only проверка после существующих JS/unit проверок. Используются официальные SDK, Maven/Gradle зависимости, без EAS, production API, внешних push-провайдеров или магазинных аккаунтов.
+
+```bash
+# На выделенном Linux/Android SDK стенде с установленными pinned пакетами:
+cd prototypes/mobile-market
+npm ci
+bash scripts/android-proof.sh
+```
+
+`assembleRelease` здесь означает **синтетический release-variant с embedded Hermes**, а не релиз магазина: используется только стандартная debug подпись из Expo-шаблона, ARM64 ABI. APK проверяется `aapt`, `apksigner`, сравнением SHA256 сертификата с локальным debug keystore, наличием реальных dex/native libs и embedded Hermes bytecode; дополнительно проверяются отсутствие INTERNET/POST_NOTIFICATIONS в результирующем APK и test package/scheme. Лишь после успешной проверки сохраняются `dist/native-proof/market-native-synthetic-arm64.apk` и `proof.json` с SHA256/размерами и exact Git SHA/tree. CI artifact хранится 3 дня; не включаются keystore, учётные данные или generated проект. `MARKET_NATIVE_ANDROID_APK_PASS` означает реальную компиляцию и проверку архива, **не установку, физический тест, реальный push или публичную сборку**. Ошибка инструментария/компиляции блокирует CI, а не заменяется export/заглушкой. Не выполнять `assembleDebug` как доказательство автономного бинарника: debug variant может рассчитывать на Metro.
+
 ### Фактические результаты Android на 27.12.2026
 
 | Этап | Доказательство | Граница |
