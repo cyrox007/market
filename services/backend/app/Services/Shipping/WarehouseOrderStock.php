@@ -32,7 +32,9 @@ class WarehouseOrderStock
         if (($quote['mode'] ?? null) === 'pickup') {
             $quote['backorder_items'] = collect($quote['items'])->filter(fn ($item) => ($item['preorder_quantity'] ?? 0) > 0)->values()->all();
         }
-        $warehouse = \App\Models\Inventory\Warehouse::lockForUpdate()->find($quote['warehouse_id']);
+        $ids = [$quote['warehouse_id'], $quote['pickup_destination']['warehouse_id'] ?? $quote['warehouse_id']];
+        $lockedWarehouses = \App\Models\Inventory\Warehouse::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+        $warehouse = $lockedWarehouses->get($quote['warehouse_id']);
         if ($warehouse?->physical_site_id) {
             $warehouse->setRelation('physicalSite', \App\Models\Inventory\PhysicalSite::lockForUpdate()->find($warehouse->physical_site_id));
         }
@@ -40,20 +42,33 @@ class WarehouseOrderStock
             throw ValidationException::withMessages(['delivery' => 'Условия доставки изменились. Пересчитайте заказ.']);
         }
         if (($quote['mode'] ?? null) === 'pickup') {
+            $destination = $warehouse;
+            if (! empty($quote['pickup_destination'])) {
+                $destination = $lockedWarehouses->get($quote['pickup_destination']['warehouse_id']);
+                if ($destination?->physical_site_id) {
+                    $destination->setRelation('physicalSite', \App\Models\Inventory\PhysicalSite::lockForUpdate()->find($destination->physical_site_id));
+                }
+                if (! $destination || $destination->id === $warehouse->id || $warehouse->source_type !== 'physical'
+                    || WarehousePickup::fingerprint($destination) !== $quote['pickup_destination']['warehouse_fingerprint']) {
+                    throw ValidationException::withMessages(['pickup_ready' => 'Условия самовывоза изменились.']);
+                }
+            }
             $store = ! empty($quote['store_id']) ? \App\Models\Page\Store::lockForUpdate()->find($quote['store_id']) : null;
             $missingStore = ! empty($quote['store_id']) && ! $store;
             $changedStore = $store && isset($quote['store_fingerprint'])
                 && hash('sha256', json_encode($store->getAttributes())) !== $quote['store_fingerprint'];
-            if ($missingStore || ! app(PickupReadiness::class)->ready($warehouse, $store)) {
+            if ($missingStore || ! app(PickupReadiness::class)->ready($destination, $store)) {
                 throw ValidationException::withMessages(['warehouse_id' => 'Самовывоз в выбранной точке больше недоступен.']);
             }
             // Re-evaluate the absolute readiness date on the locked current
             // schedule. A clock boundary can change it without a model edit.
             if (isset($quote['pickup_signature'])) {
                 $calendar = app(PickupReadyDate::class);
-                $preorder = (bool) ($quote['has_preorders'] ?? false);
-                $ready = $calendar->forPoint($warehouse, $store, $preorder);
-                if (! hash_equals($quote['pickup_signature'], $calendar->signature($warehouse, $store, $ready, $preorder))) {
+                $crossSource = $destination->id !== $warehouse->id;
+                $preorder = (bool) ($quote['has_preorders'] ?? false) || $crossSource;
+                $ready = $calendar->forPoint($destination, $store, $preorder);
+                if ($crossSource) { $ready['label'] = 'Срок уточняется'; }
+                if (! hash_equals($quote['pickup_signature'], $calendar->signature($destination, $store, $ready, $preorder, $crossSource ? $warehouse : null))) {
                     throw ValidationException::withMessages(['pickup_ready' => 'Условия самовывоза изменились.']);
                 }
             }
@@ -105,6 +120,9 @@ class WarehouseOrderStock
                     ->available($stock->warehouse_id, $stock->product_id, (float) $stock->quantity) : 0;
                 if (($item['preorder_quantity'] ?? 0) > 0 && ! $sku->backorder) {
                     throw ValidationException::withMessages(['cart' => 'Предзаказ товара отключён. Пересчитайте заказ.']);
+                }
+                if (! empty($quote['requires_source_confirmation']) && $free < (int) $item['quantity']) {
+                    throw ValidationException::withMessages(['pickup_ready' => 'Остатки склада-источника изменились.']);
                 }
                 if ($free < (int) $item['quantity'] - (int) ($item['preorder_quantity'] ?? 0)) {
                     throw ValidationException::withMessages(['cart' => 'Остатки выбранного склада изменились. Пересчитайте доставку.']);

@@ -1583,7 +1583,7 @@ export interface Order {
   cancelled_due_to_unpaid_timeout?: boolean;
 }
 
-export interface PickupOption { warehouse_id: number; store_id: number | null; name: string; address: string | null; ready?: ReadyRange | null; hours?: string | null; pickup_signature?: string }
+export interface PickupOption { warehouse_id: number; store_id: number | null; name: string; address: string | null; ready?: ReadyRange | null; hours?: string | null; pickup_signature?: string; requires_source_confirmation?: boolean }
 export interface WarehouseOption {
   delivery_days_min?: number | null;
   delivery_days_max?: number | null;

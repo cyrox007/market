@@ -304,9 +304,9 @@ class AuthController extends Controller
         ]);
 
         /** @var User|null $user */
-        $user = User::where('email', $validated['email'])->first();
+        $user = \App\Services\Account\PasswordCredential::match($validated['email'], $validated['password']);
 
-        if (!$user || !Hash::check($validated['password'], $user->password)) {
+        if (!$user) {
             throw ValidationException::withMessages([
                 'email' => ['Неверный email или пароль'],
             ]);

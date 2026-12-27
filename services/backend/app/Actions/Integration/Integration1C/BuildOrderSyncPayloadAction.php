@@ -43,6 +43,9 @@ class BuildOrderSyncPayloadAction
             // lead warehouse as the source for ALL SKU lines.
             'warehouseExternalId' => ($order->fulfillment_snapshot['multi_warehouse'] ?? false)
                 ? null : ($order->fulfillment_snapshot['warehouse_external_id'] ?? null),
+            ...(! empty($order->fulfillment_snapshot['pickup_destination']) ? [
+                'pickupWarehouseExternalId' => $order->fulfillment_snapshot['pickup_destination']['warehouse_external_id'],
+            ] : []),
             'phone' => (string) ($order->contact_phone ?? ''),
             'email' => $this->emailNormalizer->normalize($order->contact_email, (int) $order->id),
             'pickFromStore' => (bool) ($order->delivery_type === 'pickup'),

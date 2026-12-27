@@ -35,6 +35,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - run: npm run typecheck
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Verify installed stable SDK compatibility
         run: |
           node -e "const actual=require('./package.json').dependencies; const expected=require('expo/bundledNativeModules.json'); for(const name of ['react','react-native']) { if(actual[name]!==expected[name] || require(name+'/package.json').version!==expected[name]) throw Error(name+' version mismatch'); }"
@@ -45,3 +46,58 @@ jobs:
           npm run bundle:ios
           test -s dist/android/metadata.json
           test -s dist/ios/metadata.json
+
+  synthetic-android-apk:
+    needs: synthetic-contract-and-bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: prototypes/mobile-market
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_OFFLINE: '1'
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: prototypes/mobile-market/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci --no-audit --no-fund
+      - name: Verify pinned Android toolchain packages on the runner
+        run: |
+          # GitHub's documented hosted Linux SDK path remains available if its env vars are absent.
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if [[ ! -d "$sdk_root" ]]; then
+            echo "::error::Hosted Android SDK directory unavailable: $sdk_root"
+            exit 1
+          fi
+          sdkmanager_path="$(command -v sdkmanager || true)"
+          if [[ -z "$sdkmanager_path" && -x "$sdk_root/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            sdkmanager_path="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          if [[ -z "$sdkmanager_path" || ! -x "$sdkmanager_path" ]]; then
+            echo "::error::Hosted Android SDK manager unavailable: $sdk_root"
+            exit 1
+          fi
+          printf 'Android SDK: %s\nsdkmanager: %s\n' "$sdk_root" "$sdkmanager_path"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
+          # The hosted runner provides its preaccepted SDK licenses; never accept new ones here.
+          "$sdkmanager_path" --sdk_root="$sdk_root" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' < /dev/null
+          javac -version
+      - name: Compile synthetic arm64 APK and verify embedded JS, permissions, package and debug signing
+        run: bash scripts/android-proof.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: market-native-synthetic-android-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            prototypes/mobile-market/dist/native-proof/market-native-synthetic-arm64.apk
+            prototypes/mobile-market/dist/native-proof/proof.json
+          if-no-files-found: error
+          retention-days: 3

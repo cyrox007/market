@@ -22,13 +22,20 @@ class WarehouseDeliveryQuoteResource extends JsonResource
     /** Never leak internal fingerprints, including nested warehouse allocations. */
     public static function sanitizeOption(array $option): array
     {
-        $private = ['profile_fingerprint', 'warehouse_fingerprint', 'store_fingerprint', 'global_stock_deltas'];
+        $private = ['profile_fingerprint', 'warehouse_fingerprint', 'store_fingerprint', 'global_stock_deltas', 'source_warehouse_fingerprint',
+            'source_warehouse_id', 'source_warehouse_external_id', 'source_warehouse_name', 'pickup_destination', 'pickup_source_confirmed'];
         $public = Arr::except($option, $private);
+        if (isset($option['pickup_destination'])) {
+            // The public warehouse remains the pickup point, not the
+            // internal warehouse that actually supplies and reserves stock.
+            $public['warehouse_id'] = $option['pickup_destination']['warehouse_id'];
+            $public['warehouse_external_id'] = $option['pickup_destination']['warehouse_external_id'];
+        }
         if (array_key_exists('delivery_days_min', $public)) {
             // This is an ETA range, not evidence that a date/time slot is free.
             $public['delivery_schedule'] = [
                 'status' => ! empty($public['delivery_estimate_unavailable'])
-                    || ! empty($public['has_preorders'])
+                    || ! empty($public['has_preorders']) || ! empty($public['requires_source_confirmation'])
                     ? 'requires_confirmation' : 'estimate_only',
                 'date_selection_enabled' => false,
                 'time_selection_enabled' => false,

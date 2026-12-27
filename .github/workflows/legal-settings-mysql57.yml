@@ -115,9 +115,11 @@ jobs:
           docker exec -e MYSQL_PWD=legal_test_root "$MYSQL57_CONTAINER" mysql -uroot -Nse 'SET GLOBAL explicit_defaults_for_timestamp=OFF'
           php tests/Manual/CustomerWebPushMysql57Migration.php apply-off "$push_fixture" | tee "$RUNNER_TEMP/customer-push-off.log"
           grep -Fxq CUSTOMER_WEB_PUSH_MYSQL57_EXISTING_SCHEMA_OFF_PASS "$RUNNER_TEMP/customer-push-off.log"
+          grep -Fxq STAFF_WEB_PUSH_MYSQL57_EXISTING_SCHEMA_OFF_PASS "$RUNNER_TEMP/customer-push-off.log"
           docker exec -e MYSQL_PWD=legal_test_root "$MYSQL57_CONTAINER" mysql -uroot -Nse 'SET GLOBAL explicit_defaults_for_timestamp=ON'
           php tests/Manual/CustomerWebPushMysql57Migration.php verify-on "$push_fixture" | tee "$RUNNER_TEMP/customer-push-on.log"
           grep -Fxq CUSTOMER_WEB_PUSH_MYSQL57_EXISTING_SCHEMA_OFF_ON_PASS "$RUNNER_TEMP/customer-push-on.log"
+          grep -Fxq STAFF_WEB_PUSH_MYSQL57_EXISTING_SCHEMA_OFF_ON_PASS "$RUNNER_TEMP/customer-push-on.log"
           rm -f "$push_fixture"
           trap - EXIT
           test "$mode_before" = "$(read_mode)"

@@ -84,7 +84,7 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/TelegramCatalogReadTest.php tests/Feature/TelegramCatalogDialogueTest.php
           php artisan migrate:fresh --force
-          php artisan migrate:rollback --step=4 --force
+          php artisan migrate:rollback --step=7 --force
           php artisan migrate --force
           set -o pipefail
           php tests/Manual/TelegramCatalogMysqlRace.php | tee /tmp/telegram-catalog-mysql.log
@@ -98,7 +98,7 @@ jobs:
             echo "Combined #312 lifecycle producers not present on this branch; integration run required after combining."
           fi
           php artisan migrate:fresh --force
-          php artisan migrate:rollback --step=4 --force
+          php artisan migrate:rollback --step=7 --force
           php artisan migrate --force
           set -o pipefail
           php tests/Manual/TelegramCheckoutMysqlRace.php | tee /tmp/telegram-checkout-mysql.log
@@ -151,6 +151,7 @@ jobs:
           vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
           vendor/bin/phpunit tests/Feature/Api/OneCOrderStatusUpdateTest.php
           vendor/bin/phpunit tests/Feature/Api/OneCOrdersReadTest.php
+          vendor/bin/phpunit tests/Feature/Shipping/WarehouseOnlyFulfillmentTest.php --filter test_cross_
 
   audit-mysql-customer:
     runs-on: ubuntu-latest
@@ -249,8 +250,11 @@ jobs:
           vendor/bin/phpunit tests/Feature/Services/ExtendedCustomerOrderFactsTest.php
           vendor/bin/phpunit tests/Feature/Services/LegacyRaiffeisenRefundEvidenceTest.php
           vendor/bin/phpunit tests/Feature/Api/CustomerOrderPresentationTest.php
+          vendor/bin/phpunit tests/Feature/Api/NativeAndroidPilotTest.php
           php artisan migrate:fresh --force
           set -o pipefail
+          php tests/Manual/NativeAndroidPilotMysqlRace.php | tee /tmp/android-pilot-mysql.log
+          grep -Fxq ANDROID_PILOT_MYSQL_RACE_PASS /tmp/android-pilot-mysql.log
           php tests/Manual/CustomerSupportMysqlRace.php | tee /tmp/customer-support-mysql.log
           grep -Fxq CUSTOMER_SUPPORT_MYSQL_RACE_PASS /tmp/customer-support-mysql.log
           php tests/Manual/ExtendedCustomerOrderFactsMysqlRace.php | tee /tmp/extended-customer-facts-mysql.log
@@ -339,7 +343,8 @@ jobs:
       - name: Служебные уведомления на MySQL
         run: |
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php --exclude-group n06
-          vendor/bin/phpunit tests/Feature/Services/StaffMailDeliveryTest.php
+          vendor/bin/phpunit tests/Feature/Services/StaffMailDeliveryTest.php tests/Feature/Services/StaffWebPushTest.php
+          node --test tests/Manual/StaffPushWorkerTest.mjs
           vendor/bin/phpunit tests/Feature/Admin/StaffNotificationPreferencesTest.php
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationInboxTest.php
           vendor/bin/phpunit tests/Feature/Services/NewOrderStaffNotificationTest.php
@@ -350,6 +355,9 @@ jobs:
           fi
           php artisan migrate:fresh --force
           set -o pipefail
+          php tests/Manual/StaffWebPushMysqlRace.php | tee /tmp/staff-web-push-mysql.log
+          grep -Fxq STAFF_WEB_PUSH_MYSQL_RACE_PASS /tmp/staff-web-push-mysql.log
+          php artisan migrate:fresh --force
           export STAFF_MAIL_SMOKE=1
           export STAFF_MAIL_SMOKE_CAPTURE="$(mktemp "$RUNNER_TEMP/n04-mail-capture.XXXXXX")"
           export STAFF_SUBSCRIPTION_SMTP_BARRIER="$RUNNER_TEMP/n05r01-smtp"

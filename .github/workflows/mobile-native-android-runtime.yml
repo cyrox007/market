@@ -1,0 +1,77 @@
+name: Mobile native Android runtime
+on:
+  pull_request:
+    paths:
+      - 'scripts/mobile-android-runtime-proof.sh'
+      - 'scripts/mobile_android_runtime.py'
+      - 'scripts/test_mobile_android_runtime.py'
+      - '.github/workflows/mobile-native-android-runtime.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-android-emulator:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_OFFLINE: '1'
+      CI: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: prototypes/mobile-market/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Confirm pinned toolchain and hardware accelerated emulator
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          manager="$(command -v sdkmanager || true)"
+          if [[ -z "$manager" ]]; then manager="$sdk/cmdline-tools/latest/bin/sdkmanager"; fi
+          test -x "$manager"
+          test "$(uname -m)" = x86_64
+          test -c /dev/kvm
+          # Grant only this ephemeral hosted runner's current user access to KVM.
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' emulator 'system-images;android-36;default;x86_64' < /dev/null
+          "$sdk/emulator/emulator" -accel-check
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$sdk/platform-tools" "$sdk/emulator" "$(dirname "$manager")" >> "$GITHUB_PATH"
+      - name: Existing local synthetic contract and verifier tests
+        working-directory: prototypes/mobile-market
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run typecheck
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+      - run: python3 -m unittest discover -s scripts -p 'test_mobile_android_runtime.py'
+      - name: Compile independent x86_64 synthetic release variant (no ARM64 rebuild)
+        run: bash scripts/mobile-android-runtime-proof.sh
+      - name: Launch dedicated offline synthetic Android emulator and exercise actual UI
+        run: |
+          mkdir -p "$RUNNER_TEMP/market-android-runtime-proof" "$RUNNER_TEMP/market-android-avd"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/market-android-avd"
+          echo no | avdmanager create avd --name Market283 --package 'system-images;android-36;default;x86_64' --force
+          emulator -avd Market283 -port 5554 -accel on -no-window -no-audio -no-snapshot -wipe-data -gpu swiftshader -memory 2048 -cores 2 > "$RUNNER_TEMP/market-android-runtime-proof/emulator.log" 2>&1 &
+          ep=$!
+          trap 'adb -s emulator-5554 emu kill || true; kill "$ep" 2>/dev/null || true' EXIT
+          timeout 300 adb -s emulator-5554 wait-for-device
+          timeout 300 bash -c 'until [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 5; done'
+          # Explicit offline environment; app independently has no INTERNET permission.
+          adb -s emulator-5554 shell cmd connectivity airplane-mode enable
+          python3 scripts/mobile_android_runtime.py smoke --output "$RUNNER_TEMP/market-android-runtime-proof"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-native-synthetic-android-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/market-android-runtime-proof/
+          if-no-files-found: warn
+          retention-days: 3
