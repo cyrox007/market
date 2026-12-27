@@ -3,6 +3,7 @@
 import argparse
 import json
 import platform
+import shutil
 import re
 import stat
 import struct
@@ -83,25 +84,50 @@ def foreground_pid(device, expected=None):
     rows = [line.split(maxsplit=2) for line in output.splitlines() if IDENTIFIER in line]
     pids = [int(row[0]) for row in rows if len(row) == 3 and row[0].isdigit() and int(row[0]) > 0]
     if len(set(pids)) != 1 or (expected is not None and pids[0] != expected):
+        # Only the dedicated test app's launchctl rows are diagnostic output.
+        print("MARKET_SIMULATOR_PID_PENDING", json.dumps({"expected": expected, "rows": rows}), flush=True)
         return None
     return pids[0]
 
 
 def screenshot(device, output, ocr, expected, pid=None):
-    deadline = time.monotonic() + 55
+    # A slow standard runner produced a valid PNG before simctl exceeded 10s.
+    # Preserve it for diagnostics, but only a successful fresh capture can PASS.
+    deadline = time.monotonic() + 120
     last_text = []
     last_pid = None
+    attempts_dir = output.parent / "attempts"
+    attempts_dir.mkdir(exist_ok=True)
+    attempt = 0
+
+    def remaining():
+        return min(30, max(1, int(deadline - time.monotonic())))
+
     while time.monotonic() < deadline:
-        if output.exists():
-            output.unlink()
-        sim("io", device, "screenshot", output, timeout=10)
-        data = output.read_bytes()[:24]
+        attempt += 1
+        candidate = attempts_dir / f"{output.stem}-{attempt:02d}.png"
+        try:
+            sim("io", device, "screenshot", candidate, timeout=remaining())
+        except subprocess.TimeoutExpired:
+            print("MARKET_SIMULATOR_CAPTURE_TIMEOUT", candidate.name,
+                  "bytes", candidate.stat().st_size if candidate.exists() else 0, flush=True)
+            time.sleep(2)
+            continue
+        data = candidate.read_bytes()[:24]
         require(data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR", "not a simulator PNG")
         width, height = struct.unpack(">II", data[16:24])
         require(width >= 600 and height >= 1000 and height > width, "unexpected simulator screenshot geometry")
-        last_text = json.loads(run([ocr, output], timeout=20).stdout)
-        last_pid = foreground_pid(device, pid)
+        try:
+            last_text = json.loads(run([ocr, candidate], timeout=remaining()).stdout)
+            last_pid = foreground_pid(device, pid)
+        except subprocess.TimeoutExpired:
+            print("MARKET_SIMULATOR_EVIDENCE_TIMEOUT", candidate.name, flush=True)
+            time.sleep(2)
+            continue
+        print("MARKET_SIMULATOR_SCREEN_ATTEMPT", candidate.name,
+              json.dumps({"pid": last_pid, "expected_pid": pid, "ocr": last_text}, ensure_ascii=False), flush=True)
         if last_pid is not None and matches(last_text, expected):
+            shutil.copyfile(candidate, output)
             report = {"pid": last_pid, "width": width, "height": height, "ocr": last_text, **digest(output)}
             print("MARKET_SIMULATOR_SCREEN_PASS", output.name, json.dumps(report, ensure_ascii=False), flush=True)
             return report
@@ -129,11 +155,13 @@ def smoke(app, proof, output_dir):
         sim("boot", device, timeout=60)
         print(sim("bootstatus", device, "-b", timeout=300).stdout[-1000:], flush=True)
         sim("install", device, app, timeout=90)
+        print("MARKET_SIMULATOR_INSTALL_PASS", IDENTIFIER, flush=True)
         launched = sim("launch", device, IDENTIFIER, timeout=60).stdout.strip()
         match = re.fullmatch(re.escape(IDENTIFIER) + r":\s*(\d+)", launched)
         require(match is not None, "simctl did not return the application PID")
         pid = int(match.group(1))
         require(pid > 0, "invalid simulator application PID")
+        print("MARKET_SIMULATOR_LAUNCH_PID", pid, flush=True)
         screens = {}
         screens["initial"] = screenshot(device, output_dir / "01-initial.png", ocr, INITIAL, pid)
         sim("openurl", device, "market-prototype://orders/101")
