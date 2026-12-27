@@ -16,8 +16,12 @@ use Illuminate\Support\Facades\Queue;
 use Laravel\Sanctum\PersonalAccessToken;
 use Symfony\Component\Process\Process;
 
-function check(bool $ok, string $reason): void { if (! $ok) { throw new RuntimeException($reason); } }
-set_exception_handler(static function (Throwable $e): never { fwrite(STDERR, 'ANDROID_PILOT_RACE_ERROR '.get_class($e)."\n"); exit(1); });
+final class NativeAndroidPilotRaceFailure extends RuntimeException {}
+function check(bool $ok, string $reason): void { if (! $ok) { throw new NativeAndroidPilotRaceFailure($reason); } }
+set_exception_handler(static function (Throwable $e): never {
+    $label = $e instanceof NativeAndroidPilotRaceFailure ? $e->getMessage() : get_class($e);
+    fwrite(STDERR, 'ANDROID_PILOT_RACE_ERROR '.$label."\n"); exit(1);
+});
 $connection = DB::connection();
 check(getenv('CI') === 'true' && app()->environment('testing') && $connection->getDriverName() === 'mysql'
     && $connection->getConfig('host') === '127.0.0.1' && $connection->getDatabaseName() === 'activity_audit_ci'
@@ -46,10 +50,15 @@ function worker(array $data): Process {
 function ready(Process $p): void {
     $until = microtime(true)+10;
     while (microtime(true)<$until && $p->isRunning() && ! str_contains($p->getOutput(), 'READY')) { usleep(10000); }
-    check(str_contains($p->getOutput(), 'READY') && $p->isRunning(), 'Worker not ready');
+    check(str_contains($p->getOutput(), 'READY') && $p->isRunning(), 'Worker not ready '.workerEvidence($p));
+}
+function workerEvidence(Process $p): string {
+    $ready = str_contains($p->getOutput(), 'READY') ? 1 : 0;
+    $status = preg_match('/^STATUS (\d{3})$/m', $p->getOutput(), $match) === 1 ? $match[1] : 'unset';
+    return 'ready='.$ready.' status='.$status.' exit='.($p->getExitCode() ?? 'running');
 }
 function status(Process $p): int {
-    $p->wait(); check($p->isSuccessful() && preg_match('/^STATUS (\d{3})$/m',$p->getOutput(),$m)===1,'Worker did not finish normally'); return (int)$m[1];
+    $p->wait(); check($p->isSuccessful() && preg_match('/^STATUS (\d{3})$/m',$p->getOutput(),$m)===1,'Worker did not finish normally '.workerEvidence($p)); return (int)$m[1];
 }
 $owner=User::factory()->create(['email'=>'android-race-'.bin2hex(random_bytes(6)).'@example.test']);
 $workers=[];
@@ -60,20 +69,23 @@ try {
         $a=worker(['mode'=>'login','email'=>$owner->email]); $workers[]=$a;
         $b=worker(['mode'=>'login','email'=>$owner->email]); $workers[]=$b;
         ready($a); ready($b); usleep(200000);
-        check($a->isRunning() && $b->isRunning(), 'Both workers must wait on owner lock');
+        check($a->isRunning() && $b->isRunning(), 'Both workers must wait on owner lock A '.workerEvidence($a).' B '.workerEvidence($b));
         DB::commit();
     } finally { if (DB::transactionLevel()) { DB::rollBack(); } }
     $codes=[status($a),status($b)]; sort($codes);
-    check($codes === [200,429] && $owner->tokens()->count() === CustomerSession::MAX_SESSIONS, 'Concurrent login cap failed');
+    $count = $owner->tokens()->count();
+    check($codes === [200,429] && $count === CustomerSession::MAX_SESSIONS, 'Concurrent login cap failed statuses='.implode(',', $codes).' count='.$count);
+    echo "ANDROID_PILOT_CONCURRENT_CAP_VERIFIED\n";
     CustomerSession::revoke($owner);
     $token=$owner->createToken(CustomerSession::name($owner),[CustomerSession::ABILITY],now()->addMinutes(15))->plainTextToken;
     DB::beginTransaction(); $locked=User::query()->lockForUpdate()->findOrFail($owner->id);
     try {
         $p=worker(['mode'=>'me','token'=>$token]);$workers[]=$p;ready($p);usleep(200000);
-        check($p->isRunning(),'Request must wait on owner lock');
+        check($p->isRunning(),'Request must wait on owner lock '.workerEvidence($p));
         $locked->password='changed-synthetic';$locked->save();DB::commit();
     } finally { if (DB::transactionLevel()) { DB::rollBack(); } }
-    check(status($p)===401 && PersonalAccessToken::findToken($token)===null,'Concurrent security revocation failed');
+    $code = status($p); $removed = PersonalAccessToken::findToken($token) === null;
+    check($code===401 && $removed,'Concurrent security revocation failed status='.$code.' token_removed='.(int)$removed);
     echo "ANDROID_PILOT_MYSQL_RACE_PASS\n";
 } finally {
     foreach($workers as $p) { if($p->isRunning()) { $p->stop(1); } }
