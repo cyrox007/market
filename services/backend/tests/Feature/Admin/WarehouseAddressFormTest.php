@@ -56,6 +56,29 @@ class WarehouseAddressFormTest extends TestCase
         $this->assertSame('warehouse_point', $warehouse->coordinate_precision);
     }
 
+    public function test_operator_can_configure_warehouse_pickup_schedule_in_existing_form(): void
+    {
+        Http::fake(['*' => Http::response([
+            'target'=>['kind'=>'building','source'=>'kladr','externalId'=>'123','name'=>'1,10'],
+            'path'=>[['kind'=>'locality','externalId'=>'city','label'=>'Synthetic city']],
+            'label'=>'Synthetic city, ДОМ 1,10',
+        ])]);
+        $hours=[['day'=>1,'is_closed'=>false,'intervals'=>[['opens'=>'09:00','closes'=>'18:00']]],
+            ['day'=>6,'is_closed'=>true,'intervals'=>[]],['day'=>7,'is_closed'=>true,'intervals'=>[]]];
+        $exceptions=[['date'=>'2027-01-01','is_closed'=>true,'intervals'=>[]],
+            ['date'=>'2027-01-02','is_closed'=>false,'intervals'=>[['opens'=>'10:00','closes'=>'14:00']]]];
+        Livewire::test(CreateWarehouse::class)->fillForm([
+            'name'=>'Synthetic pickup warehouse','source_type'=>'physical','stock_mode'=>'quantity',
+            'directory_locality'=>'city','address_external_id'=>'123::10','latitude'=>51.66,'longitude'=>39.2,
+            'pickup_enabled'=>true,'pickup_timezone'=>'Europe/Moscow','pickup_opening_hours'=>$hours,'pickup_opening_exceptions'=>$exceptions,
+        ])->assertSee('График самовывоза склада')->assertSee('Праздничные и особые дни')->call('create')->assertHasNoFormErrors();
+        $warehouse=Warehouse::where('name','Synthetic pickup warehouse')->firstOrFail();
+        $this->assertSame('Europe/Moscow',$warehouse->pickup_timezone);
+        $this->assertEquals($hours,$warehouse->pickup_opening_hours);
+        $this->assertEquals($exceptions,$warehouse->pickup_opening_exceptions);
+        $this->assertTrue($warehouse->pickup_enabled);
+    }
+
     public function test_saved_address_hydrates_without_hierarchy_request(): void
     {
         Http::fake(['*/directory/*' => Http::response([])]);

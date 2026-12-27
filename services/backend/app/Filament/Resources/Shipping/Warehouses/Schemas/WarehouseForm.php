@@ -72,6 +72,15 @@ class WarehouseForm
                                 ->default(true),
                             Toggle::make('pickup_enabled')->label('Разрешить самовывоз со склада')->default(false)
                                 ->helperText('Для физического склада с фактическими остатками. Связанный магазин настраивает выдачу отдельно.'),
+                            TextInput::make('pickup_timezone')->label('Часовой пояс самовывоза')
+                                ->default('Europe/Moscow')->rules(['nullable', 'timezone'])
+                                ->required(fn (Get $get) => filled($get('pickup_opening_hours')) || filled($get('pickup_opening_exceptions')))
+                                ->visible(fn (Get $get) => $get('source_type') === 'physical'),
+                            \App\Filament\Forms\PickupOpeningHoursFields::schedule('pickup_opening_hours', 'График самовывоза склада')
+                                ->visible(fn (Get $get) => $get('source_type') === 'physical'),
+                            \App\Filament\Forms\PickupOpeningHoursFields::exceptions('pickup_opening_exceptions')
+                                ->visible(fn (Get $get) => $get('source_type') === 'physical'),
+
                         ])
                         ->columns(2),
 

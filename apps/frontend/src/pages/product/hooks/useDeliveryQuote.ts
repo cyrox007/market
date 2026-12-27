@@ -54,7 +54,7 @@ export function useDeliveryQuote(
         }),
       }),
     {
-      revalidateOnFocus: false,
+      revalidateOnFocus: true,
       shouldRetryOnError: false,
       dedupingInterval: 60_000,
       onError: (err) => console.warn('Shipping quote failed:', err),

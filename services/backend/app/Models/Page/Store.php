@@ -52,6 +52,7 @@ class Store extends Model implements HasMedia, PageableContract
         'warehouse_id',
         'pickup_enabled',
         'opening_hours',
+        'opening_exceptions',
         'timezone',
     ];
 
@@ -62,6 +63,7 @@ class Store extends Model implements HasMedia, PageableContract
         'longitude' => 'decimal:8',
         'pickup_enabled' => 'boolean',
         'opening_hours' => 'array',
+        'opening_exceptions' => 'array',
     ];
 
     /**
@@ -75,8 +77,11 @@ class Store extends Model implements HasMedia, PageableContract
 
         // Автоматически парсим coordinates в latitude и longitude
         static::saving(function ($store) {
-            if ($store->isDirty('opening_hours') || $store->isDirty('timezone')) {
-                app(\App\Services\Shipping\StoreOpeningHours::class)->validate($store->opening_hours, $store->timezone ?? 'Europe/Moscow');
+            if ($store->isDirty('opening_hours') || $store->isDirty('timezone') || $store->isDirty('opening_exceptions')) {
+                if ($store->opening_exceptions && blank($store->timezone)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['timezone' => 'Укажите часовой пояс исключений графика.']);
+                }
+                app(\App\Services\Shipping\StoreOpeningHours::class)->validate($store->opening_hours, $store->timezone ?? 'Europe/Moscow', $store->opening_exceptions);
             }
             if ($store->coordinates && ! $store->latitude && ! $store->longitude) {
                 $coords = explode(',', trim($store->coordinates));
