@@ -29,6 +29,17 @@ controller.suspend();
 assert.equal(controller.getSnapshot().locked,true);assert.equal(controller.getSnapshot().user,null);assert.equal(controller.getSnapshot().detail,null);
 await controller.resume();assert.equal(controller.getSnapshot().detail?.items[0].name,fixture.B.item_name);
 controller.suspend();
+const fault=dir+'/resume-me-offline';
+fs.writeFileSync(fault,'1',{mode:0o600});
+try{
+  await controller.resume();
+  assert.equal(controller.getSnapshot().locked,true);assert.equal(controller.getSnapshot().user,null);assert.equal(controller.getSnapshot().detail,null);
+  assert.match(controller.getSnapshot().error??'',/Не удалось проверить соединение/);
+  assert(fs.readFileSync(dir+'/resume-me-probes.log','utf8').split('\n').includes('offline'));
+}finally{fs.unlinkSync(fault);}
+await controller.resume();assert.equal(controller.getSnapshot().detail?.items[0].name,fixture.B.item_name);
+console.log('ANDROID_PILOT_REAL_TLS_RESUME_OFFLINE_RECOVERY_PASS');
+controller.suspend();
 execFileSync('php',['tests/Manual/AndroidPilotFixture.php','expire-b'],{cwd:fileURLToPath(new URL('../../services/backend/',import.meta.url)),stdio:'ignore'});
 await controller.resume();
 assert.equal(controller.getSnapshot().user,null);assert.equal(controller.getSnapshot().locked,false);assert.equal(controller.getSnapshot().detail,null);assert.match(controller.getSnapshot().error??'',/Сессия завершена/);

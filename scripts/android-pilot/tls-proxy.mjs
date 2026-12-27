@@ -10,6 +10,13 @@ const server=https.createServer({key:fs.readFileSync(path.join(dir,'server.key')
  const deny=(status)=>{if(!res.headersSent)res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end('{}');};
  let url;try{url=new URL(req.url,'https://localhost:8765');}catch{return deny(400);}
  if(url.origin!=='https://localhost:8765'||!routes.test(url.pathname)||!['GET','POST','PUT'].includes(req.method)||req.headers.cookie||req.headers.host!=='localhost:8765')return deny(403);
+ // Fixture-only failure of the real TLS transport, even on an already
+ // pooled Android connection. Fixed event categories only; no token, UID or payload.
+ if(url.pathname==='/api/v1/native-pilot/me'&&req.method==='GET'&&req.headers.authorization){
+  const disconnected=fs.existsSync(path.join(dir,'resume-me-offline'));
+  fs.appendFileSync(path.join(dir,'resume-me-probes.log'),disconnected?'offline\n':'attempt\n',{mode:0o600});
+  if(disconnected){req.socket.destroy();return;}
+ }
  let buffers=[],bytes=0;
  req.on('data',chunk=>{bytes+=chunk.length;if(bytes>16384){deny(413);req.destroy();}else buffers.push(chunk);});
  req.on('end',()=>{if(bytes>16384)return;const body=Buffer.concat(buffers);const upstream=http.request({hostname:'127.0.0.1',port:8766,path:url.pathname+url.search,method:req.method,headers:{Host:'localhost:8766',Accept:'application/json',...(req.headers.authorization?{Authorization:req.headers.authorization}:{}),...(body.length?{'Content-Type':'application/json','Content-Length':body.length}:{})},timeout:15000},up=>{

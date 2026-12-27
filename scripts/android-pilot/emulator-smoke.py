@@ -33,7 +33,7 @@ def wait(required,forbidden=(),scroll=False):
         if scroll and attempts%3==0:adb('shell','input','swipe','520','1450','520','650','400')
         time.sleep(1)
     # Only names of expected checkpoints, never current text entered in login fields.
-    raise RuntimeError('UI checkpoint unmet: '+str(required))
+    raise RuntimeError('UI checkpoint unmet: '+str(required)+' expected_present='+str([contains(observed,x) for x in required])+' forbidden_present='+str([contains(observed,x) for x in forbidden]))
 
 def select(tree,label,cls=None,prefix=False):
     def match(n):
@@ -94,27 +94,36 @@ def foreground(pid):
     check('Status: ok' in result and PACKAGE in result,'Pilot resume failed')
     check(adb('shell','pidof',PACKAGE).strip()==pid,'Pilot process replaced instead of resuming')
 
+def me_probes(kind):
+    marker=DIR/'resume-me-probes.log'
+    return marker.read_text().splitlines().count(kind) if marker.exists() else 0
+
 a,b=FIXTURE['A'],FIXTURE['B']
 shot('01-login','Вход в личный кабинет','Электронная почта','Пароль')
 link('orders/'+str(a['order_id']));shot('02-pending','После входа откроется запрошенный экран.')
 login('A');shot('03-order-A',a['number'],'Ход заказа',forbidden=(b['number'],));shot('04-items-A',a['item_name'],scroll=True)
 adb('shell','input','swipe','520','650','520','1600','450');adb('shell','input','swipe','520','650','520','1600','450')
-# Resume the same actual process. First deny only local test transport (no global
-# network/security changes), then restore it and explicitly retry the read.
-pid=background();foreground(pid);shot('04a-resume-A',a['number'],'Ход заказа',forbidden=(b['number'],))
-pid=background();adb('reverse','--remove','tcp:8765')
+# Resume the same actual process. The sealed fixture deliberately closes the
+# /me TLS socket on every attempt, including a reused Android connection.
+before=me_probes('attempt');pid=background();foreground(pid)
+shot('04a-resume-A',a['number'],'Ход заказа',forbidden=(b['number'],))
+check(me_probes('attempt')>before,'Foreground did not perform authenticated /me')
+pid=background();fault=DIR/'resume-me-offline';offline_before=me_probes('offline');fault.write_text('1')
 try:
     foreground(pid);shot('04b-resume-offline','Проверка сессии','Не удалось проверить соединение и сессию.',forbidden=(a['number'],a['item_name'],b['number'],'Покупатель A','Мои заказы'))
+    check(me_probes('offline')>offline_before,'No actual authenticated /me transport failure')
 finally:
-    adb('reverse','tcp:8765','tcp:8765')
-tap('Повторить');shot('04c-resume-retry',a['number'],'Ход заказа',forbidden=(b['number'],))
+    fault.unlink(missing_ok=True)
+before=me_probes('attempt');tap('Повторить');shot('04c-resume-retry',a['number'],'Ход заказа',forbidden=(b['number'],))
+check(me_probes('attempt')>before,'Retry did not revalidate /me')
 print('ANDROID_PILOT_RESUME_OFFLINE_RECOVERY_PASS',flush=True)
 adb('shell','input','swipe','520','650','520','1600','450');adb('shell','input','swipe','520','650','520','1600','450');tap('К списку заказов');shot('05-list-A','Мои заказы',a['number'],forbidden=(b['number'],))
 link('orders/'+str(b['order_id']));shot('06-denied','Заказ недоступен.',forbidden=(b['number'],))
 tap('Уведомления',prefix=True);shot('07-notifications',a['title'],'Отметить прочитанным');tap('Отметить прочитанным');shot('08-read','Отметить непрочитанным')
 tap('Настройки');shot('09-settings','Письма о заказах','Выйти');tap('Письма о заказах','android.widget.Switch');tree=wait(['Письма о заказах']);switch=[n for n in nodes(tree) if n.get('class')=='android.widget.Switch' and n.get('content-desc')=='Письма о заказах'];check(len(switch)==1 and switch[0].get('checked')=='false','Preference switch did not change')
 shot('10-preference-off','Письма о заказах');tap('Выйти');shot('11-logout','Вход в личный кабинет',forbidden=(a['number'],b['number']))
-login('B');shot('12-list-B','Мои заказы',b['number'],forbidden=(a['number'],));tap('Заказ '+b['number']);shot('13-order-B',b['number'],forbidden=(a['number'],));pid=background();fixture('expire-b');foreground(pid);shot('14-expired','Вход в личный кабинет','Сессия завершена. Войдите снова.',forbidden=(a['number'],b['number']))
+login('B');shot('12-list-B','Мои заказы',b['number'],forbidden=(a['number'],));tap('Заказ '+b['number']);shot('13-order-B',b['number'],forbidden=(a['number'],));pid=background();fixture('expire-b');before=me_probes('attempt');foreground(pid);shot('14-expired','Вход в личный кабинет','Сессия завершена. Войдите снова.',forbidden=(a['number'],b['number']))
+check(me_probes('attempt')>before,'Remote revoke was not checked via /me after resume')
 print('ANDROID_PILOT_RESUME_REMOTE_REVOCATION_PASS',flush=True)
 link('unsupported');shot('15-invalid','Ссылка не относится к доступным экранам.');adb('shell','am','force-stop',PACKAGE);link('orders/'+str(a['order_id']));shot('16-cold','Вход в личный кабинет','После входа откроется запрошенный экран.',forbidden=(a['number'],b['number']))
 check(screens['16-cold']['pid']!=screens['13-order-B']['pid'],'Cold app process was not replaced');fixture('verify');(OUT/'runtime-proof.json').write_text(json.dumps({'apk':proof,'screens':screens,'fixture':'actual isolated Laravel SQLite via app-private localhost TLS','scope':'no physical device, real user, checkout, push or production'},indent=2)+'\n');print('ANDROID_PILOT_NATIVE_END_TO_END_PASS',flush=True)
