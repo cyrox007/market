@@ -60,7 +60,10 @@ function workerEvidence(Process $p): string {
 function status(Process $p): int {
     $p->wait(); check($p->isSuccessful() && preg_match('/^STATUS (\d{3})$/m',$p->getOutput(),$m)===1,'Worker did not finish normally '.workerEvidence($p)); return (int)$m[1];
 }
-$owner=User::factory()->create(['email'=>'android-race-'.bin2hex(random_bytes(6)).'@example.test']);
+// The production issuer reads a locked, fully hydrated database row. Match that
+// snapshot: a just-inserted Eloquent instance has not loaded auth_email_version=0.
+$owner=User::factory()->create(['email'=>'android-race-'.bin2hex(random_bytes(6)).'@example.test'])->fresh();
+check($owner->auth_email_version !== null && hash_equals(CustomerSession::name($owner), CustomerSession::name($owner->fresh())), 'Fresh synthetic issuer identity required');
 $workers=[];
 try {
     for ($i=0;$i<CustomerSession::MAX_SESSIONS-1;$i++) { $owner->createToken(CustomerSession::name($owner),[CustomerSession::ABILITY],now()->addMinutes(15)); }
@@ -77,7 +80,9 @@ try {
     check($codes === [200,429] && $count === CustomerSession::MAX_SESSIONS, 'Concurrent login cap failed statuses='.implode(',', $codes).' count='.$count);
     echo "ANDROID_PILOT_CONCURRENT_CAP_VERIFIED\n";
     CustomerSession::revoke($owner);
+    $owner=$owner->fresh();
     $token=$owner->createToken(CustomerSession::name($owner),[CustomerSession::ABILITY],now()->addMinutes(15))->plainTextToken;
+    check(hash_equals(CustomerSession::name($owner->fresh()), PersonalAccessToken::findToken($token)->name), 'Synthetic revocation token must match fresh issuer');
     DB::beginTransaction(); $locked=User::query()->lockForUpdate()->findOrFail($owner->id);
     try {
         $p=worker(['mode'=>'me','token'=>$token]);$workers[]=$p;ready($p);usleep(200000);

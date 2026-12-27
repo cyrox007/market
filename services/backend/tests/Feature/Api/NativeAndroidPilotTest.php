@@ -55,6 +55,7 @@ final class NativeAndroidPilotTest extends TestCase
         DB::transaction(function () use ($own,$foreign): void { app(OrderFacts::class)->created($own); app(OrderFacts::class)->created($foreign); });
         $token=$this->login($owner); $native=PersonalAccessToken::findToken($token);
         self::assertSame([CustomerSession::ABILITY],$native->abilities); self::assertNotNull($native->expires_at);
+        self::assertSame(CustomerSession::name($owner->fresh()),$native->name); // Actual HTTP issuer uses loaded DB defaults.
         $headers=['Authorization'=>'Bearer '.$token];
         $this->getJson('/api/v1/native-pilot/me',$headers)->assertOk()->assertJsonPath('user.id',$owner->id);
         $this->getJson('/api/v1/native-pilot/orders',$headers)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.id',$own->id);
