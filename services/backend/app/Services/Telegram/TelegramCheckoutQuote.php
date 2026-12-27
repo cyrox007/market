@@ -83,7 +83,7 @@ final class TelegramCheckoutQuote
         return $this->cart->forCheckout($dialogue, function (Cart $cart, ShippingLocation $region) use ($directoryId): array {
             $items = $this->items($cart);
             $pickup = app(WarehousePickup::class);
-            return array_slice($pickup->options(app(WarehouseDeliveryQuote::class)->cartLines($items), $pickup->customerPoint($directoryId)), 0, 5);
+            return array_slice(array_values(array_filter($pickup->options(app(WarehouseDeliveryQuote::class)->cartLines($items), $pickup->customerPoint($directoryId)), fn ($option) => empty($option['requires_source_confirmation']))), 0, 5);
         });
     }
 
@@ -119,6 +119,9 @@ final class TelegramCheckoutQuote
             } else {
                 $pickup = app(WarehousePickup::class);
                 $selected = $pickup->select((int)($selection['warehouse_id'] ?? 0), isset($selection['store_id']) ? (int)$selection['store_id'] : null, $lines, $pickup->customerPoint($directoryId));
+                if (! empty($selected['requires_source_confirmation'])) {
+                    throw ValidationException::withMessages(['delivery' => 'Самовывоз после перемещения пока доступен на сайте.']);
+                }
                 $label = $selected['address_directory']['label'] ?? $selected['address'] ?? $label;
             }
             $delivery = (float)$selected['delivery_cost']; $assembly = (float)$selected['assembly_cost'];

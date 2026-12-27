@@ -144,12 +144,17 @@ class Order extends Model implements Payable
                         throw \Illuminate\Validation\ValidationException::withMessages([$field => 'Данные оформленного заказа зафиксированы. Изменение адреса или исходного платежа запрещено.']);
                     }
                 }
-                $mutable = ['stock_state', 'reservation_version', 'global_stock_deltas'];
+                $mutable = ['stock_state', 'reservation_version', 'global_stock_deltas', 'pickup_source_confirmed'];
                 $before = \Illuminate\Support\Arr::except($order->getOriginal('fulfillment_snapshot') ?? [], $mutable);
                 $after = \Illuminate\Support\Arr::except($order->fulfillment_snapshot ?? [], $mutable);
                 if ($before != $after) {
                     throw \Illuminate\Validation\ValidationException::withMessages(['fulfillment_snapshot' => 'Адрес, склад и условия оформленного заказа менять нельзя.']);
                 }
+            }
+            if (! empty($order->fulfillment_snapshot['requires_source_confirmation'])
+                && empty($order->fulfillment_snapshot['pickup_source_confirmed'])
+                && ! in_array($order->status, ['manager_processing', 'cancelled'], true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['status' => 'Сначала подтвердите перемещение товара в пункт выдачи.']);
             }
             if ($order->cooling_until && in_array($order->status, ['new', 'awaiting_payment', 'accepted'], true)) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['status' => 'Для нового заказа используйте «В обработке у менеджера», затем «Собирается».']);

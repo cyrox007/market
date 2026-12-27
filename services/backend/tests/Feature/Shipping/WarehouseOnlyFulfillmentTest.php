@@ -114,6 +114,140 @@ class WarehouseOnlyFulfillmentTest extends TestCase
         $this->assertSame(5.0, (float) $this->warehouse->productStocks()->first()->quantity);
     }
 
+    public function test_cross_warehouse_pickup_reserves_actual_source_and_keeps_destination(): void
+    {
+        Http::preventStrayRequests();
+        $destination = Warehouse::create(['name' => 'Тула', 'address' => 'Тула, склад', 'latitude' => 54.9, 'longitude' => 39.6,
+            'source_type' => 'physical', 'stock_mode' => 'quantity', 'is_active' => true, 'pickup_enabled' => true]);
+        $quote = $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'near', 'items' => $this->items()])->assertOk()
+            ->assertJsonPath('pickup.0.warehouse_id', $destination->id)
+            ->assertJsonPath('pickup.0.requires_source_confirmation', true)
+            ->assertJsonPath('pickup.0.ready.requires_confirmation', true)
+            ->assertJsonPath('pickup.0.ready.date_min', null)
+            ->assertJsonPath('pickup.0.items.0.available_quantity', 0)
+            ->assertJsonPath('pickup.0.items.0.source_available_quantity', 5)->json('pickup.0');
+        $data = [...$this->orderData(), 'pickup_directory_external_id' => 'near', 'warehouse_id' => $destination->id];
+        $this->postJson('/api/v1/orders', $data)->assertConflict()->assertJsonPath('code','pickup_changed');
+        $this->postJson('/api/v1/orders', [...$data, 'expected_pickup_signature' => $quote['pickup_signature']])->assertCreated()
+            ->assertJsonPath('order.fulfillment.warehouse_id', $destination->id);
+        $order = Order::latest('id')->firstOrFail();
+        $this->assertSame($destination->id, $order->fulfillment_snapshot['pickup_destination']['warehouse_id']);
+        $this->assertSame($this->warehouse->id, $order->fulfillment_snapshot['warehouse_id']);
+        $this->assertSame('Тула, склад', $order->address_snapshot);
+        $this->assertSame(2.0, (float) $this->warehouse->productStocks()->first()->reserved_quantity);
+        $this->assertSame(0, $destination->productStocks()->count());
+        $read = (new \App\Http\Resources\OneCOrderReadResource($order))->toArray(request());
+        $this->assertSame($destination->external_id, $read['delivery']['pickup']['warehouse_external_id']);
+        $this->assertSame($this->warehouse->external_id, $read['fulfillment']['warehouse_external_id']);
+        $this->assertSame($this->warehouse->external_id, $read['fulfillment']['warehouse_allocations'][0]['warehouse_external_id']);
+        $push = app(\App\Actions\Integration\Integration1C\BuildOrderSyncPayloadAction::class)->execute($order);
+        $this->assertSame($this->warehouse->external_id, $push['warehouseExternalId']);
+        $this->assertSame($destination->external_id, $push['pickupWarehouseExternalId']);
+        $this->assertSame('Тула, склад', $push['address']);
+        $this->travel(61)->minutes();
+        app(\App\Services\Order\OrderCooling::class)->advance($order->id);
+        $this->assertSame('manager_processing', $order->fresh()->status);
+        app(WarehouseOrderStock::class)->release($order);
+        app(WarehouseOrderStock::class)->release($order);
+        $this->assertSame(0.0, (float) $this->warehouse->productStocks()->first()->reserved_quantity);
+    }
+
+    public function test_cross_source_rejects_changed_source_and_never_offers_unavailable_stock(): void
+    {
+        Http::preventStrayRequests();
+        $destination = Warehouse::create(['name'=>'Тула', 'address'=>'Тула, склад','latitude'=>54.9,'longitude'=>39.6,
+            'source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true,'pickup_enabled'=>true]);
+        $quote = $this->postJson('/api/v1/shipping/pickup-options',['directory_external_id'=>'near','items'=>$this->items()])->assertOk()->json('pickup.0');
+        $this->warehouse->productStocks()->first()->update(['quantity'=>0]);
+        $newSource = Warehouse::create(['name'=>'Replacement','address'=>'New source','latitude'=>52.6,'longitude'=>39.6,
+            'source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true,'pickup_enabled'=>false]);
+        $newSource->productStocks()->create(['product_id'=>$this->sku->id,'quantity'=>3]);
+        $this->postJson('/api/v1/orders',[...$this->orderData(),'pickup_directory_external_id'=>'near',
+            'warehouse_id'=>$destination->id,'expected_pickup_signature'=>$quote['pickup_signature']])->assertConflict();
+        $this->assertSame(0,Order::count());
+        $newSource->productStocks()->first()->update(['quantity'=>0]);
+        $this->postJson('/api/v1/orders',[...$this->orderData(),'pickup_directory_external_id'=>'near',
+            'warehouse_id'=>$destination->id,'expected_pickup_signature'=>$quote['pickup_signature']])->assertConflict();
+        $this->postJson('/api/v1/shipping/pickup-options',['directory_external_id'=>'near','items'=>$this->items()])->assertOk()->assertJsonCount(0,'pickup');
+    }
+
+    public function test_cross_source_cannot_pay_online_or_advance_without_operator_confirmation(): void
+    {
+        Http::preventStrayRequests();
+        $destination = Warehouse::create(['name'=>'Тула','address'=>'Тула, склад','latitude'=>54.9,'longitude'=>39.6,
+            'source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true,'pickup_enabled'=>true]);
+        PaymentMethod::create(['name'=>'Card','code'=>'card','gateway'=>'sberbank_acquiring','is_active'=>true,'is_enabled'=>true]);
+        $quote = $this->postJson('/api/v1/shipping/pickup-options',['directory_external_id'=>'near','items'=>$this->items()])->assertOk()->json('pickup.0');
+        $data = [...$this->orderData(),'pickup_directory_external_id'=>'near','warehouse_id'=>$destination->id,
+            'expected_pickup_signature'=>$quote['pickup_signature']];
+        $this->postJson('/api/v1/orders',[...$data,'payment_method'=>'card'])->assertUnprocessable();
+        $this->assertSame(0,Order::count());
+        $this->assertSame(0.0,(float) $this->warehouse->productStocks()->first()->reserved_quantity);
+        $this->postJson('/api/v1/orders',$data)->assertCreated();
+        $order=Order::latest('id')->firstOrFail();
+        $this->assertSame('manual',$order->getPaymentGateway());
+        $this->assertSame('pending',(string) $order->payments()->sole()->getRawOriginal('status'));
+        $this->travel(61)->minutes();
+        app(\App\Services\Order\OrderCooling::class)->advance($order->id);
+        $this->assertSame('manager_processing',$order->fresh()->status);
+        try {
+            $order->changeStatus(\App\Models\Order\OrderStatus::ASSEMBLING);
+            $this->fail('unconfirmed order cannot advance');
+        } catch (\Illuminate\Validation\ValidationException $expected) {}
+        $manager=\App\Models\User::factory()->create();
+        $manager->assignRole(\Spatie\Permission\Models\Role::findOrCreate('super_admin','web'));
+        $this->actingAs($manager);
+        \Illuminate\Support\Facades\Queue::fake();
+        $operator=app(\App\Services\Order\OperatorOrder::class);
+        $this->assertSame('assembling',$operator->next($order->fresh())['status']);
+        $operator->advance($order->id,'assembling',$manager->id);
+        $this->assertSame('assembling',$order->fresh()->status);
+        $this->assertTrue($order->fresh()->fulfillment_snapshot['pickup_source_confirmed']);
+        $this->assertSame(2.0,(float) $this->warehouse->productStocks()->first()->reserved_quantity);
+        // A real stock movement outside this site is not inferred from a
+        // lower physical balance; the order cannot silently subtract twice.
+        $this->warehouse->productStocks()->first()->update(['quantity'=>0]);
+        try {
+            app(WarehouseOrderStock::class)->consume($order->fresh());
+            $this->fail('missing source balance cannot be consumed');
+        } catch (\Illuminate\Validation\ValidationException $expected) {}
+        $this->assertSame('reserved',$order->fresh()->fulfillment_snapshot['stock_state']);
+        $this->assertSame(0.0,(float) $this->warehouse->productStocks()->first()->quantity);
+    }
+
+    public function test_cross_source_competing_orders_cannot_overreserve_and_cancel_releases(): void
+    {
+        Http::preventStrayRequests();
+        $destination = Warehouse::create(['name'=>'Тула','address'=>'Тула, склад','latitude'=>54.9,'longitude'=>39.6,
+            'source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true,'pickup_enabled'=>true]);
+        $quote=$this->postJson('/api/v1/shipping/pickup-options',['directory_external_id'=>'near','items'=>$this->items(3)])
+            ->assertOk()->json('pickup.0');
+        $data=[...$this->orderData(),'items'=>$this->items(3),'pickup_directory_external_id'=>'near',
+            'warehouse_id'=>$destination->id,'expected_pickup_signature'=>$quote['pickup_signature']];
+        $this->postJson('/api/v1/orders',$data)->assertCreated();
+        $order=Order::latest('id')->firstOrFail();
+        $this->postJson('/api/v1/orders',[...$data,'contact_email'=>'second@example.test'])->assertConflict();
+        $this->assertSame(1,Order::count());
+        $this->assertSame(3.0,(float) $this->warehouse->productStocks()->first()->reserved_quantity);
+        $order->changeStatus(\App\Models\Order\OrderStatus::CANCELLED);
+        $this->assertSame(0.0,(float) $this->warehouse->productStocks()->first()->reserved_quantity);
+        $this->assertSame(5.0,(float) $this->warehouse->productStocks()->first()->quantity);
+        $this->assertSame(0,$destination->productStocks()->count());
+    }
+
+    public function test_catalog_orderability_for_remote_stock_does_not_claim_local_quantity(): void
+    {
+        $destination = Warehouse::create(['name'=>'Тула','address'=>'Тула, склад','latitude'=>54.9,'longitude'=>39.6,
+            'source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true,'pickup_enabled'=>true]);
+        request()->attributes->set('warehouse_destination',['specified'=>true,'point'=>['latitude'=>54.9,'longitude'=>39.6],'path'=>[],'location_ids'=>[]]);
+        $resolver=app(WarehouseStockResolver::class);
+        $this->assertSame(0.0,$resolver->resolveForProduct($this->sku,null));
+        $this->assertTrue($resolver->availableToOrder($this->sku,null));
+        request()->attributes->set('warehouse_destination',['specified'=>true,'point'=>['latitude'=>60.0,'longitude'=>39.6],'path'=>[],'location_ids'=>[]]);
+        $this->assertSame(0.0,$resolver->resolveForProduct($this->sku,null));
+        $this->assertFalse($resolver->availableToOrder($this->sku,null));
+    }
+
     public function test_pickup_requires_warehouse_and_delivery_requires_directory_address(): void
     {
         $data = $this->orderData();

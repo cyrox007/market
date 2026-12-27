@@ -108,9 +108,10 @@ class OneCOrderReadResource extends JsonResource
                 // A pickup can be directly at the warehouse or at an associated
                 // store on the same physical site. Both use the checkout snapshot.
                 'pickup' => $isPickup ? [
-                    'warehouse_id' => isset($fulfillment['warehouse_id'])
-                        ? (int) $fulfillment['warehouse_id'] : null,
-                    'warehouse_external_id' => $fulfillment['warehouse_external_id'] ?? null,
+                    'warehouse_id' => isset($fulfillment['pickup_destination']['warehouse_id'])
+                        ? (int) $fulfillment['pickup_destination']['warehouse_id']
+                        : (isset($fulfillment['warehouse_id']) ? (int) $fulfillment['warehouse_id'] : null),
+                    'warehouse_external_id' => $fulfillment['pickup_destination']['warehouse_external_id'] ?? $fulfillment['warehouse_external_id'] ?? null,
                     'store_id' => isset($fulfillment['store_id'])
                         ? (int) $fulfillment['store_id'] : null,
                     'point_name' => $fulfillment['name'] ?? null,
