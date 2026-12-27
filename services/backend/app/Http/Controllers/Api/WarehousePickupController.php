@@ -45,7 +45,7 @@ class WarehousePickupController extends Controller
         }
 
         $response = response()->json(['pickup' => array_map(
-            fn (array $option): array => \Illuminate\Support\Arr::except($option, ['warehouse_fingerprint', 'store_fingerprint']),
+            \App\Http\Resources\WarehouseDeliveryQuoteResource::sanitizeOption(...),
             $pickup->options($lines, $this->point($pickup, $data['directory_external_id'])),
         ), ...(isset($prepared) ? ['prepared_offer'=>$prepared['public']] : [])]);
         return isset($prepared) ? $response->header('Cache-Control','no-store, private') : $response;

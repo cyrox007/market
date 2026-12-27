@@ -55,6 +55,15 @@ class WarehouseStockResolver
         if ($product->backorder && ($hasEligibleStocks ?? $this->eligibleStocks($product, $location, $destination)->isNotEmpty())) {
             return true;
         }
+        if (isset($destination['point']['latitude'], $destination['point']['longitude'])
+            && app(\App\Services\Shipping\WarehousePickup::class)->hasNearbyPoint($destination['point'])
+            && ! $this->eligibleStocks($product, $location, $destination)->contains(fn ($stock) => $stock->quantity > 0)
+            && $this->eligibleStocks($product, null, ['specified' => false])->contains(fn ($stock) =>
+                $stock->warehouse->source_type === 'physical'
+                && filled($stock->warehouse->physicalSite?->address ?? $stock->warehouse->address)
+                && $stock->quantity > 0)) {
+            return true;
+        }
         return \App\Models\Inventory\SourceProductAvailability::where('product_id', $product->id)
             ->when(! $product->backorder, fn ($q) => $q->where('available_to_order', true))
             ->whereHas('warehouse', fn ($q) => $q->where('is_active', true)->where('stock_mode', 'availability'))

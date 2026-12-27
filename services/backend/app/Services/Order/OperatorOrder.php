@@ -28,6 +28,9 @@ class OperatorOrder
     public function warehouse(Order $order): string
     {
         $saved = $order->fulfillment_snapshot ?? [];
+        if (! empty($saved['requires_source_confirmation'])) {
+            return ($saved['source_warehouse_name'] ?? 'Склад-источник').' → '.($saved['name'] ?? 'Пункт выдачи');
+        }
         return $saved['warehouse_name'] ?? $saved['name'] ?? $saved['warehouse_external_id'] ?? 'Не указан в сохранённом заказе';
     }
 
@@ -50,6 +53,10 @@ class OperatorOrder
     public function next(Order $order): ?array
     {
         if ($order->cooling_until && now()->lt($order->cooling_until)) { return null; }
+        if ($order->status === 'manager_processing' && ! empty($order->fulfillment_snapshot['requires_source_confirmation'])
+            && empty($order->fulfillment_snapshot['pickup_source_confirmed'])) {
+            return ['status' => 'assembling', 'label' => 'Согласовать перемещение'];
+        }
         return match ($order->status) {
             'assembling', 'accepted' => ['status' => 'assembled', 'label' => 'Заказ собран'],
             'assembled' => $order->delivery_type === 'pickup'
@@ -64,6 +71,9 @@ class OperatorOrder
     public function instruction(Order $order): string
     {
         if ($order->status === 'manager_processing') {
+            if (! empty($order->fulfillment_snapshot['requires_source_confirmation'])) {
+                return 'Товар зарезервирован на складе-источнике. Согласуйте фактическое перемещение и срок выдачи, затем подтвердите подготовку заказа.';
+            }
             return $order->cooling_until && now()->lt($order->cooling_until)
                 ? 'Покупатель может отменить заказ до '.$order->cooling_until->format('d.m.Y H:i').'. Затем система автоматически проверит оплату и передаст заказ в сборку.'
                 : 'Время ожидания истекло. Система должна проверить оплату и обработать заказ. Если статус не меняется, сообщите администратору.';
@@ -96,7 +106,27 @@ class OperatorOrder
             if ($reason = $this->blockedReason($order)) {
                 throw ValidationException::withMessages(['payment' => $reason]);
             }
+            $confirmSource = $order->status === 'manager_processing'
+                && ! empty($order->fulfillment_snapshot['requires_source_confirmation']);
+            if ($confirmSource) {
+                $snapshot = $order->fulfillment_snapshot;
+                if (($snapshot['stock_state'] ?? null) !== 'reserved') {
+                    throw ValidationException::withMessages(['status' => 'Резерв склада-источника отсутствует.']);
+                }
+                foreach (collect($snapshot['items'])->sortBy('product_id') as $item) {
+                    $stock = \App\Models\Inventory\ProductWarehouseStock::where('warehouse_id', $snapshot['warehouse_id'])
+                        ->where('product_id', $item['product_id'])->lockForUpdate()->first();
+                    if (! $stock || $stock->quantity < $item['quantity'] || $stock->reserved_quantity < $item['quantity']) {
+                        throw ValidationException::withMessages(['status' => 'Резерв/остаток склада-источника требует сверки.']);
+                    }
+                }
+                $snapshot['pickup_source_confirmed'] = true;
+                $order->update(['fulfillment_snapshot' => $snapshot]);
+            }
             $order->changeStatus(OrderStatus::from($expected), $next['label'], $userId);
+            if ($confirmSource) {
+                DB::afterCommit(fn () => \App\Support\Integration\OrderOneCSyncDispatcher::dispatch($order->id));
+            }
         });
     }
 

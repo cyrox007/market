@@ -67,4 +67,49 @@ final class WarehousePickupRaceMysqlTest extends TestCase
             DB::purge('pickup_race_writer');
         }
     }
+    public function test_cross_source_reserve_uses_current_mysql_stock_after_another_buyer_commits(): void
+    {
+        $reader = DB::connection();
+        if (getenv('CI') !== 'true' || ! app()->environment('testing') || $reader->getDriverName() !== 'mysql'
+            || $reader->getDatabaseName() !== 'activity_audit_ci' || (string) $reader->getConfig('host') !== '127.0.0.1'
+            || $reader->transactionLevel() !== 0 || ! empty($reader->getConfig('url'))) {
+            throw new \RuntimeException('Expected isolated MySQL CI warehouse race profile.');
+        }
+        Http::preventStrayRequests();
+        $sku = \App\Models\Product\Product::factory()->create(['backorder'=>false]);
+        $source = Warehouse::create(['name'=>'Synthetic pickup source','address'=>'Source','latitude'=>52.6,'longitude'=>39.6,
+            'source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true,'pickup_enabled'=>false]);
+        $destination = Warehouse::create(['name'=>'Synthetic pickup destination','address'=>'Destination','latitude'=>54.9,'longitude'=>39.6,
+            'source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true,'pickup_enabled'=>true]);
+        $stock = $source->productStocks()->create(['product_id'=>$sku->id,'quantity'=>5]);
+        $quote = app(\App\Services\Shipping\WarehousePickup::class)->select($destination->id,null,
+            [['product_id'=>$sku->id,'quantity'=>3]],['latitude'=>54.9,'longitude'=>39.6]);
+        $this->assertSame($source->id,$quote['warehouse_id']);
+        $this->assertSame($destination->id,$quote['pickup_destination']['warehouse_id']);
+        config(['database.connections.cross_pickup_writer'=>config('database.connections.mysql')]);
+        $writer=DB::connection('cross_pickup_writer');
+        $this->assertNotSame($reader->getPdo(),$writer->getPdo());
+        try {
+            try {
+                $reader->transaction(function () use ($reader,$writer,$stock,$quote): void {
+                    $this->assertSame(0.0,(float) $reader->table('product_warehouse_stocks')->where('id',$stock->id)->value('reserved_quantity'));
+                    // A second database session commits after the checkout snapshot.
+                    $writer->transaction(fn () => $writer->table('product_warehouse_stocks')->where('id',$stock->id)->update(['reserved_quantity'=>3]));
+                    $order=\App\Models\Order\Order::factory()->create(['status'=>'manager_processing','delivery_type'=>'pickup',
+                        'address_snapshot'=>'Destination','payment_method'=>'cash','cooling_until'=>now()->addHour(),
+                        'contact_email'=>'isolated-cross-pickup@example.test','fulfillment_snapshot'=>$quote]);
+                    app(\App\Services\Shipping\WarehouseOrderStock::class)->reserve($order);
+                });
+                $this->fail('stale checkout must not reserve the same units');
+            } catch (\Illuminate\Validation\ValidationException $error) {
+                $this->assertArrayHasKey('pickup_ready',$error->errors());
+            }
+            $this->assertSame(3.0,(float) $stock->fresh()->reserved_quantity);
+            $this->assertSame(5.0,(float) $stock->fresh()->quantity);
+            $this->assertSame(0,$destination->productStocks()->count());
+            $this->assertFalse(\App\Models\Order\Order::where('contact_email','isolated-cross-pickup@example.test')->exists());
+        } finally {
+            DB::purge('cross_pickup_writer');
+        }
+    }
 }

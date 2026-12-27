@@ -131,7 +131,7 @@ final class PickupReadyDate
 
     /** Bind the visible absolute date and configured schedules to this point.
      * Relative labels can age without changing the promised date. */
-    public function signature(Warehouse $warehouse, ?Store $store, array $ready, bool $hasPreorders): string
+    public function signature(Warehouse $warehouse, ?Store $store, array $ready, bool $hasPreorders, ?Warehouse $source = null): string
     {
         return hash_hmac('sha256', 'pickup-ready:'.json_encode([
             'warehouse' => (int) $warehouse->id, 'store' => $store?->id,
@@ -143,6 +143,7 @@ final class PickupReadyDate
             'date_min' => $ready['date_min'], 'date_max' => $ready['date_max'], 'timezone' => $ready['timezone'],
             'pickup_intervals' => $ready['pickup_intervals'] ?? null, 'pickup_schedule_kind' => $ready['pickup_schedule_kind'] ?? null,
             'confirmation' => (bool) ($ready['requires_confirmation'] ?? false), 'preorder' => $hasPreorders,
+            ...($source ? ['source_id' => $source->id, 'source_fingerprint' => WarehousePickup::fingerprint($source)] : []),
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), (string) config('app.key'));
     }
 }

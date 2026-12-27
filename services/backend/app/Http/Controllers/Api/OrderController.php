@@ -419,14 +419,25 @@ class OrderController extends Controller
                     if (! $telegram) { report($error); }
                     return response()->json(['message' => 'Адресный справочник временно недоступен.', 'code' => 'address_directory_unavailable', 'availability_confirmed' => false], 503);
                 }
-                $warehouseQuote = ['selected' => $pickup->select(
-                    (int) $validated['warehouse_id'],
-                    isset($validated['store_id']) ? (int) $validated['store_id'] : null,
-                    app(\App\Services\Shipping\WarehouseDeliveryQuote::class)->cartLines($cartItems),
-                    $pickupPoint,
-                )];
+                try {
+                    $warehouseQuote = ['selected' => $pickup->select(
+                        (int) $validated['warehouse_id'],
+                        isset($validated['store_id']) ? (int) $validated['store_id'] : null,
+                        app(\App\Services\Shipping\WarehouseDeliveryQuote::class)->cartLines($cartItems),
+                        $pickupPoint,
+                    )];
+                } catch (\Illuminate\Validation\ValidationException $error) {
+                    if (isset($validated['expected_pickup_signature']) && isset($error->errors()['warehouse_id'])) {
+                        return $this->pickupChanged();
+                    }
+                    throw $error;
+                }
                 // New clients bind the displayed date to the exact selected
                 // point. Old clients still receive a fresh server snapshot.
+                if (! empty($warehouseQuote['selected']['requires_source_confirmation'])
+                    && ($telegram || empty($validated['expected_pickup_signature']))) {
+                    return $this->pickupChanged();
+                }
                 if (isset($validated['expected_pickup_signature'])
                     && ! hash_equals($warehouseQuote['selected']['pickup_signature'], $validated['expected_pickup_signature'])) {
                     return $this->pickupChanged();
@@ -531,6 +542,12 @@ class OrderController extends Controller
                 return response()->json(['message' => 'Выбранный метод оплаты недоступен.'], 422);
             }
 
+            $crossSourcePickup = $warehousePickup && ! empty($warehouseQuote['selected']['requires_source_confirmation']);
+            if ($crossSourcePickup && ($paymentMethodModel->gateway !== 'manual'
+                || ! $paymentMethodModel->isGloballyActive()
+                || ! $this->paymentMethodAvailability->getAvailablePaymentMethods($region)->contains('id', $paymentMethodModel->id))) {
+                return response()->json(['message' => 'Самовывоз после перемещения: доступна только оплата при получении.'], 422);
+            }
             // Онлайн-оплата → ожидание оплаты; самовывоз/другие способы → сразу принят
             $isOnlinePayment = in_array((string) $paymentMethodModel->gateway, ['raiffeisen_acquiring', 'raiffeisen_ecom', 'sberbank_acquiring'], true);
             $initialStatus = OrderStatus::MANAGER_PROCESSING;
@@ -540,6 +557,14 @@ class OrderController extends Controller
 
             DB::beginTransaction();
             try {
+                if ($crossSourcePickup) {
+                    $paymentMethodModel = PaymentMethod::whereKey($paymentMethodModel->id)->lockForUpdate()->first();
+                    if (! $paymentMethodModel || $paymentMethodModel->gateway !== 'manual' || ! $paymentMethodModel->isGloballyActive()
+                        || ! $this->paymentMethodAvailability->getAvailablePaymentMethods($region, true)->contains('id', $paymentMethodModel->id)) {
+                        DB::rollBack();
+                        return response()->json(['message' => 'Оплата при получении недоступна.'], 409);
+                    }
+                }
                 if ($telegram) {
                     $paymentMethodModel = PaymentMethod::where('code', 'cash')->lockForUpdate()->first();
                     if (! $paymentMethodModel || $paymentMethodModel->gateway !== 'manual' || ! $paymentMethodModel->isGloballyActive()
