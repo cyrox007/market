@@ -87,6 +87,8 @@ jobs:
           composer install --no-interaction --prefer-dist --no-progress --no-scripts
           php artisan migrate --force
           php tests/Manual/AndroidPilotFixture.php seed
+      - name: Verify compiled resource resolver tests
+        run: python3 -m unittest discover -s scripts/android-pilot -p test_apk_resources.py -v
       - name: Build native Android pilot APK with dedicated local trust
         run: bash scripts/android-pilot/build-android.sh
       - name: Actual HTTPS Android user journey and persisted backend verification

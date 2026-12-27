@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fail-closed proof of dedicated x86_64 pilot APK, pinned Hermes and app-local TLS CA."""
 import argparse,hashlib,json,pathlib,re,shutil,subprocess,zipfile
+from apk_resources import file_resource,reference,network_ca_reference,unique_member
 p=argparse.ArgumentParser();p.add_argument('--apk',type=pathlib.Path,required=True);p.add_argument('--sdk',type=pathlib.Path,required=True);p.add_argument('--key',type=pathlib.Path,required=True);p.add_argument('--certificate',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);args=p.parse_args()
 commands=args.sdk/'build-tools/37.0.0';APK=args.apk.resolve()
 def run(*args):return subprocess.check_output([str(x) for x in args],text=True,stderr=subprocess.STDOUT)
@@ -14,16 +15,25 @@ require('android.permission.INTERNET' in perm and all('android.permission.'+name
 manifest=run(commands/'aapt','dump','xmltree',APK,'AndroidManifest.xml')
 print('APK manifest pilot security:', [line.strip() for line in manifest.splitlines() if 'market-pilot' in line or 'networkSecurityConfig' in line or 'usesCleartextTraffic' in line],flush=True)
 require('market-pilot' in manifest and 'networkSecurityConfig' in manifest and re.search(r'usesCleartextTraffic.*0x0\s*$',manifest,re.M),'TLS network config missing')
-with zipfile.ZipFile(APK) as inventory: print('APK pilot resource inventory:', [n for n in inventory.namelist() if n.startswith(('res/xml/','res/raw/'))],flush=True)
-xml=run(commands/'aapt','dump','xmltree',APK,'res/xml/market_pilot_network.xml')
-require('network-security-config' in xml and re.search(r'cleartextTrafficPermitted.*0x0\s*$',xml,re.M) and 'trust-anchors' in xml and 'certificates' in xml,'APK lacks private TLS trust anchors')
+# AGP can shorten ZIP resource paths; resolve actual compiled references with aapt2.
+resource_table=run(commands/'aapt2','dump','resources',APK)
+print('APK pilot named resources:',[line.strip() for line in resource_table.splitlines() if 'resource ' in line and ('xml/market_pilot_network' in line or 'raw/market_pilot_ca' in line)],flush=True)
+xml_id=reference(manifest,'android:networkSecurityConfig')
+xml_path=file_resource(resource_table,xml_id,'xml/market_pilot_network','XML')
+with zipfile.ZipFile(APK) as archive: unique_member(archive,xml_path)
+print('APK pilot network resource:',xml_id,xml_path,flush=True)
+xml=run(commands/'aapt','dump','xmltree',APK,xml_path)
+ca_id=network_ca_reference(xml)
+ca_path=file_resource(resource_table,ca_id,'raw/market_pilot_ca',None)
+print('APK pilot CA resource:',ca_id,ca_path,flush=True)
 signer=run(commands/'apksigner','verify','--print-certs',APK)
 expected=hashlib.sha256(subprocess.check_output(['keytool','-exportcert','-alias','androiddebugkey','-keystore',str(args.key.resolve()),'-storepass','android'])).hexdigest()
 certs=[line for line in signer.splitlines() if 'Signer' in line and 'certificate SHA-256 digest:' in line and not line.startswith('Source Stamp Signer ')]
 require(len(certs)==1 and re.search(r'certificate SHA-256 digest:\s*'+expected+r'$',certs[0]),'Unexpected APK signing cert')
 with zipfile.ZipFile(APK) as archive:
     names=archive.namelist();require('classes.dex' in names and archive.getinfo('classes.dex').file_size>0,'Missing DEX')
-    require(archive.read('res/raw/market_pilot_ca.pem')==args.certificate.read_bytes(),'Wrong embedded test CA')
+    unique_member(archive,ca_path)
+    require(archive.read(ca_path)==args.certificate.read_bytes(),'Wrong embedded test CA')
     for lib in ('libhermesvm.so','libreactnative.so'):
         name='lib/x86_64/'+lib;require(names.count(name)==1,'Missing '+lib)
         with archive.open(name) as f:header=f.read(64)
