@@ -7,6 +7,7 @@ class CancellationRequestResource extends \Filament\Resources\Resource
     protected static ?string $navigationLabel = 'Заявки на отмену';
     protected static ?string $pluralModelLabel = 'Заявки на отмену';
     protected static string|\UnitEnum|null $navigationGroup = 'Заказы';
+    protected static string|\BackedEnum|null $navigationIcon = \Filament\Support\Icons\Heroicon::OutlinedDocumentMinus;
 
     protected static ?int $navigationSort = 20;
     public static function canViewAny(): bool { return (bool) auth()->user()?->can('viewAny', \App\Models\Order\Order::class); }

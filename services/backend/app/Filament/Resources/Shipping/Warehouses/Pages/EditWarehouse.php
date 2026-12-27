@@ -16,6 +16,46 @@ class EditWarehouse extends EditRecord
 
     protected static string $resource = WarehouseResource::class;
 
+    #[\Livewire\Attributes\Locked]
+    public string $openedPickupVersion = '';
+
+    public function hasDatabaseTransactions(): bool
+    {
+        return true;
+    }
+
+    public function mount(int|string $record): void
+    {
+        parent::mount($record);
+        $this->openedPickupVersion = $this->pickupVersion($this->getRecord());
+    }
+
+    private function pickupVersion(\App\Models\Inventory\Warehouse $warehouse): string
+    {
+        $values = \Illuminate\Support\Arr::only($warehouse->getRawOriginal(), [
+            'source_type', 'stock_mode', 'pickup_timezone', 'pickup_opening_hours', 'pickup_opening_exceptions',
+        ]);
+        ksort($values);
+
+        return hash('sha256', serialize($values));
+    }
+
+    protected function beforeValidate(): void
+    {
+        $fresh = \App\Models\Inventory\Warehouse::lockForUpdate()->findOrFail($this->getRecord()->getKey());
+        if (! hash_equals($this->openedPickupVersion, $this->pickupVersion($fresh))) {
+            \Filament\Notifications\Notification::make()->title('График изменился после открытия')
+                ->body('Ваши правки остались в форме. Откройте актуальный склад в другой вкладке и сравните графики перед сохранением.')
+                ->warning()->persistent()->send();
+            throw \Illuminate\Validation\ValidationException::withMessages(['data.pickup_opening_exceptions' => 'График изменился. Проверьте актуальные даты перед сохранением.']);
+        }
+    }
+
+    protected function afterSave(): void
+    {
+        $this->openedPickupVersion = $this->pickupVersion($this->getRecord()->refresh());
+    }
+
     protected function mutateFormDataBeforeFill(array $data): array
     {
         $snapshot = $data['address_snapshot'] ?? null;

@@ -302,6 +302,17 @@ async function holdMutation(page, key) {
 }
 async function failedMutation(page, key, status, writes, actor, values, handler = null, fixtureFailure = null) {
     await assertActionReady(page, key);
+    // Filament commits these notifications to the session, then fetches them
+    // via a separate Livewire event. A previous successful action followed
+    // by reload can therefore display its toast in the next page. Establish
+    // the empty baseline before injecting a fault, using normal dismissal.
+    await quiet(page);
+    const visibleSuccess = page.getByText("Настройки уведомлений сохранены", { exact: true }).filter({ visible: true });
+    const priorVisible = await visibleSuccess.count();
+    await visibleSuccess.first().waitFor({ state: "hidden", timeout: 12000 });
+    await quiet(page);
+    const beforeClick = await visibleSuccess.count();
+    assert.equal(beforeClick, 0, "Предыдущие успешные уведомления должны исчезнуть до проверки отказа");
     const before = writes.length;
     const previous = state(actor);
     assert.equal(await error(page).isVisible(), false, 'Предыдущая ошибка должна быть очищена открытием страницы');
@@ -318,6 +329,9 @@ async function failedMutation(page, key, status, writes, actor, values, handler 
             if ([429, 503].includes(status)) assert.equal(result.headers()['retry-after'], '1');
         }
         await error(page).waitFor({ state: 'visible' });
+        const afterFault = await visibleSuccess.count();
+        console.log("N05_TOAST_BOUNDARY", JSON.stringify({ status, priorVisible, beforeClick, afterFault }));
+        assert.equal(afterFault, 0, "Отклонённая мутация не создаёт успешное уведомление");
         assert.equal(await page.getByText('Настройки уведомлений сохранены', { exact: true }).first().isVisible(), false);
         await expectSettings(page, values);
         await pause(1500);

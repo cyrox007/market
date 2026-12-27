@@ -144,6 +144,32 @@ final class CheckoutPriceConfirmationTest extends TestCase
         $this->assertDatabaseCount('orders', 1);
     }
 
+    public function test_legacy_offer_conversion_rejects_old_direct_quote_even_at_same_price(): void
+    {
+        [$product, $warehouse, $stock, , $body] = $this->scenario();
+        $offer = $this->activate($product);
+        $product->update(['price' => 1000]);
+        $other = Product::factory()->create(['name' => 'Второй товар', 'price' => 1000, 'stock' => 10]);
+        $warehouse->productStocks()->create(['product_id' => $other->id, 'quantity' => 10]);
+        $old = $this->postJson('/api/v1/orders/one-click', ['product_id' => $product->id, 'quantity' => 1])
+            ->assertOk()->assertJsonPath('subtotal', 1000)->json('pricing_signature');
+        // The manager form atomically switches the existing offer to prepared rows.
+        $service = app(\App\Services\Order\PreparedOfferCheckout::class);
+        DB::transaction(function () use ($offer, $product, $other, $service): void {
+            $locked = PrivatePriceLink::query()->whereKey($offer->id)->lockForUpdate()->firstOrFail();
+            $rows = $service->managerRows([
+                ['product_id'=>$product->id,'price'=>1000,'quantity'=>1],
+                ['product_id'=>$other->id,'price'=>800,'quantity'=>1],
+            ]);
+            $locked->update(['is_prepared'=>true]);
+            $service->syncManagerRows($locked, $rows);
+        });
+        $response = $this->postJson('/api/v1/orders', $body + ['expected_subtotal'=>1000, 'expected_pricing_signature'=>$old])
+            ->assertConflict()->assertJsonPath('code','price_changed')->assertJsonPath('subtotal',1000);
+        $this->assertNotSame($old,$response->json('pricing_signature'));
+        $this->assertOrderNotCreated($stock);
+    }
+
     public function test_ordinary_direct_price_change_in_transaction_returns_409_and_rolls_back(): void
     {
         [$product, , $stock, , $body] = $this->scenario();
