@@ -20,7 +20,9 @@ return new class extends Migration
             $table->string('source_type', 8);
             $table->unsignedSmallInteger('feature_version');
             $table->json('signals');
-            $table->timestamp('expires_at')->index();
+            // Required UTC TTL is supplied explicitly by the service; legacy TIMESTAMP
+            // defaults must never assign or change the expiry on unrelated updates.
+            $table->dateTime('expires_at')->index();
             $table->timestamps();
         });
     }
