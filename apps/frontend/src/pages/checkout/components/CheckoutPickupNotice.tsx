@@ -22,8 +22,9 @@ export default function CheckoutPickupNotice({
         className="shrink-0"
       />
       <p className="min-w-0 break-words">
-        Обратите внимание, товар можно забрать
-        {point.ready ? ` — ${formatReady(point.ready)}` : ' после подтверждения готовности'}
+        {point.ready?.requires_confirmation
+          ? `Самовывоз после подтверждения готовности: ${formatReady(point.ready)}`
+          : `Обратите внимание, товар можно забрать${point.ready ? ` — ${formatReady(point.ready)}` : ' после подтверждения готовности'}`}
         {point.address ? ` по адресу ${point.address}` : ''}.
         {point.hours && ` Часы работы: ${point.hours}`}
       </p>
