@@ -179,6 +179,81 @@ export async function checkWeeklySchedule(page, warehouseUrl, storeUrl, fixture)
   await page.goto(storeUrl);
   await page.getByText('31.12.2026 — Закрыто',{exact:true}).waitFor();
   console.log('HOLIDAY_RANGE_STORE_BROWSER_PASS cross-year range survives reopening');
+  // Real Filament warehouse list: select only two physical records. The bulk
+  // operation persists immediately, retaining each warehouse's existing dates.
+  const bulkBefore = fixture('bulk-warehouse-state');
+  assert.equal(new URL(bulkBefore.url).origin,origin);
+  assert.deepEqual(bulkBefore.records.map(record=>record.name),[
+    'Тестовый склад (график)','Тестовый склад (массовый 2)','Тестовый склад (массовый 3)',
+  ]);
+  assert.deepEqual(sortedDates(bulkBefore.records[0].exceptions),[
+    holidayClosed('2027-01-01'),special,{date:'2027-01-03',is_closed:false,intervals:[{opens:'11:00',closes:'15:00'}]},
+  ]);
+  assert.deepEqual(bulkBefore.records[1].exceptions,[
+    {date:'2027-01-02',is_closed:false,intervals:[{opens:'08:00',closes:'13:00'}]},
+  ]);
+  assert.equal(bulkBefore.records[2].exceptions,null);
+  const bulkButton = 'Закрыть выбранные склады на период';
+  const selectedBox = id=>page.locator(`input.fi-ta-record-checkbox[value=${JSON.stringify(id)}]`);
+  const selectWarehouses = async () => {
+    await page.goto(bulkBefore.url);
+    for (const [index,record] of bulkBefore.records.entries()) {
+      const checkbox = selectedBox(record.id);
+      await checkbox.waitFor({state:'visible'});
+      if(index<2) await checkbox.check();
+      assert.equal(await checkbox.isChecked(),index<2,record.name);
+    }
+  };
+  const openBulkRange = async (from,until) => {
+    await selectWarehouses();
+    await page.getByRole('button',{name:bulkButton,exact:true}).click();
+    const modal = page.locator('.fi-modal-window:visible').last();
+    await modal.getByText(bulkButton,{exact:true}).waitFor();
+    await modal.getByText(/Выбрано складов: 2\./).waitFor();
+    const dates=modal.locator('input[type=date]');
+    assert.equal(await dates.count(),2);
+    await dates.nth(0).fill(from);
+    await dates.nth(1).fill(until);
+    assert.equal(await dates.nth(0).inputValue(),from);
+    assert.equal(await dates.nth(1).inputValue(),until);
+    return modal;
+  };
+  const submitBulk = async modal => {
+    const result = page.waitForResponse(response=>response.request().method()==='POST' &&
+      new URL(response.url()).pathname.includes('/livewire/update') &&
+      response.request().postDataJSON()?.components?.some(c=>c.calls?.some(call=>call.method==='callMountedAction')));
+    await modal.getByRole('button',{name:'Закрыть выбранные склады',exact:true}).click();
+    assert.equal((await result).status(),200);
+    await modal.waitFor({state:'hidden'});
+  };
+  const expectedBulk = (previous,added) => ({
+    ...previous,
+    records:previous.records.map((record,index)=>index<2 ? {
+      ...record,exceptions:sortedDates([...record.exceptions,...added[index].map(holidayClosed)]),
+    } : record),
+  });
+  const normalizeBulk = state=>({
+    ...state,
+    records:state.records.map(record=>({...record,exceptions:record.exceptions===null?null:sortedDates(record.exceptions)})),
+  });
+  const bulkFirst = await openBulkRange('2027-01-02','2027-01-04');
+  await bulkFirst.screenshot({path:`${screenshots}/bulk-holiday-period-1440.png`,animations:'disabled'});
+  await page.setViewportSize({width:390,height:900});
+  await bulkFirst.screenshot({path:`${screenshots}/bulk-holiday-period-390.png`,animations:'disabled'});
+  await page.setViewportSize({width:1440,height:1100});
+  assert.deepEqual(fixture('bulk-warehouse-state'),bulkBefore,'opening modal must not change persisted state');
+  await submitBulk(bulkFirst);
+  const afterFirst=expectedBulk(bulkBefore,[['2027-01-04'],['2027-01-03','2027-01-04']]);
+  assert.deepEqual(normalizeBulk(fixture('bulk-warehouse-state')),normalizeBulk(afterFirst),
+    'bulk closure saved immediately for both selected warehouses only; preserve existing dates, hours and store');
+  const repeated = await openBulkRange('2027-01-03','2027-01-05');
+  await submitBulk(repeated);
+  const afterRepeated=expectedBulk(afterFirst,[['2027-01-05'],['2027-01-05']]);
+  assert.deepEqual(normalizeBulk(fixture('bulk-warehouse-state')),normalizeBulk(afterRepeated),
+    'overlapping range preserves prior dates and only fills the new missing date');
+  await page.goto(bulkBefore.url);
+  assert.deepEqual(normalizeBulk(fixture('bulk-warehouse-state')),normalizeBulk(afterRepeated));
+  console.log('BULK_HOLIDAY_RANGE_BROWSER_PASS two selected physical warehouses, immediate inclusive save, existing special days preserved, overlapping ranges, unselected unaffected');
   assert.deepEqual(errors,[],'weekly editor browser errors');
   page.off('pageerror',onError);
   await page.unroute('**/*',keepLocal);

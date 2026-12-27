@@ -106,6 +106,11 @@ jobs:
           grep -Fxq TELEGRAM_CUSTOMER_DELIVERY_MYSQL_RACE_PASS /tmp/telegram-customer-delivery-mysql.log
       - name: Audit feature tests on MySQL
         run: vendor/bin/phpunit tests/Feature/Admin/ActivityAuditTest.php
+      - name: Массовое закрытие складов на MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Admin/WarehouseBulkHolidayTest.php
+          php artisan migrate:fresh --force
+          vendor/bin/phpunit tests/Manual/WarehousePickupRaceMysqlTest.php
       - name: Цены каталога и оформления заказа на MySQL
         run: |
           vendor/bin/phpunit tests/Feature/Pricing/VisualPricingTest.php
