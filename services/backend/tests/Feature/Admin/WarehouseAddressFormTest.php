@@ -79,6 +79,17 @@ class WarehouseAddressFormTest extends TestCase
         $this->assertTrue($warehouse->pickup_enabled);
     }
 
+    public function test_weekly_schedule_is_visible_as_fixed_days_with_bulk_actions(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        $component = Livewire::test(CreateWarehouse::class)
+            ->assertSee('Пн–Пт рабочие, Сб–Вс выходные')->assertSee('Всю неделю');
+        foreach (['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'] as $day) {
+            $component->assertSee($day);
+        }
+        $this->assertEmpty($component->get('data.pickup_opening_hours'));
+    }
+
     public function test_saved_address_hydrates_without_hierarchy_request(): void
     {
         Http::fake(['*/directory/*' => Http::response([])]);

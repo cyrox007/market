@@ -61,6 +61,37 @@ class StoreWarehouseSetupFormTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_shared_weekly_editor_preserves_unconfigured_and_complex_schedule_on_unrelated_save(): void
+    {
+        $site = $this->site();
+        $hours = [['day'=>5,'is_closed'=>false,'intervals'=>[['opens'=>'09:00','closes'=>'12:00'],['opens'=>'13:00','closes'=>'17:30']]],
+            ['day'=>7,'is_closed'=>true,'intervals'=>[]]];
+        $warehouse = Warehouse::create(['name'=>'Partial warehouse','physical_site_id'=>$site->id,'pickup_timezone'=>'Europe/Moscow',
+            'pickup_opening_hours'=>$hours,'pickup_enabled'=>true]);
+        $store = Store::create(['name'=>'Unconfigured store','slug'=>'unconfigured-store','phone'=>'+79000000000',
+            'physical_site_id'=>$site->id,'warehouse_id'=>$warehouse->id,'address'=>$site->address,'city'=>$site->city,'timezone'=>'Europe/Moscow']);
+        Livewire::test(\App\Filament\Resources\Shipping\Warehouses\Pages\EditWarehouse::class,['record'=>$warehouse->getRouteKey()])
+            ->assertSee('Пн–Пт рабочие, Сб–Вс выходные')->assertFormSet(['pickup_opening_hours'=>$hours])
+            ->fillForm(['name'=>'Partial warehouse edited'])->call('save')->assertHasNoFormErrors();
+        $this->assertSame($hours,$warehouse->fresh()->pickup_opening_hours);
+        Livewire::test(\App\Filament\Resources\Stores\Pages\EditStore::class,['record'=>$store->getRouteKey()])
+            ->assertSee('Пн–Пт рабочие, Сб–Вс выходные')->assertFormSet(['opening_hours'=>null])
+            ->fillForm(['name'=>'Unconfigured store edited'])->call('save')->assertHasNoFormErrors();
+        $this->assertNull($store->fresh()->opening_hours);
+        Http::assertNothingSent();
+    }
+
+    public function test_shared_weekly_editor_validates_invalid_intervals_before_persisting(): void
+    {
+        $site = $this->site();
+        $warehouse = Warehouse::create(['name'=>'Empty schedule','physical_site_id'=>$site->id,'pickup_timezone'=>'Europe/Moscow']);
+        $invalid = [['day'=>1,'is_closed'=>false,'intervals'=>[['opens'=>'09:00','closes'=>'12:00'],['opens'=>'11:00','closes'=>'15:00']]]];
+        Livewire::test(\App\Filament\Resources\Shipping\Warehouses\Pages\EditWarehouse::class,['record'=>$warehouse->getRouteKey()])
+            ->fillForm(['pickup_opening_hours'=>$invalid])->call('save')->assertHasFormErrors(['pickup_opening_hours']);
+        $this->assertNull($warehouse->fresh()->pickup_opening_hours);
+        Http::assertNothingSent();
+    }
+
     public function test_shop_creation_links_legacy_warehouse_at_exactly_the_same_building(): void
     {
         $site = $this->site();
