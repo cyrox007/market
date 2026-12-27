@@ -64,6 +64,18 @@ if ($operation === 'seed') {
             ['day'=>5,'is_closed'=>false,'intervals'=>[['opens'=>'09:00','closes'=>'12:00'],['opens'=>'13:00','closes'=>'17:30']]],
             ['day'=>7,'is_closed'=>true,'intervals'=>[]]],'pickup_opening_exceptions'=>[
             ['date'=>'2027-01-02','is_closed'=>false,'intervals'=>[['opens'=>'10:00','closes'=>'14:00']]]]]);
+    // Two further isolated physical warehouses for the list's native bulk action.
+    foreach ([2, 3] as $number) {
+        \App\Models\Inventory\Warehouse::create([
+            'name'=>"Тестовый склад (массовый {$number})",
+            'source_type'=>'physical','stock_mode'=>'quantity','physical_site_id'=>$site->id,
+            'pickup_enabled'=>true,'pickup_timezone'=>'Europe/Moscow',
+            'pickup_opening_hours'=>[['day'=>1,'is_closed'=>true,'intervals'=>[]]],
+            'pickup_opening_exceptions'=>$number === 2 ? [
+                ['date'=>'2027-01-02','is_closed'=>false,'intervals'=>[['opens'=>'08:00','closes'=>'13:00']]],
+            ] : null,
+        ]);
+    }
     $store = \App\Models\Page\Store::create(['name'=>'Тестовый магазин (график)','slug'=>'weekly-browser-smoke','phone'=>'+79000000000',
         'city'=>$site->city,'address'=>$site->address,'physical_site_id'=>$site->id,'warehouse_id'=>$warehouse->id,'timezone'=>'Europe/Moscow']);
     echo json_encode(['edit' => ProductResource::getUrl('edit', ['record' => $product], panel: 'admin_sv'),
@@ -101,6 +113,22 @@ if ($operation === 'holiday-warehouse-state' || $operation === 'holiday-store-st
         ? \App\Models\Inventory\Warehouse::query()->where('name','Тестовый склад (график)')->sole()->pickup_opening_exceptions
         : \App\Models\Page\Store::query()->where('slug','weekly-browser-smoke')->sole()->opening_exceptions;
     echo json_encode($exceptions, JSON_THROW_ON_ERROR);
+    exit(0);
+}
+
+if ($operation === 'bulk-warehouse-state') {
+    $warehouses = \App\Models\Inventory\Warehouse::query()
+        ->whereIn('name', ['Тестовый склад (график)', 'Тестовый склад (массовый 2)', 'Тестовый склад (массовый 3)'])
+        ->orderBy('id')->get();
+    echo json_encode([
+        'url'=>\App\Filament\Resources\Shipping\Warehouses\WarehouseResource::getUrl('index',panel:'admin_sv'),
+        'records'=>$warehouses->map(fn($warehouse)=>[
+            'id'=>(string) $warehouse->id,'name'=>$warehouse->name,
+            'weekly'=>$warehouse->pickup_opening_hours,'exceptions'=>$warehouse->pickup_opening_exceptions,
+            'timezone'=>$warehouse->pickup_timezone,'pickup_enabled'=>$warehouse->pickup_enabled,
+        ])->all(),
+        'store'=>\App\Models\Page\Store::query()->where('slug','weekly-browser-smoke')->sole()->opening_exceptions,
+    ], JSON_THROW_ON_ERROR);
     exit(0);
 }
 
