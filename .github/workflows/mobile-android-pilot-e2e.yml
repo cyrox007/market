@@ -1,0 +1,130 @@
+name: Android pilot real API and UI
+on:
+  pull_request:
+    paths:
+      - 'prototypes/mobile-market/src/pilot/**'
+      - 'prototypes/mobile-market/app.config.ts'
+      - 'prototypes/mobile-market/index.ts'
+      - 'prototypes/mobile-market/tests/pilot.test.ts'
+      - 'scripts/android-pilot/**'
+      - 'services/backend/tests/Manual/AndroidPilot*.php'
+      - '.github/workflows/mobile-android-pilot-e2e.yml'
+permissions:
+  contents: read
+jobs:
+  android-pilot-e2e:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_OFFLINE: '1'
+      MARKET_ANDROID_PILOT_BUILD: '1'
+      EXPO_PUBLIC_MARKET_ANDROID_PILOT_BUILD: '1'
+      EXPO_PUBLIC_MARKET_ANDROID_PILOT_ORIGIN: 'https://localhost:8765'
+      MARKET_ANDROID_PILOT_ENABLED: 'true'
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      DB_CONNECTION: sqlite
+      MAIL_MAILER: array
+      QUEUE_CONNECTION: sync
+      SESSION_DRIVER: array
+      CACHE_STORE: array
+      ADDRESS_DIRECTORY_BASE_URL: http://127.0.0.1:9
+      API_METRICS_STORE_ENABLED: 'false'
+      HTTP_DIAGNOSTICS_ENABLED: 'false'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: prototypes/mobile-market/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - name: Explicit SDK and KVM preflight
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          manager="$(command -v sdkmanager || true)"
+          if [[ -z "$manager" ]]; then manager="$sdk/cmdline-tools/latest/bin/sdkmanager"; fi
+          test -x "$manager"
+          test "$(uname -m)" = x86_64
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' emulator 'system-images;android-36;default;x86_64' < /dev/null
+          "$sdk/emulator/emulator" -accel-check
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$sdk/platform-tools" "$sdk/emulator" "$(dirname "$manager")" >> "$GITHUB_PATH"
+      - name: Locked React Native tests
+        working-directory: prototypes/mobile-market
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run typecheck
+      - name: Provision isolated Laravel DB and app-local test CA
+        run: |
+          dir=$(mktemp -d "$RUNNER_TEMP/market-android-pilot-XXXXXX")
+          key="base64:$(openssl rand -base64 32)"
+          password=$(openssl rand -hex 16)
+          echo "::add-mask::$key"
+          echo "::add-mask::$password"
+          printf 'MARKET_ANDROID_PILOT_FIXTURE_DIR=%s\nDB_DATABASE=%s/pilot.sqlite\nAPP_KEY=%s\nMARKET_ANDROID_PILOT_FIXTURE_PASSWORD=%s\n' "$dir" "$dir" "$key" "$password" >> "$GITHUB_ENV"
+          touch "$dir/pilot.sqlite"
+          MARKET_ANDROID_PILOT_FIXTURE_DIR="$dir" bash scripts/android-pilot/create-tls.sh
+      - name: Actual Laravel synthetic orders and notifications
+        working-directory: services/backend
+        run: |
+          composer install --no-interaction --prefer-dist --no-progress --no-scripts
+          php artisan migrate --force
+          php tests/Manual/AndroidPilotFixture.php seed
+      - name: Verify compiled resource and navigation geometry tests
+        run: python3 -m unittest discover -s scripts/android-pilot -p 'test_*.py' -v
+      - name: Build native Android pilot APK with dedicated local trust
+        run: bash scripts/android-pilot/build-android.sh
+      - name: Actual HTTPS Android user journey and persisted backend verification
+        run: |
+          out="$RUNNER_TEMP/market-android-pilot-proof"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/market-android-pilot-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          (cd services/backend && exec php -S 127.0.0.1:8766 -t public tests/Manual/AndroidPilotHttpRouter.php) > "$MARKET_ANDROID_PILOT_FIXTURE_DIR/backend.log" 2>&1 &
+          bp=$!
+          node scripts/android-pilot/tls-proxy.mjs > "$MARKET_ANDROID_PILOT_FIXTURE_DIR/tls.log" 2>&1 &
+          tp=$!
+          ep=
+          trap 'adb -s emulator-5554 reverse --remove tcp:8765 2>/dev/null || true; adb -s emulator-5554 emu kill 2>/dev/null || true; if [[ -n "$ep" ]]; then kill "$ep" 2>/dev/null || true; fi; kill "$bp" "$tp" 2>/dev/null || true' EXIT
+          echo no | avdmanager create avd --name MarketAndroidPilot --package 'system-images;android-36;default;x86_64' --force
+          emulator -avd MarketAndroidPilot -port 5554 -accel on -no-window -no-audio -no-snapshot -wipe-data -gpu swiftshader -memory 2048 -cores 2 > "$out/emulator.log" 2>&1 &
+          ep=$!
+          for i in {1..30}; do
+            kill -0 "$bp" "$tp"
+            if curl --silent --max-time 2 --cacert "$MARKET_ANDROID_PILOT_FIXTURE_DIR/ca.pem" --resolve localhost:8765:127.0.0.1 -o /dev/null https://localhost:8765/api/v1/native-pilot/me; then break; fi
+            sleep 1
+          done
+          test "$(curl --silent --max-time 5 --cacert "$MARKET_ANDROID_PILOT_FIXTURE_DIR/ca.pem" --resolve localhost:8765:127.0.0.1 -o /dev/null -w '%{http_code}' https://localhost:8765/api/v1/native-pilot/me)" = 401
+          if curl --silent --max-time 3 --resolve localhost:8765:127.0.0.1 -o /dev/null https://localhost:8765/api/v1/native-pilot/me; then echo "Unexpected global trust of pilot certificate"; exit 1; fi
+          timeout 300 adb -s emulator-5554 wait-for-device
+          timeout 300 bash -c 'until [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 5; done'
+          adb -s emulator-5554 shell cmd connectivity airplane-mode enable
+          python3 scripts/android-pilot/emulator-smoke.py
+          test -s "$out/runtime-proof.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-android-pilot-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/market-android-pilot-proof/*.png
+            ${{ runner.temp }}/market-android-pilot-proof/*.xml
+            ${{ runner.temp }}/market-android-pilot-proof/*proof.json
+            ${{ runner.temp }}/market-android-pilot-proof/emulator.log
+          if-no-files-found: warn
+          retention-days: 3

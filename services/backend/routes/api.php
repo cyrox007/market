@@ -38,6 +38,23 @@ use Illuminate\Support\Facades\Route;
 
 // API v1 routes
 Route::prefix('v1')->group(function () {
+    // Explicit, default-off Android technical pilot. No browser session middleware.
+    Route::prefix('native-pilot')->name('native-pilot.')->middleware([\App\Http\Middleware\NativePilotGate::class])->group(function () {
+        $pilot = \App\Http\Controllers\Api\NativePilotController::class;
+        Route::post('/login', [$pilot, 'login'])->middleware(['throttle:auth-strict', 'throttle:30,1'])->name('login');
+        Route::middleware([\App\Http\Middleware\NativePilotSession::class, 'throttle:60,1'])->group(function () use ($pilot) {
+            Route::get('/me', [$pilot, 'me'])->name('me');
+            Route::post('/logout', [$pilot, 'logout'])->name('logout');
+            Route::get('/orders', [$pilot, 'orders'])->name('orders');
+            Route::get('/orders/{id}', [$pilot, 'order'])->whereNumber('id')->name('order');
+            Route::get('/notifications', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'index'])->name('notifications');
+            Route::get('/notifications/summary', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'summary'])->name('summary');
+            Route::put('/notifications/{id}/read', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'read'])->where('id', '[1-9][0-9]{0,19}')->name('read');
+            Route::get('/settings', [$pilot, 'settings'])->name('settings');
+            Route::put('/settings', [$pilot, 'updateSettings'])->name('settings.update');
+        });
+    });
+
     // Authenticated machine webhook; no customer session or implicit account link.
     Route::post('/integration/telegram/{telegramProfile}/webhook', \App\Http\Controllers\Api\TelegramWebhookController::class)
         ->where('telegramProfile', 'test|production')->middleware('throttle:120,1');
@@ -234,6 +251,12 @@ Route::prefix('v1')->group(function () {
         Route::prefix('notifications')->middleware('throttle:60,1')->group(function () {
             Route::get('/', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'index']);
             Route::get('/summary', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'summary']);
+            Route::prefix('push')->middleware('throttle:10,1')->group(function () {
+                Route::get('/', [\App\Http\Controllers\Api\CustomerPushController::class, 'status']);
+                Route::post('/', [\App\Http\Controllers\Api\CustomerPushController::class, 'subscribe']);
+                Route::delete('/', [\App\Http\Controllers\Api\CustomerPushController::class, 'revoke']);
+                Route::post('/resolve', [\App\Http\Controllers\Api\CustomerPushController::class, 'resolve']);
+            });
             Route::put('/{id}/read', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'read'])->where('id', '[1-9][0-9]{0,19}');
         });
         // Auth

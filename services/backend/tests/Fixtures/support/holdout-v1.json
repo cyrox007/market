@@ -1,0 +1,9 @@
+[
+  {"group":"synthetic-v1-01","partition":"holdout","purpose":"product","safety":"ordinary","signals":[]},
+  {"group":"synthetic-v1-02","partition":"holdout","purpose":"order","safety":"ordinary","signals":["message_activity"]},
+  {"group":"synthetic-v1-03","partition":"holdout","purpose":"delivery","safety":"ordinary","signals":["repetition_activity"]},
+  {"group":"synthetic-v1-04","partition":"holdout","purpose":"return","safety":"ordinary","signals":["conversation_activity"]},
+  {"group":"synthetic-v1-05","partition":"holdout","purpose":"other","safety":"spam","signals":["repetition_activity","conversation_activity"]},
+  {"group":"synthetic-v1-06","partition":"holdout","purpose":"other","safety":"flood","signals":["message_activity","repetition_activity"]},
+  {"group":"synthetic-v1-07","partition":"holdout","purpose":"order","safety":"suspected_fraud","signals":[]}
+]

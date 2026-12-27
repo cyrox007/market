@@ -27,6 +27,17 @@ final class Registry
         }
     }
 
+    /** Staff Push is only opt-in for existing types that already provide a trusted resource target. */
+    public function deliveryChannels(EventType $event): array
+    {
+        $defaults = $event->definition()['channels'];
+        if ($event instanceof LinksStaffNotificationTarget && $event instanceof ConfiguresStaffNotificationPreferences
+            && WebPush\StaffPushActivation::current() !== null && $this->channel('web_push') instanceof DeviceDeliveryChannel) {
+            $defaults['web_push'] = false;
+        }
+        return $defaults;
+    }
+
     /** @return array<string, array{label:string,default:bool,system_available:bool}> */
     public function preferenceChannels(EventType $event): array
     {
@@ -39,7 +50,7 @@ final class Registry
             ],
         ];
 
-        foreach ($definition['channels'] as $name => $default) {
+        foreach ($this->deliveryChannels($event) as $name => $default) {
             $channel = $this->channel($name);
             if (! $channel || $name === StaffNotificationSubscriptions::INBOX || $name === StaffNotificationSubscriptions::ALL_CHANNELS) {
                 continue;

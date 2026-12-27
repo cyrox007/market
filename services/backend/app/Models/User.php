@@ -181,12 +181,21 @@ class User extends Authenticatable implements FilamentUser
     protected static function booted(): void
     {
         static::saved(function (self $user): void {
+            if ($user->wasChanged(['password', 'auth_email_version', 'email_verified_at'])
+                && \Illuminate\Support\Facades\Schema::hasTable('personal_access_tokens')) {
+                \App\Services\NativePilot\CustomerSession::revoke($user);
+            }
             if ($user->wasChanged('email')) {
                 \App\Models\Newsletter\NewsletterSubscriber::where('email', $user->getRawOriginal('email'))
                     ->update(['is_active' => false, 'confirmation_id' => null, 'confirmation_expires_at' => null]);
             }
             if ($user->wasRecentlyCreated || $user->wasChanged(['email', 'email_promotions'])) {
                 app(\App\Services\Newsletter\GuestConsent::class)->syncAccount($user, $user->wasRecentlyCreated);
+            }
+        });
+        static::deleting(function (self $user): void {
+            if (\Illuminate\Support\Facades\Schema::hasTable('personal_access_tokens')) {
+                \App\Services\NativePilot\CustomerSession::revoke($user);
             }
         });
         static::saving(function (self $user): void {

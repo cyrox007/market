@@ -21,7 +21,9 @@ return new class extends Migration
             $table->string('body', 500);
             $table->string('old_status', 32)->nullable();
             $table->string('new_status', 32)->nullable();
-            $table->timestamp('occurred_at');
+            // Required UTC dates are supplied by the application; DATETIME avoids
+            // legacy MySQL 5.7 implicit TIMESTAMP defaults and ON UPDATE behavior.
+            $table->dateTime('occurred_at');
             $table->timestamp('read_at')->nullable();
             $table->timestamps();
             $table->index(['owner_id', 'id']);
@@ -34,7 +36,7 @@ return new class extends Migration
             $table->string('contact_digest', 64)->nullable();
             $table->string('state', 20)->default('pending');
             $table->unsignedSmallInteger('attempts')->default(0);
-            $table->timestamp('available_at');
+            $table->dateTime('available_at');
             $table->uuid('lease_token')->nullable();
             $table->timestamp('lease_until')->nullable();
             $table->timestamp('attempt_started_at')->nullable();

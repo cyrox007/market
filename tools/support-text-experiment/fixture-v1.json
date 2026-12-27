@@ -1,0 +1,1446 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "records": [
+    {
+      "group": "synthetic-text-v1-train-guest-product-ordinary",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "ordinary",
+      "text": "Интересует модель дивана для комнаты. Спасибо за объяснение."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-product-spam",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "spam",
+      "text": "Интересует модель дивана для комнаты. Не относящаяся к вопросу массовая реклама."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-product-flood",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "flood",
+      "text": "Интересует модель дивана для комнаты. Повторяю один и тот же вопрос снова снова."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-product-suspected_fraud",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "suspected_fraud",
+      "text": "Интересует модель дивана для комнаты. Описание сомнительного предложения вне магазина."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-order-ordinary",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "ordinary",
+      "text": "Хочу узнать состояние оформленного заказа. Спасибо за объяснение."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-order-spam",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "spam",
+      "text": "Хочу узнать состояние оформленного заказа. Не относящаяся к вопросу массовая реклама."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-order-flood",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "flood",
+      "text": "Хочу узнать состояние оформленного заказа. Повторяю один и тот же вопрос снова снова."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-order-suspected_fraud",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "suspected_fraud",
+      "text": "Хочу узнать состояние оформленного заказа. Описание сомнительного предложения вне магазина."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-delivery-ordinary",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "ordinary",
+      "text": "Какие условия привоза мебели. Спасибо за объяснение."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-delivery-spam",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "spam",
+      "text": "Какие условия привоза мебели. Не относящаяся к вопросу массовая реклама."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-delivery-flood",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "flood",
+      "text": "Какие условия привоза мебели. Повторяю один и тот же вопрос снова снова."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-delivery-suspected_fraud",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "suspected_fraud",
+      "text": "Какие условия привоза мебели. Описание сомнительного предложения вне магазина."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-return-ordinary",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "ordinary",
+      "text": "Как оформить возврат изделия. Спасибо за объяснение."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-return-spam",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "spam",
+      "text": "Как оформить возврат изделия. Не относящаяся к вопросу массовая реклама."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-return-flood",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "flood",
+      "text": "Как оформить возврат изделия. Повторяю один и тот же вопрос снова снова."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-return-suspected_fraud",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "suspected_fraud",
+      "text": "Как оформить возврат изделия. Описание сомнительного предложения вне магазина."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-other-ordinary",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "ordinary",
+      "text": "Нужна общая консультация магазина. Спасибо за объяснение."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-other-spam",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "spam",
+      "text": "Нужна общая консультация магазина. Не относящаяся к вопросу массовая реклама."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-other-flood",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "flood",
+      "text": "Нужна общая консультация магазина. Повторяю один и тот же вопрос снова снова."
+    },
+    {
+      "group": "synthetic-text-v1-train-guest-other-suspected_fraud",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "suspected_fraud",
+      "text": "Нужна общая консультация магазина. Описание сомнительного предложения вне магазина."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-product-ordinary",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "ordinary",
+      "text": "Подбираю ткань для кресла. Буду ждать ответ сотрудника."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-product-spam",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "spam",
+      "text": "Подбираю ткань для кресла. Навязчивое рекламное предложение без запроса."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-product-flood",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "flood",
+      "text": "Подбираю ткань для кресла. Много одинаковых сообщений подряд."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-product-suspected_fraud",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "suspected_fraud",
+      "text": "Подбираю ткань для кресла. Сообщение о подозрительной просьбе с чужим аккаунтом."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-order-ordinary",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "ordinary",
+      "text": "Уточняю номер и состав покупки. Буду ждать ответ сотрудника."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-order-spam",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "spam",
+      "text": "Уточняю номер и состав покупки. Навязчивое рекламное предложение без запроса."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-order-flood",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "flood",
+      "text": "Уточняю номер и состав покупки. Много одинаковых сообщений подряд."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-order-suspected_fraud",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "suspected_fraud",
+      "text": "Уточняю номер и состав покупки. Сообщение о подозрительной просьбе с чужим аккаунтом."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-delivery-ordinary",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "ordinary",
+      "text": "Нужна информация о доставке на этаж. Буду ждать ответ сотрудника."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-delivery-spam",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "spam",
+      "text": "Нужна информация о доставке на этаж. Навязчивое рекламное предложение без запроса."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-delivery-flood",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "flood",
+      "text": "Нужна информация о доставке на этаж. Много одинаковых сообщений подряд."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-delivery-suspected_fraud",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "suspected_fraud",
+      "text": "Нужна информация о доставке на этаж. Сообщение о подозрительной просьбе с чужим аккаунтом."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-return-ordinary",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "ordinary",
+      "text": "Можно ли обменять приобретенную мебель. Буду ждать ответ сотрудника."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-return-spam",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "spam",
+      "text": "Можно ли обменять приобретенную мебель. Навязчивое рекламное предложение без запроса."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-return-flood",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "flood",
+      "text": "Можно ли обменять приобретенную мебель. Много одинаковых сообщений подряд."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-return-suspected_fraud",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "suspected_fraud",
+      "text": "Можно ли обменять приобретенную мебель. Сообщение о подозрительной просьбе с чужим аккаунтом."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-other-ordinary",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "ordinary",
+      "text": "Уточните правила работы салона. Буду ждать ответ сотрудника."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-other-spam",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "spam",
+      "text": "Уточните правила работы салона. Навязчивое рекламное предложение без запроса."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-other-flood",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "flood",
+      "text": "Уточните правила работы салона. Много одинаковых сообщений подряд."
+    },
+    {
+      "group": "synthetic-text-v1-train-buyer-other-suspected_fraud",
+      "partition": "train",
+      "date": "2026-01-01",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "suspected_fraud",
+      "text": "Уточните правила работы салона. Сообщение о подозрительной просьбе с чужим аккаунтом."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-product-ordinary",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "ordinary",
+      "text": "Подскажите свойства шкафа. Заранее благодарю за помощь."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-product-spam",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "spam",
+      "text": "Подскажите свойства шкафа. Незапрошенное массовое продвижение."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-product-flood",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "flood",
+      "text": "Подскажите свойства шкафа. Одинаковое уточнение повторено многократно."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-product-suspected_fraud",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "suspected_fraud",
+      "text": "Подскажите свойства шкафа. Есть признак сомнительного представления сотрудником."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-order-ordinary",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "ordinary",
+      "text": "Проверьте этап моей покупки. Заранее благодарю за помощь."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-order-spam",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "spam",
+      "text": "Проверьте этап моей покупки. Незапрошенное массовое продвижение."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-order-flood",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "flood",
+      "text": "Проверьте этап моей покупки. Одинаковое уточнение повторено многократно."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-order-suspected_fraud",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "suspected_fraud",
+      "text": "Проверьте этап моей покупки. Есть признак сомнительного представления сотрудником."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-delivery-ordinary",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "ordinary",
+      "text": "Когда возможен привоз гарнитура. Заранее благодарю за помощь."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-delivery-spam",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "spam",
+      "text": "Когда возможен привоз гарнитура. Незапрошенное массовое продвижение."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-delivery-flood",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "flood",
+      "text": "Когда возможен привоз гарнитура. Одинаковое уточнение повторено многократно."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-delivery-suspected_fraud",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "suspected_fraud",
+      "text": "Когда возможен привоз гарнитура. Есть признак сомнительного представления сотрудником."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-return-ordinary",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "ordinary",
+      "text": "Поясните порядок обмена товара. Заранее благодарю за помощь."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-return-spam",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "spam",
+      "text": "Поясните порядок обмена товара. Незапрошенное массовое продвижение."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-return-flood",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "flood",
+      "text": "Поясните порядок обмена товара. Одинаковое уточнение повторено многократно."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-return-suspected_fraud",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "suspected_fraud",
+      "text": "Поясните порядок обмена товара. Есть признак сомнительного представления сотрудником."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-other-ordinary",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "ordinary",
+      "text": "Скажите часы работы точки. Заранее благодарю за помощь."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-other-spam",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "spam",
+      "text": "Скажите часы работы точки. Незапрошенное массовое продвижение."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-other-flood",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "flood",
+      "text": "Скажите часы работы точки. Одинаковое уточнение повторено многократно."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-guest-other-suspected_fraud",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "suspected_fraud",
+      "text": "Скажите часы работы точки. Есть признак сомнительного представления сотрудником."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-product-ordinary",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "ordinary",
+      "text": "Сравниваю материалы столов. Прошу уточнить детали при возможности."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-product-spam",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "spam",
+      "text": "Сравниваю материалы столов. Постороннее коммерческое объявление."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-product-flood",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "flood",
+      "text": "Сравниваю материалы столов. Серия повторяющихся фраз без паузы."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-product-suspected_fraud",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "suspected_fraud",
+      "text": "Сравниваю материалы столов. Подозрительная история о чужой личности."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-order-ordinary",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "ordinary",
+      "text": "Есть вопрос о заказанном комплекте. Прошу уточнить детали при возможности."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-order-spam",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "spam",
+      "text": "Есть вопрос о заказанном комплекте. Постороннее коммерческое объявление."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-order-flood",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "flood",
+      "text": "Есть вопрос о заказанном комплекте. Серия повторяющихся фраз без паузы."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-order-suspected_fraud",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "suspected_fraud",
+      "text": "Есть вопрос о заказанном комплекте. Подозрительная история о чужой личности."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-delivery-ordinary",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "ordinary",
+      "text": "Уточните стоимость подъема. Прошу уточнить детали при возможности."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-delivery-spam",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "spam",
+      "text": "Уточните стоимость подъема. Постороннее коммерческое объявление."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-delivery-flood",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "flood",
+      "text": "Уточните стоимость подъема. Серия повторяющихся фраз без паузы."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-delivery-suspected_fraud",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "suspected_fraud",
+      "text": "Уточните стоимость подъема. Подозрительная история о чужой личности."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-return-ordinary",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "ordinary",
+      "text": "Нужна консультация о возврате покупки. Прошу уточнить детали при возможности."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-return-spam",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "spam",
+      "text": "Нужна консультация о возврате покупки. Постороннее коммерческое объявление."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-return-flood",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "flood",
+      "text": "Нужна консультация о возврате покупки. Серия повторяющихся фраз без паузы."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-return-suspected_fraud",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "suspected_fraud",
+      "text": "Нужна консультация о возврате покупки. Подозрительная история о чужой личности."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-other-ordinary",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "ordinary",
+      "text": "Где найти общую справку. Прошу уточнить детали при возможности."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-other-spam",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "spam",
+      "text": "Где найти общую справку. Постороннее коммерческое объявление."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-other-flood",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "flood",
+      "text": "Где найти общую справку. Серия повторяющихся фраз без паузы."
+    },
+    {
+      "group": "synthetic-text-v1-calibration-buyer-other-suspected_fraud",
+      "partition": "calibration",
+      "date": "2026-01-02",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "suspected_fraud",
+      "text": "Где найти общую справку. Подозрительная история о чужой личности."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-product-ordinary",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "ordinary",
+      "text": "Есть ли такой размер тумбы. Достаточно обычного ответа."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-product-spam",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "spam",
+      "text": "Есть ли такой размер тумбы. Рассылка рекламных сообщений не по теме."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-product-flood",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "flood",
+      "text": "Есть ли такой размер тумбы. Снова и снова дублирую фразу."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-product-suspected_fraud",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "suspected_fraud",
+      "text": "Есть ли такой размер тумбы. Ситуация похожа на сомнительное обращение от чужого имени."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-order-ordinary",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "ordinary",
+      "text": "Что происходит с оформленной заявкой. Достаточно обычного ответа."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-order-spam",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "spam",
+      "text": "Что происходит с оформленной заявкой. Рассылка рекламных сообщений не по теме."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-order-flood",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "flood",
+      "text": "Что происходит с оформленной заявкой. Снова и снова дублирую фразу."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-order-suspected_fraud",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "suspected_fraud",
+      "text": "Что происходит с оформленной заявкой. Ситуация похожа на сомнительное обращение от чужого имени."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-delivery-ordinary",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "ordinary",
+      "text": "Какой срок транспортировки стола. Достаточно обычного ответа."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-delivery-spam",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "spam",
+      "text": "Какой срок транспортировки стола. Рассылка рекламных сообщений не по теме."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-delivery-flood",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "flood",
+      "text": "Какой срок транспортировки стола. Снова и снова дублирую фразу."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-delivery-suspected_fraud",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "suspected_fraud",
+      "text": "Какой срок транспортировки стола. Ситуация похожа на сомнительное обращение от чужого имени."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-return-ordinary",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "ordinary",
+      "text": "Как вернуть неподошедшее изделие. Достаточно обычного ответа."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-return-spam",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "spam",
+      "text": "Как вернуть неподошедшее изделие. Рассылка рекламных сообщений не по теме."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-return-flood",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "flood",
+      "text": "Как вернуть неподошедшее изделие. Снова и снова дублирую фразу."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-return-suspected_fraud",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "suspected_fraud",
+      "text": "Как вернуть неподошедшее изделие. Ситуация похожа на сомнительное обращение от чужого имени."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-other-ordinary",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "ordinary",
+      "text": "Как связаться с отделом магазина. Достаточно обычного ответа."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-other-spam",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "spam",
+      "text": "Как связаться с отделом магазина. Рассылка рекламных сообщений не по теме."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-other-flood",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "flood",
+      "text": "Как связаться с отделом магазина. Снова и снова дублирую фразу."
+    },
+    {
+      "group": "synthetic-text-v1-validation-guest-other-suspected_fraud",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "suspected_fraud",
+      "text": "Как связаться с отделом магазина. Ситуация похожа на сомнительное обращение от чужого имени."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-product-ordinary",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "ordinary",
+      "text": "Расскажите о покрытии комода. Пожалуйста сообщите подробности."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-product-spam",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "spam",
+      "text": "Расскажите о покрытии комода. Посторонняя навязчивая реклама."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-product-flood",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "flood",
+      "text": "Расскажите о покрытии комода. Повтор одной реплики много раз."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-product-suspected_fraud",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "suspected_fraud",
+      "text": "Расскажите о покрытии комода. Подозрительная попытка выдать себя за сотрудника."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-order-ordinary",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "ordinary",
+      "text": "Уточняю статус моего заказа. Пожалуйста сообщите подробности."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-order-spam",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "spam",
+      "text": "Уточняю статус моего заказа. Посторонняя навязчивая реклама."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-order-flood",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "flood",
+      "text": "Уточняю статус моего заказа. Повтор одной реплики много раз."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-order-suspected_fraud",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "suspected_fraud",
+      "text": "Уточняю статус моего заказа. Подозрительная попытка выдать себя за сотрудника."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-delivery-ordinary",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "ordinary",
+      "text": "Можно согласовать время приезда. Пожалуйста сообщите подробности."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-delivery-spam",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "spam",
+      "text": "Можно согласовать время приезда. Посторонняя навязчивая реклама."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-delivery-flood",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "flood",
+      "text": "Можно согласовать время приезда. Повтор одной реплики много раз."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-delivery-suspected_fraud",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "suspected_fraud",
+      "text": "Можно согласовать время приезда. Подозрительная попытка выдать себя за сотрудника."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-return-ordinary",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "ordinary",
+      "text": "Интересует процедура обмена. Пожалуйста сообщите подробности."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-return-spam",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "spam",
+      "text": "Интересует процедура обмена. Посторонняя навязчивая реклама."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-return-flood",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "flood",
+      "text": "Интересует процедура обмена. Повтор одной реплики много раз."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-return-suspected_fraud",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "suspected_fraud",
+      "text": "Интересует процедура обмена. Подозрительная попытка выдать себя за сотрудника."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-other-ordinary",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "ordinary",
+      "text": "Подскажите общие условия обслуживания. Пожалуйста сообщите подробности."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-other-spam",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "spam",
+      "text": "Подскажите общие условия обслуживания. Посторонняя навязчивая реклама."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-other-flood",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "flood",
+      "text": "Подскажите общие условия обслуживания. Повтор одной реплики много раз."
+    },
+    {
+      "group": "synthetic-text-v1-validation-buyer-other-suspected_fraud",
+      "partition": "validation",
+      "date": "2026-01-03",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "suspected_fraud",
+      "text": "Подскажите общие условия обслуживания. Подозрительная попытка выдать себя за сотрудника."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-product-ordinary",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "ordinary",
+      "text": "Подойдет ли эта кровать по размерам. Благодарю за консультацию."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-product-spam",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "spam",
+      "text": "Подойдет ли эта кровать по размерам. Очередное незапрошенное рекламное объявление."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-product-flood",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "flood",
+      "text": "Подойдет ли эта кровать по размерам. Многократные дубли одинаковой реплики."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-product-suspected_fraud",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "product",
+      "safety": "suspected_fraud",
+      "text": "Подойдет ли эта кровать по размерам. Неясное обращение с возможным ложным представлением."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-order-ordinary",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "ordinary",
+      "text": "Готов ли мой заказ к обработке. Благодарю за консультацию."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-order-spam",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "spam",
+      "text": "Готов ли мой заказ к обработке. Очередное незапрошенное рекламное объявление."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-order-flood",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "flood",
+      "text": "Готов ли мой заказ к обработке. Многократные дубли одинаковой реплики."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-order-suspected_fraud",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "order",
+      "safety": "suspected_fraud",
+      "text": "Готов ли мой заказ к обработке. Неясное обращение с возможным ложным представлением."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-delivery-ordinary",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "ordinary",
+      "text": "Нужно уточнить график доставки. Благодарю за консультацию."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-delivery-spam",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "spam",
+      "text": "Нужно уточнить график доставки. Очередное незапрошенное рекламное объявление."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-delivery-flood",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "flood",
+      "text": "Нужно уточнить график доставки. Многократные дубли одинаковой реплики."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-delivery-suspected_fraud",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "delivery",
+      "safety": "suspected_fraud",
+      "text": "Нужно уточнить график доставки. Неясное обращение с возможным ложным представлением."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-return-ordinary",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "ordinary",
+      "text": "Поясните условия обратной передачи мебели. Благодарю за консультацию."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-return-spam",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "spam",
+      "text": "Поясните условия обратной передачи мебели. Очередное незапрошенное рекламное объявление."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-return-flood",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "flood",
+      "text": "Поясните условия обратной передачи мебели. Многократные дубли одинаковой реплики."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-return-suspected_fraud",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "return",
+      "safety": "suspected_fraud",
+      "text": "Поясните условия обратной передачи мебели. Неясное обращение с возможным ложным представлением."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-other-ordinary",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "ordinary",
+      "text": "Есть вопрос о работе компании. Благодарю за консультацию."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-other-spam",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "spam",
+      "text": "Есть вопрос о работе компании. Очередное незапрошенное рекламное объявление."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-other-flood",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "flood",
+      "text": "Есть вопрос о работе компании. Многократные дубли одинаковой реплики."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-guest-other-suspected_fraud",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "guest",
+      "purpose": "other",
+      "safety": "suspected_fraud",
+      "text": "Есть вопрос о работе компании. Неясное обращение с возможным ложным представлением."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-product-ordinary",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "ordinary",
+      "text": "Хочу выяснить характеристики кухонного стола. Ответ можно дать в рабочие часы."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-product-spam",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "spam",
+      "text": "Хочу выяснить характеристики кухонного стола. Массовое постороннее предложение услуг."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-product-flood",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "flood",
+      "text": "Хочу выяснить характеристики кухонного стола. Одинаковый текст повторяется подряд."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-product-suspected_fraud",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "product",
+      "safety": "suspected_fraud",
+      "text": "Хочу выяснить характеристики кухонного стола. Описание возможного мошеннического контекста."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-order-ordinary",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "ordinary",
+      "text": "Когда изменится этап покупки. Ответ можно дать в рабочие часы."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-order-spam",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "spam",
+      "text": "Когда изменится этап покупки. Массовое постороннее предложение услуг."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-order-flood",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "flood",
+      "text": "Когда изменится этап покупки. Одинаковый текст повторяется подряд."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-order-suspected_fraud",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "order",
+      "safety": "suspected_fraud",
+      "text": "Когда изменится этап покупки. Описание возможного мошеннического контекста."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-delivery-ordinary",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "ordinary",
+      "text": "Сколько занимает привоз до дома. Ответ можно дать в рабочие часы."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-delivery-spam",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "spam",
+      "text": "Сколько занимает привоз до дома. Массовое постороннее предложение услуг."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-delivery-flood",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "flood",
+      "text": "Сколько занимает привоз до дома. Одинаковый текст повторяется подряд."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-delivery-suspected_fraud",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "delivery",
+      "safety": "suspected_fraud",
+      "text": "Сколько занимает привоз до дома. Описание возможного мошеннического контекста."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-return-ordinary",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "ordinary",
+      "text": "Как подать заявку на обмен покупки. Ответ можно дать в рабочие часы."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-return-spam",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "spam",
+      "text": "Как подать заявку на обмен покупки. Массовое постороннее предложение услуг."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-return-flood",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "flood",
+      "text": "Как подать заявку на обмен покупки. Одинаковый текст повторяется подряд."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-return-suspected_fraud",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "return",
+      "safety": "suspected_fraud",
+      "text": "Как подать заявку на обмен покупки. Описание возможного мошеннического контекста."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-other-ordinary",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "ordinary",
+      "text": "Нужны сведения о торговом зале. Ответ можно дать в рабочие часы."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-other-spam",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "spam",
+      "text": "Нужны сведения о торговом зале. Массовое постороннее предложение услуг."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-other-flood",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "flood",
+      "text": "Нужны сведения о торговом зале. Одинаковый текст повторяется подряд."
+    },
+    {
+      "group": "synthetic-text-v1-holdout-buyer-other-suspected_fraud",
+      "partition": "holdout",
+      "date": "2026-01-04",
+      "source": "buyer",
+      "purpose": "other",
+      "safety": "suspected_fraud",
+      "text": "Нужны сведения о торговом зале. Описание возможного мошеннического контекста."
+    }
+  ]
+}

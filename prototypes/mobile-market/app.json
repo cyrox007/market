@@ -6,8 +6,20 @@
     "scheme": "market-prototype",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "android": { "package": "test.market.nativeprototype", "allowBackup": false },
-    "ios": { "bundleIdentifier": "test.market.nativeprototype", "supportsTablet": false },
-    "updates": { "enabled": false }
+    "android": {
+      "package": "test.market.nativeprototype",
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.INTERNET",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "test.market.nativeprototype",
+      "supportsTablet": false
+    },
+    "updates": {
+      "enabled": false
+    }
   }
 }

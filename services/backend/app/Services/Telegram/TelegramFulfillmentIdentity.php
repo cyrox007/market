@@ -2,7 +2,7 @@
 
 namespace App\Services\Telegram;
 
-/** Confirmation identity of the selected existing fulfilment quote, not the live stock count/date clock. */
+/** Confirmation identity of the selected existing fulfilment quote, not the live stock count or relative date label; pickup binds its absolute readiness date. */
 final class TelegramFulfillmentIdentity
 {
     public static function signature(array $selected, array $selection = []): string
@@ -71,6 +71,7 @@ final class TelegramFulfillmentIdentity
             'has_preorders' => (bool) ($source['has_preorders'] ?? false),
             'contains_backorder' => (bool) ($source['contains_backorder'] ?? false),
             'backorder_items' => $backorder,
+            ...(! empty($source['pickup_signature']) ? ['pickup_signature' => $source['pickup_signature']] : []),
             'items' => $items,
             'services' => $services,
         ];

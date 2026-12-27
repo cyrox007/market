@@ -53,6 +53,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->scoped(\App\Services\Documents\DocumentMediaTransactions::class);
         $this->app->bind(\App\Services\CustomerNotifications\CustomerMailSender::class, \App\Services\CustomerNotifications\OrderMailSender::class);
+        $this->app->bind(\App\Services\CustomerNotifications\WebPush\PushTransport::class, \App\Services\CustomerNotifications\WebPush\BrowserPushTransport::class);
         // Регистрируем сервис синхронизации с 1С, если включен
         if (config('services.integration_1c.enabled', false)) {
             $this->app->singleton(InventorySyncInterface::class, function ($app) {
@@ -84,6 +85,18 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Preserve Sanctum's built-in validity checks; scope pilot tokens to exact routes.
+        \Laravel\Sanctum\Sanctum::authenticateAccessTokensUsing([\App\Services\NativePilot\CustomerSession::class, 'authorizeSanctum']);
+        foreach ([\Spatie\Permission\Events\RoleAttached::class, \Spatie\Permission\Events\RoleDetached::class, \Spatie\Permission\Events\PermissionAttached::class, \Spatie\Permission\Events\PermissionDetached::class] as $securityEvent) {
+            \Illuminate\Support\Facades\Event::listen($securityEvent, static function ($event): void {
+                if ($event->model instanceof \App\Models\User && $event->model->exists && \Illuminate\Support\Facades\Schema::hasTable('personal_access_tokens')) {
+                    \Illuminate\Support\Facades\DB::transaction(function () use ($event): void {
+                        $user = \App\Models\User::query()->lockForUpdate()->find($event->model->id);
+                        if ($user) { \App\Services\NativePilot\CustomerSession::revoke($user); }
+                    });
+                }
+            });
+        }
         // Эти слушатели работают только в запросе, для которого создана диагностика.
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Routing\Events\RouteMatched::class, function ($event): void {
             HttpRequestTrace::current()?->routeMatched($event->route->uri(), $event->route->getName(), $event->route->parameters());
@@ -112,6 +125,21 @@ class AppServiceProvider extends ServiceProvider
                 request()->session()->put('auth_email_version', (int) $event->user->auth_email_version);
             }
         });
+        // A browser opt-in belongs to the current account and device, never another login.
+        foreach ([\Illuminate\Auth\Events\Login::class, \Illuminate\Auth\Events\Logout::class] as $authEvent) {
+            \Illuminate\Support\Facades\Event::listen($authEvent, function ($event): void {
+                $token = request()->cookie(\App\Services\CustomerNotifications\WebPush\PushChannel::COOKIE);
+                if ($event->guard === 'web' && \App\Services\CustomerNotifications\WebPush\PushChannel::deviceDigest($token)
+                    && \Illuminate\Support\Facades\Schema::hasTable('customer_push_subscriptions')) {
+                    app(\App\Services\CustomerNotifications\WebPush\PushChannel::class)->revokeDevice($token);
+                }
+                $staffToken = request()->cookie(\App\Services\StaffNotifications\WebPush\StaffPushDevices::COOKIE);
+                if ($event->guard === 'web' && \App\Services\StaffNotifications\WebPush\StaffPushDevices::deviceDigest($staffToken)
+                    && \Illuminate\Support\Facades\Schema::hasTable('staff_push_subscriptions')) {
+                    app(\App\Services\StaffNotifications\WebPush\StaffPushDevices::class)->revokeDevice($staffToken);
+                }
+            });
+        }
         \Illuminate\Support\Facades\Session::extend('database', fn ($app) => new \App\Session\OperatorDatabaseSessionHandler(
             $app['db']->connection(config('session.connection')),
             config('session.table'),

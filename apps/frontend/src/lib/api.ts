@@ -159,12 +159,18 @@ export interface CustomerLocality {
 
 /** Ответ `POST /shipping/quote` — то, что нужно странице товара (market-docs/frontend-fulfillment-contract.md) */
 export interface ReadyRange {
-  days_min: number;
-  days_max: number;
-  date_min?: string;
-  date_max?: string;
+  days_min: number | null;
+  days_max: number | null;
+  date_min?: string | null;
+  date_max?: string | null;
   /** «Сегодня» / «Завтра» — бэк ставит только при точном сроке 0 / 1 */
   label?: string | null;
+  requires_confirmation?: boolean;
+  timezone?: string;
+  day_type?: 'calendar';
+  /** Effective pickup windows of the selected day, in the point's local time; null when unknown. */
+  pickup_intervals?: { opens: string; closes: string }[] | null;
+  pickup_schedule_kind?: 'regular' | 'shortened' | 'special' | null;
 }
 
 export interface ShippingQuote {
@@ -224,6 +230,18 @@ export const api = {
     poll: (id: string, after: string, state: string, signal: AbortSignal) => fetchAPI<SupportMessages>(`/support/conversations/${encodeURIComponent(id)}/messages?${new URLSearchParams({ after, state, wait: state === 'closed' ? '0' : '15' })}`, { signal }),
     send: (id: string, csrf: string, data: { body: string; nonce: string }, signal?: AbortSignal) => fetchAPI<{ message: SupportMessage }>(`/support/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', headers: { 'X-Support-CSRF': csrf }, body: JSON.stringify(data), signal }),
     read: (id: string, csrf: string, cursor: string, signal?: AbortSignal) => fetchAPI<{ ok: boolean }>(`/support/conversations/${encodeURIComponent(id)}/read`, { method: 'POST', headers: { 'X-Support-CSRF': csrf }, body: JSON.stringify({ cursor }), signal }),
+  },
+  customerPush: {
+    status: () => fetchAPI<PushDeviceStatus>('/notifications/push'),
+    subscribe: (ownerId: number, scope: string, subscription: PushSubscriptionJSON) => fetchAPI<{ subscribed: boolean }>('/notifications/push', {
+      method: 'POST', body: JSON.stringify({ ...subscription, owner_id: ownerId, scope }),
+    }),
+    revoke: (ownerId: number, scope: string) => fetchAPI<{ subscribed: boolean; scope: string }>('/notifications/push', {
+      method: 'DELETE', body: JSON.stringify({ owner_id: ownerId, scope }),
+    }),
+    resolve: (action: string) => fetchAPI<{ web_path: string }>('/notifications/push/resolve', {
+      method: 'POST', body: JSON.stringify({ action }),
+    }),
   },
   customerNotifications: {
     list: (unread: boolean, cursor?: string | null) => {
@@ -748,7 +766,7 @@ export const api = {
       }),
     getNotificationSettings: () =>
       fetchAPI<{ settings: NotificationSettings }>('/auth/notification-settings'),
-    updateNotificationSettings: (data: NotificationSettings) =>
+    updateNotificationSettings: (data: Partial<NotificationSettings>) =>
       fetchAPI<{ message: string; settings: NotificationSettings }>('/auth/notification-settings', {
         method: 'PUT',
         body: JSON.stringify(data),
@@ -1469,6 +1487,8 @@ export interface ProfileUpdateData {
   phone?: string;
 }
 
+export interface PushDeviceStatus { enabled: boolean; subscribed: boolean; account_enabled: boolean; scope: string; public_key: string | null }
+
 export interface NotificationSettings {
   email_order_notifications: boolean;
   email_promotions: boolean;
@@ -1563,7 +1583,7 @@ export interface Order {
   cancelled_due_to_unpaid_timeout?: boolean;
 }
 
-export interface PickupOption { warehouse_id: number; store_id: number | null; name: string; address: string | null; ready?: ReadyRange | null; hours?: string | null }
+export interface PickupOption { warehouse_id: number; store_id: number | null; name: string; address: string | null; ready?: ReadyRange | null; hours?: string | null; pickup_signature?: string }
 export interface WarehouseOption {
   delivery_days_min?: number | null;
   delivery_days_max?: number | null;

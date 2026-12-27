@@ -37,12 +37,17 @@ class Warehouse extends Model
         'processing_days_max',
         'is_active',
         'pickup_enabled',
+        'pickup_opening_hours',
+        'pickup_opening_exceptions',
+        'pickup_timezone',
         'meta',
     ];
 
     protected $casts = [
         'is_active' => 'bool',
         'pickup_enabled' => 'boolean',
+        'pickup_opening_hours' => 'array',
+        'pickup_opening_exceptions' => 'array',
         'latitude' => 'decimal:7',
         'longitude' => 'decimal:7',
         'processing_days_min' => 'integer',
@@ -53,6 +58,23 @@ class Warehouse extends Model
 
     protected static function booted(): void
     {
+        static::saving(function (self $warehouse): void {
+            if ($warehouse->isDirty('pickup_opening_hours') || $warehouse->isDirty('pickup_timezone') || $warehouse->isDirty('pickup_opening_exceptions')) {
+                if (($warehouse->pickup_opening_hours || $warehouse->pickup_opening_exceptions) && blank($warehouse->pickup_timezone)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['pickup_timezone' => 'Укажите часовой пояс графика самовывоза.']);
+                }
+                try {
+                    app(\App\Services\Shipping\StoreOpeningHours::class)->validate(
+                        $warehouse->pickup_opening_hours, $warehouse->pickup_timezone ?? 'Europe/Moscow', $warehouse->pickup_opening_exceptions);
+                } catch (\Illuminate\Validation\ValidationException $error) {
+                    $messages = [];
+                    foreach ($error->errors() as $key => $errors) {
+                        $messages[preg_replace('/^(opening_hours|opening_exceptions|timezone)(?=\.|$)/', 'pickup_$1', $key)] = $errors;
+                    }
+                    throw \Illuminate\Validation\ValidationException::withMessages($messages);
+                }
+            }
+        });
         static::creating(function (self $warehouse): void {
             $warehouse->external_id ??= (string) Str::uuid();
         });

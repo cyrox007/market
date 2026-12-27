@@ -39,6 +39,7 @@ final class StaffNotifications
             // Снимок эпохи при регистрации исходного факта. Повторный register
             // обновляет только event_key и не может включить почту задним числом.
             'mail_activation_id' => StaffMailActivation::current(),
+            'web_push_activation_id' => WebPush\StaffPushActivation::current(),
             // Часы БД в момент записи исходного события, без снимков подписчиков.
             'registered_at' => StaffNotificationClock::databaseTimestamp(),
             'available_at' => now(),
@@ -209,14 +210,16 @@ final class StaffNotifications
                         $settings = $preferences[$userId];
                         $inbox = $subscriptions->channelAllowedForEvent($settings, StaffNotificationSubscriptions::INBOX, $definition['inbox'] ?? true, $registeredAt, $subscribed);
                         $channels = [];
-                        foreach ($definition['channels'] as $name => $default) {
+                        foreach ($this->registry->deliveryChannels($type) as $name => $default) {
                             if ($name === 'mail' && ! StaffMailActivation::allows($event)) {
                                 continue;
                             }
+                            if ($name === 'web_push' && ! WebPush\StaffPushActivation::allows($event)) { continue; }
                             $channel = $this->registry->channel($name);
                             if ($channel && $subscriptions->channelAllowedForEvent($settings, $name, $default, $registeredAt, $subscribed)
                                 && (! $channel instanceof ContextualDeliveryChannel || $channel->accepts($recipient))) {
-                                $channels[] = $name;
+                                $keys = $channel instanceof DeviceDeliveryChannel ? $channel->recipientKeys($event, $recipient, $type) : ['legacy'];
+                                if ($keys !== []) { $channels[$name] = $keys; }
                             }
                         }
                         if (! $inbox && $channels === []) {
@@ -235,12 +238,15 @@ final class StaffNotifications
                         ], ['staff_event_id', 'notifiable_type', 'notifiable_id'], ['staff_event_id']);
 
                         $notificationId = $recipient->notifications()->where('staff_event_id', $event->id)->value('id');
-                        foreach ($channels as $name) {
-                            StaffNotificationDelivery::query()->upsert([
-                                'notification_id' => $notificationId,
-                                'channel' => $name,
-                                'available_at' => now(),
-                            ], ['notification_id', 'channel'], ['channel']);
+                        foreach ($channels as $name => $keys) {
+                            foreach ($keys as $recipientKey) {
+                                StaffNotificationDelivery::query()->upsert([
+                                    'notification_id' => $notificationId,
+                                    'channel' => $name,
+                                    'recipient_key' => $recipientKey,
+                                    'available_at' => now(),
+                                ], ['notification_id', 'channel', 'recipient_key'], ['channel']);
+                            }
                         }
                     }
                     $event->update(['processed_at' => now()]);
@@ -356,6 +362,11 @@ final class StaffNotifications
             if (! $failure) {
                 $row->update(['sent_at' => now()] + $this->clearLease());
 
+                return true;
+            }
+
+            if ($failure instanceof SuppressedDelivery && $row->channel === 'web_push') {
+                $this->skipDelivery($row, StaffNotificationReason::SubscriptionDisabled);
                 return true;
             }
 
@@ -478,9 +489,12 @@ final class StaffNotifications
         }
 
         $definition = $type->definition();
-        $defaults = $definition['channels'];
+        $defaults = $this->registry->deliveryChannels($type);
         if ($row->channel === 'mail' && ! StaffMailActivation::allows($event)) {
             return ['reason' => StaffNotificationReason::MailActivationMismatch];
+        }
+        if ($row->channel === 'web_push' && ! WebPush\StaffPushActivation::allows($event)) {
+            return ['reason' => StaffNotificationReason::SubscriptionDisabled];
         }
         if (! array_key_exists($row->channel, $defaults)) {
             return ['reason' => StaffNotificationReason::ChannelUnregistered];
@@ -495,6 +509,10 @@ final class StaffNotifications
         if (! array_key_exists($recipient->getKey(), $preferences)
             || ! $subscriptions->channelAllowedForEvent($preferences[$recipient->getKey()], $row->channel, $defaults[$row->channel],
             StaffNotificationClock::eventRegisteredAt($event), $definition['subscribed'] ?? true)) {
+            return ['reason' => StaffNotificationReason::SubscriptionDisabled];
+        }
+
+        if ($channel instanceof DeviceDeliveryChannel && ! $channel->acceptsDevice($event, $recipient, $type, $row->recipient_key)) {
             return ['reason' => StaffNotificationReason::SubscriptionDisabled];
         }
 
@@ -513,7 +531,10 @@ final class StaffNotifications
         }
         ['event' => $event, 'recipient' => $recipient, 'channel' => $channel, 'type' => $type] = $admission;
         // Локальная подготовка, без SMTP; при ручном reopen не выполняется.
-        if ($channel instanceof ContextualDeliveryChannel) {
+        if ($channel instanceof DeviceDeliveryChannel) {
+            $message = $channel->prepareDevice($event,$recipient,$type,$row->recipient_key,$row->notification_id);
+            if ($message === null) { return $this->skipDelivery($row, StaffNotificationReason::DeliveryContextUnavailable); }
+        } elseif ($channel instanceof ContextualDeliveryChannel) {
             $message = $channel->prepare($event, $recipient, $type);
             if ($message === null) {
                 return $this->skipDelivery($row, StaffNotificationReason::DeliveryContextUnavailable);
@@ -524,7 +545,7 @@ final class StaffNotifications
 
         return [
             'channel' => $channel, 'recipient' => $recipient,
-            'message' => $message, 'key' => $row->notification_id.':'.$row->channel,
+            'message' => $message, 'key' => $row->notification_id.':'.$row->channel.($row->recipient_key === 'legacy' ? '' : ':'.$row->recipient_key),
         ];
     }
 

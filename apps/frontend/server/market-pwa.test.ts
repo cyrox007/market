@@ -12,7 +12,7 @@ function fixture(enabled=true) {
   const caches={open:vi.fn(async (name:string)=>{if(!entries.has(name))entries.set(name,new Map());return cache;}),keys:async()=>[...entries.keys()],delete:vi.fn(async(name:string)=>entries.delete(name))};
   const network=vi.fn(async(_req:unknown,_options:unknown)=>new Response('synthetic private data'));
   const postMessage=vi.fn();
-  const self={location:{origin:'https://store.example.test'},addEventListener:(name:string,handler:(e:any)=>void)=>{handlers[name]=handler;},clients:{claim:vi.fn(async()=>{}),get:vi.fn(async()=>({postMessage}))},registration:{unregister:vi.fn(async()=>true)}};
+  const self={location:{origin:'https://store.example.test'},addEventListener:(name:string,handler:(e:any)=>void)=>{handlers[name]=handler;},clients:{claim:vi.fn(async()=>{}),get:vi.fn(async()=>({postMessage})),openWindow:vi.fn(async()=>null)},registration:{unregister:vi.fn(async()=>true),showNotification:vi.fn(async()=>{})}};
   runInNewContext(workerSource(enabled,'new',['/assets/main-AbCdEf12.js']),{self,caches,fetch:network,URL,Response});
   const lifecycle=async (name:string)=>{let promise:Promise<unknown>|undefined;handlers[name]?.({waitUntil:(value:Promise<unknown>)=>{promise=value;}});await promise;};
   const request=(path:string,mode='navigate',method='GET')=>{let response:Promise<Response>|undefined;const req={url:new URL(path,self.location.origin).href,method,mode,destination:mode==='cors'?'':'document'};handlers.fetch?.({request:req,clientId:'synthetic-page',respondWith:(value:Promise<Response>)=>{response=value;}});return response;};
@@ -48,6 +48,17 @@ describe('Market PWA worker: only a static offline document',()=>{
     expect(f.postMessage).toHaveBeenCalledExactlyOnceWith({type:'MARKET_PWA_NETWORK_UNAVAILABLE'});
     await expect(f.request('/office/orders/123')).rejects.toThrow('offline');
     expect(f.put).toHaveBeenCalledTimes(1);
+  });
+  it('shows only neutral notification data and opens a same-origin opaque action, never a payload URL', async()=>{
+    const f=fixture();
+    const fire=async(name:string,event:Record<string,unknown>)=>{let response:Promise<unknown>|undefined;f.handlers[name]({...event,waitUntil:(value:Promise<unknown>)=>{response=value;}});await response;};
+    await fire('push',{data:{json:()=>({v:1,action:'opaque123=',body:'PRIVATE ORDER',url:'https://evil.example.test'})}});
+    expect(f.self.registration.showNotification).toHaveBeenCalledExactlyOnceWith('Светофор мебели',{body:'Есть новое уведомление о заказе. Откройте личный кабинет.',icon:'/pwa-icon-192.png',data:{marketPushAction:'opaque123='}});
+    await fire('push',{data:{json:()=>({v:1,action:'https://evil.example.test'})}});
+    expect(f.self.registration.showNotification).toHaveBeenCalledTimes(1);
+    const close=vi.fn(); await fire('notificationclick',{notification:{data:{marketPushAction:'opaque123='},close}});
+    expect(close).toHaveBeenCalledOnce();expect(f.self.clients.openWindow).toHaveBeenCalledExactlyOnceWith('https://store.example.test/account#market-push=opaque123%3D');
+    expect(f.put).not.toHaveBeenCalled();expect(f.network).not.toHaveBeenCalled();
   });
   it('does not force update activation, and disabled build removes only its own cache',async()=>{
     expect(workerSource(true,'new',[])).not.toContain('skipWaiting');

@@ -304,9 +304,9 @@ class AuthController extends Controller
         ]);
 
         /** @var User|null $user */
-        $user = User::where('email', $validated['email'])->first();
+        $user = \App\Services\Account\PasswordCredential::match($validated['email'], $validated['password']);
 
-        if (!$user || !Hash::check($validated['password'], $user->password)) {
+        if (!$user) {
             throw ValidationException::withMessages([
                 'email' => ['Неверный email или пароль'],
             ]);
@@ -770,10 +770,17 @@ class AuthController extends Controller
             throw ValidationException::withMessages(['email_promotions' => 'Сначала подтвердите адрес электронной почты.']);
         }
         \Illuminate\Support\Facades\DB::transaction(function () use ($user, $validated): void {
+            if (array_key_exists('push_notifications', $validated)) {
+                User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+                $user->refresh();
+            }
             $user->fill($validated);
             $user->save();
             // Явная отписка должна применяться даже при прежнем false в профиле.
             if (array_key_exists('email_promotions', $validated)) { app(\App\Services\Newsletter\GuestConsent::class)->syncAccount($user); }
+            if (array_key_exists('push_notifications', $validated) && ! $validated['push_notifications']) {
+                app(\App\Services\CustomerNotifications\WebPush\PushChannel::class)->revokeAccount((int) $user->id);
+            }
         });
 
         return response()->json([
