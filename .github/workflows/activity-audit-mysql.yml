@@ -16,10 +16,9 @@ permissions:
   contents: read
 
 jobs:
-  audit-mysql:
+  audit-mysql-commerce:
     runs-on: ubuntu-latest
-    # Полный профиль включает новый N04 SMTP/worker и прежние HTTP-замеры N02.
-    # Бюджет задания, не тайм-ауты проверяемых запросов.
+    # Независимый синтетический профиль; бюджет задания, не тайм-ауты проверяемых запросов.
     timeout-minutes: 30
     services:
       mysql:
@@ -81,7 +80,7 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/TelegramCatalogReadTest.php tests/Feature/TelegramCatalogDialogueTest.php
           php artisan migrate:fresh --force
-          php artisan migrate:rollback --step=5 --force
+          php artisan migrate:rollback --step=7 --force
           php artisan migrate --force
           set -o pipefail
           php tests/Manual/TelegramCatalogMysqlRace.php | tee /tmp/telegram-catalog-mysql.log
@@ -95,7 +94,7 @@ jobs:
             echo "Combined #312 lifecycle producers not present on this branch; integration run required after combining."
           fi
           php artisan migrate:fresh --force
-          php artisan migrate:rollback --step=5 --force
+          php artisan migrate:rollback --step=7 --force
           php artisan migrate --force
           set -o pipefail
           php tests/Manual/TelegramCheckoutMysqlRace.php | tee /tmp/telegram-checkout-mysql.log
@@ -107,6 +106,11 @@ jobs:
           grep -Fxq TELEGRAM_CUSTOMER_DELIVERY_MYSQL_RACE_PASS /tmp/telegram-customer-delivery-mysql.log
       - name: Audit feature tests on MySQL
         run: vendor/bin/phpunit tests/Feature/Admin/ActivityAuditTest.php
+      - name: Массовое закрытие складов на MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Admin/WarehouseBulkHolidayTest.php
+          php artisan migrate:fresh --force
+          vendor/bin/phpunit tests/Manual/WarehousePickupRaceMysqlTest.php
       - name: Цены каталога и оформления заказа на MySQL
         run: |
           vendor/bin/phpunit tests/Feature/Pricing/VisualPricingTest.php
@@ -143,6 +147,60 @@ jobs:
           vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
           vendor/bin/phpunit tests/Feature/Api/OneCOrderStatusUpdateTest.php
           vendor/bin/phpunit tests/Feature/Api/OneCOrdersReadTest.php
+
+  audit-mysql-customer:
+    runs-on: ubuntu-latest
+    # Независимый синтетический профиль; бюджет задания, не тайм-ауты проверяемых запросов.
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Verify isolated database
+        run: php -r '$pdo=new PDO("mysql:host=127.0.0.1;dbname=activity_audit_ci","audit_test","audit_test"); echo $pdo->query("SELECT VERSION()")->fetchColumn(), PHP_EOL;'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -182,6 +240,7 @@ jobs:
           vendor/bin/phpunit tests/Feature/Services/SupportModerationRoutingTest.php
           vendor/bin/phpunit tests/Feature/Services/SupportBehaviorObservationTest.php
           vendor/bin/phpunit tests/Feature/Services/SupportTrainingDatasetTest.php
+          vendor/bin/phpunit tests/Feature/Services/SupportSyntheticExperimentTest.php
           vendor/bin/phpunit tests/Feature/Services/GuestMarketingConsentTest.php
           vendor/bin/phpunit tests/Feature/Services/ExtendedCustomerOrderFactsTest.php
           vendor/bin/phpunit tests/Feature/Services/LegacyRaiffeisenRefundEvidenceTest.php
@@ -210,6 +269,69 @@ jobs:
           grep -Fxq CUSTOMER_SUPPORT_LONG_POLL_PASS /tmp/customer-support-long-poll.log
           python3 -u tests/Manual/customer-support-ingress-http.py | tee /tmp/customer-support-ingress-http.log
           grep -Fxq CUSTOMER_SUPPORT_INGRESS_HTTP_PASS /tmp/customer-support-ingress-http.log
+
+  audit-mysql-staff:
+    runs-on: ubuntu-latest
+    # Независимый синтетический профиль; бюджет задания, не тайм-ауты проверяемых запросов.
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Verify isolated database
+        run: php -r '$pdo=new PDO("mysql:host=127.0.0.1;dbname=activity_audit_ci","audit_test","audit_test"); echo $pdo->query("SELECT VERSION()")->fetchColumn(), PHP_EOL;'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Собрать штатные ресурсы Filament для проверки карточки заказа
+        run: |
+          php artisan filament:assets
+          (cd ../.. && npm ci --no-audit --no-fund)
+          npm run build --workspaces=false
+          test -s public/build/manifest.json
       - name: Служебные уведомления на MySQL
         run: |
           vendor/bin/phpunit tests/Feature/Services/StaffNotificationsTest.php --exclude-group n06
@@ -284,6 +406,69 @@ jobs:
           name: staff-notification-inbox-mysql
           path: /tmp/staff-notification-inbox-mysql.json
           if-no-files-found: ignore
+
+  audit-mysql-runtime:
+    runs-on: ubuntu-latest
+    # Независимый синтетический профиль; бюджет задания, не тайм-ауты проверяемых запросов.
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: audit_test_root
+          MYSQL_DATABASE: activity_audit_ci
+          MYSQL_USER: audit_test
+          MYSQL_PASSWORD: audit_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: activity_audit_ci
+      DB_USERNAME: audit_test
+      DB_PASSWORD: audit_test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      STAFF_NOTIFICATIONS_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, sqlite3, bcmath, gd, exif, zip, dom, xml, xmlreader, xmlwriter, simplexml, curl, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Verify isolated database
+        run: php -r '$pdo=new PDO("mysql:host=127.0.0.1;dbname=activity_audit_ci","audit_test","audit_test"); echo $pdo->query("SELECT VERSION()")->fetchColumn(), PHP_EOL;'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Собрать штатные ресурсы Filament для проверки карточки заказа
+        run: |
+          php artisan filament:assets
+          (cd ../.. && npm ci --no-audit --no-fund)
+          npm run build --workspaces=false
+          test -s public/build/manifest.json
       - name: Регрессия тайм-аутов админки
         run: |
           vendor/bin/phpunit tests/Feature/Admin/CatalogCardAttentionTest.php
@@ -581,6 +766,25 @@ jobs:
             /tmp/catalog-split-benchmark/fpm-workers.txt
           if-no-files-found: ignore
           retention-days: 7
+
+  audit-mysql:
+    # Сохраняем обязательную проверку; успех возможен только после всех четырёх профилей.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [audit-mysql-commerce, audit-mysql-customer, audit-mysql-staff, audit-mysql-runtime]
+    if: ${{ always() }}
+    steps:
+      - name: Require every isolated MySQL profile to succeed
+        env:
+          PROFILE_COMMERCE: ${{ needs.audit-mysql-commerce.result }}
+          PROFILE_CUSTOMER: ${{ needs.audit-mysql-customer.result }}
+          PROFILE_STAFF: ${{ needs.audit-mysql-staff.result }}
+          PROFILE_RUNTIME: ${{ needs.audit-mysql-runtime.result }}
+        run: |
+          set -euo pipefail
+          for result in "$PROFILE_COMMERCE" "$PROFILE_CUSTOMER" "$PROFILE_STAFF" "$PROFILE_RUNTIME"; do
+            test "$result" = success
+          done
 
   staff-inbox-http-profile:
     # Не смешиваем исторический N02 HTTP before/after с длинным общим

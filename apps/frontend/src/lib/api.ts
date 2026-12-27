@@ -159,12 +159,18 @@ export interface CustomerLocality {
 
 /** Ответ `POST /shipping/quote` — то, что нужно странице товара (market-docs/frontend-fulfillment-contract.md) */
 export interface ReadyRange {
-  days_min: number;
-  days_max: number;
-  date_min?: string;
-  date_max?: string;
+  days_min: number | null;
+  days_max: number | null;
+  date_min?: string | null;
+  date_max?: string | null;
   /** «Сегодня» / «Завтра» — бэк ставит только при точном сроке 0 / 1 */
   label?: string | null;
+  requires_confirmation?: boolean;
+  timezone?: string;
+  day_type?: 'calendar';
+  /** Effective pickup windows of the selected day, in the point's local time; null when unknown. */
+  pickup_intervals?: { opens: string; closes: string }[] | null;
+  pickup_schedule_kind?: 'regular' | 'shortened' | 'special' | null;
 }
 
 export interface ShippingQuote {
@@ -1577,7 +1583,7 @@ export interface Order {
   cancelled_due_to_unpaid_timeout?: boolean;
 }
 
-export interface PickupOption { warehouse_id: number; store_id: number | null; name: string; address: string | null; ready?: ReadyRange | null; hours?: string | null }
+export interface PickupOption { warehouse_id: number; store_id: number | null; name: string; address: string | null; ready?: ReadyRange | null; hours?: string | null; pickup_signature?: string }
 export interface WarehouseOption {
   delivery_days_min?: number | null;
   delivery_days_max?: number | null;

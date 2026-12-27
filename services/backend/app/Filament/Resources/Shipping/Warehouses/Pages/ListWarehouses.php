@@ -10,6 +10,10 @@ class ListWarehouses extends ListRecords
 {
     protected static string $resource = WarehouseResource::class;
 
+    /** Server-side snapshot of the records shown in the confirmation dialog. */
+    #[\Livewire\Attributes\Locked]
+    public array $pickupPeriodSelection = [];
+
     protected function getHeaderActions(): array
     {
         return [

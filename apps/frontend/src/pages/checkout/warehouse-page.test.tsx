@@ -367,6 +367,84 @@ it('submits pickup store and warehouse without a customer delivery address', asy
   expect(body).toMatchObject({ delivery_type: 'pickup', warehouse_id: 4, store_id: 2 });
   expect(body).not.toHaveProperty('directory_external_id');
 });
+it('refreshes a changed pickup date and requires explicit confirmation before creating an order', async () => {
+  const firstSignature = 'a'.repeat(64);
+  const nextSignature = 'b'.repeat(64);
+  const point = { warehouse_id: 4, store_id: 2, name: 'Липецк', address: 'Адрес магазина' };
+  const initial = { pickup: [{ ...point, pickup_signature: firstSignature, ready: { days_min: 0, days_max: 0, date_min: '2026-12-25', date_max: '2026-12-25', label: 'Сегодня' } }] };
+  const next = { pickup: [{ ...point, pickup_signature: nextSignature, ready: { days_min: 3, days_max: 3, date_min: '2026-12-28', date_max: '2026-12-28', label: '28.12.2026' } }] };
+  vi.mocked(api.shipping.pickupOptions).mockResolvedValue(initial);
+  vi.mocked(api.orders.create).mockRejectedValueOnce({ status: 409, data: { code: 'pickup_changed', message: 'Условия самовывоза изменились' } });
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  await contacts();
+  fireEvent.click(screen.getByRole('radio', { name: /Самовывоз/ }));
+  fireEvent.click(await screen.findByRole('combobox', { name: 'Точка самовывоза' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Липецк — Адрес магазина' }));
+  expect(screen.getByRole('status', { name: 'Готовность самовывоза' })).toHaveTextContent('Сегодня');
+  vi.mocked(api.shipping.pickupOptions).mockResolvedValue(next);
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(api.orders.create).mock.calls[0][0]).toMatchObject({ expected_pickup_signature: firstSignature });
+  await waitFor(() => expect(api.shipping.pickupOptions).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeDisabled();
+  fireEvent.click(await screen.findByRole('combobox', { name: 'Точка самовывоза' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Липецк — Адрес магазина' }));
+  expect(screen.getByRole('status', { name: 'Готовность самовывоза' })).toHaveTextContent('28.12.2026');
+  expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить новые условия самовывоза' }));
+  expect(api.orders.create).toHaveBeenCalledTimes(1);
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.orders.create).mock.calls[1][0]).toMatchObject({ expected_pickup_signature: nextSignature });
+});
+
+it('shows actual shortened pickup hours, refreshes the same date and hides obsolete weekly text', async () => {
+  const point = { warehouse_id: 4, store_id: 2, name: 'Липецк', address: 'Адрес магазина', hours: '09:00–18:00' };
+  const date = { days_min: 0, days_max: 0, date_min: '2027-01-02', date_max: '2027-01-02', label: 'Сегодня', timezone: 'Europe/Moscow' };
+  const firstSignature = 'a'.repeat(64);
+  const nextSignature = 'b'.repeat(64);
+  const initial = { pickup: [{ ...point, pickup_signature: firstSignature, ready: { ...date, pickup_schedule_kind: 'shortened' as const, pickup_intervals: [{ opens: '11:00', closes: '12:00' }, { opens: '13:00', closes: '14:00' }] } }] };
+  const next = { pickup: [{ ...point, pickup_signature: nextSignature, ready: { ...date, pickup_schedule_kind: 'shortened' as const, pickup_intervals: [{ opens: '13:00', closes: '14:00' }] } }] };
+  vi.mocked(api.shipping.pickupOptions).mockResolvedValue(initial);
+  vi.mocked(api.orders.create).mockRejectedValueOnce({ status: 409, data: { code: 'pickup_changed', message: 'Условия самовывоза изменились' } });
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  await contacts();
+  fireEvent.click(screen.getByRole('radio', { name: /Самовывоз/ }));
+  fireEvent.click(await screen.findByRole('combobox', { name: 'Точка самовывоза' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Липецк — Адрес магазина' }));
+  const notice = () => screen.getByRole('status', { name: 'Готовность самовывоза' });
+  expect(notice()).toHaveTextContent('Сокращённый рабочий день');
+  expect(notice()).toHaveTextContent('11:00–12:00, 13:00–14:00');
+  expect(notice()).not.toHaveTextContent('09:00–18:00');
+  vi.mocked(api.shipping.pickupOptions).mockResolvedValue(next);
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  await waitFor(() => expect(api.shipping.pickupOptions).toHaveBeenCalledTimes(2));
+  fireEvent.click(await screen.findByRole('combobox', { name: 'Точка самовывоза' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Липецк — Адрес магазина' }));
+  expect(notice()).not.toHaveTextContent('11:00–12:00');
+  expect(notice()).toHaveTextContent('13:00–14:00');
+  expect(screen.getByRole('button', { name: 'Оформить заказ' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить новые условия самовывоза' }));
+  expect(api.orders.create).toHaveBeenCalledTimes(1);
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.orders.create).mock.calls[1][0]).toMatchObject({ expected_pickup_signature: nextSignature });
+});
+
+it('does not present normal weekly hours where pickup readiness is unknown', async () => {
+  vi.mocked(api.shipping.pickupOptions).mockResolvedValue({ pickup: [{ warehouse_id: 4, store_id: 2, name: 'Липецк', address: 'Адрес магазина', hours: '09:00–18:00',
+    ready: { days_min: null, days_max: null, label: 'Срок уточняется', requires_confirmation: true, pickup_intervals: null, pickup_schedule_kind: null } }] });
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  await contacts();
+  fireEvent.click(screen.getByRole('radio', { name: /Самовывоз/ }));
+  fireEvent.click(await screen.findByRole('combobox', { name: 'Точка самовывоза' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Липецк — Адрес магазина' }));
+  const notice = screen.getByRole('status', { name: 'Готовность самовывоза' });
+  expect(notice).toHaveTextContent('Срок уточняется');
+  expect(notice).toHaveTextContent('Часы выдачи уточняются');
+  expect(notice).not.toHaveTextContent('09:00–18:00');
+});
+
 it('refreshes a 409 price change and requires explicit confirmation of the newly displayed quote', async () => {
   const oldSignature = 'a'.repeat(64);
   const nextSignature = 'b'.repeat(64);

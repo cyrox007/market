@@ -1,0 +1,3 @@
+# The experiment hashes exact bytes of its synthetic corpus, artifacts and scripts.
+# Keep checkout bytes canonical even with core.autocrlf=true on Windows.
+/tools/support-text-experiment/** text eol=lf

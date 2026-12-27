@@ -68,19 +68,20 @@ class WarehousePickup
                 if ($distance === null) {
                     continue;
                 }
+                $calendar = app(PickupReadyDate::class);
+                $ready = $calendar->forPoint($warehouse, $store, $hasPreorders);
                 $options[] = ['warehouse_id' => $warehouse->id, 'store_id' => $store?->id,
                     'warehouse_external_id' => $warehouse->external_id,
                     'warehouse_fingerprint' => hash('sha256', json_encode([$warehouse->getAttributes(), $warehouse->physicalSite?->getAttributes()])),
                     'store_fingerprint' => $store ? hash('sha256', json_encode($store->getAttributes())) : null,
                     'address_directory' => app(\App\Services\Address\FulfillmentAddress::class)->snapshot($site?->address_snapshot ?? $warehouse->address_snapshot),
                     'name' => $store?->name ?? $warehouse->name, 'address' => $warehouse->physicalSite?->address ?? $warehouse->address,
-                    'hours' => $store?->hours, 'opening_hours' => $store?->opening_hours,
-                    'timezone' => $store?->timezone ?? 'Europe/Moscow',
+                    'hours' => $calendar->hours($ready), 'opening_hours' => $store ? $store->opening_hours : $warehouse->pickup_opening_hours,
+                    'timezone' => $ready['timezone'],
                     'distance_km' => $distance,
                     'pickup_cost' => 0.0, 'has_preorders' => $hasPreorders,
-                    'ready' => $hasPreorders ? ['days_min' => null, 'days_max' => null, 'date_min' => null, 'date_max' => null,
-                        'day_type' => 'calendar', 'timezone' => 'Europe/Moscow', 'label' => 'Срок поставки уточняется', 'requires_confirmation' => true]
-                        : app(FulfillmentDates::class)->range(0, 0),
+                    'ready' => $ready,
+                    'pickup_signature' => $calendar->signature($warehouse, $store, $ready, $hasPreorders),
                     'items' => $quantities->map(fn ($quantity, $id) => ['product_id' => (int) $id, 'requested_quantity' => $quantity, 'available_quantity' => (float) $stocks[$id]->quantity])->values()->all()];
             }
         }

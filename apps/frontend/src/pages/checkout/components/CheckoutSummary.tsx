@@ -24,7 +24,7 @@ export type CheckoutSummaryState = Pick<
   | 'hasUnavailable'
   | 'busy'
   | 'canSubmit'
-> & Partial<Pick<CheckoutState, 'needsReview' | 'canConfirmPrice' | 'confirmNewPrice'>>;
+> & Partial<Pick<CheckoutState, 'needsReview' | 'pickupReview' | 'canConfirmPrice' | 'confirmNewPrice'>>;
 
 export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSummaryState }) {
   const hasAddress = Boolean(c.addressId || c.building);
@@ -191,7 +191,7 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
         )}
         {c.needsReview && (
           <Button type="button" shape="rounded" size="lg" fullWidth disabled={!c.canConfirmPrice} onClick={c.confirmNewPrice}>
-            Подтвердить новую стоимость
+            {c.pickupReview ? 'Подтвердить новые условия самовывоза' : 'Подтвердить новую стоимость'}
           </Button>
         )}
         <Button
