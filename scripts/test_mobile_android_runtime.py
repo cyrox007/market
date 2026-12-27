@@ -2,7 +2,7 @@ import io
 import unittest
 import zipfile
 import xml.etree.ElementTree as ET
-from mobile_android_runtime import native_bundle, center, text_nodes, LIBS, PACKAGE, base
+from mobile_android_runtime import native_bundle, center, text_nodes, launcher_component, LIBS, PACKAGE, base
 
 class ProofTests(unittest.TestCase):
     def test_native_payload(self):
@@ -21,3 +21,9 @@ class ProofTests(unittest.TestCase):
         tree=ET.fromstring(f'<hierarchy><node package="{PACKAGE}" text="" content-desc="Выйти" clickable="true" enabled="true" bounds="[10,20][30,40]"/><node package="other" text="Войти" clickable="true" enabled="true" bounds="[0,0][80,90]"/></hierarchy>')
         self.assertEqual(center(tree,'Выйти'),(20,30)); self.assertEqual(text_nodes(tree),{'Выйти'})
         with self.assertRaises(RuntimeError): center(tree,'Войти')
+
+    def test_launcher_resolution(self):
+        component=PACKAGE+'/.MainActivity'
+        self.assertEqual(launcher_component('priority=0 preferredOrder=0 isDefault=false\n'+component+'\n'),component)
+        for wrong in ('No activity found', 'other/.MainActivity', component+'\n'+component):
+            with self.assertRaises(RuntimeError): launcher_component(wrong)

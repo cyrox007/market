@@ -69,7 +69,8 @@ def verify(apk, sdk, out):
 
 
 def adb(*args, binary=False, timeout=30):
-    result = subprocess.run(['adb','-s',SERIAL,*map(str,args)], check=True, capture_output=True, timeout=timeout)
+    result = subprocess.run(['adb','-s',SERIAL,*map(str,args)], capture_output=True, timeout=timeout)
+    require(result.returncode == 0, f'ADB {args[:4]} exit {result.returncode}: {result.stdout[-1500:]!r} {result.stderr[-1500:]!r}')
     return result.stdout if binary else result.stdout.decode('utf-8',errors='replace')
 
 
@@ -130,6 +131,14 @@ def link(path):
     require('Status: ok' in result and PACKAGE in result,'Test-only deep link did not resolve')
 
 
+def launcher_component(output):
+    # Launcher filters need not declare DEFAULT; query installed PackageManager
+    # for the actual launcher entry before sending its explicit MAIN intent.
+    components = [line.strip() for line in output.splitlines() if re.fullmatch(re.escape(PACKAGE) + r'/[A-Za-z0-9_.$]+', line.strip())]
+    require(len(components) == 1, 'Expected exactly one installed synthetic launcher component')
+    return components[0]
+
+
 def smoke(out):
     apk=out/'market-native-synthetic-x86_64.apk'
     proof=json.loads((out/'apk-proof.json').read_text())
@@ -140,7 +149,10 @@ def smoke(out):
     require(installed.startswith('package:'),'APK not installed')
     adb('shell','wm','size','1080x2340'); adb('shell','wm','density','360')
     adb('shell','input','keyevent','82')
-    result=adb('shell','am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-p',PACKAGE)
+    print('MARKET_ANDROID_INSTALL_PASS', installed.strip(), flush=True)
+    component=launcher_component(adb('shell','cmd','package','resolve-activity','--brief','--query-flags','0','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-p',PACKAGE))
+    print('MARKET_ANDROID_LAUNCHER_COMPONENT', component, flush=True)
+    result=adb('shell','am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-n',component)
     require('Status: ok' in result and PACKAGE in result,'Launcher did not resolve')
     screens={}
     def shot(name,*required,forbidden=()):
