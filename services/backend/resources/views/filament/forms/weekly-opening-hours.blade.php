@@ -12,7 +12,8 @@
                 return !row ? 'unknown' : [true, 1, '1'].includes(row.is_closed) ? 'closed' : 'working';
             },
             intervals(n) { return this.day(n)?.intervals ?? []; },
-            templateValid() { return this.templateOpen !== '' && this.templateClose !== '' && this.templateOpen < this.templateClose; },
+            validTime(value) { return /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value); },
+            templateValid() { return this.validTime(this.templateOpen) && this.validTime(this.templateClose) && this.templateOpen < this.templateClose; },
             change(n, status, intervals = null) {
                 if (this.disabled) return;
                 const rows = this.rows().filter(row => Number(row.day) !== n);
@@ -50,16 +51,16 @@
         <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-3 space-y-3">
             <div class="text-sm font-medium">Быстро заполнить неделю</div>
             <div class="flex flex-wrap items-end gap-2">
-                <div class="w-32 max-w-full">
+                <div class="w-24 max-w-full">
                     <label class="text-xs" for="{{ $getId() }}-template-open">С</label>
                     <x-filament::input.wrapper>
-                        <x-filament::input type="time" id="{{ $getId() }}-template-open" x-model="templateOpen" x-bind:disabled="disabled" />
+                        <x-filament::input type="text" inputmode="numeric" x-mask="99:99" maxlength="5" placeholder="ЧЧ:ММ" class="tabular-nums" data-schedule-time id="{{ $getId() }}-template-open" x-model="templateOpen" x-bind:disabled="disabled" />
                     </x-filament::input.wrapper>
                 </div>
-                <div class="w-32 max-w-full">
+                <div class="w-24 max-w-full">
                     <label class="text-xs" for="{{ $getId() }}-template-close">До</label>
                     <x-filament::input.wrapper>
-                        <x-filament::input type="time" id="{{ $getId() }}-template-close" x-model="templateClose" x-bind:disabled="disabled" />
+                        <x-filament::input type="text" inputmode="numeric" x-mask="99:99" maxlength="5" placeholder="ЧЧ:ММ" class="tabular-nums" data-schedule-time id="{{ $getId() }}-template-close" x-model="templateClose" x-bind:disabled="disabled" />
                     </x-filament::input.wrapper>
                 </div>
                 <x-filament::button type="button" size="sm" x-on:click="applyWeek(false)" x-bind:disabled="disabled || !templateValid()">Пн–Пт рабочие, Сб–Вс выходные</x-filament::button>
@@ -70,8 +71,8 @@
         <div class="divide-y divide-gray-200 dark:divide-gray-700 rounded-lg border border-gray-200 dark:border-gray-700">
             @foreach ([1 => 'Понедельник', 2 => 'Вторник', 3 => 'Среда', 4 => 'Четверг', 5 => 'Пятница', 6 => 'Суббота', 7 => 'Воскресенье'] as $day => $name)
                 <div data-weekday="{{ $day }}" class="flex flex-wrap items-start gap-2 p-2.5">
-                    <div class="w-32 max-w-full text-sm font-medium pt-2" id="{{ $getId() }}-day-{{ $day }}">{{ $name }}</div>
-                    <div class="w-36 max-w-full">
+                    <div class="w-28 sm:w-32 max-w-full text-sm font-medium pt-2" id="{{ $getId() }}-day-{{ $day }}">{{ $name }}</div>
+                    <div class="flex-1 min-w-[120px] sm:flex-none sm:w-36 max-w-full">
                         <x-filament::input.wrapper>
                             <x-filament::input.select aria-label="{{ $name }}: статус" x-bind:value="status({{ $day }})" x-on:change="change({{ $day }}, $event.target.value)" x-bind:disabled="disabled">
                                 <option value="unknown">Не задано</option>
@@ -83,15 +84,15 @@
                     <div x-cloak x-show="status({{ $day }}) === 'working'" class="flex flex-wrap items-center gap-2 basis-full sm:flex-1 min-w-0">
                         <template x-for="(interval, index) in intervals({{ $day }})" :key="index">
                             <div class="flex flex-wrap items-center gap-1" data-working-interval>
-                                <div class="w-28 max-w-full">
+                                <div class="w-20 max-w-full">
                                     <x-filament::input.wrapper>
-                                        <x-filament::input type="time" aria-label="{{ $name }}: с" x-bind:value="interval.opens" x-on:input="changeTime({{ $day }}, index, 'opens', $event.target.value)" x-bind:disabled="disabled" />
+                                        <x-filament::input type="text" inputmode="numeric" x-mask="99:99" maxlength="5" placeholder="ЧЧ:ММ" class="tabular-nums" data-schedule-time aria-label="{{ $name }}: с" x-bind:value="interval.opens" x-on:input="changeTime({{ $day }}, index, 'opens', $event.target.value)" x-bind:disabled="disabled" />
                                     </x-filament::input.wrapper>
                                 </div>
                                 <span aria-hidden="true">–</span>
-                                <div class="w-28 max-w-full">
+                                <div class="w-20 max-w-full">
                                     <x-filament::input.wrapper>
-                                        <x-filament::input type="time" aria-label="{{ $name }}: до" x-bind:value="interval.closes" x-on:input="changeTime({{ $day }}, index, 'closes', $event.target.value)" x-bind:disabled="disabled" />
+                                        <x-filament::input type="text" inputmode="numeric" x-mask="99:99" maxlength="5" placeholder="ЧЧ:ММ" class="tabular-nums" data-schedule-time aria-label="{{ $name }}: до" x-bind:value="interval.closes" x-on:input="changeTime({{ $day }}, index, 'closes', $event.target.value)" x-bind:disabled="disabled" />
                                     </x-filament::input.wrapper>
                                 </div>
                                 <button type="button" x-show="intervals({{ $day }}).length > 1" x-bind:disabled="disabled" x-on:click="removeInterval({{ $day }}, index)" class="text-sm p-2 hover:underline" aria-label="{{ $name }}: удалить интервал">×</button>

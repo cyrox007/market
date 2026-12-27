@@ -25,13 +25,13 @@ export async function checkWeeklySchedule(page, warehouseUrl, storeUrl, fixture)
   const row = day => editor().locator(`[data-weekday="${day}"]`);
   const status = day => row(day).locator('select');
   const interval = (day,index) => row(day).locator('[data-working-interval]').nth(index);
-  const times = (day,index) => interval(day,index).locator('input[type=time]');
+  const times = (day,index) => interval(day,index).locator('input[data-schedule-time]');
   async function checkValue(day, mode, ranges=[]) {
     await page.waitForFunction(({day,mode,ranges}) => {
       const row=document.querySelector(`[data-weekly-schedule] [data-weekday="${day}"]`);
       if(!row || row.querySelector('select')?.value!==mode) return false;
       if(mode!=='working') return true;
-      const actual=Array.from(row.querySelectorAll('[data-working-interval]')).map(element=>Array.from(element.querySelectorAll('input[type=time]')).map(input=>input.value));
+      const actual=Array.from(row.querySelectorAll('[data-working-interval]')).map(element=>Array.from(element.querySelectorAll('input[data-schedule-time]')).map(input=>input.value));
       return JSON.stringify(actual)===JSON.stringify(ranges);
     },{day,mode,ranges});
     assert.equal(await status(day).inputValue(),mode,`day ${day}`);
@@ -69,18 +69,45 @@ export async function checkWeeklySchedule(page, warehouseUrl, storeUrl, fixture)
   await page.goto(warehouseUrl);
   await checkValue(5,'working',[['09:00','12:00'],['13:00','17:00']]);
   await checkValue(6,'closed');
-  await editor().screenshot({path:`${screenshots}/weekly-schedule-1440.png`,animations:'disabled'});
-  await page.setViewportSize({width:390,height:900});
-  await editor().scrollIntoViewIfNeeded();
-  await editor().screenshot({path:`${screenshots}/weekly-schedule-390.png`,animations:'disabled'});
-  await page.setViewportSize({width:1440,height:1100});
+  // The actual form must show the exact 24-hour HH:MM text under either
+  // browser locale. A native time control previously clipped AM/PM.
+  const storageState = await page.context().storageState();
+  for (const locale of ['en-US','ru-RU']) {
+    const context = await page.context().browser().newContext({locale,storageState,viewport:{width:1440,height:1100}});
+    try {
+      await context.route('**/*',keepLocal);
+      const localePage = await context.newPage();
+      await localePage.goto(warehouseUrl);
+      const field = localePage.locator('[data-weekly-schedule]');
+      await field.waitFor({state:'visible'});
+      await localePage.waitForFunction(()=>document.querySelector('[data-weekday="5"] [data-working-interval] input[data-schedule-time]')?.value==='09:00');
+      for (const width of [1440,390]) {
+        await localePage.setViewportSize({width,height:width===1440?1100:900});
+        const evidence = await field.locator('input[data-schedule-time]:visible').evaluateAll(inputs=>inputs.map(input=>{
+          const css=getComputedStyle(input);
+          const canvas=document.createElement('canvas');
+          const ctx=canvas.getContext('2d');
+          ctx.font=`${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+          return {value:input.value,type:input.type, fits:ctx.measureText(input.value).width<=input.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight)+1};
+        }));
+        assert.equal(evidence.length,14,`${locale}/${width}: visible template + six working intervals`);
+        assert.ok(evidence.every(({value,type,fits})=>type==='text' && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value) && fits),JSON.stringify({locale,width,evidence}));
+        assert.ok(evidence.some(({value})=>value==='18:00'));
+        await field.screenshot({path:`${screenshots}/weekly-schedule-${locale}-${width}.png`,animations:'disabled'});
+        console.log(`WEEKLY_SCHEDULE_24H_PASS ${locale} ${width}`);
+      }
+    } finally { await context.close(); }
+  }
   await page.goto(storeUrl);
   await editor().waitFor({state:'visible'});
   for(let day=1;day<=7;day++) await checkValue(day,'unknown');
   await save();
   assert.equal(fixture('weekly-store-state'),null,'untouched unknown must stay null');
   await page.goto(storeUrl);
-  await editor().locator('input[id$="template-open"]').fill('10:00');
+  const opens = editor().locator('input[id$="template-open"]');
+  await opens.fill('');
+  await opens.pressSequentially('1000');
+  assert.equal(await opens.inputValue(),'10:00','numeric keyboard digits must insert colon');
   await editor().locator('input[id$="template-close"]').fill('16:00');
   await editor().getByRole('button',{name:'Всю неделю'}).click();
   await status(3).selectOption('unknown');
