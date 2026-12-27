@@ -62,7 +62,8 @@ if ($operation === 'seed') {
     $warehouse = \App\Models\Inventory\Warehouse::create(['name'=>'Тестовый склад (график)','source_type'=>'physical','stock_mode'=>'quantity',
         'physical_site_id'=>$site->id,'pickup_enabled'=>true,'pickup_timezone'=>'Europe/Moscow','pickup_opening_hours'=>[
             ['day'=>5,'is_closed'=>false,'intervals'=>[['opens'=>'09:00','closes'=>'12:00'],['opens'=>'13:00','closes'=>'17:30']]],
-            ['day'=>7,'is_closed'=>true,'intervals'=>[]]]]);
+            ['day'=>7,'is_closed'=>true,'intervals'=>[]]],'pickup_opening_exceptions'=>[
+            ['date'=>'2027-01-02','is_closed'=>false,'intervals'=>[['opens'=>'10:00','closes'=>'14:00']]]]]);
     $store = \App\Models\Page\Store::create(['name'=>'Тестовый магазин (график)','slug'=>'weekly-browser-smoke','phone'=>'+79000000000',
         'city'=>$site->city,'address'=>$site->address,'physical_site_id'=>$site->id,'warehouse_id'=>$warehouse->id,'timezone'=>'Europe/Moscow']);
     echo json_encode(['edit' => ProductResource::getUrl('edit', ['record' => $product], panel: 'admin_sv'),
@@ -92,6 +93,14 @@ if ($operation === 'weekly-warehouse-state' || $operation === 'weekly-store-stat
         ? \App\Models\Inventory\Warehouse::query()->where('name','Тестовый склад (график)')->sole()->pickup_opening_hours
         : \App\Models\Page\Store::query()->where('slug','weekly-browser-smoke')->sole()->opening_hours;
     echo json_encode($schedule, JSON_THROW_ON_ERROR);
+    exit(0);
+}
+
+if ($operation === 'holiday-warehouse-state' || $operation === 'holiday-store-state') {
+    $exceptions = $operation === 'holiday-warehouse-state'
+        ? \App\Models\Inventory\Warehouse::query()->where('name','Тестовый склад (график)')->sole()->pickup_opening_exceptions
+        : \App\Models\Page\Store::query()->where('slug','weekly-browser-smoke')->sole()->opening_exceptions;
+    echo json_encode($exceptions, JSON_THROW_ON_ERROR);
     exit(0);
 }
 

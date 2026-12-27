@@ -92,6 +92,50 @@ class StoreWarehouseSetupFormTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_close_holiday_period_preserves_existing_special_date_until_explicit_save(): void
+    {
+        $site = $this->site();
+        $special = ['date'=>'2027-01-02','is_closed'=>false,'intervals'=>[['opens'=>'10:00','closes'=>'14:00']]];
+        $warehouse = Warehouse::create(['name'=>'Holiday warehouse','physical_site_id'=>$site->id,'pickup_timezone'=>'Europe/Moscow',
+            'pickup_opening_exceptions'=>[$special]]);
+        $action = \Filament\Actions\Testing\TestAction::make('closePeriod')->schemaComponent('pickup_opening_exceptions','form');
+        $page=Livewire::test(\App\Filament\Resources\Shipping\Warehouses\Pages\EditWarehouse::class,['record'=>$warehouse->getRouteKey()])
+            ->assertActionExists($action)->callAction($action,['from'=>'2027-01-01','until'=>'2027-01-03'])->assertHasNoActionErrors();
+        $this->assertSame([$special],$warehouse->fresh()->pickup_opening_exceptions);
+        $page->call('save')->assertHasNoFormErrors();
+        $actual=collect($warehouse->fresh()->pickup_opening_exceptions)->keyBy('date');
+        $this->assertCount(3,$actual);
+        $this->assertSame($special,$actual['2027-01-02']);
+        $this->assertEquals(['date'=>'2027-01-01','is_closed'=>true,'intervals'=>[]],$actual['2027-01-01']);
+        $this->assertEquals(['date'=>'2027-01-03','is_closed'=>true,'intervals'=>[]],$actual['2027-01-03']);
+    }
+
+    public function test_store_holiday_period_validation_and_individual_change(): void
+    {
+        $site = $this->site();
+        $store = Store::create(['name'=>'Holiday store','slug'=>'holiday-store','phone'=>'+79000000000','physical_site_id'=>$site->id,
+            'address'=>$site->address,'city'=>$site->city,'timezone'=>'Europe/Moscow']);
+        $action = \Filament\Actions\Testing\TestAction::make('closePeriod')->schemaComponent('opening_exceptions','form');
+        $component = Livewire::test(\App\Filament\Resources\Stores\Pages\EditStore::class,['record'=>$store->getRouteKey()]);
+        $component->callAction($action,['from'=>'2027-01-03','until'=>'2027-01-01'])->assertNotified('Период не добавлен');
+        $this->assertEmpty($component->get('data.opening_exceptions'));
+        $component->call('unmountAction')->callAction($action,['from'=>'2026-12-31','until'=>'2027-01-02'])->assertHasNoActionErrors();
+        $this->assertNull($store->fresh()->opening_exceptions);
+        $component->call('save')->assertHasNoFormErrors();
+        $actual=$store->fresh()->opening_exceptions;
+        $this->assertSame(['2026-12-31','2027-01-01','2027-01-02'],array_column($actual,'date'));
+        $actual[1]['is_closed'] = false;
+        $actual[1]['intervals'] = [['opens'=>'11:00','closes'=>'15:00']];
+        $reopened=Livewire::test(\App\Filament\Resources\Stores\Pages\EditStore::class,['record'=>$store->getRouteKey()]);
+        $raw=$reopened->get('data.opening_exceptions');
+        $this->assertSame($store->fresh()->opening_exceptions,array_values($raw));
+        $key=array_keys($raw)[1];
+        $reopened->set('data.opening_exceptions.'.$key.'.is_closed',false)
+            ->set('data.opening_exceptions.'.$key.'.intervals',[['opens'=>'11:00','closes'=>'15:00']])
+            ->call('save')->assertHasNoFormErrors();
+        $this->assertSame($actual,$store->fresh()->opening_exceptions);
+    }
+
     public function test_shop_creation_links_legacy_warehouse_at_exactly_the_same_building(): void
     {
         $site = $this->site();

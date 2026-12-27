@@ -98,6 +98,45 @@ export async function checkWeeklySchedule(page, warehouseUrl, storeUrl, fixture)
       }
     } finally { await context.close(); }
   }
+  // Explicit inclusive holiday range adds to the form without saving;
+  // the existing shortened day must survive untouched.
+  const special = {date:'2027-01-02',is_closed:false,intervals:[{opens:'10:00',closes:'14:00'}]};
+  const holidayClosed = date=>({date,is_closed:true,intervals:[]});
+  const sortedDates = rows=>[...rows].sort((a,b)=>a.date.localeCompare(b.date));
+  const openRange = async (from,until) => {
+    await page.getByRole('button',{name:'Закрыть на период',exact:true}).click();
+    const modal = page.locator('.fi-modal-window:visible').last();
+    await modal.getByText('Закрыть на период',{exact:true}).waitFor();
+    const dates = modal.locator('input[type=date]');
+    assert.equal(await dates.count(),2);
+    await dates.nth(0).fill(from);
+    await dates.nth(1).fill(until);
+    return modal;
+  };
+  await page.goto(warehouseUrl);
+  assert.deepEqual(fixture('holiday-warehouse-state'),[special]);
+  const range = await openRange('2027-01-01','2027-01-03');
+  await range.screenshot({path:`${screenshots}/holiday-period-1440.png`,animations:'disabled'});
+  await page.setViewportSize({width:390,height:900});
+  await range.screenshot({path:`${screenshots}/holiday-period-390.png`,animations:'disabled'});
+  await page.setViewportSize({width:1440,height:1100});
+  await range.getByRole('button',{name:'Добавить закрытые дни'}).click();
+  await page.getByText('Добавлено закрытых дней: 2',{exact:true}).waitFor();
+  await page.getByText('Уже заданные даты сохранены: 1.',{exact:false}).waitFor();
+  await page.getByText('03.01.2027 — Закрыто',{exact:true}).waitFor();
+  assert.deepEqual(fixture('holiday-warehouse-state'),[special],'action must not save the form');
+  await save();
+  assert.deepEqual(sortedDates(fixture('holiday-warehouse-state')),[holidayClosed('2027-01-01'),special,holidayClosed('2027-01-03')]);
+  await page.goto(warehouseUrl);
+  const exception = page.locator('.fi-fo-repeater-item').filter({has:page.getByText('03.01.2027 — Закрыто',{exact:true})});
+  await exception.getByText('03.01.2027 — Закрыто',{exact:true}).click();
+  await exception.getByRole('switch').click();
+  await exception.getByRole('button',{name:'Добавить интервал',exact:true}).click();
+  await exception.locator('input[placeholder="09:00"]').fill('11:00');
+  await exception.locator('input[placeholder="18:00"]').fill('15:00');
+  await save();
+  assert.deepEqual(sortedDates(fixture('holiday-warehouse-state')),[holidayClosed('2027-01-01'),special,{date:'2027-01-03',is_closed:false,intervals:[{opens:'11:00',closes:'15:00'}]}]);
+  console.log('HOLIDAY_RANGE_BROWSER_PASS inclusive open range, preserved special date, no autosave, explicit saved and individual correction');
   await page.goto(storeUrl);
   await editor().waitFor({state:'visible'});
   for(let day=1;day<=7;day++) await checkValue(day,'unknown');
@@ -118,6 +157,16 @@ export async function checkWeeklySchedule(page, warehouseUrl, storeUrl, fixture)
   await checkValue(3,'unknown');
   await checkValue(4,'working',[['10:00','16:00']]);
   await editor().screenshot({path:`${screenshots}/weekly-store-1440.png`,animations:'disabled'});
+  assert.equal(fixture('holiday-store-state'),null);
+  const storeRange = await openRange('2026-12-31','2027-01-01');
+  await storeRange.getByRole('button',{name:'Добавить закрытые дни'}).click();
+  await page.getByText('Добавлено закрытых дней: 2',{exact:true}).waitFor();
+  assert.equal(fixture('holiday-store-state'),null);
+  await save();
+  assert.deepEqual(sortedDates(fixture('holiday-store-state')),[holidayClosed('2026-12-31'),holidayClosed('2027-01-01')]);
+  await page.goto(storeUrl);
+  await page.getByText('31.12.2026 — Закрыто',{exact:true}).waitFor();
+  console.log('HOLIDAY_RANGE_STORE_BROWSER_PASS cross-year range survives reopening');
   assert.deepEqual(errors,[],'weekly editor browser errors');
   page.off('pageerror',onError);
   await page.unroute('**/*',keepLocal);

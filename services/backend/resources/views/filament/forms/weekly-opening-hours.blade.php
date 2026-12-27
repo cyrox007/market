@@ -84,13 +84,13 @@
                     <div x-cloak x-show="status({{ $day }}) === 'working'" class="flex flex-wrap items-center gap-2 basis-full sm:flex-1 min-w-0">
                         <template x-for="(interval, index) in intervals({{ $day }})" :key="index">
                             <div class="flex flex-wrap items-center gap-1" data-working-interval>
-                                <div class="w-20 max-w-full">
+                                <div class="w-28 shrink-0 max-w-full">
                                     <x-filament::input.wrapper>
                                         <x-filament::input type="text" inputmode="numeric" x-mask="99:99" maxlength="5" placeholder="ЧЧ:ММ" class="tabular-nums" data-schedule-time aria-label="{{ $name }}: с" x-bind:value="interval.opens" x-on:input="changeTime({{ $day }}, index, 'opens', $event.target.value)" x-bind:disabled="disabled" />
                                     </x-filament::input.wrapper>
                                 </div>
                                 <span aria-hidden="true">–</span>
-                                <div class="w-20 max-w-full">
+                                <div class="w-28 shrink-0 max-w-full">
                                     <x-filament::input.wrapper>
                                         <x-filament::input type="text" inputmode="numeric" x-mask="99:99" maxlength="5" placeholder="ЧЧ:ММ" class="tabular-nums" data-schedule-time aria-label="{{ $name }}: до" x-bind:value="interval.closes" x-on:input="changeTime({{ $day }}, index, 'closes', $event.target.value)" x-bind:disabled="disabled" />
                                     </x-filament::input.wrapper>
