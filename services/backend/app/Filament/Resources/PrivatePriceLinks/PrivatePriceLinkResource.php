@@ -4,6 +4,7 @@ namespace App\Filament\Resources\PrivatePriceLinks;
 
 use App\Models\Pricing\PrivatePriceLink;
 use App\Models\Product\Product;
+use App\Services\Order\PreparedOfferCheckout;
 use App\Services\Pricing\PricingEngine;
 use App\Services\Pricing\PrivateOfferAccess;
 use App\Services\Product\SellableBundle;
@@ -54,40 +55,7 @@ class PrivatePriceLinkResource extends Resource
                 ->viewData(fn (?PrivatePriceLink $record): array => ['shareUrl' => $record?->shareUrl()])
                 ->columnSpanFull(),
             TextInput::make('name')->label('Название объявления')->required()->maxLength(255),
-            Select::make('is_prepared')->label('Тип ссылки')->options([0=>'Один товар — карточка товара',1=>'Готовое предложение — оформление заказа'])
-                ->default(0)->required()->live()->disabled(fn(string $operation):bool=>$operation==='edit')
-                ->dehydrated(fn(string $operation):bool=>$operation==='create'),
-            Select::make('product_id')->label('Товар / торговое предложение')->relationship('product', 'name',
-                modifyQueryUsing: fn (\Illuminate\Database\Eloquent\Builder $query) => $query->where('state', 'active')
-                    ->where(fn ($query) => $query->whereNull('is_variable')->orWhere('is_variable', false))
-                    ->with(['media', 'parentProduct']))
-                ->searchable(['name', 'sku', 'external_id'])
-                ->searchPrompt('Введите название, SKU или код 1С')
-                ->searchingMessage('Ищем товары…')
-                ->allowHtml()
-                ->getOptionLabelFromRecordUsing(fn (Product $record): string => view(
-                    'filament.forms.private-price-product-option',
-                    ['product' => $record],
-                )->render())
-                ->belowContent(fn () => view('filament.forms.private-price-product-loading'))
-                ->live()
-                ->afterStateUpdated(function ($state, Set $set, string $operation): void {
-                    if ($operation !== 'create') {
-                        return;
-                    }
-
-                    $preview = static::pricePreview($state);
-                    $set('price', $preview['default']);
-                })
-                ->required()->visible(fn(Get $get):bool=>!$get('is_prepared')),
-            TextInput::make('price')->label('Цена товара по ссылке, ₽')->numeric()->minValue(0.01)->required()->prefix('₽')
-                ->helperText('Укажите стоимость товара или всего комплекта без учёта доставки, подъёма и сборки. Дополнительные услуги рассчитываются отдельно при оформлении заказа. При действующей ссылке указанная цена окончательная, даже если обычная цена ниже.')
-                ->live(debounce: 400)->visible(fn(Get $get):bool=>!$get('is_prepared')),
-            View::make('filament.forms.private-price-preview')
-                ->visible(fn (Get $get): bool => !$get('is_prepared') && filled($get('product_id')))
-                ->viewData(fn (Get $get): array => static::priceSummary($get('product_id'), $get('price')))
-                ->columnSpanFull(),
-            \Filament\Forms\Components\Repeater::make('offer_items')->label('Состав персонального предложения')
+            \Filament\Forms\Components\Repeater::make('offer_items')->label('Товары в предложении')
                 ->schema([
                     Select::make('product_id')->label('Товар / торговое предложение')->searchable()->allowHtml()->required()->live()
                         ->searchPrompt('Введите название, SKU или код 1С')->searchingMessage('Ищем товары…')
@@ -96,23 +64,41 @@ class PrivatePriceLinkResource extends Resource
                             ->with(['media','parentProduct'])->limit(50)->get()->mapWithKeys(fn(Product $product)=>[$product->id=>static::productOption($product)])->all())
                         ->getOptionLabelUsing(fn($value):?string=>($product=Product::with(['media','parentProduct'])->find($value))?static::productOption($product):null)
                         ->options(fn(Get $get):array=>($product=Product::with(['media','parentProduct'])->find($get('product_id')))?[$product->id=>static::productOption($product)]:[])
-                        ->afterStateUpdated(fn($state,Set $set)=>$set('price',static::pricePreview($state)['default']))
+                        ->afterStateUpdated(function ($state, Set $set, Get $get, string $operation): void {
+                            // Keep a manager's existing negotiated price when changing an edited row.
+                            if ($operation === 'create' || blank($get('price'))) {
+                                $set('price', static::pricePreview($state)['default']);
+                            }
+                        })
                         ->distinct()->columnSpanFull(),
                     TextInput::make('price')->label('Цена за единицу, ₽')->numeric()->minValue(0.01)->required()->prefix('₽')->live(debounce:400),
                     TextInput::make('quantity')->label('Количество')->integer()->minValue(1)->maxValue(1000)->default(1)->required()->live(debounce:400),
                     View::make('filament.forms.private-price-preview')->visible(fn(Get $get):bool=>filled($get('product_id')))
                         ->viewData(fn(Get $get):array=>static::priceSummary($get('product_id'),$get('price')))->columnSpanFull(),
-                ])->columns(2)->defaultItems(1)->minItems(1)->maxItems(30)->addActionLabel('Добавить товар')->columnSpanFull()->collapsible()
+                ])->columns(2)->defaultItems(1)->minItems(1)->maxItems(30)->addActionLabel('Добавить товар')->columnSpanFull()
                 ->itemLabel(fn(array $state):?string=>($product=Product::find($state['product_id']??null))?$product->name.' · SKU '.$product->sku:null)
-                ->visible(fn(Get $get):bool=>(bool)$get('is_prepared'))
-                ->helperText('Цена за единицу товара или всего комплекта. Покупатель не может изменить состав, количество или персональную цену. Доставка и услуги отдельно.'),
-            View::make('filament.forms.prepared-offer-total')->visible(fn(Get $get):bool=>(bool)$get('is_prepared'))
+                ->helperText(fn (?PrivatePriceLink $record): string => $record && !$record->is_prepared
+                    ? 'Цена за единицу товара или всего комплекта. При изменении товаров, цены или количества прежняя ссылка будет открывать оформление обновлённого предложения. Сама ссылка не меняется. Доставка и услуги отдельно.'
+                    : 'Добавьте один или несколько товаров. Цена за единицу товара или всего комплекта; доставка и услуги отдельно. Покупатель не может менять состав, количество или персональную цену.'),
+            View::make('filament.forms.prepared-offer-total')
                 ->viewData(fn(Get $get):array=>['rows'=>$get('offer_items')??[]])->columnSpanFull(),
             Toggle::make('is_active')->label(fn (Get $get): string => $get('is_active') ? 'Ссылка активна' : 'Ссылка отключена')
                 ->default(true)->live(),
             DateTimePicker::make('starts_at')->label('Начало действия')->default(fn () => now()),
             DateTimePicker::make('expires_at')->label('Окончание действия')->default(now()->addDays(7))->required()->after('starts_at'),
         ])->columns(2);
+    }
+
+    /** Surface composition validation on the single visible manager repeater. */
+    public static function validatedManagerRows(array $rows): array
+    {
+        try {
+            return app(PreparedOfferCheckout::class)->managerRows($rows);
+        } catch (ValidationException $error) {
+            throw ValidationException::withMessages([
+                'data.offer_items' => array_merge(...array_values($error->errors())),
+            ]);
+        }
     }
 
     private static function productOption(Product $product): string
