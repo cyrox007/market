@@ -23,7 +23,9 @@ return new class extends Migration
             $table->id();
             $table->unsignedBigInteger('bot_id');
             $table->unsignedBigInteger('update_id');
-            $table->timestamp('received_at');
+            // Required UTC dates are supplied by the application; DATETIME avoids
+            // legacy MySQL 5.7 implicit TIMESTAMP defaults and ON UPDATE behavior.
+            $table->dateTime('received_at');
             $table->unique(['bot_id', 'update_id'], 'tg_update_bot_id');
             $table->index('received_at');
         });
@@ -34,7 +36,7 @@ return new class extends Migration
             $table->unsignedBigInteger('revision');
             $table->string('action', 24);
             $table->unsignedBigInteger('message_id')->nullable();
-            $table->timestamp('expires_at')->index();
+            $table->dateTime('expires_at')->index();
         });
         Schema::create('telegram_replies', function (Blueprint $table) {
             $table->id();
@@ -45,8 +47,8 @@ return new class extends Migration
             $table->text('parameters')->nullable();
             $table->string('state', 16)->default('pending');
             $table->unsignedTinyInteger('attempts')->default(0);
-            $table->timestamp('available_at');
-            $table->timestamp('expires_at');
+            $table->dateTime('available_at');
+            $table->dateTime('expires_at');
             $table->timestamp('lease_until')->nullable();
             $table->char('lease_token', 36)->nullable();
             $table->string('reason', 48)->nullable();

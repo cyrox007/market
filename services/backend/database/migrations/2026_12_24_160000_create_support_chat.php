@@ -27,7 +27,9 @@ return new class extends Migration
             $table->string('previous_state', 20)->nullable();
             $table->timestamp('spam_at')->nullable();
             $table->timestamp('purged_at')->nullable();
-            $table->timestamp('last_message_at');
+            // Required UTC dates are supplied by the application; DATETIME avoids
+            // legacy MySQL 5.7 implicit TIMESTAMP defaults and ON UPDATE behavior.
+            $table->dateTime('last_message_at');
             $table->timestamps();
             $table->index(['owner_id', 'id']);
             $table->index(['state', 'last_message_at', 'id']);
@@ -51,7 +53,7 @@ return new class extends Migration
             $table->boolean('spam');
             $table->json('features');
             $table->unsignedBigInteger('version')->default(1);
-            $table->timestamp('trained_at');
+            $table->dateTime('trained_at');
             $table->timestamps();
         });
         Schema::create('support_classifier_state', function (Blueprint $table): void {
