@@ -102,7 +102,7 @@ class StoreForm
                             ->helperText('Текст для покупателей, например: Пн-Вс: 10:00–22:00. Не используется для расчёта самовывоза — заполните структурированный график ниже.'),
                         Toggle::make('pickup_enabled')->label('Выдавать заказы в этом магазине')->default(true)
                             ->helperText('Самовывоз доступен только при связанном действующем физическом складе с достаточным остатком.'),
-                        TextInput::make('timezone')->label('Часовой пояс')->default('Europe/Moscow')->required()->rules(['timezone']),
+                        \App\Filament\Forms\PickupOpeningHoursFields::timezone('timezone', 'Часовой пояс', 'opening_hours', 'opening_exceptions'),
                         \App\Filament\Forms\PickupOpeningHoursFields::schedule('opening_hours', 'График по дням недели'),
                         \App\Filament\Forms\PickupOpeningHoursFields::exceptions('opening_exceptions'),
                         Section::make('Оформление карты')->collapsed()->columnSpanFull()->schema([

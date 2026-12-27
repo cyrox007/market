@@ -69,8 +69,8 @@ if ($operation === 'seed') {
         \App\Models\Inventory\Warehouse::create([
             'name'=>"Тестовый склад (массовый {$number})",
             'source_type'=>'physical','stock_mode'=>'quantity','physical_site_id'=>$site->id,
-            'pickup_enabled'=>true,'pickup_timezone'=>'Europe/Moscow',
-            'pickup_opening_hours'=>[['day'=>1,'is_closed'=>true,'intervals'=>[]]],
+            'pickup_enabled'=>true,'pickup_timezone'=>$number === 2 ? 'Asia/Yekaterinburg' : null,
+            'pickup_opening_hours'=>$number === 2 ? [['day'=>1,'is_closed'=>true,'intervals'=>[]]] : null,
             'pickup_opening_exceptions'=>$number === 2 ? [
                 ['date'=>'2027-01-02','is_closed'=>false,'intervals'=>[['opens'=>'08:00','closes'=>'13:00']]],
             ] : null,
@@ -124,6 +124,7 @@ if ($operation === 'bulk-warehouse-state') {
         'url'=>\App\Filament\Resources\Shipping\Warehouses\WarehouseResource::getUrl('index',panel:'admin_sv'),
         'records'=>$warehouses->map(fn($warehouse)=>[
             'id'=>(string) $warehouse->id,'name'=>$warehouse->name,
+            'edit'=>\App\Filament\Resources\Shipping\Warehouses\WarehouseResource::getUrl('edit',['record'=>$warehouse],panel:'admin_sv'),
             'weekly'=>$warehouse->pickup_opening_hours,'exceptions'=>$warehouse->pickup_opening_exceptions,
             'timezone'=>$warehouse->pickup_timezone,'pickup_enabled'=>$warehouse->pickup_enabled,
         ])->all(),

@@ -44,6 +44,7 @@ class StoreWarehouseSetupFormTest extends TestCase
         ])->call('create')->assertHasNoFormErrors();
         $store = Store::where('slug', 'shop')->firstOrFail();
         $this->assertSame($warehouse->id, $store->warehouse_id);
+        $this->assertSame('Europe/Moscow',$store->timezone);
         $this->assertSame($site->address, $store->address);
         $this->assertSame(1, Warehouse::count());
         Http::assertNothingSent();
@@ -58,6 +59,7 @@ class StoreWarehouseSetupFormTest extends TestCase
         $warehouse = Warehouse::firstOrFail();
         $this->assertSame($site->id, $warehouse->physical_site_id);
         $this->assertSame($site->address, $warehouse->address);
+        $this->assertSame('Europe/Moscow',$warehouse->pickup_timezone);
         Http::assertNothingSent();
     }
 
@@ -82,6 +84,50 @@ class StoreWarehouseSetupFormTest extends TestCase
         $this->assertNull($store->fresh()->opening_hours);
         $this->assertSame([], $store->fresh()->opening_exceptions);
         Http::assertNothingSent();
+    }
+
+    public function test_existing_blank_warehouse_defaults_to_moscow_only_when_configuring_schedule(): void
+    {
+        $site = $this->site();
+        $warehouse = Warehouse::create(['name'=>'Legacy warehouse','physical_site_id'=>$site->id,'pickup_timezone'=>null]);
+        $page=Livewire::test(\App\Filament\Resources\Shipping\Warehouses\Pages\EditWarehouse::class,['record'=>$warehouse->getRouteKey()])
+            ->assertFormSet(['pickup_timezone'=>'Europe/Moscow']);
+        $page->fillForm(['name'=>'Legacy renamed'])->call('save')->assertHasNoFormErrors();
+        $this->assertNull($warehouse->fresh()->pickup_timezone);
+        $this->assertNull($warehouse->fresh()->pickup_opening_hours);
+        $hours=[['day'=>1,'is_closed'=>false,'intervals'=>[['opens'=>'09:00','closes'=>'18:00']]]];
+        Livewire::test(\App\Filament\Resources\Shipping\Warehouses\Pages\EditWarehouse::class,['record'=>$warehouse->getRouteKey()])
+            ->assertFormSet(['pickup_timezone'=>'Europe/Moscow'])->fillForm(['pickup_opening_hours'=>$hours])->call('save')->assertHasNoFormErrors();
+        $this->assertSame('Europe/Moscow',$warehouse->fresh()->pickup_timezone);
+        $this->assertSame($hours,$warehouse->fresh()->pickup_opening_hours);
+    }
+
+    public function test_existing_blank_warehouse_holiday_only_uses_moscow_without_inventing_weekly_hours(): void
+    {
+        $site=$this->site();
+        $warehouse=Warehouse::create(['name'=>'Legacy holiday warehouse','physical_site_id'=>$site->id]);
+        $action=\Filament\Actions\Testing\TestAction::make('closePeriod')->schemaComponent('pickup_opening_exceptions','form');
+        $page=Livewire::test(\App\Filament\Resources\Shipping\Warehouses\Pages\EditWarehouse::class,['record'=>$warehouse->getRouteKey()])
+            ->assertFormSet(['pickup_timezone'=>'Europe/Moscow'])->callAction($action,['from'=>'2027-01-01','until'=>'2027-01-02'])->assertHasNoActionErrors();
+        $this->assertNull($warehouse->fresh()->pickup_timezone);
+        $page->call('save')->assertHasNoFormErrors();
+        $this->assertSame('Europe/Moscow',$warehouse->fresh()->pickup_timezone);
+        $this->assertNull($warehouse->fresh()->pickup_opening_hours);
+        $this->assertCount(2,$warehouse->fresh()->pickup_opening_exceptions);
+    }
+
+    public function test_existing_non_moscow_timezone_is_preserved_in_both_editors(): void
+    {
+        $site=$this->site();
+        $warehouse=Warehouse::create(['name'=>'East warehouse','physical_site_id'=>$site->id,'pickup_timezone'=>'Asia/Yekaterinburg']);
+        $store=Store::create(['name'=>'East store','slug'=>'east-store','phone'=>'+79000000000','physical_site_id'=>$site->id,
+            'address'=>$site->address,'city'=>$site->city,'timezone'=>'Asia/Yekaterinburg']);
+        Livewire::test(\App\Filament\Resources\Shipping\Warehouses\Pages\EditWarehouse::class,['record'=>$warehouse->getRouteKey()])
+            ->assertFormSet(['pickup_timezone'=>'Asia/Yekaterinburg'])->fillForm(['name'=>'East warehouse updated'])->call('save')->assertHasNoFormErrors();
+        Livewire::test(\App\Filament\Resources\Stores\Pages\EditStore::class,['record'=>$store->getRouteKey()])
+            ->assertFormSet(['timezone'=>'Asia/Yekaterinburg'])->fillForm(['name'=>'East store updated'])->call('save')->assertHasNoFormErrors();
+        $this->assertSame('Asia/Yekaterinburg',$warehouse->fresh()->pickup_timezone);
+        $this->assertSame('Asia/Yekaterinburg',$store->fresh()->timezone);
     }
 
     public function test_shared_weekly_editor_validates_invalid_intervals_before_persisting(): void

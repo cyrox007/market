@@ -29,8 +29,8 @@ final class WarehousePickupRaceMysqlTest extends TestCase
         $user->assignRole('super_admin');
         $this->actingAs($user);
         Filament::setCurrentPanel(Filament::getPanel('admin_sv'));
-        $first=Warehouse::create(['name'=>'Synthetic bulk race first','source_type'=>'physical','stock_mode'=>'quantity','pickup_timezone'=>'Europe/Moscow']);
-        $second=Warehouse::create(['name'=>'Synthetic bulk race second','source_type'=>'physical','stock_mode'=>'quantity','pickup_timezone'=>'Europe/Moscow']);
+        $first=Warehouse::create(['name'=>'Synthetic bulk race first','source_type'=>'physical','stock_mode'=>'quantity','pickup_timezone'=>null]);
+        $second=Warehouse::create(['name'=>'Synthetic bulk race second','source_type'=>'physical','stock_mode'=>'quantity','pickup_timezone'=>'Asia/Yekaterinburg']);
         // Another editor commits a special day after our outer snapshot is established.
         config(['database.connections.pickup_race_writer'=>config('database.connections.mysql')]);
         $writer=DB::connection('pickup_race_writer');
@@ -53,13 +53,16 @@ final class WarehousePickupRaceMysqlTest extends TestCase
             $result=app(ClosePickupPeriod::class)->apply([$second->id,$first->id],'2027-01-01','2027-01-03');
             $this->assertTrue($committed);
             $this->assertTrue($locked);
-            $this->assertSame(['updated'=>2,'unchanged'=>0,'added'=>5,'skipped'=>1],$result);
+            $this->assertSame(['updated'=>2,'unchanged'=>0,'added'=>5,'skipped'=>1,'defaulted_timezone'=>1],$result);
             $actual=collect($second->fresh()->pickup_opening_exceptions)->keyBy('date');
             $this->assertCount(3,$actual);
             $this->assertFalse($actual['2027-01-02']['is_closed']);
             $this->assertSame('10:00',$actual['2027-01-02']['intervals'][0]['opens']);
             $this->assertSame('13:00',$actual['2027-01-02']['intervals'][0]['closes']);
             $this->assertCount(3,$first->fresh()->pickup_opening_exceptions);
+            $this->assertSame('Europe/Moscow',$first->fresh()->pickup_timezone);
+            $this->assertSame('Asia/Yekaterinburg',$second->fresh()->pickup_timezone);
+            $this->assertNull($first->fresh()->pickup_opening_hours);
         } finally {
             DB::purge('pickup_race_writer');
         }
