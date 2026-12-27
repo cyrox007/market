@@ -6,8 +6,9 @@ cd "$root/prototypes/mobile-market"
 node --input-type=module - <<'JS'
 import {readFileSync} from 'node:fs';
 const deps=JSON.parse(readFileSync('package.json')).dependencies,expected=JSON.parse(readFileSync('node_modules/expo/bundledNativeModules.json'));
-for(const key of ['expo','react','react-native'])if(JSON.parse(readFileSync(`node_modules/${key}/package.json`)).version!==deps[key])throw Error('Pinned dependency mismatch '+key);
+for(const key of ['expo','react','react-native','react-native-safe-area-context'])if(JSON.parse(readFileSync(`node_modules/${key}/package.json`)).version!==deps[key])throw Error('Pinned dependency mismatch '+key);
 for(const key of ['react','react-native'])if(deps[key]!==expected[key])throw Error('SDK compatibility mismatch '+key);
+if(expected['react-native-safe-area-context']!=='~'+deps['react-native-safe-area-context'])throw Error('SDK safe-area compatibility mismatch');
 JS
 [[ -z "$(git ls-files -- android)" ]]
 npm exec -- expo prebuild --platform android --no-install --clean --template ./node_modules/expo/template.tgz

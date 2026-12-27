@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the actual Android app against the sealed HTTPS Laravel fixture."""
 import hashlib,json,os,pathlib,re,struct,subprocess,time,xml.etree.ElementTree as ET
+from navigation_geometry import check_navigation_geometry
 PACKAGE='test.market.androidpilot'; SERIAL='emulator-5554'
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 DIR=pathlib.Path(os.environ['MARKET_ANDROID_PILOT_FIXTURE_DIR']); OUT=pathlib.Path(os.environ['RUNNER_TEMP'])/'market-android-pilot-proof'
@@ -58,6 +59,11 @@ def shot(name,*required,forbidden=(),scroll=False):
     tree=wait(required,forbidden,scroll);pid=adb('shell','pidof',PACKAGE).strip()
     focus=adb('shell','dumpsys','activity','activities');check(pid.isdigit() and any(PACKAGE+'/' in line for line in focus.splitlines() if 'topResumedActivity' in line or 'mResumedActivity' in line),'App not foreground')
     png=adb('exec-out','screencap','-p',binary=True);check(png.startswith(b'\x89PNG\r\n\x1a\n') and png[12:16]==b'IHDR','Invalid screenshot');width,height=struct.unpack('>II',png[16:24]);check(width>=600 and height>width,'Unexpected screen geometry')
+    # On this Android emulator the transparent system navigation bar previously
+    # covered the actual app tab targets. On every authenticated screen require
+    # all three tabs above the bottom 16dp safety margin AND exercise them by tap.
+    density=int(re.findall(r'(?:Override|Physical) density: (\d+)',adb('shell','wm','density'))[-1])
+    check_navigation_geometry(nodes(tree),width,height,density)
     # Only capture after validated UI states, never while password is entered.
     (OUT/(name+'.png')).write_bytes(png);(OUT/(name+'.xml')).write_text(ET.tostring(tree,encoding='unicode'));screens[name]={'pid':int(pid),'sha256':hashlib.sha256(png).hexdigest(),'width':width,'height':height}
     print('ANDROID_PILOT_NATIVE_SCREEN_PASS',name,'pid='+pid,flush=True)
