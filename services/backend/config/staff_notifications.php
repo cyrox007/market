@@ -10,6 +10,14 @@ return [
     'mail_enabled' => env('STAFF_NOTIFICATIONS_MAIL_ENABLED', false),
     'mail_activation_id' => env('STAFF_NOTIFICATIONS_MAIL_ACTIVATION_ID') ?: null,
 
+    'web_push' => [
+        'enabled' => env('STAFF_NOTIFICATION_WEB_PUSH_ENABLED', false),
+        'activation_id' => env('STAFF_NOTIFICATION_WEB_PUSH_ACTIVATION_ID'),
+        'subject' => env('STAFF_NOTIFICATION_WEB_PUSH_SUBJECT'),
+        'public_key' => env('STAFF_NOTIFICATION_WEB_PUSH_PUBLIC_KEY'),
+        'private_key' => env('STAFF_NOTIFICATION_WEB_PUSH_PRIVATE_KEY'),
+    ],
+
     'events' => [
         \App\Services\StaffNotifications\SupportNewEvent::CODE => \App\Services\StaffNotifications\SupportNewEvent::class,
         \App\Services\StaffNotifications\SupportMessageEvent::CODE => \App\Services\StaffNotifications\SupportMessageEvent::class,
@@ -22,5 +30,6 @@ return [
     ],
     'channels' => [
         'mail' => \App\Services\StaffNotifications\MailDeliveryChannel::class,
+        'web_push' => \App\Services\StaffNotifications\WebPush\StaffPushDeliveryChannel::class,
     ],
 ];

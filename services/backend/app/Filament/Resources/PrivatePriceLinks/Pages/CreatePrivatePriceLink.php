@@ -13,14 +13,12 @@ class CreatePrivatePriceLink extends \App\Filament\Resources\Pages\CreateRecord
 
     protected function handleRecordCreation(array $data): \Illuminate\Database\Eloquent\Model
     {
-        $prepared=(bool)($data['is_prepared']??false);
         $submitted=$data['offer_items']??[];
-        unset($data['offer_items']);
-        if (!$prepared) return parent::handleRecordCreation($data);
+        unset($data['offer_items'], $data['is_prepared'], $data['product_id'], $data['price']);
         return \Illuminate\Support\Facades\DB::transaction(function()use($data,$submitted){
             $service=app(\App\Services\Order\PreparedOfferCheckout::class);
-            $rows=$service->managerRows($submitted);
-            $record=parent::handleRecordCreation([...$data,'product_id'=>$rows[0]['product_id'],'price'=>$rows[0]['price']]);
+            $rows=\App\Filament\Resources\PrivatePriceLinks\PrivatePriceLinkResource::validatedManagerRows($submitted);
+            $record=parent::handleRecordCreation([...$data,'is_prepared'=>true,'product_id'=>$rows[0]['product_id'],'price'=>$rows[0]['price']]);
             $service->syncManagerRows($record,$rows);
             return $record;
         });

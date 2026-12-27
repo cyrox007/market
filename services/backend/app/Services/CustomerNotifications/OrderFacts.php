@@ -124,7 +124,10 @@ final class OrderFacts
         $subject = $channel->enabled() ? $channel->lockedSubjectForOrder($order) : null;
         $key = $type.':'.$order->getKey().':'.$source;
         // Optional Telegram delivery is registered only for a newly recorded fact, never a replay after consent.
-        $newForTelegram = $subject && ! CustomerNotificationEvent::query()->where('event_key',$key)->lockForUpdate()->first(['id']);
+        $push = app(WebPush\PushChannel::class);
+        $subscriptions = $push->lockedSubscriptions($order);
+        $newForOptional = ($subject || $subscriptions->isNotEmpty()) && ! CustomerNotificationEvent::query()->where('event_key',$key)->lockForUpdate()->first(['id']);
+        $newForTelegram = $subject && $newForOptional;
         $title ??= self::TITLES[$type];
         $now = now();
         CustomerNotificationEvent::query()->upsert([[
@@ -143,6 +146,7 @@ final class OrderFacts
         ]], ['event_key'], ['event_key']);
         $event = CustomerNotificationEvent::query()->where('event_key', $key)->firstOrFail();
         if ($newForTelegram) { $channel->register($event, $subject); }
+        if ($newForOptional && $subscriptions->isNotEmpty()) { $push->register($event, $subscriptions); }
         return $event;
     }
 }

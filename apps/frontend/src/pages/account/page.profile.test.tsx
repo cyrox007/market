@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { SWRConfig } from 'swr';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -18,6 +18,7 @@ vi.mock('../../hooks/usePageSeo', () => ({ usePageSeo: vi.fn() }));
 vi.mock('./AccountEmailSettings', () => ({ default: () => null }));
 vi.mock('../../lib/api', () => ({ api: {
   customerNotifications: { summary: vi.fn().mockResolvedValue({ unread_count: 0 }) },
+  customerPush: { resolve: vi.fn() },
   orders: { summary: vi.fn() }, addresses: { list: vi.fn() },
   auth: { getNotificationSettings: vi.fn() },
 } }));
@@ -139,4 +140,18 @@ it('shows working email controls and hides unsupported channels', async () => {
   expect(screen.queryByText('SMS-уведомления о заказах')).not.toBeInTheDocument();
   expect(screen.queryByText('Push-уведомления')).not.toBeInTheDocument();
   expect(screen.queryByText('Уведомления о новинках')).not.toBeInTheDocument();
+});
+
+function PushLocation() { const location=useLocation(); return <output aria-label="Результат перехода">{location.pathname}{location.hash}</output>; }
+function openPush(action: string) { return render(<SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false }}><MemoryRouter initialEntries={['/account#market-push='+encodeURIComponent(action)]}><Account /><PushLocation /></MemoryRouter></SWRConfig>); }
+it('resolves opaque push navigation through the authenticated API and only accepts a local order route', async()=>{
+  vi.mocked(api.customerPush.resolve).mockResolvedValueOnce({web_path:'/orders/123'});
+  openPush('opaque='); await waitFor(()=>expect(screen.getByLabelText('Результат перехода')).toHaveTextContent('/orders/123'));
+  expect(api.customerPush.resolve).toHaveBeenCalledExactlyOnceWith('opaque=');
+});
+it('rejects foreign/malformed route responses and inaccessible actions', async()=>{
+  vi.mocked(api.customerPush.resolve).mockResolvedValueOnce({web_path:'https://example.test/foreign'});
+  const view=openPush('opaque='); await waitFor(()=>expect(screen.getByLabelText('Результат перехода')).toHaveTextContent(/^\/account$/));
+  view.unmount(); vi.mocked(api.customerPush.resolve).mockRejectedValueOnce(new Error('404'));
+  openPush('inaccessible='); await waitFor(()=>expect(screen.getByLabelText('Результат перехода')).toHaveTextContent(/^\/account$/));
 });

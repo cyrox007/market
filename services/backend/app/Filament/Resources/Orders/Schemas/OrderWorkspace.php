@@ -143,7 +143,7 @@ class OrderWorkspace
             return $term['label'] ?? 'Срок поставки уточняется';
         }
         if (empty($term['date_min'])) {
-            return null;
+            return ! empty($term['requires_confirmation']) ? ($term['label'] ?? 'Срок уточняется') : null;
         }
         $from = Carbon::parse($term['date_min'])->format('d.m.Y');
         $to = Carbon::parse($term['date_max'] ?? $term['date_min'])->format('d.m.Y');
