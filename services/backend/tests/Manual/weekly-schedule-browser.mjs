@@ -198,10 +198,11 @@ export async function checkWeeklySchedule(page, warehouseUrl, storeUrl, fixture)
   assert.equal(bulkBefore.records[1].timezone,'Asia/Yekaterinburg');
   // Legacy blank timezone is visible as Moscow without mutating persisted state.
   await page.goto(bulkBefore.records[2].edit);
-  const tz = page.locator('select[id="data.pickup_timezone"]');
+  const tz = page.getByLabel('Часовой пояс самовывоза').and(page.locator('select[id="form.pickup_timezone"]'));
+  // Filament uses form.* for HTML id and data.* for the Livewire model.
   await tz.waitFor({state:'visible'});
   assert.equal(await tz.inputValue(),'Europe/Moscow');
-  assert.equal(await tz.locator('option:checked').innerText(),'Москва (UTC+3)');
+  assert.equal((await tz.locator('option:checked').textContent()).trim(),'Москва (UTC+3)');
   for(const width of [1440,390]) {
     await page.setViewportSize({width,height:width===1440?1100:900});
     await tz.scrollIntoViewIfNeeded();
