@@ -24,6 +24,12 @@ class RequiredTimestampMigrationTest extends TestCase
                 'support_conversations' => ['last_message_at'],
                 'support_training_samples' => ['trained_at'],
             ]],
+            'support behavior TTL' => ['2026_12_25_080000_create_support_behavior_observations.php', [
+                'support_behavior_observations' => ['expires_at'],
+            ]],
+            'support dataset TTL' => ['2026_12_25_090000_create_support_dataset_samples.php', [
+                'support_dataset_samples' => ['expires_at'],
+            ]],
             'legal acceptance' => ['2026_12_25_120000_extend_site_document_revisions.php', [
                 'legal_document_acceptances' => ['accepted_at'],
             ]],

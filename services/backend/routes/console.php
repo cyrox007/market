@@ -64,6 +64,23 @@ Schedule::call(function (): void {
 Schedule::call(fn () => app(\App\Services\SupportChat\ModerationRouting::class)->escalateOverdue())
     ->name('support-chat:review-sla')->everyMinute()->withoutOverlapping(10);
 
+Schedule::call(fn () => app(\App\Services\SupportChat\BehaviorObservation::class)->pruneExpired())
+    ->name('support-chat:prune-behavior-shadow')->everyMinute()->withoutOverlapping(10);
+
+if (\App\Services\SupportChat\SyntheticExperimentRegistry::enabled()) {
+    Schedule::command('queue:work', ['database','--queue=support-experiment','--once','--tries=1','--timeout=15','--memory=128'])
+        ->name('support-chat:synthetic-experiment')->everyMinute()->withoutOverlapping(2)->runInBackground();
+}
+
+Schedule::call(fn () => app(\App\Services\SupportChat\TrainingDataset::class)->pruneExpired())
+    ->name('support-chat:prune-dataset')->everyMinute()->withoutOverlapping(10);
+
+Artisan::command('support-chat:dataset-report', function (): int {
+    $report = app(\App\Services\SupportChat\TrainingDataset::class)->report();
+    $this->line(json_encode($report, JSON_THROW_ON_ERROR));
+    return $report['status'] === 'ok' ? 0 : 1;
+})->purpose('Сводные показатели размеченной выборки без содержимого обращений');
+
 Schedule::call(fn () => app(\App\Services\SupportChat\SpamClassifier::class)->purge())
     ->name('support-chat:purge-confirmed-spam')->daily()->withoutOverlapping(10);
 

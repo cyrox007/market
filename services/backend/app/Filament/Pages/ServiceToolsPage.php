@@ -64,6 +64,31 @@ class ServiceToolsPage extends Page
         return $user && ($user->can('viewAny service_tools') || $user->can('delete_all_catalog'));
     }
 
+    public string $experimentCandidate = 'nb_word';
+
+    public function experimentSummary(): ?array
+    {
+        return app(\App\Services\SupportChat\SyntheticExperimentRegistry::class)->summary(auth()->user());
+    }
+
+    public function requestExperiment(int $revision): void
+    {
+        abort_unless(auth()->user(), 403);
+        app(\App\Services\SupportChat\SyntheticExperimentRegistry::class)->request(auth()->user(), $this->experimentCandidate, $revision);
+    }
+
+    public function switchExperiment(?string $candidate, int $revision): void
+    {
+        abort_unless(auth()->user(), 403);
+        app(\App\Services\SupportChat\SyntheticExperimentRegistry::class)->switch(auth()->user(), $candidate, $revision);
+    }
+
+    public function rollbackExperiment(int $revision): void
+    {
+        abort_unless(auth()->user(), 403);
+        app(\App\Services\SupportChat\SyntheticExperimentRegistry::class)->switch(auth()->user(), null, $revision, true);
+    }
+
     protected function getHeaderActions(): array
     {
         return [];

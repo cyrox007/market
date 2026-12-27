@@ -80,6 +80,7 @@ jobs:
         run: |
           set -o pipefail
           php tests/Manual/MarketRequiredDatesMigrationProfile.php | tee /tmp/required-dates.log
+          grep -Fxq MARKET_TIMESTAMP_SUPPORT_ROLLBACK_REAPPLY_PASS /tmp/required-dates.log
           grep -Fxq MARKET_TIMESTAMP_PENDING_UPGRADE_PASS /tmp/required-dates.log
           grep -Fxq MARKET_TIMESTAMP_UPGRADE_DATES_PASS /tmp/required-dates.log
           grep -Fxq MARKET_TIMESTAMP_FRESH_DATES_PASS /tmp/required-dates.log

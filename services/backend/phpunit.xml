@@ -19,6 +19,8 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>
+        <!-- No default real address-directory traffic in synthetic tests; explicit config()+Http::fake still work. -->
+        <env name="ADDRESS_DIRECTORY_BASE_URL" value="http://127.0.0.1:9" force="true"/>
         <env name="HTTP_DIAGNOSTICS_ENABLED" value="false"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
