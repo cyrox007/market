@@ -128,9 +128,17 @@ export async function checkWeeklySchedule(page, warehouseUrl, storeUrl, fixture)
   await save();
   assert.deepEqual(sortedDates(fixture('holiday-warehouse-state')),[holidayClosed('2027-01-01'),special,holidayClosed('2027-01-03')]);
   await page.goto(warehouseUrl);
-  const exception = page.locator('.fi-fo-repeater-item').filter({has:page.getByText('03.01.2027 — Закрыто',{exact:true})});
+  const closedException = page.locator('.fi-fo-repeater-item').filter({has:page.getByText('03.01.2027 — Закрыто',{exact:true})});
+  const itemKey = await closedException.getAttribute('wire:key');
+  assert.ok(itemKey,'exception row must have a stable Livewire key');
+  // The label changes from «Закрыто» to «Особые часы» when the toggle
+  // changes. Keep targeting the same actual repeater item by its key.
+  const exception = page.locator(`.fi-fo-repeater-item[wire\\:key=${JSON.stringify(itemKey)}]`);
   await exception.getByText('03.01.2027 — Закрыто',{exact:true}).click();
-  await exception.getByRole('switch').click();
+  const toggle = exception.getByRole('switch');
+  assert.equal(await toggle.getAttribute('aria-checked'),'true');
+  await toggle.click();
+  await page.waitForFunction(key=>Array.from(document.querySelectorAll('.fi-fo-repeater-item')).find(row=>row.getAttribute('wire:key')===key)?.querySelector('[role=switch]')?.getAttribute('aria-checked')==='false',itemKey);
   await exception.getByRole('button',{name:'Добавить интервал',exact:true}).click();
   await exception.locator('input[placeholder="09:00"]').fill('11:00');
   await exception.locator('input[placeholder="18:00"]').fill('15:00');
