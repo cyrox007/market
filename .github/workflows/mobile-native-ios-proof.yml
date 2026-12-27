@@ -1,0 +1,99 @@
+name: Mobile native iOS simulator proof
+
+on:
+  pull_request:
+    paths:
+      - 'prototypes/mobile-market/**'
+      - 'scripts/mobile-ios-proof.sh'
+      - 'scripts/verify_mobile_ios_proof.py'
+      - 'scripts/test_mobile_ios_proof.py'
+      - '.github/workflows/mobile-native-ios-proof.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'prototypes/mobile-market/**'
+      - 'scripts/mobile-ios-proof.sh'
+      - 'scripts/verify_mobile_ios_proof.py'
+      - 'scripts/test_mobile_ios_proof.py'
+      - '.github/workflows/mobile-native-ios-proof.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-ios-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: prototypes/mobile-market
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_OFFLINE: '1'
+      CI: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+          cache: npm
+          cache-dependency-path: prototypes/mobile-market/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test && npm run typecheck
+      - run: python3 -m unittest discover -s ../../scripts -p 'test_mobile_ios_proof.py'
+      - run: bash ../../scripts/mobile-ios-proof.sh --prebuild-only
+      - name: iOS JavaScript/Hermes export (not a native app)
+        run: |
+          npm run bundle:ios
+          test -s dist/ios/metadata.json
+
+  synthetic-ios-arm64-simulator:
+    needs: synthetic-ios-contract
+    # Standard GitHub-hosted macOS is free on public repositories.
+    # Do not silently use paid infrastructure if repository visibility changes.
+    if: github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: prototypes/mobile-market
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_OFFLINE: '1'
+      CI: '1'
+      COCOAPODS_DISABLE_STATS: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+          cache: npm
+          cache-dependency-path: prototypes/mobile-market/package-lock.json
+      - name: Verify standard runner and pinned Xcode/SDK/CocoaPods
+        run: |
+          test "$(uname -m)" = arm64
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          test "$(xcodebuild -version | head -n1)" = 'Xcode 26.4.1'
+          test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = '26.4'
+          test "$(pod --version)" = '1.17.0'
+          xcrun --sdk iphonesimulator --show-sdk-path
+      - run: npm ci --no-audit --no-fund
+      - name: Compile synthetic iOS Release simulator app and verify actual native artefact
+        run: bash ../../scripts/mobile-ios-proof.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: market-native-synthetic-ios-simulator-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            prototypes/mobile-market/dist/native-ios-proof/market-native-synthetic-ios-simulator-arm64.zip
+            prototypes/mobile-market/dist/native-ios-proof/proof.json
+            prototypes/mobile-market/dist/native-ios-proof/Podfile.lock
+          if-no-files-found: error
+          retention-days: 3

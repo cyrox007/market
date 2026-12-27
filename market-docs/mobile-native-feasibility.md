@@ -56,19 +56,25 @@ bash scripts/android-proof.sh
 
 `assembleRelease` здесь означает **синтетический release-variant с embedded Hermes**, а не релиз магазина: используется только стандартная debug подпись из Expo-шаблона, ARM64 ABI. APK проверяется `aapt`, `apksigner`, сравнением SHA256 сертификата с локальным debug keystore, наличием реальных dex/native libs и embedded Hermes bytecode; дополнительно проверяются отсутствие INTERNET/POST_NOTIFICATIONS в результирующем APK и test package/scheme. Лишь после успешной проверки сохраняются `dist/native-proof/market-native-synthetic-arm64.apk` и `proof.json` с SHA256/размерами и exact Git SHA/tree. CI artifact хранится 3 дня; не включаются keystore, учётные данные или generated проект. `MARKET_NATIVE_ANDROID_APK_PASS` означает реальную компиляцию и проверку архива, **не установку, физический тест, реальный push или публичную сборку**. Ошибка инструментария/компиляции блокирует CI, а не заменяется export/заглушкой. Не выполнять `assembleDebug` как доказательство автономного бинарника: debug variant может рассчитывать на Metro.
 
-### Оставшиеся проверки iOS и физического устройства
+### Воспроизводимая iOS CNG/компиляция для симулятора
 
-Нативный iOS compile требует macOS/Xcode/CocoaPods, отсутствующих в текущем облачном Linux. Обычная iOS JS bundle проверка сохранена. На отдельно согласованном macOS без магазинных подписей — CNG + симуляторный compile:
+Expo SDK58 требует Xcode 26.4+ и iOS 16.4+; закреплённые версии Expo/RN/React не меняются. Стандартный публичный GitHub runner `macos-26` arm64 предоставляет Xcode 26.4.1, Simulator SDK26.4 и CocoaPods1.17.0. Отдельная iOS workflow не заменяет и не повторяет Android workflow; при изменении видимости на private macOS job не запускается. Не используется EAS, магазинный аккаунт или подписанный профилем выпуск.
+
+Из корня отдельного checkout после `npm ci` в `prototypes/mobile-market`:
 
 ```bash
-# Отдельный чистый checkout, каталог prototypes/mobile-market на macOS:
-npm ci
-EXPO_NO_TELEMETRY=1 CI=1 npm exec -- expo prebuild --platform ios --no-install
-(cd ios && pod install)
-(cd ios && xcodebuild -workspace MarketPrototype.xcworkspace -scheme MarketPrototype -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build)
+bash scripts/mobile-ios-proof.sh --prebuild-only   # Linux/macOS, не нативный бинарник
+# Только на стандартном macOS arm64 с точными Xcode 26.4.1/SDK26.4/CocoaPods1.17.0:
+DEVELOPER_DIR=/Applications/Xcode_26.4.1.app/Contents/Developer bash scripts/mobile-ios-proof.sh
 ```
 
-Эти iOS команды не исполнялись, отсутствие поддерживаемой среды не выдаётся за PASS. ARM64 APK compile не доказывает запуск интерфейса на Android; установка и сценарии тестового входа A/B, выхода, внешнего test-only deep link, недоступного заказа и fake opt-in/revoke должны быть отдельно проведены на согласованном устройстве/симуляторе; фактическая регистрация устройства в push/provider и доставка не допускаются до принятого auth/consent контракта #280/#279 и разрешения владельца. #283 остаётся открытой до подтверждения реально требуемых испытаний. Ни Metro, ни симуляторная сборка не заменяют эти доказательства.
+CNG из embedded `expo/template.tgz` с `--no-install` работает на Linux; локальная проверка не требует Xcode. Скрипт проверяет точные зависимости и неизменность package/lock, синтетический bundle ID и scheme, пустые entitlements, Hermes и отключённые Expo updates. Реальная компиляция выполняется отдельно, после обычного CocoaPods install, с сохранением фактического Podfile.lock и версии Hermes. Используется Release-вариант, чтобы включить JS/Hermes в приложение без Metro, arm64, generic iOS Simulator, CODE_SIGNING_ALLOWED=NO; Apple ID, сертификаты и provisioning profile не нужны.
+
+После реального Xcode build verifier подтверждает Mach-O arm64 с LC_BUILD_VERSION iOS Simulator, а не iPhoneOS/macOS, native entrypoint, встроенный HBC99 с длиной из заголовка, bundle ID и тестовые схемы, отсутствие remote-notification/магазинной подписи и включённых Expo updates. Сохранены ZIP с simulator .app, proof.json (размеры, SHA256, toolchain и Git SHA/tree) и фактически разрешённый Podfile.lock. Синтетические unit-fixtures проверяют сам verifier, но не подменяют Xcode. `MARKET_NATIVE_IOS_CNG_PASS` — только CNG, `MARKET_NATIVE_IOS_SIMULATOR_APP_PASS` — реальная компиляция и проверка .app, **не установка, запуск, UI-приёмка, IPA, App Store или Push**. Подтверждение фактического CI относится только к точному коммиту и журналу.
+
+### Оставшиеся физические проверки
+
+Ни arm64 APK compile, ни iOS Simulator .app не доказывают запуск и работу на устройстве. Установка и сценарии тестового входа A/B, выхода, внешнего test-only deep link, недоступного заказа и fake opt-in/revoke должны быть отдельно проведены на согласованном устройстве/симуляторе; фактическая регистрация устройства в push/provider и доставка не допускаются до принятого auth/consent контракта #280/#279 и разрешения владельца. #283 остаётся открытой до подтверждения реально требуемых испытаний. Ни Metro, ни симуляторная сборка не заменяют эти доказательства.
 
 Перед фактической публикацией нужно проверить актуальные SDK/target API, подписи и права владельца, App Links/Universal Links, политику приватности/удаление аккаунта и данные в карточке приложения, тестовый аккаунт для проверки. Google Play требует target API по актуальному графику, Apple — сборку актуальными SDK/Xcode. Требования изменяются; следующий этап обязан сверить их повторно. Никаких соглашений, подписей или отправки сборок в магазины на этом шаге.
 
@@ -76,5 +82,6 @@ EXPO_NO_TELEMETRY=1 CI=1 npm exec -- expo prebuild --platform ios --no-install
 
 - [Expo SDK](https://docs.expo.dev/versions/latest/), [локальная нативная разработка](https://docs.expo.dev/guides/local-app-development/), [deep linking](https://docs.expo.dev/linking/into-your-app/), [сборка для распространения](https://docs.expo.dev/deploy/build-project/).
 - [React Native: окружение](https://reactnative.dev/docs/set-up-your-environment).
+- [Expo SDK58 — поддерживаемые версии Xcode](https://docs.expo.dev/versions/v58.0.0/), [GitHub macOS26 arm64 — инвентарь runner](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md), [GitHub стандартные runner для публичных репозиториев](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 - [Google Play: target API](https://support.google.com/googleplay/android-developer/answer/11926878?hl=en-US), [удаление аккаунта](https://support.google.com/googleplay/android-developer/answer/13327111?hl=en).
 - [Apple: обязательные SDK](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a/), [App Review](https://developer.apple.com/app-store/review/guidelines/), [удаление аккаунта](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion/).
