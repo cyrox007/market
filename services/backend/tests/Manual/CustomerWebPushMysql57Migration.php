@@ -23,6 +23,10 @@ $phase=$argv[1]; $file=$argv[2];
 checkPushMigration((int)$mode->explicit_defaults===($phase==='apply-off'?0:1),'actual fresh non-root session mode');
 Queue::fake();
 $migration=require database_path('migrations/2026_12_27_010000_add_customer_web_push.php');
+$staffMigration=require database_path('migrations/2026_12_27_020000_add_staff_web_push.php');
+function staffRows(string $notificationId): array {
+    return DB::table('staff_notification_deliveries')->where('notification_id',$notificationId)->orderBy('id')->get()->map(fn($row)=>(array)$row)->all();
+}
 function readRows(string $eventId): array {
     return DB::table('customer_notification_deliveries')->where('event_id',$eventId)->orderBy('id')->get()->map(fn($row)=>(array)$row)->all();
 }
@@ -34,7 +38,16 @@ if ($phase==='prepare-on') {
     });
     $rows=readRows((string)$event->id);
     checkPushMigration(count($rows)===2,'two legacy delivery rows');
-    checkPushMigration(file_put_contents($file,json_encode(['event_id'=>(string)$event->id,'rows'=>$rows],JSON_THROW_ON_ERROR))!==false,'write synthetic fixture');
+    $staffId=(string)\Illuminate\Support\Str::uuid();
+    $staffUser=User::factory()->create();
+    $staffEvent=DB::table('staff_notification_events')->insertGetId(['event_key'=>'synthetic:push-migration','type'=>'order.created','payload'=>json_encode(['order_id'=>$order->id],JSON_THROW_ON_ERROR),'available_at'=>now()]);
+    DB::table('notifications')->insert(['id'=>$staffId,'staff_event_id'=>$staffEvent,'type'=>'order.created','notifiable_type'=>$staffUser->getMorphClass(),'notifiable_id'=>$staffUser->id,'data'=>'{}']);
+    DB::table('staff_notification_deliveries')->insert(['notification_id'=>$staffId,'channel'=>'mail','available_at'=>now()]);
+    $staffRows=staffRows($staffId);
+    checkPushMigration(count($staffRows)===1 && $staffRows[0]['recipient_key']==='legacy','legacy staff recipient');
+    checkPushMigration(file_put_contents($file,json_encode(['event_id'=>(string)$event->id,'rows'=>$rows,'staff_id'=>$staffId,'staff_rows'=>$staffRows],JSON_THROW_ON_ERROR))!==false,'write synthetic fixture');
+    $staffMigration->down();
+    checkPushMigration(!Schema::hasTable('staff_push_subscriptions') && !Schema::hasColumn('staff_notification_deliveries','recipient_key'),'legacy staff schema restored');
     $migration->down();
     checkPushMigration(!Schema::hasTable('customer_push_subscriptions') && !Schema::hasColumn('customer_notification_deliveries','recipient_key'),'legacy schema restored');
     echo 'CUSTOMER_WEB_PUSH_MYSQL57_PREPARE_ON_PASS'.PHP_EOL;
@@ -45,12 +58,17 @@ $fixture=json_decode(file_get_contents($file),true,flags:JSON_THROW_ON_ERROR);
 if ($phase==='apply-off') {
     // The job sets OFF on the disposable container before this new ordinary app connection.
     $migration->up();
+    $staffMigration->up();
+    checkPushMigration(Schema::hasTable('staff_push_subscriptions') && $fixture['staff_rows']===staffRows($fixture['staff_id']),'staff legacy preserved OFF');
+    echo 'STAFF_WEB_PUSH_MYSQL57_EXISTING_SCHEMA_OFF_PASS'.PHP_EOL;
     checkPushMigration(Schema::hasTable('customer_push_subscriptions'),'new device table missing');
     checkPushMigration($fixture['rows']==readRows($fixture['event_id']),'legacy rows or sentinel changed');
     echo 'CUSTOMER_WEB_PUSH_MYSQL57_EXISTING_SCHEMA_OFF_PASS'.PHP_EOL;
     exit(0);
 }
 // After job restores the disposable container to ON, verify ordinary rollback/reapply and legacy preservation again.
-$migration->down(); $migration->up();
+$staffMigration->down(); $migration->down(); $migration->up(); $staffMigration->up();
+checkPushMigration($fixture['staff_rows']===staffRows($fixture['staff_id']),'staff legacy recipient after ON rollback/reapply');
+echo 'STAFF_WEB_PUSH_MYSQL57_EXISTING_SCHEMA_OFF_ON_PASS'.PHP_EOL;
 checkPushMigration($fixture['rows']==readRows($fixture['event_id']),'legacy recipients after ON rollback/reapply');
 echo 'CUSTOMER_WEB_PUSH_MYSQL57_EXISTING_SCHEMA_OFF_ON_PASS'.PHP_EOL;

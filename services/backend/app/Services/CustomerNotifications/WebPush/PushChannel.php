@@ -79,7 +79,7 @@ final class PushChannel
         }
         $deviceToken = self::deviceDigest($deviceToken) ? $deviceToken : bin2hex(random_bytes(32));
         $deviceDigest = self::deviceDigest($deviceToken);
-        $endpointDigest = self::digest('push-endpoint', $endpoint);
+        $endpointDigest = Endpoint::digestForAudience('customer',$endpoint);
         DB::transaction(function () use ($owner, $deviceDigest, $endpointDigest, $endpoint, $publicKey, $authToken, $expires, $sessionId, $scope): void {
             $user = User::query()->whereKey($owner)->lockForUpdate()->firstOrFail();
             if ($sessionId !== null) {
@@ -89,6 +89,9 @@ final class PushChannel
             CustomerPushSubscription::where('user_id', $owner)->where('expires_at', '<=', now())->delete();
             $previous = CustomerPushSubscription::where('device_digest', $deviceDigest)->lockForUpdate()->first();
             $conflict = CustomerPushSubscription::where('endpoint_digest', $endpointDigest)->lockForUpdate()->first();
+            if (\Illuminate\Support\Facades\Schema::hasTable('staff_push_subscriptions') && \App\Models\StaffPushSubscription::where('endpoint_digest', Endpoint::digestForAudience('staff',$endpoint))->exists()) {
+                throw ValidationException::withMessages(['subscription' => 'Создайте отдельную подписку витрины.']);
+            }
             if ($conflict && $conflict->id !== $previous?->id) {
                 throw ValidationException::withMessages(['subscription' => 'Создайте новую подписку в браузере.']);
             }

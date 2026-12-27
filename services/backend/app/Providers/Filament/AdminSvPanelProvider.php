@@ -33,6 +33,7 @@ class AdminSvPanelProvider extends PanelProvider
             ->default()
             ->assets([
                 \Filament\Support\Assets\Css::make('warehouse-leaflet', resource_path('vendor/leaflet/leaflet.css')),
+                \Filament\Support\Assets\Js::make('staff-web-push', resource_path('js/staff-web-push.js')),
                 \Filament\Support\Assets\Js::make('warehouse-leaflet', resource_path('vendor/leaflet/leaflet.js')),
             ])
             ->id('admin_sv')

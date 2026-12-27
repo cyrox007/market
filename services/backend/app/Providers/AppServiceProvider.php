@@ -121,6 +121,11 @@ class AppServiceProvider extends ServiceProvider
                     && \Illuminate\Support\Facades\Schema::hasTable('customer_push_subscriptions')) {
                     app(\App\Services\CustomerNotifications\WebPush\PushChannel::class)->revokeDevice($token);
                 }
+                $staffToken = request()->cookie(\App\Services\StaffNotifications\WebPush\StaffPushDevices::COOKIE);
+                if ($event->guard === 'web' && \App\Services\StaffNotifications\WebPush\StaffPushDevices::deviceDigest($staffToken)
+                    && \Illuminate\Support\Facades\Schema::hasTable('staff_push_subscriptions')) {
+                    app(\App\Services\StaffNotifications\WebPush\StaffPushDevices::class)->revokeDevice($staffToken);
+                }
             });
         }
         \Illuminate\Support\Facades\Session::extend('database', fn ($app) => new \App\Session\OperatorDatabaseSessionHandler(
