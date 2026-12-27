@@ -7,6 +7,7 @@ class RefundTaskResource extends \Filament\Resources\Resource
     protected static ?string $navigationLabel = 'Возвраты после отмены';
     protected static ?string $pluralModelLabel = 'Возвраты после отмены';
     protected static string|\UnitEnum|null $navigationGroup = 'Заказы';
+    protected static string|\BackedEnum|null $navigationIcon = \Filament\Support\Icons\Heroicon::OutlinedArrowUturnLeft;
 
     protected static ?int $navigationSort = 30;
     public static function canViewAny(): bool { return (bool) auth()->user()?->can('viewAny', \App\Models\Order\Order::class); }

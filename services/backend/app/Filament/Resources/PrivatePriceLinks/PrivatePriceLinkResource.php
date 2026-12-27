@@ -30,6 +30,7 @@ class PrivatePriceLinkResource extends Resource
     protected static ?string $modelLabel = 'закрытая цена';
     protected static ?string $pluralModelLabel = 'Цены по закрытым ссылкам';
     protected static string|\UnitEnum|null $navigationGroup = 'Продажи';
+    protected static string|\BackedEnum|null $navigationIcon = \Filament\Support\Icons\Heroicon::OutlinedLink;
 
     protected static ?int $navigationSort = 20;
 
