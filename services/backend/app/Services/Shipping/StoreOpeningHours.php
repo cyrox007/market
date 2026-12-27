@@ -7,6 +7,8 @@ use Illuminate\Validation\ValidationException;
 
 class StoreOpeningHours
 {
+    public const DEFAULT_TIMEZONE = 'Europe/Moscow';
+
     public function validate(?array $hours, string $timezone, ?array $exceptions = null): void
     {
         Validator::make(['opening_hours' => $hours, 'timezone' => $timezone, 'opening_exceptions' => $exceptions], [

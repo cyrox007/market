@@ -193,23 +193,40 @@ export async function checkWeeklySchedule(page, warehouseUrl, storeUrl, fixture)
     {date:'2027-01-02',is_closed:false,intervals:[{opens:'08:00',closes:'13:00'}]},
   ]);
   assert.equal(bulkBefore.records[2].exceptions,null);
+  assert.equal(bulkBefore.records[2].timezone,null);
+  assert.equal(bulkBefore.records[2].weekly,null);
+  assert.equal(bulkBefore.records[1].timezone,'Asia/Yekaterinburg');
+  // Legacy blank timezone is visible as Moscow without mutating persisted state.
+  await page.goto(bulkBefore.records[2].edit);
+  const tz = page.locator('select[id="data.pickup_timezone"]');
+  await tz.waitFor({state:'visible'});
+  assert.equal(await tz.inputValue(),'Europe/Moscow');
+  assert.equal(await tz.locator('option:checked').innerText(),'Москва (UTC+3)');
+  for(const width of [1440,390]) {
+    await page.setViewportSize({width,height:width===1440?1100:900});
+    await tz.scrollIntoViewIfNeeded();
+    await page.screenshot({path:`${screenshots}/pickup-timezone-${width}.png`,animations:'disabled'});
+  }
+  await page.setViewportSize({width:1440,height:1100});
+  assert.deepEqual(fixture('bulk-warehouse-state'),bulkBefore,'opening legacy record must not write a timezone');
+
   const bulkButton = 'Закрыть выбранные склады на период';
   const selectedBox = id=>page.locator(`input.fi-ta-record-checkbox[value=${JSON.stringify(id)}]`);
-  const selectWarehouses = async () => {
+  const selectWarehouses = async (selected=[0,1]) => {
     await page.goto(bulkBefore.url);
     for (const [index,record] of bulkBefore.records.entries()) {
       const checkbox = selectedBox(record.id);
       await checkbox.waitFor({state:'visible'});
-      if(index<2) await checkbox.check();
-      assert.equal(await checkbox.isChecked(),index<2,record.name);
+      if(selected.includes(index)) await checkbox.check();
+      assert.equal(await checkbox.isChecked(),selected.includes(index),record.name);
     }
   };
-  const openBulkRange = async (from,until) => {
-    await selectWarehouses();
+  const openBulkRange = async (from,until,selected=[0,1]) => {
+    await selectWarehouses(selected);
     await page.getByRole('button',{name:bulkButton,exact:true}).click();
     const modal = page.locator('.fi-modal-window:visible').last();
     await modal.getByText(bulkButton,{exact:true}).waitFor();
-    await modal.getByText(/Выбрано складов: 2\./).waitFor();
+    await modal.getByText(new RegExp(`Выбрано складов: ${selected.length}\\.`)).waitFor();
     const dates=modal.locator('input[type=date]');
     assert.equal(await dates.count(),2);
     await dates.nth(0).fill(from);
@@ -254,6 +271,12 @@ export async function checkWeeklySchedule(page, warehouseUrl, storeUrl, fixture)
   await page.goto(bulkBefore.url);
   assert.deepEqual(normalizeBulk(fixture('bulk-warehouse-state')),normalizeBulk(afterRepeated));
   console.log('BULK_HOLIDAY_RANGE_BROWSER_PASS two selected physical warehouses, immediate inclusive save, existing special days preserved, overlapping ranges, unselected unaffected');
+  const legacyRange=await openBulkRange('2027-01-02','2027-01-04',[2]);
+  assert.deepEqual(normalizeBulk(fixture('bulk-warehouse-state')),normalizeBulk(afterRepeated));
+  await submitBulk(legacyRange);
+  const afterDefault=normalizeBulk(fixture('bulk-warehouse-state'));
+  assert.deepEqual(afterDefault,normalizeBulk({...afterRepeated,records:afterRepeated.records.map((record,index)=>index!==2?record:{...record,timezone:'Europe/Moscow',exceptions:['2027-01-02','2027-01-03','2027-01-04'].map(holidayClosed)})}));
+  console.log('PICKUP_MOSCOW_DEFAULT_BROWSER_PASS legacy blank restored only on explicit closure, non-Moscow preserved, unknown weekly stays null');
   assert.deepEqual(errors,[],'weekly editor browser errors');
   page.off('pageerror',onError);
   await page.unroute('**/*',keepLocal);
