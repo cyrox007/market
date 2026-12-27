@@ -1,0 +1,99 @@
+name: Mobile native iOS runtime smoke
+
+# This separately runs a known, already compiled artifact, not Android or Xcode product build.
+# The PR fixture deliberately pins the short-lived #345 proof. Future operators supply a fresh
+# verified artifact on workflow_dispatch; a public PR never falls back to a rebuilt/fake app.
+on:
+  pull_request:
+    paths:
+      - 'scripts/mobile_ios_runtime_smoke.py'
+      - 'scripts/mobile-ios-smoke-ocr.swift'
+      - 'scripts/test_mobile_ios_runtime_smoke.py'
+      - '.github/workflows/mobile-native-ios-runtime-smoke.yml'
+  workflow_dispatch:
+    inputs:
+      run_id:
+        required: true
+        type: string
+      artifact_id:
+        required: true
+        type: string
+      artifact_name:
+        required: true
+        type: string
+      artifact_digest:
+        required: true
+        type: string
+      source_head:
+        required: true
+        type: string
+      build_tree:
+        required: true
+        type: string
+      build_commit:
+        required: true
+        type: string
+      native_archive_sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  synthetic-ios-runtime:
+    # No paid runner if the repository becomes private.
+    if: github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      PYTHONDONTWRITEBYTECODE: '1'
+      ARTIFACT_RUN_ID: ${{ inputs.run_id || '52062761631' }}
+      ARTIFACT_ID: ${{ inputs.artifact_id || '17957651242' }}
+      ARTIFACT_NAME: ${{ inputs.artifact_name || 'market-native-synthetic-ios-simulator-arm64-52062761631-1' }}
+      ARTIFACT_DIGEST: ${{ inputs.artifact_digest || '3f38486f593d2b8ea2fb76b4fd377d2cd7bda808fff7589a67dff31cb8c86529' }}
+      SOURCE_HEAD: ${{ inputs.source_head || '79843bb84776d9808cceb818c6ae009e54af1bac' }}
+      BUILD_TREE: ${{ inputs.build_tree || '6714807bd6115e0182fd4c3619331ac372883396' }}
+      BUILD_COMMIT: ${{ inputs.build_commit || '5de88729a1edd4fa1d8d2a506817934f8613be06' }}
+      NATIVE_SHA: ${{ inputs.native_archive_sha || '010041c4e3cd5a3c0521dce138c735b539207e4db2cfd19df600f11ceb61cd6a' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts -p 'test_mobile_ios_runtime_smoke.py'
+      - name: Confirm exact nonexpired repository artifact and successful source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(xcodebuild -version | head -n1)" = 'Xcode 26.4.1'
+          [[ "$ARTIFACT_RUN_ID" =~ ^[0-9]+$ && "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$SOURCE_HEAD" =~ ^[0-9a-f]{40}$ && "$ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN_ID" > "$RUNNER_TEMP/market-ios-source-run.json"
+          jq -e --arg head "$SOURCE_HEAD" '.head_sha == $head and .status == "completed" and .conclusion == "success"' "$RUNNER_TEMP/market-ios-source-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > "$RUNNER_TEMP/market-ios-source-artifact.json"
+          jq -e --arg id "$ARTIFACT_ID" --arg run "$ARTIFACT_RUN_ID" --arg name "$ARTIFACT_NAME" --arg digest "sha256:$ARTIFACT_DIGEST" --arg head "$SOURCE_HEAD" \
+            '(.id|tostring) == $id and (.workflow_run.id|tostring) == $run and .name == $name and .digest == $digest and .workflow_run.head_sha == $head and .expired == false' \
+            "$RUNNER_TEMP/market-ios-source-artifact.json"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          run-id: ${{ env.ARTIFACT_RUN_ID }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/market-ios-runtime-input
+      - name: Actual synthetic iPhone Simulator install, launch, foreground UI and deep-link smoke
+        run: |
+          python3 scripts/mobile_ios_runtime_smoke.py \
+            --artifact-dir "$RUNNER_TEMP/market-ios-runtime-input" \
+            --output-dir "$RUNNER_TEMP/market-ios-runtime-proof" \
+            --expected-tree "$BUILD_TREE" --expected-commit "$BUILD_COMMIT" --expected-native-sha "$NATIVE_SHA"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-native-synthetic-ios-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/market-ios-runtime-proof/
+          if-no-files-found: warn
+          retention-days: 3

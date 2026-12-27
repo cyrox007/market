@@ -72,6 +72,20 @@ CNG из embedded `expo/template.tgz` с `--no-install` работает на Li
 
 После реального Xcode build verifier подтверждает Mach-O arm64 с LC_BUILD_VERSION iOS Simulator, а не iPhoneOS/macOS, native entrypoint, встроенный HBC99 с длиной из заголовка, bundle ID и тестовые схемы, отсутствие remote-notification/магазинной подписи и включённых Expo updates. Сохранены ZIP с simulator .app, proof.json (размеры, SHA256, toolchain и Git SHA/tree) и фактически разрешённый Podfile.lock. Синтетические unit-fixtures проверяют сам verifier, но не подменяют Xcode. `MARKET_NATIVE_IOS_CNG_PASS` — только CNG, `MARKET_NATIVE_IOS_SIMULATOR_APP_PASS` — реальная компиляция и проверка .app, **не установка, запуск, UI-приёмка, IPA, App Store или Push**. Подтверждение фактического CI относится только к точному коммиту и журналу.
 
+### Runtime smoke уже собранного iOS артефакта
+
+Отдельный smoke использует exact ранее проверенный simulator .app, не повторяет Android или Xcode product build. Публичный стандартный macOS26 arm64 runner с установленным iPhone17/iOS26.4.1 и Xcode26.4.1. Проверяет GitHub artifact ID, исходный run/HEAD, SHA256 metadata и самого native ZIP, proof Git commit/tree, повторно читает Mach-O, plist, Hermes и содержимое ZIP. Тест создаёт один новый simulator, устанавливает и запускает именно этот .app через `simctl`, подтверждает живой PID приложения и foreground UI реальным PNG, распознаёт ожидаемый русский текст локальным Apple Vision (без внешнего OCR); проверяет warm/cold test-only deep link до входа и отказ недопустимой ссылки. В конце собственный simulator удаляется. Снимки получены только из framebuffer simulator, не из макета. Никаких реальных учётных записей, разрешений Push, внешних ссылок, Metro, магазина или Apple credentials.
+
+PR smoke закрепляет проверенный #345 artifact, срок хранения короткий (3 суток). Для повторов готовый свежий проверенный артефакт передаётся вручную в `Mobile native iOS runtime smoke` (workflow_dispatch с run/artifact ID, именем, digest, source HEAD, build commit/tree, SHA256 native ZIP) либо после скачивания на macOS:
+
+```bash
+DEVELOPER_DIR=/Applications/Xcode_26.4.1.app/Contents/Developer python3 scripts/mobile_ios_runtime_smoke.py \
+  --artifact-dir /path/to/verified/artifact --output-dir /path/to/new/smoke-output \
+  --expected-tree <verified-build-tree> --expected-commit <verified-build-commit> --expected-native-sha <verified-native-zip-sha256>
+```
+
+`MARKET_NATIVE_IOS_EXACT_ARTIFACT_PASS` — проверка скачанных байтов, не запуск. `MARKET_NATIVE_IOS_SIMULATOR_RUNTIME_PASS` — подтверждённая фактическая установка, живой процесс, UI и четыре скриншота сценариев; не физический телефон, не login/logout/tap acceptance, не проверка реального API или Push. Отсутствие runtime, OCR, artifact или ошибку запуска не заменяет synthetic screenshot/JS test.
+
 ### Оставшиеся физические проверки
 
 Ни arm64 APK compile, ни iOS Simulator .app не доказывают запуск и работу на устройстве. Установка и сценарии тестового входа A/B, выхода, внешнего test-only deep link, недоступного заказа и fake opt-in/revoke должны быть отдельно проведены на согласованном устройстве/симуляторе; фактическая регистрация устройства в push/provider и доставка не допускаются до принятого auth/consent контракта #280/#279 и разрешения владельца. #283 остаётся открытой до подтверждения реально требуемых испытаний. Ни Metro, ни симуляторная сборка не заменяют эти доказательства.
