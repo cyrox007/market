@@ -40,13 +40,16 @@ describe('Market PWA worker: only a static offline document',()=>{
   });
   it('uses the identical generic page only for failed storefront navigation, never API or admin',async()=>{
     const f=fixture(); await f.lifecycle('install'); f.network.mockRejectedValue(new Error('offline'));
-    for (const path of ['/','/account','/orders/123','/checkout','/offer/synthetic-token','/product/test?offer=777']) {
+    for (const path of ['/','/pickup','/pickup/','/payment','/guarantee','/suppliers','/requisites','/account','/orders/123','/checkout','/offer/synthetic-token','/product/test?offer=777']) {
       const response=await f.request(path); expect(response?.status).toBe(503); expect(await response?.text()).toBe(offlineHtml);
       expect(response?.headers.get('Cache-Control')).toBe('no-store');
     }
     await expect(f.request('/api/v1/orders','cors')).rejects.toThrow('offline');
     expect(f.postMessage).toHaveBeenCalledExactlyOnceWith({type:'MARKET_PWA_NETWORK_UNAVAILABLE'});
     await expect(f.request('/office/orders/123')).rejects.toThrow('offline');
+    await expect(f.request('/pickup-other')).rejects.toThrow('offline');
+    await expect(f.request('/pickup/unknown')).rejects.toThrow('offline');
+    await expect(f.request('/unknown-public-route')).rejects.toThrow('offline');
     expect(f.put).toHaveBeenCalledTimes(1);
   });
   it('shows only neutral notification data and opens a same-origin opaque action, never a payload URL', async()=>{
