@@ -54,6 +54,8 @@ if ($operation === 'seed') {
     $privateLink = PrivatePriceLink::create(['name' => 'Тестовая ссылка для копирования', 'product_id' => $product->id,
         'price' => 27123, 'is_active' => true, 'starts_at' => now(), 'expires_at' => now()->addDay()]);
     $privateLink->rotateToken();
+    Product::factory()->create(['name' => 'Синтетический второй товар', 'sku' => 'AVITO-SMOKE-SECOND',
+        'price' => 9000, 'is_variable' => false]);
     echo json_encode(['edit' => ProductResource::getUrl('edit', ['record' => $product], panel: 'admin_sv'),
         'private_price_edit' => PrivatePriceLinkResource::getUrl('edit', ['record' => $privateLink], panel: 'admin_sv')], JSON_THROW_ON_ERROR);
     exit(0);
@@ -64,6 +66,14 @@ if ($operation === 'private-link-snapshot') {
     $link = PrivatePriceLink::query()->where('product_id', $product->id)->sole();
     // Compare the entire synthetic record without printing the link or token.
     echo json_encode(hash('sha256', json_encode($link->getRawOriginal(), JSON_THROW_ON_ERROR)), JSON_THROW_ON_ERROR);
+    exit(0);
+}
+if ($operation === 'private-link-state') {
+    $link = PrivatePriceLink::query()->where('product_id', $product->id)->sole();
+    echo json_encode(['prepared' => $link->is_prepared, 'url_hash' => hash('sha256', $link->shareUrl()),
+        'rows' => $link->items()->with('product')->get()->map(fn($row) => [
+            'sku' => $row->product->sku, 'price' => $row->price, 'quantity' => (int)$row->quantity,
+        ])->all()], JSON_THROW_ON_ERROR);
     exit(0);
 }
 if ($operation === 'name') {
