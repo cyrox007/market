@@ -1,3 +1,4 @@
+import { clearOwnPushDevice } from '../lib/customer-push';
 import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
 import { api, type User, type RegistrationData, type VerifiedRegistrationData, type ProfileUpdateData } from '../lib/api';
 import { AuthContext, type AuthContextType } from './auth-context';
@@ -108,6 +109,7 @@ export function AuthProvider({
 
   const login = useCallback(async (email: string, password: string) => {
     const response = await runSessionTask(() => api.auth.login(email, password));
+    await clearOwnPushDevice();
     // Устанавливаем пользователя сразу после успешного логина
     setUser(response.user);
     setIsLoading(false);
@@ -117,6 +119,7 @@ export function AuthProvider({
   const register = useCallback(
     async (data: RegistrationData | VerifiedRegistrationData) => {
       const response = await runSessionTask(() => api.auth.register(data));
+      await clearOwnPushDevice();
       const authenticated = response.authenticated !== false;
       setUser(authenticated ? response.user : null);
       setIsLoading(false);
@@ -134,6 +137,7 @@ export function AuthProvider({
     } catch (error) {
       // Игнорируем ошибки при выходе
     } finally {
+      await clearOwnPushDevice();
       setUser(null);
     }
   }, [refreshSessionData]);

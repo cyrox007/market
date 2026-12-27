@@ -39,15 +39,25 @@ class WarehouseOrderStock
         if (! $warehouse?->is_active || $warehouse->stock_mode !== $quote['stock_mode']) {
             throw ValidationException::withMessages(['delivery' => 'Условия доставки изменились. Пересчитайте заказ.']);
         }
-        if (isset($quote['warehouse_fingerprint']) && hash('sha256', json_encode([$warehouse->getAttributes(), $warehouse->physicalSite?->getAttributes()])) !== $quote['warehouse_fingerprint']) {
-            throw ValidationException::withMessages(['delivery' => 'Параметры склада изменились. Пересчитайте заказ.']);
-        }
         if (($quote['mode'] ?? null) === 'pickup') {
             $store = ! empty($quote['store_id']) ? \App\Models\Page\Store::lockForUpdate()->find($quote['store_id']) : null;
             $missingStore = ! empty($quote['store_id']) && ! $store;
             $changedStore = $store && isset($quote['store_fingerprint'])
                 && hash('sha256', json_encode($store->getAttributes())) !== $quote['store_fingerprint'];
-            if ($missingStore || $changedStore || ! app(PickupReadiness::class)->ready($warehouse, $store)) {
+            if ($missingStore || ! app(PickupReadiness::class)->ready($warehouse, $store)) {
+                throw ValidationException::withMessages(['warehouse_id' => 'Самовывоз в выбранной точке больше недоступен.']);
+            }
+            // Re-evaluate the absolute readiness date on the locked current
+            // schedule. A clock boundary can change it without a model edit.
+            if (isset($quote['pickup_signature'])) {
+                $calendar = app(PickupReadyDate::class);
+                $preorder = (bool) ($quote['has_preorders'] ?? false);
+                $ready = $calendar->forPoint($warehouse, $store, $preorder);
+                if (! hash_equals($quote['pickup_signature'], $calendar->signature($warehouse, $store, $ready, $preorder))) {
+                    throw ValidationException::withMessages(['pickup_ready' => 'Условия самовывоза изменились.']);
+                }
+            }
+            if ($changedStore) {
                 throw ValidationException::withMessages(['warehouse_id' => 'Самовывоз в выбранной точке больше недоступен.']);
             }
         } else {
@@ -56,6 +66,9 @@ class WarehouseOrderStock
                 || hash('sha256', json_encode($profile->getAttributes())) !== ($quote['profile_fingerprint'] ?? null)) {
                 throw ValidationException::withMessages(['delivery' => 'Условия доставки изменились. Пересчитайте заказ.']);
             }
+        }
+        if (isset($quote['warehouse_fingerprint']) && hash('sha256', json_encode([$warehouse->getAttributes(), $warehouse->physicalSite?->getAttributes()])) !== $quote['warehouse_fingerprint']) {
+            throw ValidationException::withMessages(['delivery' => 'Параметры склада изменились. Пересчитайте заказ.']);
         }
         if ($quote['stock_mode'] === 'availability') {
             $quotedBackorders = $quote['backorder_items'] ?? [];

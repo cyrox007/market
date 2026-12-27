@@ -2245,25 +2245,29 @@
       },
       "FulfillmentDates": {
         "type": "object",
-        "description": "Готовность или доставка в календарных днях. Это не график работы точки.",
+        "description": "Ориентировочная готовность или доставка в календарных днях; null при неизвестном сроке. Не бронирование выдачи.",
         "properties": {
           "days_min": {
             "type": "integer",
-            "description": "Минимум календарных дней от даты расчёта"
+            "description": "Минимум календарных дней от даты расчёта",
+            "nullable": true
           },
           "days_max": {
             "type": "integer",
-            "description": "Максимум календарных дней от даты расчёта"
+            "description": "Максимум календарных дней от даты расчёта",
+            "nullable": true
           },
           "date_min": {
             "type": "string",
             "description": "Ранняя календарная дата",
-            "format": "date"
+            "format": "date",
+            "nullable": true
           },
           "date_max": {
             "type": "string",
             "description": "Поздняя календарная дата",
-            "format": "date"
+            "format": "date",
+            "nullable": true
           },
           "day_type": {
             "type": "string",
@@ -2279,8 +2283,31 @@
           },
           "label": {
             "type": "string",
-            "description": "Сегодня/Завтра только для точного срока 0/1 день; иначе null",
+            "description": "Сегодня/Завтра для точного 0/1 дня, для самовывоза также дата или причина неизвестного срока",
             "nullable": true
+          },
+          "requires_confirmation": {
+            "type": "boolean",
+            "description": "Срок не подтверждён: нет графика/дня/остатка под заказ."
+          },
+          "pickup_intervals": {
+            "type": "array",
+            "nullable": true,
+            "description": "Только самовывоз: актуальные интервалы выбранного дня по местному времени; завершившиеся сегодня исключаются. Null при неизвестном сроке.",
+            "items": {
+              "type": "object",
+              "required": ["opens", "closes"],
+              "properties": {
+                "opens": {"type": "string", "example": "09:00"},
+                "closes": {"type": "string", "example": "14:00"}
+              }
+            }
+          },
+          "pickup_schedule_kind": {
+            "type": "string",
+            "nullable": true,
+            "enum": ["regular", "shortened", "special", null],
+            "description": "Тип действующего графика выбранной даты: обычный, фактически сокращённый или иной особый; null при неизвестном сроке."
           }
         }
       },
@@ -2345,7 +2372,7 @@
           },
           "hours": {
             "type": "string",
-            "description": "Прежняя текстовая строка графика",
+            "description": "Текстовая строка действительных часов выдачи выбранной даты; null при неизвестном сроке",
             "nullable": true
           },
           "opening_hours": {
@@ -2364,6 +2391,11 @@
             "type": "number",
             "description": "Стоимость самовывоза, рубли",
             "example": 0
+          },
+          "pickup_signature": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Непрозрачный идентификатор точки, графика и абсолютной даты готовности; передать в expected_pickup_signature при оформлении."
           },
           "ready": {
             "$ref": "#/components/schemas/FulfillmentDates"
@@ -7690,6 +7722,11 @@
                     "pattern": "^[0-9a-f]{64}$",
                     "description": "Подтверждённый идентификатор актуальных ценовых строк, из расчёта сервера. Не является разрешением на персональную цену."
                   },
+                  "expected_pickup_signature": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "При самовывозе новый клиент передаёт pickup_signature выбранной точки; 409 pickup_changed при изменении графика или даты, повторить расчёт и подтверждение."
+                  },
                   "expected_fulfillment_cost": {
                     "type": "number",
                     "minimum": 0,
@@ -7772,7 +7809,7 @@
             }
           },
           "409": {
-            "description": "Стоимость товаров изменилась; требуется повторное подтверждение"
+            "description": "Стоимость товаров или условия самовывоза изменились (price_changed / pickup_changed); требуется повторное подтверждение"
           },
           "422": {
             "description": "Ошибка валидации, пустая корзина, нехватка остатков или товар продаётся только в составе комплекта",
@@ -13273,6 +13310,346 @@
           {
             "sanctum": []
           },
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/push": {
+      "get": {
+        "operationId": "getCustomerPushDevice",
+        "summary": "Состояние Web Push на устройстве",
+        "tags": [
+          "Customer notifications"
+        ],
+        "description": "Лишь сессионный браузерный доступ, private no-store. public_key только публичный ключ VAPID; scope привязан к текущей сессии. email/Telegram независимы.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "subscribed": {
+                      "type": "boolean"
+                    },
+                    "account_enabled": {
+                      "type": "boolean"
+                    },
+                    "scope": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64
+                    },
+                    "public_key": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "subscribed",
+                    "account_enabled",
+                    "scope",
+                    "public_key"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Не сессионный доступ"
+          },
+          "404": {
+            "description": "Канал отключён или адресат недоступен"
+          },
+          "409": {
+            "description": "Сессия или аккаунт изменились"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "subscribeCustomerPushDevice",
+        "summary": "Явно подключить Web Push на устройстве",
+        "tags": [
+          "Customer notifications"
+        ],
+        "description": "Только после явного действия и разрешения браузера. Возвращает защищенную cookie устройства. Подписка не переносится при смене аккаунта.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "owner_id": {
+                    "type": "integer"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64
+                  },
+                  "endpoint": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "keys": {
+                    "type": "object",
+                    "properties": {
+                      "p256dh": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "auth": {
+                        "type": "string",
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "p256dh",
+                      "auth"
+                    ]
+                  },
+                  "expirationTime": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "owner_id",
+                  "scope",
+                  "endpoint",
+                  "keys"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "subscribed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "subscribed"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Не сессионный доступ"
+          },
+          "404": {
+            "description": "Канал отключён или адресат недоступен"
+          },
+          "409": {
+            "description": "Сессия или аккаунт изменились"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "revokeCustomerPushDevice",
+        "summary": "Отозвать подписку текущего устройства",
+        "tags": [
+          "Customer notifications"
+        ],
+        "description": "Не меняет email или другие устройства. Общий отказ через push_notifications=false в действующих настройках.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "owner_id": {
+                    "type": "integer"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "owner_id",
+                  "scope"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "subscribed": {
+                      "type": "boolean"
+                    },
+                    "scope": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64
+                    }
+                  },
+                  "required": [
+                    "subscribed",
+                    "scope"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Не сессионный доступ"
+          },
+          "404": {
+            "description": "Канал отключён или адресат недоступен"
+          },
+          "409": {
+            "description": "Сессия или аккаунт изменились"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/push/resolve": {
+      "post": {
+        "operationId": "resolveCustomerPushOrder",
+        "summary": "Проверить переход из Web Push к заказу",
+        "tags": [
+          "Customer notifications"
+        ],
+        "description": "Необязательный канал не заменяет кабинет. Непрозрачный action не является правом доступа; проверяются текущий пользователь, поколение подписки и владелец заказа.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "maxLength": 2048
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "web_path": {
+                      "type": "string",
+                      "example": "/orders/123"
+                    }
+                  },
+                  "required": [
+                    "web_path"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Не сессионный доступ"
+          },
+          "404": {
+            "description": "Канал отключён или адресат недоступен"
+          },
+          "409": {
+            "description": "Сессия или аккаунт изменились"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
           {
             "sessionCookie": []
           }

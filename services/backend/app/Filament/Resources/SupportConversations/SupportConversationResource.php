@@ -22,6 +22,7 @@ final class SupportConversationResource extends Resource
     protected static ?string $pluralModelLabel = 'Обращения покупателей';
     protected static ?string $modelLabel = 'Обращение';
     protected static string|\UnitEnum|null $navigationGroup = 'Заказы';
+    protected static string|\BackedEnum|null $navigationIcon = \Filament\Support\Icons\Heroicon::OutlinedChatBubbleLeftRight;
     public static function canCreate(): bool { return false; }
     public static function canDelete(Model $record): bool { return false; }
     public static function canDeleteAny(): bool { return false; }

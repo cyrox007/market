@@ -152,6 +152,12 @@ class OrderController extends Controller
         ], 409)->header('Cache-Control', 'no-store, private');
     }
 
+    private function pickupChanged(): JsonResponse
+    {
+        return response()->json(['message' => 'Условия самовывоза изменились. Обновите срок и подтвердите заказ.',
+            'code' => 'pickup_changed'], 409)->header('Cache-Control', 'no-store, private');
+    }
+
     /** The direct quote contains Eloquent SKU instances from before the lock.
      * Re-read those rows (and their parents) instead of repricing stale models. */
     private function lockedDirectItems(iterable $items): \Illuminate\Support\Collection
@@ -308,6 +314,7 @@ class OrderController extends Controller
                 'expected_subtotal' => 'nullable|numeric|min:0',
                 'expected_pricing_signature' => ['nullable', 'string', 'regex:/^[a-f0-9]{64}$/D'],
                 'expected_fulfillment_cost' => 'nullable|numeric|min:0',
+                'expected_pickup_signature' => ['nullable', 'prohibited_unless:delivery_type,pickup', 'string', 'regex:/^[a-f0-9]{64}$/D'],
                 'contact_phone' => ['required', new PhoneNumberRule],
                 'contact_email' => 'required|email|max:255',
                 'marketing_opt_in' => 'sometimes|boolean',
@@ -418,6 +425,12 @@ class OrderController extends Controller
                     app(\App\Services\Shipping\WarehouseDeliveryQuote::class)->cartLines($cartItems),
                     $pickupPoint,
                 )];
+                // New clients bind the displayed date to the exact selected
+                // point. Old clients still receive a fresh server snapshot.
+                if (isset($validated['expected_pickup_signature'])
+                    && ! hash_equals($warehouseQuote['selected']['pickup_signature'], $validated['expected_pickup_signature'])) {
+                    return $this->pickupChanged();
+                }
             }
             if ($bundleComposition === null) {
                 foreach ($cartItems as $line) {
@@ -639,6 +652,10 @@ class OrderController extends Controller
                     // Existing reservation re-checks locked warehouse and profile fingerprints.
                     // A concurrently edited tariff invalidates the displayed quote; don't expose
                     // the obsolete fee. Stock/invalid-selection errors retain their own contract.
+                    if (! empty($error->errors()['pickup_ready'])) {
+                        DB::rollBack();
+                        return $this->pickupChanged();
+                    }
                     $staleConditions = array_intersect($error->errors()['delivery'] ?? [], [
                         'Условия доставки изменились. Пересчитайте заказ.',
                         'Параметры склада изменились. Пересчитайте заказ.',

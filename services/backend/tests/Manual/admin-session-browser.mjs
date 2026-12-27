@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { checkPrivatePriceClipboard } from './private-price-copy-browser.mjs';
+import { mkdirSync } from 'node:fs';
+import { checkPrivatePriceClipboard, checkPrivatePriceComposition } from './private-price-copy-browser.mjs';
+import { checkWeeklySchedule } from './weekly-schedule-browser.mjs';
 
 const origin = 'http://127.0.0.1:19845';
 if (process.env.ADMIN_SESSION_BROWSER_SMOKE !== '1') throw new Error('Требуется изолированный стенд.');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
 const helper = 'tests/Manual/AdminSessionBrowserFixture.php';
 const fixture = mode => JSON.parse(execFileSync('php', [helper, mode], { encoding: 'utf8' }));
-const { edit, private_price_edit } = fixture('seed');
+const { edit, private_price_edit, warehouse_edit, store_edit } = fixture('seed');
 assert.equal(new URL(edit).origin, origin);
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 let holder;
@@ -86,6 +88,29 @@ try {
   assert.deepEqual(await session(), initialSession);
   console.log('PASS: Filament Chromium — 503, черновик и сессия/CSRF не изменились, автоповтора нет, ручное сохранение прошло.');
   await checkPrivatePriceClipboard(page, origin, private_price_edit, () => fixture('private-link-snapshot'));
+  await checkPrivatePriceComposition(page, origin, private_price_edit, () => fixture('private-link-state'));
+  // The real sidebar must use SVG icons rather than the grouped fallback dot.
+  const visibleSidebar = page.locator('aside.fi-main-sidebar');
+  for (const label of ['Обращения покупателей','Заявки на отмену','Возвраты после отмены','Цены по закрытым ссылкам']) {
+    const item = visibleSidebar.locator('.fi-sidebar-item').filter({has:page.getByText(label,{exact:true})});
+    await item.scrollIntoViewIfNeeded();
+    assert.equal(await item.locator('svg.fi-sidebar-item-icon').count(),1,label);
+    assert.equal(await item.locator('svg.fi-sidebar-item-icon').isVisible(),true,label);
+    assert.equal(await item.locator('.fi-sidebar-item-grouped-border').count(),0,label);
+  }
+  const ordersGroup = visibleSidebar.locator('.fi-sidebar-group').filter({
+    has: page.getByText('Возвраты после отмены',{exact:true}),
+  });
+  await ordersGroup.scrollIntoViewIfNeeded();
+  mkdirSync('/tmp/staff-notifications-browser',{recursive:true});
+  await ordersGroup.screenshot({path:'/tmp/staff-notifications-browser/order-navigation-icons.png',animations:'disabled'});
+  const salesGroup = visibleSidebar.locator('.fi-sidebar-group').filter({
+    has: page.getByText('Цены по закрытым ссылкам',{exact:true}),
+  });
+  await salesGroup.scrollIntoViewIfNeeded();
+  await salesGroup.screenshot({path:'/tmp/staff-notifications-browser/sales-navigation-icons.png',animations:'disabled'});
+  console.log('PASS: real order and sales menu SVG icons, original sidebar groups, no placeholder dots.');
+  await checkWeeklySchedule(page, warehouse_edit, store_edit, fixture);
 } finally {
   if (holder) holder.stdin.end('release\n');
   await browser.close();

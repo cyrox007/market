@@ -24,11 +24,11 @@ final class Deliveries
         }
         $now = now();
         CustomerNotificationDelivery::query()->upsert([[
-            'event_id' => $event->id, 'channel' => 'mail',
+            'event_id' => $event->id, 'channel' => 'mail', 'recipient_key' => 'legacy',
             'contact_digest' => self::digest($order->contact_email),
             'state' => 'pending', 'available_at' => $now,
-        ]], ['event_id', 'channel'], ['event_id']);
-        $delivery = $event->deliveries()->where('channel', 'mail')->firstOrFail();
+        ]], ['event_id', 'channel', 'recipient_key'], ['event_id']);
+        $delivery = $event->deliveries()->where('channel', 'mail')->where('recipient_key', 'legacy')->firstOrFail();
         DB::afterCommit(fn () => $this->dispatch((int) $delivery->id));
         return $delivery;
     }
@@ -37,10 +37,21 @@ final class Deliveries
     {
         if (DB::transactionLevel() === 0) { throw new LogicException('Telegram delivery must be registered with its event.'); }
         CustomerNotificationDelivery::query()->upsert([[
-            'event_id'=>$event->id,'channel'=>'telegram','contact_digest'=>$digest,'state'=>'pending','available_at'=>now(),
-        ]],['event_id','channel'],['event_id']);
-        $delivery=$event->deliveries()->where('channel','telegram')->firstOrFail();
+            'event_id'=>$event->id,'channel'=>'telegram','recipient_key'=>'legacy','contact_digest'=>$digest,'state'=>'pending','available_at'=>now(),
+        ]],['event_id','channel','recipient_key'],['event_id']);
+        $delivery=$event->deliveries()->where('channel','telegram')->where('recipient_key','legacy')->firstOrFail();
         DB::afterCommit(fn () => $this->dispatch((int)$delivery->id));
+    }
+
+    public function registerPush(CustomerNotificationEvent $event, string $recipientKey): void
+    {
+        if (DB::transactionLevel() === 0) { throw new LogicException('Web Push must be registered with its event.'); }
+        CustomerNotificationDelivery::query()->upsert([[
+            'event_id' => $event->id, 'channel' => 'web_push', 'recipient_key' => $recipientKey,
+            'state' => 'pending', 'available_at' => now(),
+        ]], ['event_id', 'channel', 'recipient_key'], ['event_id']);
+        $delivery = $event->deliveries()->where('channel', 'web_push')->where('recipient_key', $recipientKey)->firstOrFail();
+        DB::afterCommit(fn () => $this->dispatch((int) $delivery->id));
     }
 
     private static function digest(?string $email): ?string
@@ -76,6 +87,7 @@ final class Deliveries
         }
         $token = $claim->lease_token;
         if ($claim->channel === 'telegram') { $this->processTelegram($claim, $token); return; }
+        if ($claim->channel === 'web_push') { $this->processPush($claim, $token); return; }
         if ($claim->channel !== 'mail') { $this->finish($id,$token,'skipped','not_applicable'); return; }
         try {
             $event = $claim->event()->with('order')->firstOrFail();
@@ -150,6 +162,39 @@ final class Deliveries
             $this->finish($claim->id,$token,'uncertain','transport_outcome_unknown');
         } catch (Throwable) {
             $this->finish($claim->id,$token,'uncertain','transport_outcome_unknown');
+        }
+    }
+
+    private function processPush(CustomerNotificationDelivery $claim, string $token): void
+    {
+        $channel = app(WebPush\PushChannel::class);
+        try {
+            $prepared = DB::transaction(function () use ($claim, $token, $channel): ?array {
+                $prepared = $channel->prepare($claim);
+                if (! $prepared) { $this->finish($claim->id, $token, 'skipped', 'not_applicable'); return null; }
+                $started = CustomerNotificationDelivery::query()->whereKey($claim->id)->where('state', 'processing')
+                    ->where('lease_token', $token)->where('lease_until', '>', now())->whereNull('attempt_started_at')->update(['attempt_started_at' => now()]);
+                return $started ? $prepared : null;
+            }, 3);
+        } catch (\Illuminate\Database\QueryException) {
+            $this->retry($claim, $token, 'prepare_database_error'); return;
+        } catch (Throwable) {
+            $this->finish($claim->id, $token, 'failed', 'prepare_error'); return;
+        }
+        if (! $prepared) { return; }
+        try {
+            $result = app(WebPush\PushTransport::class)->send($prepared);
+            if ($result === 'sent') { $this->finish($claim->id, $token, 'sent', null); return; }
+            if ($result === 'not_started') { $this->retry($claim, $token, 'transport_not_started'); return; }
+            if ($result === 'expired') {
+                $channel->revokeGeneration($prepared['generation']);
+                $this->finish($claim->id, $token, 'failed', 'push_subscription_expired'); return;
+            }
+            if ($result === 'rejected') { $this->finish($claim->id, $token, 'failed', 'push_rejected'); return; }
+            $this->finish($claim->id, $token, 'uncertain', 'transport_outcome_unknown');
+        } catch (Throwable) {
+            // No endpoint, provider response, token or key is written to diagnostics.
+            $this->finish($claim->id, $token, 'uncertain', 'transport_outcome_unknown');
         }
     }
 

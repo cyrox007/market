@@ -142,13 +142,168 @@ class FulfillmentFrontContractTest extends TestCase
     public function test_card_quote_does_not_change_cart_and_pickup_has_calendar_dates(): void
     {
         $sku = Product::factory()->create();
-        $this->warehouse($sku, ['pickup_enabled' => true]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-27 12:00:00', 'Europe/Moscow'));
+        $this->warehouse($sku, ['pickup_enabled' => true, 'pickup_timezone' => 'Europe/Moscow',
+            'pickup_opening_hours' => $this->pickupHours(false)]);
         $response = $this->postJson('/api/v1/shipping/quote', ['directory_external_id' => 'house', 'items' => [['product_id' => $sku->id, 'quantity' => 2]]])
             ->assertOk()->assertJsonPath('selected.delivery.day_type', 'calendar')->assertJsonPath('pickup.0.ready.days_min', 0)
             ->assertJsonPath('pickup.0.ready.label', 'Сегодня')->assertJsonPath('pickup.0.items.0.available_quantity', 5);
         $this->assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}$/', $response->json('selected.delivery.date_min'));
         $this->assertSame(0, \Vanilo\Cart\Facades\Cart::itemCount());
         $this->postJson('/api/v1/shipping/quote', ['directory_external_id' => 'city48', 'items' => [['product_id' => $sku->id, 'quantity' => 2]]])->assertOk()->assertJsonPath('estimate', true);
+    }
+
+    public function test_pickup_calendar_respects_configured_closed_weekend(): void
+    {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-27 12:00:00', 'Europe/Moscow'));
+        $sku = Product::factory()->create();
+        $site = \App\Models\Inventory\PhysicalSite::create(['name' => 'Synthetic site', 'address' => 'Synthetic address']);
+        $warehouse = $this->warehouse($sku, ['pickup_enabled' => true, 'physical_site_id' => $site->id]);
+        $hours = array_map(fn ($day) => ['day' => $day, 'is_closed' => $day >= 6,
+            'intervals' => $day >= 6 ? [] : [['opens' => '09:00', 'closes' => '18:00']]], range(1, 7));
+        $warehouse->update(['pickup_opening_hours'=>$hours, 'pickup_timezone'=>'Europe/Moscow']);
+        $store = \App\Models\Page\Store::create(['name'=>'Synthetic pickup store', 'slug'=>'synthetic-pickup-store',
+            'phone'=>'123', 'address'=>'Synthetic address', 'city'=>'Synthetic city', 'physical_site_id'=>$site->id,
+            'warehouse_id'=>$warehouse->id, 'is_active'=>true, 'pickup_enabled'=>true, 'timezone'=>'Europe/Moscow', 'opening_hours'=>$hours]);
+        $response = $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id'=>'house',
+            'items'=>[['product_id'=>$sku->id, 'quantity'=>1]]])->assertOk()
+            ->assertJsonPath('pickup.0.store_id', $store->id);
+        $response->assertJsonPath('pickup.0.ready.date_min', '2026-12-28')->assertJsonPath('pickup.0.ready.label', 'Завтра');
+        $this->assertSame(0, \Vanilo\Cart\Facades\Cart::itemCount());
+    }
+
+    private function pickupHours(bool $closeWeekend): array
+    {
+        return array_map(fn ($day) => ['day'=>$day, 'is_closed'=>$closeWeekend && $day >= 6,
+            'intervals'=>$closeWeekend && $day >= 6 ? [] : [['opens'=>'09:00', 'closes'=>'18:00']]], range(1,7));
+    }
+
+    public function test_direct_pickup_uses_schedule_not_city_name_and_unknown_is_not_a_promise(): void
+    {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-27 12:00:00', 'Europe/Moscow'));
+        $sku = Product::factory()->create();
+        $warehouse = $this->warehouse($sku, ['name'=>'Липецк (synthetic)', 'pickup_enabled'=>true,
+            'pickup_timezone'=>'Europe/Moscow', 'pickup_opening_hours'=>$this->pickupHours(true)]);
+        $data = ['directory_external_id'=>'house', 'items'=>[['product_id'=>$sku->id, 'quantity'=>1]]];
+        $this->postJson('/api/v1/shipping/quote', $data)->assertOk()
+            ->assertJsonPath('pickup.0.ready.date_min','2026-12-28')->assertJsonPath('selected.delivery.days_min',1);
+        $warehouse->update(['name'=>'Воронеж (synthetic)', 'pickup_opening_hours'=>$this->pickupHours(false)]);
+        $this->postJson('/api/v1/shipping/pickup-options', $data)->assertOk()->assertJsonPath('pickup.0.ready.label','Сегодня');
+        $warehouse->update(['pickup_opening_hours'=>null, 'pickup_timezone'=>null]);
+        $this->postJson('/api/v1/shipping/pickup-options', $data)->assertOk()->assertJsonCount(1,'pickup')
+            ->assertJsonPath('pickup.0.ready.date_min',null)->assertJsonPath('pickup.0.ready.requires_confirmation',true)
+            ->assertJsonPath('pickup.0.ready.label','Срок уточняется');
+        $this->assertSame(0, \Vanilo\Cart\Facades\Cart::itemCount());
+    }
+
+    public function test_pickup_changed_rejects_stale_quote_and_preserves_confirmed_order_snapshot(): void
+    {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-25 17:59:00', 'Europe/Moscow'));
+        $sku = Product::factory()->create(['stock'=>5, 'price'=>1000]);
+        $warehouse = $this->warehouse($sku,['pickup_enabled'=>true,'pickup_timezone'=>'Europe/Moscow','pickup_opening_hours'=>$this->pickupHours(true)]);
+        \App\Models\Payment\PaymentMethod::create(['code'=>'card','name'=>'Карта','is_active'=>true,'is_enabled'=>true,'gateway'=>'manual']);
+        $data = ['directory_external_id'=>'house','items'=>[['product_id'=>$sku->id,'quantity'=>1]]];
+        $first = $this->postJson('/api/v1/shipping/pickup-options',$data)->assertOk()->assertJsonPath('pickup.0.ready.label','Сегодня');
+        $payload=['items'=>$data['items'],'accept_offer'=>true,'accept_personal_data'=>true,'contact_name'=>'Synthetic',
+            'contact_phone'=>'+79991234567','contact_email'=>'synthetic-pickup@example.test','payment_method'=>'card','delivery_type'=>'pickup',
+            'pickup_directory_external_id'=>'house','warehouse_id'=>$warehouse->id,'expected_pickup_signature'=>$first->json('pickup.0.pickup_signature')];
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-25 18:00:00','Europe/Moscow'));
+        $this->postJson('/api/v1/orders',$payload)->assertConflict()->assertJsonPath('code','pickup_changed');
+        $this->assertDatabaseCount('orders',0);
+        $this->assertEquals(0,$warehouse->productStocks()->first()->reserved_quantity);
+        $fresh=$this->postJson('/api/v1/shipping/pickup-options',$data)->assertOk()->assertJsonPath('pickup.0.ready.date_min','2026-12-28');
+        $payload['expected_pickup_signature']=$fresh->json('pickup.0.pickup_signature');
+        $order=$this->postJson('/api/v1/orders',$payload)->assertCreated()->json('order.id');
+        $record=\App\Models\Order\Order::findOrFail($order);
+        $this->assertSame('2026-12-28',$record->fulfillment_snapshot['ready']['date_min']);
+        $this->assertNull($record->delivery_date);
+        $this->assertEquals(1,$warehouse->productStocks()->first()->reserved_quantity);
+        $warehouse->update(['pickup_opening_hours'=>$this->pickupHours(false)]);
+        $this->assertSame('2026-12-28',$record->fresh()->fulfillment_snapshot['ready']['date_min']);
+    }
+
+    public function test_holiday_schedule_revision_requires_new_checkout_confirmation(): void
+    {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2027-01-01 10:00:00', 'Europe/Moscow'));
+        $sku = Product::factory()->create(['stock' => 5, 'price' => 1000]);
+        $warehouse = $this->warehouse($sku, ['pickup_enabled' => true, 'pickup_timezone' => 'Europe/Moscow', 'pickup_opening_hours' => $this->pickupHours(true)]);
+        \App\Models\Payment\PaymentMethod::create(['code'=>'card','name'=>'Карта','is_active'=>true,'is_enabled'=>true,'gateway'=>'manual']);
+        $data = ['directory_external_id'=>'house','items'=>[['product_id'=>$sku->id,'quantity'=>1]]];
+        $first = $this->postJson('/api/v1/shipping/pickup-options', $data)->assertOk()->assertJsonPath('pickup.0.ready.date_min', '2027-01-01');
+        $payload = ['items'=>$data['items'],'accept_offer'=>true,'accept_personal_data'=>true,'contact_name'=>'Synthetic',
+            'contact_phone'=>'+79991234567','contact_email'=>'synthetic-holiday@example.test','payment_method'=>'card','delivery_type'=>'pickup',
+            'pickup_directory_external_id'=>'house','warehouse_id'=>$warehouse->id,'expected_pickup_signature'=>$first->json('pickup.0.pickup_signature')];
+        $warehouse->update(['pickup_opening_exceptions' => [['date'=>'2027-01-01','is_closed'=>true,'intervals'=>[]]]]);
+        $this->postJson('/api/v1/orders', $payload)->assertConflict()->assertJsonPath('code', 'pickup_changed');
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertEquals(0, $warehouse->productStocks()->first()->reserved_quantity);
+        $fresh = $this->postJson('/api/v1/shipping/pickup-options', $data)->assertOk()->assertJsonPath('pickup.0.ready.date_min', '2027-01-04');
+        $this->postJson('/api/v1/shipping/quote', $data)->assertOk()->assertJsonPath('pickup.0.ready.date_min', '2027-01-04');
+        $payload['expected_pickup_signature'] = $fresh->json('pickup.0.pickup_signature');
+        $id = $this->postJson('/api/v1/orders', $payload)->assertCreated()->json('order.id');
+        $this->assertSame('2027-01-04', \App\Models\Order\Order::findOrFail($id)->fulfillment_snapshot['ready']['date_min']);
+        $warehouse->update(['pickup_opening_exceptions' => []]);
+        $this->assertSame('2027-01-04', \App\Models\Order\Order::findOrFail($id)->fulfillment_snapshot['ready']['date_min']);
+    }
+
+    public function test_pickup_quote_returns_effective_hours_and_rejects_same_date_schedule_change(): void
+    {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2027-01-02 09:00:00', 'Europe/Moscow'));
+        $sku = Product::factory()->create(['stock' => 5, 'price' => 1000]);
+        $site = \App\Models\Inventory\PhysicalSite::create(['name' => 'Synthetic site', 'address' => 'Synthetic address']);
+        $warehouse = $this->warehouse($sku, ['pickup_enabled'=>true, 'physical_site_id'=>$site->id,
+            'pickup_timezone'=>'Europe/Moscow','pickup_opening_hours'=>$this->pickupHours(false),
+            'pickup_opening_exceptions'=>[['date'=>'2027-01-02','is_closed'=>false,'intervals'=>[['opens'=>'10:00','closes'=>'12:00'],['opens'=>'13:00','closes'=>'15:00']]]]]);
+        $store = \App\Models\Page\Store::create(['name'=>'Synthetic pickup store','slug'=>'holiday-pickup-store',
+            'phone'=>'123','address'=>'Synthetic address','city'=>'Synthetic city','physical_site_id'=>$site->id,
+            'warehouse_id'=>$warehouse->id,'is_active'=>true,'pickup_enabled'=>true,'timezone'=>'Europe/Moscow',
+            'hours'=>'09:00–18:00','opening_hours'=>$this->pickupHours(false),
+            'opening_exceptions'=>[['date'=>'2027-01-02','is_closed'=>false,'intervals'=>[['opens'=>'11:00','closes'=>'14:00']]]]]);
+        \App\Models\Payment\PaymentMethod::create(['code'=>'card','name'=>'Карта','is_active'=>true,'is_enabled'=>true,'gateway'=>'manual']);
+        $data=['directory_external_id'=>'house','items'=>[['product_id'=>$sku->id,'quantity'=>1]]];
+        $intervals=[['opens'=>'11:00','closes'=>'12:00'],['opens'=>'13:00','closes'=>'14:00']];
+        $first=$this->postJson('/api/v1/shipping/pickup-options',$data)->assertOk()->assertJsonPath('pickup.0.ready.date_min','2027-01-02')
+            ->assertJsonPath('pickup.0.ready.pickup_intervals',$intervals)->assertJsonPath('pickup.0.ready.pickup_schedule_kind','shortened')
+            ->assertJsonPath('pickup.0.hours','11:00–12:00, 13:00–14:00');
+        $this->postJson('/api/v1/shipping/quote',$data)->assertOk()->assertJsonPath('pickup.0.ready.pickup_intervals',$intervals);
+        $payload=['items'=>$data['items'],'accept_offer'=>true,'accept_personal_data'=>true,'contact_name'=>'Synthetic',
+            'contact_phone'=>'+79991234567','contact_email'=>'synthetic-hours@example.test','payment_method'=>'card','delivery_type'=>'pickup',
+            'pickup_directory_external_id'=>'house','warehouse_id'=>$warehouse->id,'store_id'=>$store->id,'expected_pickup_signature'=>$first->json('pickup.0.pickup_signature')];
+        $store->update(['opening_exceptions'=>[['date'=>'2027-01-02','is_closed'=>false,'intervals'=>[['opens'=>'11:30','closes'=>'14:00']]]]]);
+        $this->postJson('/api/v1/orders',$payload)->assertConflict()->assertJsonPath('code','pickup_changed');
+        $this->assertDatabaseCount('orders',0);
+        $this->assertEquals(0,$warehouse->productStocks()->first()->reserved_quantity);
+        $updated=[['opens'=>'11:30','closes'=>'12:00'],['opens'=>'13:00','closes'=>'14:00']];
+        $next=$this->postJson('/api/v1/shipping/pickup-options',$data)->assertOk()->assertJsonPath('pickup.0.ready.date_min','2027-01-02')
+            ->assertJsonPath('pickup.0.ready.pickup_intervals',$updated);
+        $payload['expected_pickup_signature']=$next->json('pickup.0.pickup_signature');
+        $id=$this->postJson('/api/v1/orders',$payload)->assertCreated()->json('order.id');
+        $store->update(['opening_exceptions'=>[]]);
+        $snapshot=\App\Models\Order\Order::findOrFail($id)->fulfillment_snapshot;
+        $this->assertSame($updated,$snapshot['ready']['pickup_intervals']);
+        $store->update(['opening_hours'=>null]);
+        $this->postJson('/api/v1/shipping/pickup-options',$data)->assertOk()->assertJsonPath('pickup.0.ready.requires_confirmation',true)
+            ->assertJsonPath('pickup.0.ready.pickup_intervals',null)->assertJsonPath('pickup.0.hours',null);
+    }
+
+    public function test_pickup_date_rechecked_inside_order_transaction_before_reserving(): void
+    {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-25 17:59:00', 'Europe/Moscow'));
+        $sku=Product::factory()->create(['stock'=>5]);
+        $warehouse=$this->warehouse($sku,['pickup_enabled'=>true,'pickup_timezone'=>'Europe/Moscow','pickup_opening_hours'=>$this->pickupHours(true)]);
+        \App\Models\Payment\PaymentMethod::create(['code'=>'card','name'=>'Карта','is_active'=>true,'is_enabled'=>true,'gateway'=>'manual']);
+        $data=['directory_external_id'=>'house','items'=>[['product_id'=>$sku->id,'quantity'=>1]]];
+        $quote=$this->postJson('/api/v1/shipping/pickup-options',$data)->assertOk();
+        // Advance the clock after the order controller creates its quote,
+        // before reserve acquires the locked point and commits any stock.
+        \Illuminate\Support\Facades\Event::listen('eloquent.creating: '.\App\Models\Order\Order::class,
+            fn () => $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-25 18:00:00','Europe/Moscow')));
+        $this->postJson('/api/v1/orders',['items'=>$data['items'],'accept_offer'=>true,'accept_personal_data'=>true,'contact_name'=>'Synthetic',
+            'contact_phone'=>'+79991234567','contact_email'=>'synthetic-clock@example.test','payment_method'=>'card','delivery_type'=>'pickup',
+            'pickup_directory_external_id'=>'house','warehouse_id'=>$warehouse->id,'expected_pickup_signature'=>$quote->json('pickup.0.pickup_signature')])
+            ->assertConflict()->assertJsonPath('code','pickup_changed');
+        $this->assertDatabaseCount('orders',0);
+        $this->assertEquals(0,$warehouse->productStocks()->first()->reserved_quantity);
     }
 
     public function test_fixed_services_are_server_priced_and_client_prices_rejected(): void
