@@ -104,6 +104,7 @@ class StoreForm
                             ->helperText('Самовывоз доступен только при связанном действующем физическом складе с достаточным остатком.'),
                         TextInput::make('timezone')->label('Часовой пояс')->default('Europe/Moscow')->required()->rules(['timezone']),
                         \App\Filament\Forms\PickupOpeningHoursFields::schedule('opening_hours', 'График по дням недели'),
+                        \App\Filament\Forms\PickupOpeningHoursFields::exceptions('opening_exceptions'),
                         Section::make('Оформление карты')->collapsed()->columnSpanFull()->schema([
                         Textarea::make('yandex_map')
                             ->label(__('filament/admin_sv/store_resource.yandex_map'))

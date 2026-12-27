@@ -39,8 +39,60 @@ class PickupReadyDateTest extends TestCase
             $this->assertSame($expected,$result['date_min']);
             $this->assertSame($days,$result['days_min']);
         }
-        // Public holiday exceptions are not available in the existing model:
-        // the configured Friday still applies; no invented closure.
+        // An unconfigured holiday retains its ordinary Friday schedule; no invented closure.
+    }
+
+    public function test_specific_holiday_and_special_opening_override_weekly_hours(): void
+    {
+        $service = app(PickupReadyDate::class);
+        $warehouse = $this->warehouse($this->hours());
+        $warehouse->forceFill(['pickup_opening_exceptions' => [
+            ['date' => '2027-01-01', 'is_closed' => true, 'intervals' => []],
+            ['date' => '2027-01-02', 'is_closed' => false, 'intervals' => [['opens' => '10:00', 'closes' => '14:00']]],
+        ]]);
+        $this->travelTo(CarbonImmutable::parse('2027-01-01 10:00:00', 'Europe/Moscow'));
+        $this->assertSame('2027-01-02', $service->forPoint($warehouse, null, false)['date_min']);
+        $this->travelTo(CarbonImmutable::parse('2027-01-02 14:00:00', 'Europe/Moscow'));
+        $this->assertSame('2027-01-04', $service->forPoint($warehouse, null, false)['date_min']);
+    }
+
+    public function test_exceptions_respect_intersection_and_unknown_following_days(): void
+    {
+        $service = app(PickupReadyDate::class);
+        $warehouse = $this->warehouse($this->hours());
+        $warehouse->pickup_opening_exceptions = [['date' => '2027-01-02', 'is_closed' => false,
+            'intervals' => [['opens' => '10:00', 'closes' => '14:00']]]];
+        $store = new Store(['opening_hours' => $this->hours(), 'timezone' => 'Europe/Moscow']);
+        $this->travelTo(CarbonImmutable::parse('2027-01-02 12:00:00', 'Europe/Moscow'));
+        $this->assertSame('2027-01-04', $service->forPoint($warehouse, $store, false)['date_min']);
+        $store->opening_exceptions = [['date' => '2027-01-02', 'is_closed' => false,
+            'intervals' => [['opens' => '11:00', 'closes' => '12:00'], ['opens' => '13:00', 'closes' => '14:00']]]];
+        $this->assertSame('Сегодня', $service->forPoint($warehouse, $store, false)['label']);
+        $warehouse->pickup_opening_hours = null;
+        $this->travelTo(CarbonImmutable::parse('2027-01-02 14:00:00', 'Europe/Moscow'));
+        $this->assertTrue($service->forPoint($warehouse, $store, false)['requires_confirmation']);
+    }
+
+    public function test_exception_validation_rejects_duplicate_dates_invalid_ranges_and_missing_timezone(): void
+    {
+        $closed = ['date' => '2027-01-01', 'is_closed' => true, 'intervals' => []];
+        foreach ([[$closed, $closed], [array_replace($closed, ['date' => '2027-02-29'])],
+            [array_replace($closed, ['intervals' => [['opens' => '09:00', 'closes' => '12:00']]])],
+            [array_replace($closed, ['is_closed' => false])],
+            [array_replace($closed, ['is_closed' => false, 'intervals' => [['opens' => '09:00', 'closes' => '12:00'], ['opens' => '11:00', 'closes' => '14:00']]])]
+        ] as $exceptions) {
+            $warehouse = $this->warehouse($this->hours());
+            $warehouse->name = 'Invalid synthetic';
+            $warehouse->pickup_opening_exceptions = $exceptions;
+            try {
+                $warehouse->save();
+                $this->fail('Invalid exception accepted');
+            } catch (ValidationException $e) {
+                $this->assertStringStartsWith('pickup_opening_exceptions', array_key_first($e->errors()));
+            }
+        }
+        $this->expectException(ValidationException::class);
+        Warehouse::create(['name' => 'No timezone', 'pickup_opening_exceptions' => [$closed]]);
     }
 
     public function test_store_and_warehouse_windows_intersect_and_keep_breaks(): void

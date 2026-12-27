@@ -222,6 +222,30 @@ class FulfillmentFrontContractTest extends TestCase
         $this->assertSame('2026-12-28',$record->fresh()->fulfillment_snapshot['ready']['date_min']);
     }
 
+    public function test_holiday_schedule_revision_requires_new_checkout_confirmation(): void
+    {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2027-01-01 10:00:00', 'Europe/Moscow'));
+        $sku = Product::factory()->create(['stock' => 5, 'price' => 1000]);
+        $warehouse = $this->warehouse($sku, ['pickup_enabled' => true, 'pickup_timezone' => 'Europe/Moscow', 'pickup_opening_hours' => $this->pickupHours(true)]);
+        \App\Models\Payment\PaymentMethod::create(['code'=>'card','name'=>'Карта','is_active'=>true,'is_enabled'=>true,'gateway'=>'manual']);
+        $data = ['directory_external_id'=>'house','items'=>[['product_id'=>$sku->id,'quantity'=>1]]];
+        $first = $this->postJson('/api/v1/shipping/pickup-options', $data)->assertOk()->assertJsonPath('pickup.0.ready.date_min', '2027-01-01');
+        $payload = ['items'=>$data['items'],'accept_offer'=>true,'accept_personal_data'=>true,'contact_name'=>'Synthetic',
+            'contact_phone'=>'+79991234567','contact_email'=>'synthetic-holiday@example.test','payment_method'=>'card','delivery_type'=>'pickup',
+            'pickup_directory_external_id'=>'house','warehouse_id'=>$warehouse->id,'expected_pickup_signature'=>$first->json('pickup.0.pickup_signature')];
+        $warehouse->update(['pickup_opening_exceptions' => [['date'=>'2027-01-01','is_closed'=>true,'intervals'=>[]]]]);
+        $this->postJson('/api/v1/orders', $payload)->assertConflict()->assertJsonPath('code', 'pickup_changed');
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertEquals(0, $warehouse->productStocks()->first()->reserved_quantity);
+        $fresh = $this->postJson('/api/v1/shipping/pickup-options', $data)->assertOk()->assertJsonPath('pickup.0.ready.date_min', '2027-01-04');
+        $this->postJson('/api/v1/shipping/quote', $data)->assertOk()->assertJsonPath('pickup.0.ready.date_min', '2027-01-04');
+        $payload['expected_pickup_signature'] = $fresh->json('pickup.0.pickup_signature');
+        $id = $this->postJson('/api/v1/orders', $payload)->assertCreated()->json('order.id');
+        $this->assertSame('2027-01-04', \App\Models\Order\Order::findOrFail($id)->fulfillment_snapshot['ready']['date_min']);
+        $warehouse->update(['pickup_opening_exceptions' => []]);
+        $this->assertSame('2027-01-04', \App\Models\Order\Order::findOrFail($id)->fulfillment_snapshot['ready']['date_min']);
+    }
+
     public function test_pickup_date_rechecked_inside_order_transaction_before_reserving(): void
     {
         $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-25 17:59:00', 'Europe/Moscow'));

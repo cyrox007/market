@@ -17,6 +17,8 @@ final class PickupReadyDate
         $zone = $warehouse->pickup_timezone;
         $warehouseHours = $warehouse->pickup_opening_hours;
         $storeHours = $store?->opening_hours;
+        $warehouseExceptions = $warehouse->pickup_opening_exceptions;
+        $storeExceptions = $store?->opening_exceptions;
         $timezone = $zone && in_array($zone, timezone_identifiers_list(), true) ? $zone : 'Europe/Moscow';
 
         if ($hasPreorders) {
@@ -26,14 +28,14 @@ final class PickupReadyDate
         // Linked stores issue stock from their physical warehouse. A known
         // collection window must satisfy both configured schedules; a missing
         // day/graph is unknown, not an implicitly open or closed day.
-        if (! $warehouseHours || ! $zone || ($store && (! $storeHours || $store->timezone !== $zone))) {
+        if (! $zone || ($store && $store->timezone !== $zone)) {
             return $this->uncertain($timezone);
         }
 
         try {
-            $this->openingHours->validate($warehouseHours, $zone);
+            $this->openingHours->validate($warehouseHours, $zone, $warehouseExceptions);
             if ($store) {
-                $this->openingHours->validate($storeHours, $zone);
+                $this->openingHours->validate($storeHours, $zone, $storeExceptions);
             }
         } catch (ValidationException) {
             return $this->uncertain($timezone);
@@ -42,12 +44,14 @@ final class PickupReadyDate
         $now = CarbonImmutable::now($zone);
         $warehouseDays = collect($warehouseHours)->keyBy('day');
         $storeDays = $store ? collect($storeHours)->keyBy('day') : null;
-        // Eight dates include the same weekday next week if today's last
-        // opening interval is already over. This is intentionally bounded.
-        for ($offset = 0; $offset <= 7; $offset++) {
+        $warehouseDates = collect($warehouseExceptions)->keyBy('date');
+        $storeDates = $store ? collect($storeExceptions)->keyBy('date') : null;
+        // Bounded 31-day horizon covers prolonged holiday closures. Beyond
+        // this horizon the estimate is unknown, never an invented workday.
+        for ($offset = 0; $offset <= 31; $offset++) {
             $date = $now->addDays($offset);
-            $warehouseDay = $warehouseDays->get($date->dayOfWeekIso);
-            $storeDay = $storeDays?->get($date->dayOfWeekIso);
+            $warehouseDay = $warehouseDates->get($date->toDateString()) ?? $warehouseDays->get($date->dayOfWeekIso);
+            $storeDay = $storeDates?->get($date->toDateString()) ?? $storeDays?->get($date->dayOfWeekIso);
             if (! $warehouseDay || ($store && ! $storeDay)) {
                 return $this->uncertain($timezone);
             }
@@ -107,6 +111,8 @@ final class PickupReadyDate
         return hash_hmac('sha256', 'pickup-ready:'.json_encode([
             'warehouse' => (int) $warehouse->id, 'store' => $store?->id,
             'warehouse_schedule' => $warehouse->pickup_opening_hours, 'warehouse_timezone' => $warehouse->pickup_timezone,
+            'warehouse_exceptions' => $warehouse->pickup_opening_exceptions,
+            'store_exceptions' => $store?->opening_exceptions,
             'store_schedule' => $store?->opening_hours, 'store_timezone' => $store?->timezone,
             'address' => $warehouse->physicalSite?->address ?? $warehouse->address, 'hours' => $store?->hours,
             'date_min' => $ready['date_min'], 'date_max' => $ready['date_max'], 'timezone' => $ready['timezone'],
