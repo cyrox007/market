@@ -77,7 +77,10 @@ class StoreWarehouseSetupFormTest extends TestCase
         Livewire::test(\App\Filament\Resources\Stores\Pages\EditStore::class,['record'=>$store->getRouteKey()])
             ->assertSee('Пн–Пт рабочие, Сб–Вс выходные')->assertFormSet(['opening_hours'=>null])
             ->fillForm(['name'=>'Unconfigured store edited'])->call('save')->assertHasNoFormErrors();
+        // Weekly unknown is preserved literally. The pre-existing native
+        // exception repeater represents an empty list as [] after save.
         $this->assertNull($store->fresh()->opening_hours);
+        $this->assertSame([], $store->fresh()->opening_exceptions);
         Http::assertNothingSent();
     }
 

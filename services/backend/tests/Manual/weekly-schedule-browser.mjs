@@ -165,11 +165,15 @@ export async function checkWeeklySchedule(page, warehouseUrl, storeUrl, fixture)
   await checkValue(3,'unknown');
   await checkValue(4,'working',[['10:00','16:00']]);
   await editor().screenshot({path:`${screenshots}/weekly-store-1440.png`,animations:'disabled'});
-  assert.equal(fixture('holiday-store-state'),null);
+  // Native Filament exception Repeater already serialized an empty list
+  // as [] on ordinary saves in base f77c7754. Weekly unknown stays null
+  // (strictly asserted above); capture the exact stored exception state.
+  const persistedEmptyExceptions = fixture('holiday-store-state');
+  assert.deepEqual(persistedEmptyExceptions,[]);
   const storeRange = await openRange('2026-12-31','2027-01-01');
   await storeRange.getByRole('button',{name:'Добавить закрытые дни'}).click();
   await page.getByText('Добавлено закрытых дней: 2',{exact:true}).waitFor();
-  assert.equal(fixture('holiday-store-state'),null);
+  assert.deepEqual(fixture('holiday-store-state'),persistedEmptyExceptions,'range click must not save the form');
   await save();
   assert.deepEqual(sortedDates(fixture('holiday-store-state')),[holidayClosed('2026-12-31'),holidayClosed('2027-01-01')]);
   await page.goto(storeUrl);
