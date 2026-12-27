@@ -138,6 +138,11 @@ if (config('catalog_import.config.svetofor_1c.legacy_minute_sync_schedule_enable
         ->withoutOverlapping(1);
 }
 
+// Independent stock-only bounded task. Does not consume the old integration-1c queue.
+if (config('catalog_import.config.svetofor_1c.stock_auto_enabled', false)) {
+    Schedule::command('inventory:refresh-1c-stocks-batch')->everyMinute()->withoutOverlapping(15)->runInBackground();
+}
+
 // Обработка очередей (default, integration-1c) — короткий запуск раз в минуту через cron + schedule:run
 // connection — позиционный аргумент queue:work (не --connection, см. artisan queue:work --help)
 Schedule::command('queue:work', array_merge(

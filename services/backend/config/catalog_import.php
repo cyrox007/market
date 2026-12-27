@@ -57,6 +57,11 @@ return [
             'stock_refresh_job_backoff' => (int) env('SVETOFOR_1C_STOCK_REFRESH_JOB_BACKOFF', 20),
             'stock_refresh_job_timeout' => (int) env('SVETOFOR_1C_STOCK_REFRESH_JOB_TIMEOUT', 60),
 
+            // Separate bounded first-party inventory reconciliation. Never consumes old queue jobs.
+            'stock_auto_enabled' => (bool) env('SVETOFOR_1C_STOCK_AUTO_ENABLED', false),
+            'stock_auto_batch_size' => (int) env('SVETOFOR_1C_STOCK_AUTO_BATCH_SIZE', 20),
+            'stock_auto_interval_minutes' => (int) env('SVETOFOR_1C_STOCK_AUTO_INTERVAL_MINUTES', 720),
+
             // Старый bulk/полный catalog sync оставляем только для legacy-сценариев.
             'stock_sync_path' => env('SVETOFOR_1C_STOCK_SYNC_PATH', '/api/v1/integration/1c/v2/cache/stocks'),
             'stock_sync_timeout' => (int) env('SVETOFOR_1C_STOCK_SYNC_TIMEOUT', 8),
