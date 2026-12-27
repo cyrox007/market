@@ -245,8 +245,11 @@ jobs:
           vendor/bin/phpunit tests/Feature/Services/ExtendedCustomerOrderFactsTest.php
           vendor/bin/phpunit tests/Feature/Services/LegacyRaiffeisenRefundEvidenceTest.php
           vendor/bin/phpunit tests/Feature/Api/CustomerOrderPresentationTest.php
+          vendor/bin/phpunit tests/Feature/Api/NativeAndroidPilotTest.php
           php artisan migrate:fresh --force
           set -o pipefail
+          php tests/Manual/NativeAndroidPilotMysqlRace.php | tee /tmp/android-pilot-mysql.log
+          grep -Fxq ANDROID_PILOT_MYSQL_RACE_PASS /tmp/android-pilot-mysql.log
           php tests/Manual/CustomerSupportMysqlRace.php | tee /tmp/customer-support-mysql.log
           grep -Fxq CUSTOMER_SUPPORT_MYSQL_RACE_PASS /tmp/customer-support-mysql.log
           php tests/Manual/ExtendedCustomerOrderFactsMysqlRace.php | tee /tmp/extended-customer-facts-mysql.log
