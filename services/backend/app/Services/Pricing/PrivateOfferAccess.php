@@ -34,7 +34,7 @@ class PrivateOfferAccess
         $scoped = request()->attributes->has('private_offer_line_hashes');
         $hashes = $scoped ? request()->attributes->get('private_offer_line_hashes') : array_values(request()->session()->get('private_offer_grants', []));
         if (! $hashes) { return collect(); }
-        $query = PrivatePriceLink::whereIn('token_hash', $hashes)->where('is_active', true);
+        $query = PrivatePriceLink::whereIn('token_hash', $hashes)->where('is_active', true)->where('is_prepared', false);
         if (! $scoped && !request()->is('api/v1/private-offers/current')) {
             $id = request()->header('X-Private-Price-Context');
             if (!is_string($id) || !ctype_digit($id)) { return collect(); }

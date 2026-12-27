@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { checkPrivatePriceClipboard } from './private-price-copy-browser.mjs';
+import { checkPrivatePriceClipboard, checkPrivatePriceComposition } from './private-price-copy-browser.mjs';
 
 const origin = 'http://127.0.0.1:19845';
 if (process.env.ADMIN_SESSION_BROWSER_SMOKE !== '1') throw new Error('Требуется изолированный стенд.');
@@ -86,6 +86,7 @@ try {
   assert.deepEqual(await session(), initialSession);
   console.log('PASS: Filament Chromium — 503, черновик и сессия/CSRF не изменились, автоповтора нет, ручное сохранение прошло.');
   await checkPrivatePriceClipboard(page, origin, private_price_edit, () => fixture('private-link-snapshot'));
+  await checkPrivatePriceComposition(page, origin, private_price_edit, () => fixture('private-link-state'));
 } finally {
   if (holder) holder.stdin.end('release\n');
   await browser.close();
