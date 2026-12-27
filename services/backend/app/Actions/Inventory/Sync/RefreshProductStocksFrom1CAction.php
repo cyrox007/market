@@ -7,6 +7,7 @@ namespace App\Actions\Inventory\Sync;
 use App\Models\Product\Product;
 use App\Services\Inventory\Integrations\OneCInventoryStockClient;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Cache;
 
 class RefreshProductStocksFrom1CAction
 {
@@ -101,6 +102,39 @@ class RefreshProductStocksFrom1CAction
     }
 
     /**
+     * One known local position, strict snapshot, no legacy catalog import or
+     * raw upstream failure logs. Return only a safe diagnostic category.
+     */
+    public function executeAutomatic(int $productId, string $externalId): string
+    {
+        $product = Product::find($productId);
+        if (! $product || trim((string) $product->external_id) !== $externalId
+            || Product::where('external_id', $product->external_id)->whereKeyNot($productId)->exists()) {
+            return 'identity_changed';
+        }
+        $lock = Cache::lock('onec-stock-product:'.$productId, 900);
+        if (! $lock->get()) {
+            return 'busy';
+        }
+        try {
+            $rows = $this->client->fetchProductStocks($externalId, strict: true);
+            $this->applySnapshot->execute($product, $rows, $externalId);
+            return 'success';
+        } catch (\UnexpectedValueException) {
+            return 'invalid_snapshot';
+        } catch (\Throwable $e) {
+            return match ($e->getMessage()) {
+                'identity_changed' => 'identity_changed',
+                'api_configuration' => 'api_configuration',
+                'unknown_warehouse' => 'unknown_warehouse',
+                default => 'failed',
+            };
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
      * @param array{
      *   targets:int,
      *   synced:int,
@@ -112,7 +146,13 @@ class RefreshProductStocksFrom1CAction
      */
     private function refreshOne(Product $product, string $externalId, array &$result): void
     {
+        $lock = Cache::lock('onec-stock-product:'.$product->id, 900);
+        $locked = false;
         try {
+            $locked = $lock->get();
+            if (! $locked) {
+                throw new \RuntimeException('Обновление остатков этой позиции уже выполняется.');
+            }
             $rows = $this->client->fetchProductStocks($externalId);
             $applied = $this->applySnapshot->execute($product, $rows);
 
@@ -134,6 +174,10 @@ class RefreshProductStocksFrom1CAction
                 'external_id' => $externalId,
                 'error' => $e->getMessage(),
             ]);
+        } finally {
+            if ($locked) {
+                $lock->release();
+            }
         }
     }
 

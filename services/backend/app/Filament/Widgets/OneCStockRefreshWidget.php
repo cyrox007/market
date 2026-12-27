@@ -38,6 +38,7 @@ class OneCStockRefreshWidget extends Widget
     public function getViewData(): array
     {
         return [
+            'autoRefresh' => app(\App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::class)->status(),
             'positionsWithExternalId' => Product::query()
                 ->whereNotNull('external_id')
                 ->where('external_id', '!=', '')

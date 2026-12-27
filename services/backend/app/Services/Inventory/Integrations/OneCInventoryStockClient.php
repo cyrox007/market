@@ -43,7 +43,7 @@ class OneCInventoryStockClient
     /**
      * @return list<array<string,mixed>>
      */
-    public function fetchProductStocks(string $externalId): array
+    public function fetchProductStocks(string $externalId, bool $strict = false): array
     {
         $externalId = trim($externalId);
 
@@ -57,18 +57,40 @@ class OneCInventoryStockClient
             $this->productStocksPathTemplate
         );
 
-        $response = Http::timeout($this->timeout)
-            ->withHeaders($this->requestHeaders())
-            ->get($this->baseUrl . '/' . ltrim($path, '/'));
+        $request = Http::timeout($strict ? min(12, $this->timeout) : $this->timeout)
+            ->withHeaders($this->requestHeaders());
+        if ($strict) {
+            if (parse_url($this->baseUrl, PHP_URL_SCHEME) !== 'https') {
+                throw new \RuntimeException('api_configuration');
+            }
+            $request->connectTimeout(min(5, $this->timeout))->withOptions([
+                'allow_redirects' => false,
+                'progress' => static function ($downloadTotal, $downloaded): void {
+                    if ($downloadTotal > 262144 || $downloaded > 262144) {
+                        throw new \UnexpectedValueException('invalid_snapshot');
+                    }
+                },
+            ]);
+        }
+        $response = $request->get($this->baseUrl . '/' . ltrim($path, '/'));
 
         if (! $response->successful()) {
+            if ($strict) {
+                throw new \RuntimeException('api_failure');
+            }
             throw new \RuntimeException(
                 "1C stock API failed for {$externalId}: {$response->status()} {$response->body()}"
             );
         }
 
+        if ($strict && strlen($response->body()) > 262144) {
+            throw new \UnexpectedValueException('invalid_snapshot');
+        }
         $payload = $response->json();
 
+        if ($strict) {
+            return $this->validatedRows($payload);
+        }
         if (! is_array($payload)) {
             throw new \RuntimeException(
                 "1C stock API returned invalid JSON for {$externalId}."
@@ -78,6 +100,43 @@ class OneCInventoryStockClient
         $rows = $this->unwrapRows($payload);
 
         return array_values(array_filter($rows, 'is_array'));
+    }
+
+    /** A complete, nonempty stock snapshot is required for automatic changes. */
+    private function validatedRows(mixed $payload): array
+    {
+        if (! is_array($payload)) {
+            throw new \UnexpectedValueException('invalid_snapshot');
+        }
+        // The documented v2 endpoint returns a bare complete list. A wrapper
+        // might be a partial/paginated response; automatic mode fails closed.
+        $rows = $payload;
+        if (! array_is_list($rows) || $rows === [] || count($rows) > 500) {
+            throw new \UnexpectedValueException('invalid_snapshot');
+        }
+        $seen = [];
+        $validated = [];
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                throw new \UnexpectedValueException('invalid_snapshot');
+            }
+            $id = $row['stockId'] ?? $row['stock_id'] ?? $row['warehouseId'] ?? $row['warehouse_id'] ?? null;
+            $quantity = $row['count'] ?? $row['quantity'] ?? $row['stock'] ?? null;
+            if (! is_string($id) || trim($id) === '' || mb_strlen(trim($id)) > 36
+                || ! is_numeric($quantity) || ! is_finite((float) $quantity) || (float) $quantity < 0
+                || round((float) $quantity) > 999999999) {
+                throw new \UnexpectedValueException('invalid_snapshot');
+            }
+            $canonical = mb_strtolower(trim($id));
+            if (isset($seen[$canonical])) {
+                throw new \UnexpectedValueException('invalid_snapshot');
+            }
+            $seen[$canonical] = true;
+            $name = $row['stockName'] ?? $row['stock_name'] ?? $row['warehouseName'] ?? $row['warehouse_name'] ?? $id;
+            $validated[] = ['stockId'=>trim($id),'count'=>$quantity,'stockName'=>is_string($name) ? mb_substr($name,0,255) : trim($id)];
+        }
+
+        return $validated;
     }
 
     /**
