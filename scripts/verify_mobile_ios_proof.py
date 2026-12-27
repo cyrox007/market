@@ -49,13 +49,40 @@ def unpack_version(value):
 
 
 def verify_macho(path, expected_type=MH_EXECUTE):
-    """Thin little-endian Mach-O, arm64, real iOS Simulator platform (not iPhoneOS or macOS)."""
+    """Thin arm64 executable, or a single-arm64 FAT wrapper for the embedded dylib."""
     with path.open("rb") as value:
+        file_size = path.stat().st_size
+        require(file_size >= 32, "truncated Mach-O")
+        start = value.read(8)
+        fat_magic, arch_count = struct.unpack(">II", start)
+        slice_offset, slice_size, subtype, container = 0, file_size, None, "thin"
+        if fat_magic in (0xCAFEBABE, 0xCAFEBABF):
+            # Apple cctools lipo -remove keeps a fat container even with one slice.
+            # See include/mach-o/fat.h; FAT headers are big-endian.
+            require(expected_type == MH_DYLIB and arch_count == 1, "unexpected or multi-slice fat binary")
+            if fat_magic == 0xCAFEBABE:
+                entry_size = 20
+                entry = value.read(entry_size)
+                require(len(entry) == entry_size, "truncated FAT arch record")
+                cpu, subtype, slice_offset, slice_size, alignment = struct.unpack(">iiIII", entry)
+                container = "fat32-single"
+            else:
+                entry_size = 32
+                entry = value.read(entry_size)
+                require(len(entry) == entry_size, "truncated FAT64 arch record")
+                cpu, subtype, slice_offset, slice_size, alignment, reserved = struct.unpack(">iiQQII", entry)
+                require(reserved == 0, "invalid FAT64 reserved field")
+                container = "fat64-single"
+            require(cpu == ARM64 and 0 <= alignment <= 63, "unexpected FAT architecture or alignment")
+            require(slice_offset >= 8 + entry_size and slice_offset % (1 << alignment) == 0
+                    and slice_size >= 32 and slice_offset + slice_size <= file_size, "invalid FAT slice bounds")
+        value.seek(slice_offset)
         header = value.read(32)
         require(len(header) == 32, "truncated Mach-O header")
-        magic, cpu, _, kind, count, size, _, _ = struct.unpack("<IiiIIIII", header)
+        magic, cpu, inner_subtype, kind, count, size, _, _ = struct.unpack("<IiiIIIII", header)
         require(magic == 0xFEEDFACF and cpu == ARM64 and kind == expected_type, "wrong native Mach-O architecture or type")
-        require(0 < count <= 4096 and 0 < size <= min(path.stat().st_size - 32, 4_000_000), "invalid load command region")
+        require(subtype is None or subtype == inner_subtype, "FAT slice subtype mismatch")
+        require(0 < count <= 4096 and 0 < size <= min(slice_size - 32, 4_000_000), "invalid load command region")
         commands = value.read(size)
         platforms = []
         text_segment = False
@@ -75,7 +102,7 @@ def verify_macho(path, expected_type=MH_EXECUTE):
                 _, _, segment, _, _, fileoff, filesize, _, _, sections, _ = struct.unpack_from("<II16sQQQQIIII", commands, offset)
                 require(length == 72 + sections * 80, "invalid segment section count")
                 if segment.rstrip(b"\0") == b"__TEXT":
-                    text_segment = 0 < filesize <= path.stat().st_size and fileoff + filesize <= path.stat().st_size
+                    text_segment = 0 < filesize <= slice_size and fileoff + filesize <= slice_size
             elif command == LC_MAIN:
                 require(length == 24 and entrypoint is None, "invalid native entrypoint")
                 _, _, entrypoint, _ = struct.unpack_from("<IIQQ", commands, offset)
@@ -83,13 +110,14 @@ def verify_macho(path, expected_type=MH_EXECUTE):
         require(offset == len(commands) and len(platforms) == 1, "missing or ambiguous build platform")
         require(text_segment, "missing native text segment")
         if expected_type == MH_EXECUTE:
-            require(entrypoint is not None and 0 < entrypoint < path.stat().st_size, "missing native entrypoint")
+            require(entrypoint is not None and 0 < entrypoint < slice_size, "missing native entrypoint")
         platform, minos, sdk = platforms[0]
         require(platform == IOS_SIMULATOR, "not an iOS Simulator binary")
         require(minos > 0 and sdk >= minos, "invalid native SDK or minimum OS")
         if expected_type == MH_EXECUTE:
             require(version_number(unpack_version(minos)) >= version_number(MIN_IOS), "unexpected minimum iOS")
-        return {"arch": "arm64", "platform": "iOS Simulator", "minos": unpack_version(minos), "sdk": unpack_version(sdk), **digest(path)}
+        return {"arch": "arm64", "platform": "iOS Simulator", "minos": unpack_version(minos), "sdk": unpack_version(sdk),
+                "container": container, "slice_offset": slice_offset, "slice_bytes": slice_size, **digest(path)}
 
 
 def verify_hbc(path):

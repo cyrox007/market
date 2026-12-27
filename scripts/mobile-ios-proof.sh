@@ -56,8 +56,17 @@ printf '%s\n' "$linked"
 grep -Fq '@rpath/hermesvm.framework/hermesvm' <<< "$linked"
 # Diagnostic evidence from the real compiled binary, not a reconstruction.
 xcrun vtool -show-build "$app/MarketPrototype"
-test -s "$app/Frameworks/hermesvm.framework/hermesvm"
-xcrun vtool -show-build "$app/Frameworks/hermesvm.framework/hermesvm"
+framework="$app/Frameworks/hermesvm.framework/hermesvm"
+test -s "$framework"
+# Apple lipo -remove can preserve a single-slice FAT wrapper after stripping.
+# Print independent tool/header diagnostics and require exactly arm64 on the real file.
+file "$framework"
+od -An -tx1 -N40 "$framework"
+xcrun otool -hv "$framework"
+archs="$(xcrun lipo -archs "$framework")"
+printf 'Embedded Hermes framework architectures: %s\n' "$archs"
+[[ "$archs" == arm64 ]]
+xcrun vtool -show-build "$framework"
 grep -E '^[[:space:]]*(PRODUCT_BUNDLE_IDENTIFIER|IPHONEOS_DEPLOYMENT_TARGET)[[:space:]]*=' ios/MarketPrototype.xcodeproj/project.pbxproj
 archive="$PWD/dist/native-ios-proof/market-native-synthetic-ios-simulator-arm64.zip"
 test ! -e "$archive"

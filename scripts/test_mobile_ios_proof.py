@@ -20,6 +20,16 @@ def macho(cpu=ARM64, platform=IOS_SIMULATOR, kind=MH_EXECUTE, entry=True):
     return (header + commands).ljust(size, b"\0")
 
 
+def fat_macho(inner, *, magic=0xCAFEBABE, count=1, cpu=ARM64, offset=4096, alignment=12, declared_size=None, subtype=0, reserved=0):
+    size = len(inner) if declared_size is None else declared_size
+    head = struct.pack(">II", magic, count)
+    if magic == 0xCAFEBABE:
+        record = struct.pack(">iiIII", cpu, subtype, offset, size, alignment)
+    else:
+        record = struct.pack(">iiQQII", cpu, subtype, offset, size, alignment, reserved)
+    return (head + record).ljust(offset, b"\0") + inner
+
+
 class IosProofVerifierTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -91,6 +101,43 @@ class IosProofVerifierTest(unittest.TestCase):
                 self.exe.write_bytes(macho(cpu=cpu, platform=platform))
                 with self.assertRaises(ValueError):
                     verify_macho(self.exe)
+
+    def test_single_arm64_fat32_and_fat64_dylib_and_full_archive(self):
+        for magic, container in [(0xCAFEBABE, "fat32-single"), (0xCAFEBABF, "fat64-single")]:
+            with self.subTest(container=container):
+                self.framework.write_bytes(fat_macho(macho(kind=MH_DYLIB, entry=False), magic=magic))
+                result = verify_macho(self.framework, MH_DYLIB)
+                self.assertEqual(result["container"], container)
+                self.assertEqual(result["slice_offset"], 4096)
+                self.assertEqual(result["slice_bytes"], 1024)
+                report = verify_app(self.app, self.pods)
+                self.pack()
+                self.assertGreater(verify_archive(self.archive, self.app, report)["bytes"], 0)
+
+    def test_invalid_fat_wrapper_and_inner_slice_are_rejected(self):
+        inner = macho(kind=MH_DYLIB, entry=False)
+        cases = [
+            fat_macho(inner, count=2),
+            fat_macho(inner, count=0),
+            fat_macho(inner, cpu=0x01000007),
+            fat_macho(inner, offset=26, alignment=0),
+            fat_macho(inner, offset=4095),
+            fat_macho(inner, declared_size=1025),
+            fat_macho(inner, declared_size=32),
+            fat_macho(inner, subtype=1),
+            fat_macho(inner, magic=0xCAFEBABF, reserved=1),
+            fat_macho(macho(cpu=0x01000007, kind=MH_DYLIB, entry=False)),
+            fat_macho(macho(platform=2, kind=MH_DYLIB, entry=False)),
+            fat_macho(macho()),
+            fat_macho(inner)[:24],
+        ]
+        for data in cases:
+            self.framework.write_bytes(data)
+            with self.assertRaises(ValueError):
+                verify_macho(self.framework, MH_DYLIB)
+        self.exe.write_bytes(fat_macho(macho()))
+        with self.assertRaises(ValueError):
+            verify_macho(self.exe)
 
     def test_missing_native_entrypoint_and_invalid_structure_not_accepted(self):
         for data in [macho(entry=False), macho()[:40], b"not a compiled binary"]:
