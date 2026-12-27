@@ -22,6 +22,82 @@ class PickupReadyDateTest extends TestCase
         return new Warehouse(['pickup_opening_hours'=>$hours,'pickup_timezone'=>$tz]);
     }
 
+    public function test_linked_store_inherits_only_absent_weekly_schedule_and_keeps_exceptions(): void
+    {
+        $service = app(PickupReadyDate::class);
+        $warehouse = $this->warehouse($this->hours());
+        $warehouse->forceFill(['id'=>1, 'source_type'=>'physical', 'stock_mode'=>'quantity',
+            'is_active'=>true, 'physical_site_id'=>2, 'address'=>'Synthetic site']);
+        $store = new Store(['warehouse_id'=>1, 'physical_site_id'=>2, 'timezone'=>'Europe/Moscow',
+            'is_active'=>true, 'pickup_enabled'=>true]);
+        $this->travelTo(CarbonImmutable::parse('2027-01-01 08:00:00', 'Europe/Moscow'));
+        foreach ([null, []] as $empty) {
+            $store->opening_hours = $empty;
+            $ready = $service->forPoint($warehouse, $store, false);
+            $this->assertSame('2027-01-01', $ready['date_min']);
+            $this->assertSame('09:00–18:00', $service->hours($ready));
+            $this->assertSame($empty, $store->opening_hours);
+        }
+        $store->opening_exceptions = [['date'=>'2027-01-01','is_closed'=>false,
+            'intervals'=>[['opens'=>'10:00','closes'=>'12:00'],['opens'=>'14:00','closes'=>'16:00']]]];
+        $ready = $service->forPoint($warehouse, $store, false);
+        $this->assertSame('shortened', $ready['pickup_schedule_kind']);
+        $this->assertSame('10:00–12:00, 14:00–16:00', $service->hours($ready));
+        $sig = $service->signature($warehouse, $store, $ready, false);
+        $this->travelTo(CarbonImmutable::parse('2027-01-01 12:00:00', 'Europe/Moscow'));
+        $later = $service->forPoint($warehouse, $store, false);
+        $this->assertSame('14:00–16:00', $service->hours($later));
+        $this->assertNotSame($sig, $service->signature($warehouse, $store, $later, false));
+        $this->travelTo(CarbonImmutable::parse('2027-01-01 16:00:00', 'Europe/Moscow'));
+        $this->assertSame('2027-01-04', $service->forPoint($warehouse, $store, false)['date_min']);
+        $this->travelTo(CarbonImmutable::parse('2027-01-01 08:00:00', 'Europe/Moscow'));
+        $warehouse->pickup_opening_exceptions = [['date'=>'2027-01-01','is_closed'=>true,'intervals'=>[]]];
+        $this->assertSame('2027-01-04', $service->forPoint($warehouse, $store, false)['date_min']);
+        $warehouse->pickup_opening_exceptions = null;
+        $store->opening_exceptions = [['date'=>'2027-01-01','is_closed'=>true,'intervals'=>[]]];
+        $this->assertSame('2027-01-04', $service->forPoint($warehouse, $store, false)['date_min']);
+        $this->travelTo(CarbonImmutable::parse('2027-01-02 08:00:00', 'Europe/Moscow'));
+        $warehouse->pickup_opening_exceptions = [['date'=>'2027-01-02','is_closed'=>false,
+            'intervals'=>[['opens'=>'10:00','closes'=>'13:00']]]];
+        $special = $service->forPoint($warehouse, $store, false);
+        $this->assertSame('2027-01-02', $special['date_min']);
+        $this->assertSame('special', $special['pickup_schedule_kind']);
+        $this->assertSame('10:00–13:00', $service->hours($special));
+        $store->opening_exceptions = [['date'=>'2027-01-02','is_closed'=>false,
+            'intervals'=>[['opens'=>'11:00','closes'=>'14:00']]]];
+        $this->assertSame('11:00–13:00', $service->hours($service->forPoint($warehouse, $store, false)));
+        $warehouse->pickup_opening_exceptions = null;
+        $this->assertSame('2027-01-04', $service->forPoint($warehouse, $store, false)['date_min']);
+    }
+
+    public function test_own_schedule_and_unverified_pickup_points_do_not_inherit(): void
+    {
+        $service = app(PickupReadyDate::class);
+        $warehouse = $this->warehouse($this->hours());
+        $warehouse->forceFill(['id'=>1,'source_type'=>'physical','stock_mode'=>'quantity',
+            'is_active'=>true,'physical_site_id'=>2,'address'=>'Synthetic site']);
+        $store = new Store(['warehouse_id'=>1,'physical_site_id'=>2,'timezone'=>'Europe/Moscow',
+            'is_active'=>true,'pickup_enabled'=>true]);
+        $this->travelTo(CarbonImmutable::parse('2027-01-01 08:00:00', 'Europe/Moscow'));
+        $store->timezone = null;
+        $this->assertSame('2027-01-01', $service->forPoint($warehouse,$store,false)['date_min']);
+        $store->timezone = 'Europe/Moscow';
+        foreach ([
+            ['hours'=>'Legacy 10–16'], ['opening_hours'=>[$this->hours()[0]]],
+            ['opening_hours'=>$this->hours(range(1,7))], ['physical_site_id'=>3],
+            ['warehouse_id'=>3], ['timezone'=>'Asia/Yekaterinburg'], ['pickup_enabled'=>false],
+        ] as $attributes) {
+            $candidate = clone $store;
+            $candidate->fill($attributes);
+            $this->assertTrue($service->forPoint($warehouse,$candidate,false)['requires_confirmation']);
+        }
+        $store->opening_hours = $this->hours([], [['opens'=>'11:00','closes'=>'15:00']]);
+        $this->assertSame('11:00–15:00', $service->hours($service->forPoint($warehouse,$store,false)));
+        $store->opening_hours = null;
+        $warehouse->pickup_opening_hours = null;
+        $this->assertTrue($service->forPoint($warehouse,$store,false)['requires_confirmation']);
+    }
+
     public function test_weekend_and_after_close_and_year_boundary(): void
     {
         $service=app(PickupReadyDate::class);
