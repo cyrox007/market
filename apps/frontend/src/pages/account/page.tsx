@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate, Link, Navigate } from 'react-router-dom';
+import { useNavigate, useLocation, Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { useCounters } from '../../hooks/useCounters';
+import { api } from '../../lib/api';
 import { runSessionTask } from '../../lib/session-queue';
 
 import { usePageSeo } from '../../hooks/usePageSeo';
@@ -39,12 +40,26 @@ const menuItems = [
 export default function Account() {
 
   const navigate = useNavigate();
-  const { user, logout, updateProfile } = useAuth();
+  const location = useLocation();
+  const { user, logout, updateProfile, sessionRevision } = useAuth();
   const { wishlistCount, compareCount, isLoading: isLoadingCounters, error: countersError, hasLoaded: hasCounters, refreshAllCounts } = useCounters();
   const { section: requestedSection, selectSection: setActiveSection } = useAccountSection();
   const activeSection = requestedSection === 'notifications' ? 'profile' : requestedSection;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const authenticatedUserId = user?.id;
+  useEffect(() => {
+    if (!authenticatedUserId || !location.hash.startsWith('#market-push=')) return;
+    let current = true;
+    let action: string;
+    try { action = decodeURIComponent(location.hash.slice('#market-push='.length)); }
+    catch { navigate('/account', { replace: true }); return; }
+    if (!/^[A-Za-z0-9+/=]{1,2048}$/.test(action)) { navigate('/account', { replace: true }); return; }
+    void runSessionTask(() => api.customerPush.resolve(action)).then(({ web_path }) => {
+      if (current) navigate(/^\/orders\/[1-9][0-9]*$/.test(web_path) ? web_path : '/account', { replace: true });
+    }).catch(() => { if (current) navigate('/account', { replace: true }); });
+    return () => { current = false; };
+  }, [authenticatedUserId, sessionRevision, location.hash, navigate]);
+
   useEffect(() => {
     if ((activeSection === 'settings') && authenticatedUserId) headingRef.current?.focus();
   }, [activeSection, authenticatedUserId]);

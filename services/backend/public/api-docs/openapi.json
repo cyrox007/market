@@ -13270,6 +13270,346 @@
         ]
       }
     },
+    "/api/v1/notifications/push": {
+      "get": {
+        "operationId": "getCustomerPushDevice",
+        "summary": "Состояние Web Push на устройстве",
+        "tags": [
+          "Customer notifications"
+        ],
+        "description": "Лишь сессионный браузерный доступ, private no-store. public_key только публичный ключ VAPID; scope привязан к текущей сессии. email/Telegram независимы.",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "subscribed": {
+                      "type": "boolean"
+                    },
+                    "account_enabled": {
+                      "type": "boolean"
+                    },
+                    "scope": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64
+                    },
+                    "public_key": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "subscribed",
+                    "account_enabled",
+                    "scope",
+                    "public_key"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Не сессионный доступ"
+          },
+          "404": {
+            "description": "Канал отключён или адресат недоступен"
+          },
+          "409": {
+            "description": "Сессия или аккаунт изменились"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "subscribeCustomerPushDevice",
+        "summary": "Явно подключить Web Push на устройстве",
+        "tags": [
+          "Customer notifications"
+        ],
+        "description": "Только после явного действия и разрешения браузера. Возвращает защищенную cookie устройства. Подписка не переносится при смене аккаунта.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "owner_id": {
+                    "type": "integer"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64
+                  },
+                  "endpoint": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "keys": {
+                    "type": "object",
+                    "properties": {
+                      "p256dh": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "auth": {
+                        "type": "string",
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "p256dh",
+                      "auth"
+                    ]
+                  },
+                  "expirationTime": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "owner_id",
+                  "scope",
+                  "endpoint",
+                  "keys"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "subscribed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "subscribed"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Не сессионный доступ"
+          },
+          "404": {
+            "description": "Канал отключён или адресат недоступен"
+          },
+          "409": {
+            "description": "Сессия или аккаунт изменились"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "revokeCustomerPushDevice",
+        "summary": "Отозвать подписку текущего устройства",
+        "tags": [
+          "Customer notifications"
+        ],
+        "description": "Не меняет email или другие устройства. Общий отказ через push_notifications=false в действующих настройках.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "owner_id": {
+                    "type": "integer"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "owner_id",
+                  "scope"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "subscribed": {
+                      "type": "boolean"
+                    },
+                    "scope": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64
+                    }
+                  },
+                  "required": [
+                    "subscribed",
+                    "scope"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Не сессионный доступ"
+          },
+          "404": {
+            "description": "Канал отключён или адресат недоступен"
+          },
+          "409": {
+            "description": "Сессия или аккаунт изменились"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/push/resolve": {
+      "post": {
+        "operationId": "resolveCustomerPushOrder",
+        "summary": "Проверить переход из Web Push к заказу",
+        "tags": [
+          "Customer notifications"
+        ],
+        "description": "Необязательный канал не заменяет кабинет. Непрозрачный action не является правом доступа; проверяются текущий пользователь, поколение подписки и владелец заказа.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "maxLength": 2048
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "web_path": {
+                      "type": "string",
+                      "example": "/orders/123"
+                    }
+                  },
+                  "required": [
+                    "web_path"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "403": {
+            "description": "Не сессионный доступ"
+          },
+          "404": {
+            "description": "Канал отключён или адресат недоступен"
+          },
+          "409": {
+            "description": "Сессия или аккаунт изменились"
+          },
+          "422": {
+            "description": "Ошибка валидации"
+          },
+          "429": {
+            "description": "Ограничение частоты; Retry-After"
+          },
+          "503": {
+            "description": "Временная недоступность"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/notifications/{id}/read": {
       "put": {
         "operationId": "setCustomerNotificationRead",

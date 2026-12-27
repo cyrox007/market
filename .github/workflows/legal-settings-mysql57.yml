@@ -101,6 +101,26 @@ jobs:
           php artisan migrate:fresh --force
           test "$mode_before" = "$(read_mode)"
           php tests/Manual/LegalSettingsMysqlMigration.php
+          # Isolated disposable container only; MySQL 5.7 requires SUPER even for SESSION assignment.
+          # Keep the application account ordinary: fresh connections inherit the container setting.
+          set -euo pipefail
+          push_fixture=$(mktemp "$RUNNER_TEMP/customer-push-mysql57.XXXXXX")
+          restore_push_mode() {
+            docker exec -e MYSQL_PWD=legal_test_root "$MYSQL57_CONTAINER" mysql -uroot -Nse 'SET GLOBAL explicit_defaults_for_timestamp=ON'
+            rm -f "$push_fixture"
+          }
+          trap restore_push_mode EXIT
+          php tests/Manual/CustomerWebPushMysql57Migration.php prepare-on "$push_fixture" | tee "$RUNNER_TEMP/customer-push-prepare.log"
+          grep -Fxq CUSTOMER_WEB_PUSH_MYSQL57_PREPARE_ON_PASS "$RUNNER_TEMP/customer-push-prepare.log"
+          docker exec -e MYSQL_PWD=legal_test_root "$MYSQL57_CONTAINER" mysql -uroot -Nse 'SET GLOBAL explicit_defaults_for_timestamp=OFF'
+          php tests/Manual/CustomerWebPushMysql57Migration.php apply-off "$push_fixture" | tee "$RUNNER_TEMP/customer-push-off.log"
+          grep -Fxq CUSTOMER_WEB_PUSH_MYSQL57_EXISTING_SCHEMA_OFF_PASS "$RUNNER_TEMP/customer-push-off.log"
+          docker exec -e MYSQL_PWD=legal_test_root "$MYSQL57_CONTAINER" mysql -uroot -Nse 'SET GLOBAL explicit_defaults_for_timestamp=ON'
+          php tests/Manual/CustomerWebPushMysql57Migration.php verify-on "$push_fixture" | tee "$RUNNER_TEMP/customer-push-on.log"
+          grep -Fxq CUSTOMER_WEB_PUSH_MYSQL57_EXISTING_SCHEMA_OFF_ON_PASS "$RUNNER_TEMP/customer-push-on.log"
+          rm -f "$push_fixture"
+          trap - EXIT
+          test "$mode_before" = "$(read_mode)"
           set -o pipefail
           php tests/Manual/DocumentRevisionMysqlRace.php | tee /tmp/legal-document-revision-race.log
           grep -Fxq LEGAL_DOCUMENT_RACE_REPLACEMENT_ROLLBACK_PASS /tmp/legal-document-revision-race.log

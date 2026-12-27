@@ -225,6 +225,18 @@ export const api = {
     send: (id: string, csrf: string, data: { body: string; nonce: string }, signal?: AbortSignal) => fetchAPI<{ message: SupportMessage }>(`/support/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', headers: { 'X-Support-CSRF': csrf }, body: JSON.stringify(data), signal }),
     read: (id: string, csrf: string, cursor: string, signal?: AbortSignal) => fetchAPI<{ ok: boolean }>(`/support/conversations/${encodeURIComponent(id)}/read`, { method: 'POST', headers: { 'X-Support-CSRF': csrf }, body: JSON.stringify({ cursor }), signal }),
   },
+  customerPush: {
+    status: () => fetchAPI<PushDeviceStatus>('/notifications/push'),
+    subscribe: (ownerId: number, scope: string, subscription: PushSubscriptionJSON) => fetchAPI<{ subscribed: boolean }>('/notifications/push', {
+      method: 'POST', body: JSON.stringify({ ...subscription, owner_id: ownerId, scope }),
+    }),
+    revoke: (ownerId: number, scope: string) => fetchAPI<{ subscribed: boolean; scope: string }>('/notifications/push', {
+      method: 'DELETE', body: JSON.stringify({ owner_id: ownerId, scope }),
+    }),
+    resolve: (action: string) => fetchAPI<{ web_path: string }>('/notifications/push/resolve', {
+      method: 'POST', body: JSON.stringify({ action }),
+    }),
+  },
   customerNotifications: {
     list: (unread: boolean, cursor?: string | null) => {
       const params = new URLSearchParams({ limit: '20', unread_only: unread ? '1' : '0' });
@@ -748,7 +760,7 @@ export const api = {
       }),
     getNotificationSettings: () =>
       fetchAPI<{ settings: NotificationSettings }>('/auth/notification-settings'),
-    updateNotificationSettings: (data: NotificationSettings) =>
+    updateNotificationSettings: (data: Partial<NotificationSettings>) =>
       fetchAPI<{ message: string; settings: NotificationSettings }>('/auth/notification-settings', {
         method: 'PUT',
         body: JSON.stringify(data),
@@ -1468,6 +1480,8 @@ export interface ProfileUpdateData {
   patronymic?: string | null;
   phone?: string;
 }
+
+export interface PushDeviceStatus { enabled: boolean; subscribed: boolean; account_enabled: boolean; scope: string; public_key: string | null }
 
 export interface NotificationSettings {
   email_order_notifications: boolean;
