@@ -73,6 +73,35 @@ class PickupReadyDateTest extends TestCase
         $this->assertTrue($service->forPoint($warehouse, $store, false)['requires_confirmation']);
     }
 
+    public function test_effective_windows_distinguish_regular_special_shortened_and_elapsed_intervals(): void
+    {
+        $service = app(PickupReadyDate::class);
+        $warehouse = $this->warehouse($this->hours([], [['opens'=>'09:00','closes'=>'12:00'],['opens'=>'13:00','closes'=>'18:00']]));
+        $this->travelTo(CarbonImmutable::parse('2027-01-02 09:00:00','Europe/Moscow'));
+        $ordinary = $service->forPoint($warehouse, null, false);
+        $this->assertSame('regular', $ordinary['pickup_schedule_kind']);
+        $this->assertCount(2, $ordinary['pickup_intervals']);
+        $warehouse->pickup_opening_exceptions = [['date'=>'2027-01-02','is_closed'=>false,
+            'intervals'=>[['opens'=>'13:00','closes'=>'15:00'],['opens'=>'10:00','closes'=>'11:00']]]];
+        $short = $service->forPoint($warehouse, null, false);
+        $this->assertSame('shortened', $short['pickup_schedule_kind']);
+        $this->assertSame('10:00–11:00, 13:00–15:00', $service->hours($short));
+        $before = $service->signature($warehouse, null, $short, false);
+        $this->travelTo(CarbonImmutable::parse('2027-01-02 11:00:00','Europe/Moscow'));
+        $later = $service->forPoint($warehouse, null, false);
+        $this->assertSame($short['date_min'], $later['date_min']);
+        $this->assertSame('13:00–15:00', $service->hours($later));
+        $this->assertNotSame($before, $service->signature($warehouse, null, $later, false));
+        $warehouse->pickup_opening_hours = $this->hours();
+        $this->assertSame('special', $service->forPoint($warehouse, null, false)['pickup_schedule_kind']);
+        $warehouse->pickup_opening_exceptions = null;
+        $warehouse->pickup_opening_hours = null;
+        $unknown = $service->forPoint($warehouse, null, false);
+        $this->assertNull($unknown['pickup_intervals']);
+        $this->assertNull($unknown['pickup_schedule_kind']);
+        $this->assertNull($service->hours($unknown));
+    }
+
     public function test_exception_validation_rejects_duplicate_dates_invalid_ranges_and_missing_timezone(): void
     {
         $closed = ['date' => '2027-01-01', 'is_closed' => true, 'intervals' => []];

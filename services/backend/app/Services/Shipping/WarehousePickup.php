@@ -76,7 +76,7 @@ class WarehousePickup
                     'store_fingerprint' => $store ? hash('sha256', json_encode($store->getAttributes())) : null,
                     'address_directory' => app(\App\Services\Address\FulfillmentAddress::class)->snapshot($site?->address_snapshot ?? $warehouse->address_snapshot),
                     'name' => $store?->name ?? $warehouse->name, 'address' => $warehouse->physicalSite?->address ?? $warehouse->address,
-                    'hours' => $store?->hours, 'opening_hours' => $store ? $store->opening_hours : $warehouse->pickup_opening_hours,
+                    'hours' => $calendar->hours($ready), 'opening_hours' => $store ? $store->opening_hours : $warehouse->pickup_opening_hours,
                     'timezone' => $ready['timezone'],
                     'distance_km' => $distance,
                     'pickup_cost' => 0.0, 'has_preorders' => $hasPreorders,

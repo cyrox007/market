@@ -5,8 +5,10 @@ import { formatReady } from '../../product/lib/delivery';
 export default function CheckoutPickupNotice({
   point,
 }: {
-  point: Pick<PickupOption, 'ready' | 'address' | 'hours'>;
+  point: Pick<PickupOption, 'ready' | 'address'>;
 }) {
+  const intervals = point.ready?.requires_confirmation ? null : point.ready?.pickup_intervals;
+  const schedule = point.ready?.pickup_schedule_kind;
   return (
     <div
       role="status"
@@ -26,7 +28,13 @@ export default function CheckoutPickupNotice({
           ? `Самовывоз после подтверждения готовности: ${formatReady(point.ready)}`
           : `Обратите внимание, товар можно забрать${point.ready ? ` — ${formatReady(point.ready)}` : ' после подтверждения готовности'}`}
         {point.address ? ` по адресу ${point.address}` : ''}.
-        {point.hours && ` Часы работы: ${point.hours}`}
+        {intervals?.length ? (
+          <>
+            {schedule === 'shortened' && ' Сокращённый рабочий день.'}
+            {schedule === 'special' && ' Особый график работы.'}
+            {` Часы выдачи: ${intervals.map(({ opens, closes }) => `${opens}–${closes}`).join(', ')} (местное время).`}
+          </>
+        ) : ' Часы выдачи уточняются.'}
       </p>
     </div>
   );

@@ -168,6 +168,9 @@ export interface ReadyRange {
   requires_confirmation?: boolean;
   timezone?: string;
   day_type?: 'calendar';
+  /** Effective pickup windows of the selected day, in the point's local time; null when unknown. */
+  pickup_intervals?: { opens: string; closes: string }[] | null;
+  pickup_schedule_kind?: 'regular' | 'shortened' | 'special' | null;
 }
 
 export interface ShippingQuote {

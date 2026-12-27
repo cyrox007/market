@@ -2284,6 +2284,25 @@
           "requires_confirmation": {
             "type": "boolean",
             "description": "Срок не подтверждён: нет графика/дня/остатка под заказ."
+          },
+          "pickup_intervals": {
+            "type": "array",
+            "nullable": true,
+            "description": "Только самовывоз: актуальные интервалы выбранного дня по местному времени; завершившиеся сегодня исключаются. Null при неизвестном сроке.",
+            "items": {
+              "type": "object",
+              "required": ["opens", "closes"],
+              "properties": {
+                "opens": {"type": "string", "example": "09:00"},
+                "closes": {"type": "string", "example": "14:00"}
+              }
+            }
+          },
+          "pickup_schedule_kind": {
+            "type": "string",
+            "nullable": true,
+            "enum": ["regular", "shortened", "special", null],
+            "description": "Тип действующего графика выбранной даты: обычный, фактически сокращённый или иной особый; null при неизвестном сроке."
           }
         }
       },
@@ -2348,7 +2367,7 @@
           },
           "hours": {
             "type": "string",
-            "description": "Прежняя текстовая строка графика",
+            "description": "Текстовая строка действительных часов выдачи выбранной даты; null при неизвестном сроке",
             "nullable": true
           },
           "opening_hours": {
