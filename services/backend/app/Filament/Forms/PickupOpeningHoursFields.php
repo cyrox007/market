@@ -11,10 +11,48 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\ViewField;
 use Filament\Schemas\Components\Utilities\Get;
+use App\Services\Shipping\StoreOpeningHours;
+use Illuminate\Database\Eloquent\Model;
 
 /** Same structured weekly schedule editor for store and warehouse. */
 final class PickupOpeningHoursFields
 {
+    public static function timezone(string $name, string $label, string $hoursField, string $exceptionsField): Select
+    {
+        return Select::make($name)->label($label)
+            ->options(fn (): array => self::timezoneOptions())
+            ->default(StoreOpeningHours::DEFAULT_TIMEZONE)
+            ->formatStateUsing(fn (?string $state): string => filled($state) ? $state : StoreOpeningHours::DEFAULT_TIMEZONE)
+            ->selectablePlaceholder(false)->required()->rules(['timezone'])
+            ->helperText('По умолчанию московское время. Выберите другой часовой пояс, если склад или магазин работает в другом часовом поясе.')
+            ->dehydrateStateUsing(function (?string $state, ?Model $record, Get $get) use ($name, $hoursField, $exceptionsField): ?string {
+                // An existing unconfigured warehouse is still unknown until a schedule is saved.
+                if ($record?->exists && blank($record->getRawOriginal($name))
+                    && $state === StoreOpeningHours::DEFAULT_TIMEZONE && blank($get($hoursField)) && blank($get($exceptionsField))) {
+                    return $record->getRawOriginal($name);
+                }
+                return $state;
+            });
+    }
+
+    private static function timezoneOptions(): array
+    {
+        // Friendly names for Russian time zones, then the remaining valid IANA zones.
+        $options = [
+            'Europe/Moscow'=>'Москва (UTC+3)', 'Europe/Kaliningrad'=>'Калининград (UTC+2)',
+            'Europe/Samara'=>'Самара (UTC+4)', 'Asia/Yekaterinburg'=>'Екатеринбург (UTC+5)',
+            'Asia/Omsk'=>'Омск (UTC+6)', 'Asia/Novosibirsk'=>'Новосибирск (UTC+7)',
+            'Asia/Tomsk'=>'Томск (UTC+7)', 'Asia/Krasnoyarsk'=>'Красноярск (UTC+7)',
+            'Asia/Irkutsk'=>'Иркутск (UTC+8)', 'Asia/Yakutsk'=>'Якутск (UTC+9)',
+            'Asia/Vladivostok'=>'Владивосток (UTC+10)', 'Asia/Sakhalin'=>'Сахалин (UTC+11)',
+            'Asia/Magadan'=>'Магадан (UTC+11)', 'Asia/Kamchatka'=>'Камчатка (UTC+12)',
+        ];
+        foreach (timezone_identifiers_list() as $zone) {
+            $options[$zone] ??= str_replace('_', ' ', $zone);
+        }
+        return $options;
+    }
+
     public static function schedule(string $name, string $label): ViewField
     {
         return ViewField::make($name)->label($label)->columnSpanFull()

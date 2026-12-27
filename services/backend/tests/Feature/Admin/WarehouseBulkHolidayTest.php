@@ -49,14 +49,16 @@ class WarehouseBulkHolidayTest extends TestCase
         $this->operator();
         $special = ['date'=>'2027-01-02','is_closed'=>false,'intervals'=>[['opens'=>'10:00','closes'=>'13:00']]];
         $hours = [['day'=>1,'is_closed'=>true,'intervals'=>[]]];
-        $first=$this->warehouse(['pickup_opening_exceptions'=>[$special],'pickup_opening_hours'=>$hours]);
-        $second=$this->warehouse();
+        $first=$this->warehouse(['pickup_opening_exceptions'=>[$special],'pickup_opening_hours'=>$hours,'pickup_timezone'=>'Asia/Yekaterinburg']);
+        $second=$this->warehouse(['pickup_timezone'=>null]);
         $other=$this->warehouse();
         $virtual=$this->warehouse(['source_type'=>'supplier','stock_mode'=>'availability']);
         $store=Store::create(['name'=>'Test store','slug'=>'bulk-store','phone'=>'+79000000000','warehouse_id'=>$first->id,'address'=>'Test address','city'=>'Test','timezone'=>'Europe/Moscow']);
         $this->apply([$first,$second])->assertHasNoTableBulkActionErrors();
         $this->assertSame($this->canonical([$special,['date'=>'2027-01-01','is_closed'=>true,'intervals'=>[]],['date'=>'2027-01-03','is_closed'=>true,'intervals'=>[]]]), $this->canonical($first->fresh()->pickup_opening_exceptions));
         $this->assertCount(3,$second->fresh()->pickup_opening_exceptions);
+        $this->assertSame('Europe/Moscow',$second->fresh()->pickup_timezone);
+        $this->assertSame('Asia/Yekaterinburg',$first->fresh()->pickup_timezone);
         $this->assertSame($this->canonical($hours),$this->canonical($first->fresh()->pickup_opening_hours));
         $this->assertNull($second->fresh()->pickup_opening_hours);
         $this->assertNull($other->fresh()->pickup_opening_exceptions);
@@ -73,13 +75,15 @@ class WarehouseBulkHolidayTest extends TestCase
     public function test_ineligible_warehouse_and_invalid_range_leave_all_unchanged(): void
     {
         $this->operator();
-        $first=$this->warehouse();
+        $first=$this->warehouse(['pickup_timezone'=>null]);
         $virtual=$this->warehouse(['source_type'=>'manufacturer','stock_mode'=>'availability']);
-        $missingTimezone=$this->warehouse(['pickup_timezone'=>null]);
+        $missingTimezone=$this->warehouse();
+        \Illuminate\Support\Facades\DB::table('warehouses')->where('id',$missingTimezone->id)->update(['pickup_timezone'=>'invalid-zone']);
         $orderOnly=$this->warehouse(['stock_mode'=>'availability']);
         foreach ([[$first,$virtual],[$first,$missingTimezone],[$first,$orderOnly]] as $records) {
             $this->apply($records)->assertNotified();
             $this->assertNull($first->fresh()->pickup_opening_exceptions);
+            $this->assertNull($first->fresh()->pickup_timezone);
         }
         $this->apply([$first],'2027-02-01','2027-01-01')->assertNotified();
         $this->assertNull($first->fresh()->pickup_opening_exceptions);

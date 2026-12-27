@@ -75,7 +75,7 @@ class WarehousesTable
                     ->visible(fn (): bool => ClosePickupPeriod::allowed())
                     ->requiresConfirmation()
                     ->modalHeading('Закрыть выбранные склады на период')
-                    ->modalDescription(fn (ListWarehouses $livewire): string => 'Выбрано складов: '.count($livewire->pickupPeriodSelection).'. Даты включительно. Изменения будут сохранены сразу только для выбранных физических складов с фактическими остатками. Уже заданные даты и особые часы не изменятся. Графики магазинов не изменяются.')
+                    ->modalDescription(fn (ListWarehouses $livewire): string => 'Выбрано складов: '.count($livewire->pickupPeriodSelection).'. Даты включительно. Изменения будут сохранены сразу только для выбранных физических складов с фактическими остатками. Уже заданные даты и особые часы не изменятся. Если часовой пояс склада не задан, будет установлено московское время. Графики магазинов не изменяются.')
                     ->modalSubmitActionLabel('Закрыть выбранные склады')
                     ->schema([
                         DatePicker::make('from')->label('С даты')->format('Y-m-d')->displayFormat('d.m.Y')->required(),
@@ -102,7 +102,7 @@ class WarehousesTable
                             return;
                         }
                         Notification::make()->title('Период обработан')
-                            ->body("Изменено складов: {$result['updated']}; без изменений: {$result['unchanged']}. Добавлено дат: {$result['added']}; уже заданных дат сохранено: {$result['skipped']}.")
+                            ->body("Изменено складов: {$result['updated']}; без изменений: {$result['unchanged']}. Добавлено дат: {$result['added']}; уже заданных дат сохранено: {$result['skipped']}. Московское время установлено для складов без часового пояса: {$result['defaulted_timezone']}.")
                             ->success()->send();
                     }),
                 BulkActionGroup::make([
