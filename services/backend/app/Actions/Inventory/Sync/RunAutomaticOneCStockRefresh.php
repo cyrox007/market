@@ -282,7 +282,7 @@ final class RunAutomaticOneCStockRefresh
                 }
             }
             $rows = $query->limit($pageSize)->get(['p.id','p.external_id','s.external_id as state_external_id',
-                's.failure_count','s.last_success_at','s.last_price_result','s.last_price_success_at','s.priority_requested_at']);
+                's.failure_count','s.last_success_at','s.last_result as previous_result','s.last_price_result','s.last_price_success_at','s.priority_requested_at']);
             if ($rows->isEmpty()) {
                 $stats['complete'] = true;
                 if ($scanById && $priorityOnly && ! $dryRun) {
@@ -344,7 +344,7 @@ final class RunAutomaticOneCStockRefresh
                     $id = (int) $row->id;
                     $outcome = $outcomes[$id] ?? $this->refresh->applyAutomaticSnapshot(
                         $id, (string) $row->external_id, $payload[$row->external_id] ?? ['status'=>'invalid_snapshot'],
-                        self::priceEnabled(), $dryRun
+                        self::priceEnabled(), $dryRun, ($row->last_price_result === 'derived_pending' || in_array($row->previous_result, ['incomplete','derived_pending'], true))
                     );
                     $outcomes[$id] = $outcome;
                     $stats['attempted']++;
@@ -403,7 +403,7 @@ final class RunAutomaticOneCStockRefresh
                 $success = $outcome['result'] === 'success';
                 $failures = $success ? 0 : min(20, ($same ? (int) $row->failure_count : 0) + 1);
                 $delay = $success ? self::intervalMinutes() : ($incomplete ? 5 : min(60, 5 * (2 ** min(4, $failures-1))));
-                $price = $outcome['price_result'] ?? ($same ? $row->last_price_result : null);
+                $price = $outcome['price_result'] ?? ($same ? ($row->previous_result === 'incomplete' ? 'derived_pending' : $row->last_price_result) : null);
                 $writes[] = [
                     'product_id'=>$id, 'external_id'=>$row->external_id,
                     'last_attempt_at'=>$at, 'last_success_at'=>$success ? now() : ($same ? $row->last_success_at : null),

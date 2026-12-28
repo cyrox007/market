@@ -135,7 +135,7 @@ class RefreshProductStocksFrom1CAction
     }
 
     /** The caller owns the same per-SKU cache lock from before the bulk HTTP request. */
-    public function applyAutomaticSnapshot(int $productId, string $externalId, array $entry, bool $syncPrice, bool $dryRun): array
+    public function applyAutomaticSnapshot(int $productId, string $externalId, array $entry, bool $syncPrice, bool $dryRun, bool $retryDerived = false): array
     {
         if (($entry['status'] ?? null) !== 'found') {
             return ['result' => $entry['status'] ?? 'invalid_snapshot'];
@@ -146,9 +146,12 @@ class RefreshProductStocksFrom1CAction
                 || Product::where('external_id', $externalId)->whereKeyNot($productId)->exists()) {
                 return ['result' => 'identity_changed'];
             }
-            $applied = $this->applySnapshot->execute($product, $entry['stocks'], $externalId, $entry['price'], $syncPrice, $dryRun);
+            $applied = $this->applySnapshot->execute($product, $entry['stocks'], $externalId, $entry['price'], $syncPrice, $dryRun, $retryDerived);
             return ['result' => $applied['missing_stock_rows'] ? 'partial_snapshot' : 'success', ...$applied];
         } catch (\Throwable $e) {
+            if ($e->getMessage() === 'derived_pending') {
+                return ['result' => 'derived_pending', 'price_result' => 'derived_pending'];
+            }
             return ['result' => match ($e->getMessage()) {
                 'identity_changed' => 'identity_changed',
                 'unknown_warehouse' => 'unknown_warehouse',

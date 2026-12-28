@@ -144,6 +144,32 @@ class BulkOneCReconciliationTest extends TestCase
         $this->assertEquals(5,$b->fresh()->stock);
     }
 
+    public function test_derived_price_failure_retries_after_physical_commit_without_rewriting_stock(): void
+    {
+        $product = $this->sku('DERIVED-RETRY');
+        config(['catalog_import.config.svetofor_1c.stock_auto_enabled'=>true]);
+        Http::fake(fn($request)=>Http::response($this->response($request['externalIds'])));
+        $this->mock(\App\Services\Product\SellableBundle::class, function ($mock) use ($product): void {
+            $mock->shouldReceive('syncOffersUsingComponent')->once()->with((int)$product->id)->andThrow(new \RuntimeException('synthetic derived failure'));
+        });
+        $stats = app(RunAutomaticOneCStockRefresh::class)->execute();
+        $this->assertSame(1, $stats['failed']);
+        $this->assertSame(1, $stats['failures']['derived_pending']);
+        $this->assertEquals(1000.25, $product->fresh()->price);
+        $this->assertEquals(5, $product->fresh()->stock);
+        $this->assertDatabaseHas('onec_stock_refresh_states', ['product_id'=>$product->id,'last_price_result'=>'derived_pending','last_result'=>'derived_pending']);
+        $this->assertDatabaseHas('product_warehouse_stocks',['product_id'=>$product->id,'warehouse_id'=>$this->lp->id,'quantity'=>0,'reserved_quantity'=>2]);
+        DB::table('onec_stock_refresh_states')->where('product_id',$product->id)->update(['next_attempt_at'=>now()->subMinute()]);
+        $this->mock(\App\Services\Product\SellableBundle::class, function ($mock) use ($product): void {
+            $mock->shouldReceive('syncOffersUsingComponent')->once()->with((int)$product->id);
+        });
+        $stats = app(RunAutomaticOneCStockRefresh::class)->execute();
+        $this->assertSame(1, $stats['success']);
+        $this->assertSame(0, $stats['stock_rows_changed']);
+        $this->assertSame(1, $stats['price_unchanged']);
+        $this->assertDatabaseHas('onec_stock_refresh_states', ['product_id'=>$product->id,'last_price_result'=>'unchanged','last_result'=>'success']);
+    }
+
     public function test_failed_batch_never_advances_dry_run_cursor_and_does_not_send_followup_requests(): void
     {
         $a=$this->sku('A'); $b=$this->sku('B'); $c=$this->sku('C');

@@ -105,8 +105,7 @@ final class CheckoutPriceRaceMysqlTest extends TestCase
 
             // A plain SKU price edit races the checkout after the first consistent
             // read too: the fresh locked base must not use that historical view.
-            $ordinary = Product::factory()->create(['name' => 'Synthetic ordinary race', 'price' => 1500, 'stock' => 10, 'external_id'=>'synthetic-race-1c']);
-            $warehouse->update(['external_id'=>'synthetic-race-warehouse']);
+            $ordinary = Product::factory()->create(['name' => 'Synthetic ordinary race', 'price' => 1500, 'stock' => 10]);
             $stock = $warehouse->productStocks()->create(['product_id' => $ordinary->id, 'quantity' => 10]);
             $this->withHeader('X-Private-Price-Context', '');
             $plain = $this->postJson('/api/v1/orders/one-click', ['product_id' => $ordinary->id, 'quantity' => 1])->assertOk()->assertJsonPath('subtotal', 1500);
@@ -116,19 +115,11 @@ final class CheckoutPriceRaceMysqlTest extends TestCase
             app('events')->listen(TransactionBeginning::class, function (TransactionBeginning $event) use (&$ordinaryHit, $reader, $writer, $ordinary): void {
                 if (! $ordinaryHit && $event->connection === $reader && $reader->transactionLevel() === 2) {
                     $ordinaryHit = true;
-                    $previous = DB::getDefaultConnection();
-                    try {
-                        DB::setDefaultConnection('checkout_race_writer');
-                        $applied = app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class)->execute(
-                            Product::findOrFail($ordinary->id), [['stockId'=>'synthetic-race-warehouse','count'=>10]],
-                            'synthetic-race-1c', '1800.00', true
-                        );
-                        if ($applied['price_result'] !== 'changed') {
-                            throw new \RuntimeException('Expected exactly one synthetic 1C price update');
+                    $writer->transaction(function () use ($writer, $ordinary): void {
+                        if ($writer->table('products')->where('id', $ordinary->id)->update(['price' => 1800]) !== 1) {
+                            throw new \RuntimeException('Expected exactly one synthetic price update');
                         }
-                    } finally {
-                        DB::setDefaultConnection($previous);
-                    }
+                    });
                 }
             });
             $this->withHeader('Idempotency-Key', 'r01-ordinary-mysql-race')->postJson('/api/v1/orders', $plainBody + [
@@ -137,6 +128,55 @@ final class CheckoutPriceRaceMysqlTest extends TestCase
             $this->assertTrue($ordinaryHit);
             $this->assertDatabaseCount('orders', 1);
             $this->assertEquals(0, $stock->fresh()->reserved_quantity);
+
+            // Actual automatic reconciliation writes both the SKU and its physical stock
+            // after the preliminary quote, before final locked price/reservation checks.
+            $synced = Product::factory()->create(['name' => 'Synthetic 1C race', 'price' => 1500, 'stock' => 10, 'external_id' => 'synthetic-race-1c']);
+            $warehouse->update(['external_id' => 'synthetic-race-warehouse']);
+            $syncedStock = $warehouse->productStocks()->create(['product_id' => $synced->id, 'quantity' => 10]);
+            $quote = $this->postJson('/api/v1/orders/one-click', ['product_id' => $synced->id, 'quantity' => 1])->assertOk()->assertJsonPath('subtotal', 1500);
+            $syncBody = [...$plainBody, 'items' => $quote->json('items')];
+            $syncHit = false; $stockLockedEarly = false; $stockLockedFinal = false;
+            $attemptsBefore = DB::table('checkout_attempts')->count();
+            DB::listen(static function (QueryExecuted $event) use (&$syncHit, &$stockLockedEarly, &$stockLockedFinal, $reader): void {
+                if ($event->connection === $reader && $reader->transactionLevel() > 0
+                    && str_contains(strtolower($event->sql), 'product_warehouse_stocks') && str_contains(strtolower($event->sql), 'for update')) {
+                    if ($syncHit) { $stockLockedFinal = true; } else { $stockLockedEarly = true; }
+                }
+            });
+            app('events')->listen(TransactionBeginning::class, function (TransactionBeginning $event) use (&$syncHit, $reader, $writer, $synced): void {
+                if (! $syncHit && $event->connection === $reader && $reader->transactionLevel() === 2) {
+                    $syncHit = true;
+                    $previous = DB::getDefaultConnection();
+                    try {
+                        DB::setDefaultConnection('checkout_race_writer');
+                        $applied = app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class)->execute(
+                            Product::findOrFail($synced->id), [['stockId'=>'synthetic-race-warehouse','count'=>8]],
+                            'synthetic-race-1c', '1800.00', true
+                        );
+                        $this->assertSame('changed', $applied['price_result']);
+                        $this->assertSame(1, $applied['changed_stock_rows']);
+                        $this->assertSame(0, $writer->transactionLevel());
+                    } finally { DB::setDefaultConnection($previous); }
+                }
+            });
+            $changed = $this->withHeader('Idempotency-Key', 'r01-1c-mysql-race')->postJson('/api/v1/orders', $syncBody + [
+                'expected_subtotal' => 1500, 'expected_pricing_signature' => $quote->json('pricing_signature'), 'expected_fulfillment_cost' => 3100,
+            ])->assertConflict()->assertJsonPath('code', 'price_changed')->assertJsonPath('subtotal', 1800);
+            $this->assertTrue($syncHit);
+            $this->assertFalse($stockLockedEarly, 'Preflight must not lock stock before SKU repricing.');
+            $this->assertEquals(1800, $synced->fresh()->price);
+            $this->assertEquals(8, $syncedStock->fresh()->quantity);
+            $this->assertEquals(0, $syncedStock->fresh()->reserved_quantity);
+            $this->assertDatabaseCount('orders', 1);
+            $this->assertSame($attemptsBefore, DB::table('checkout_attempts')->count());
+            $this->withHeader('Idempotency-Key', 'r01-1c-mysql-confirmed')->postJson('/api/v1/orders', $syncBody + [
+                'expected_subtotal' => 1800, 'expected_pricing_signature' => $changed->json('pricing_signature'), 'expected_fulfillment_cost' => 3100,
+            ])->assertCreated()->assertJsonPath('order.subtotal', 1800);
+            $this->assertTrue($stockLockedFinal, 'Final reservation must perform a current locking read.');
+            $this->assertDatabaseCount('orders', 2);
+            $this->assertEquals(8, $syncedStock->fresh()->quantity);
+            $this->assertEquals(1, $syncedStock->fresh()->reserved_quantity);
         } finally {
             DB::purge('checkout_race_writer');
         }

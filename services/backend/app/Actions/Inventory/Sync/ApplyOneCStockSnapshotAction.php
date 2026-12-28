@@ -15,10 +15,10 @@ class ApplyOneCStockSnapshotAction
      * @param list<array<string,mixed>> $rows
      * @return array{warehouse_rows:int,total_stock:float}
      */
-    public function execute(Product $product, array $rows, ?string $expectedExternalId = null, ?string $basePrice = null, bool $syncPrice = false, bool $dryRun = false): array
+    public function execute(Product $product, array $rows, ?string $expectedExternalId = null, ?string $basePrice = null, bool $syncPrice = false, bool $dryRun = false, bool $retryDerived = false): array
     {
         if ($expectedExternalId !== null) {
-            return $this->reconcileExplicit($product, $rows, $expectedExternalId, $basePrice, $syncPrice, $dryRun);
+            return $this->reconcileExplicit($product, $rows, $expectedExternalId, $basePrice, $syncPrice, $dryRun, $retryDerived);
         }
         return DB::transaction(function () use ($product, $rows): array {
             // Составная форма сначала блокирует строку ТП, затем складские остатки.
@@ -116,7 +116,7 @@ class ApplyOneCStockSnapshotAction
     }
 
     /** Exactly mapped rows only. A missing row is not a zero; reserve columns never change. */
-    private function reconcileExplicit(Product $product, array $rows, string $externalId, ?string $basePrice, bool $syncPrice, bool $dryRun): array
+    private function reconcileExplicit(Product $product, array $rows, string $externalId, ?string $basePrice, bool $syncPrice, bool $dryRun, bool $retryDerived): array
     {
         if ($rows === [] || count($rows) > 500 || ($basePrice !== null
             && (! preg_match('/^\d{1,8}\.\d{2}$/D',$basePrice) || (float)$basePrice <= 0))) {
@@ -134,7 +134,7 @@ class ApplyOneCStockSnapshotAction
             $seen[mb_strtolower($id)] = true;
         }
 
-        return DB::transaction(function () use ($product, $rows, $externalId, $basePrice, $syncPrice, $dryRun): array {
+        return DB::transaction(function () use ($product, $rows, $externalId, $basePrice, $syncPrice, $dryRun, $retryDerived): array {
             $parentId = $product->parent_product_id;
             $parent = $parentId ? Product::query()->lockForUpdate()->find($parentId) : null;
             $fresh = Product::query()->lockForUpdate()->findOrFail($product->id);
@@ -201,11 +201,6 @@ class ApplyOneCStockSnapshotAction
                 if ($priceResult === 'changed' && $parent) {
                     Product::syncParentPriceFromVariants($parent);
                 }
-                if ($priceResult === 'changed') {
-                    // Derived catalog prices are part of the same transaction. A failure
-                    // rolls back the SKU, stock and price rather than losing a retry.
-                    app(\App\Services\Product\SellableBundle::class)->syncOffersUsingComponent((int) $fresh->id);
-                }
             }
             if (! $dryRun && ($changed !== [] || $productChanged)) {
                 $productId = (int) $fresh->id;
@@ -214,6 +209,18 @@ class ApplyOneCStockSnapshotAction
                     if ($priceResult === 'changed') {
                         $fresh->flushCache();
                         $parent?->flushCache();
+                    }
+                });
+            }
+
+            if (! $dryRun && ($priceResult === 'changed' || ($retryDerived && $priceResult === 'unchanged'))) {
+                // A virtual kit locks its own root before its physical components.
+                // Never enter that transaction while retaining the component/stock locks.
+                DB::afterCommit(function () use ($fresh): void {
+                    try {
+                        app(\App\Services\Product\SellableBundle::class)->syncOffersUsingComponent((int) $fresh->id);
+                    } catch (\Throwable $failure) {
+                        throw new \RuntimeException('derived_pending', 0, $failure);
                     }
                 });
             }
