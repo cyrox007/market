@@ -177,7 +177,7 @@ class DeliveryProfilesRelationManager extends RelationManager
 
     public function tariffData(array $data): array
     {
-        if ($this->getOwnerRecord()->fresh()->addressPending()) {
+        if (isset($this->ownerRecord) && $this->getOwnerRecord()->fresh()?->addressPending()) {
             throw ValidationException::withMessages(['name' => 'Сначала заполните проверенный адрес склада.']);
         }
         unset($data['use_profile_tariffs']);
