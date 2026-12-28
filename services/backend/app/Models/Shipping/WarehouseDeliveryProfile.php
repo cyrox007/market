@@ -41,9 +41,6 @@ class WarehouseDeliveryProfile extends Model
     protected static function booted(): void
     {
         static::saving(function (self $profile): void {
-            if (Warehouse::find($profile->warehouse_id)?->addressPending()) {
-                throw \Illuminate\Validation\ValidationException::withMessages(['name' => 'Сначала заполните проверенный адрес склада, затем добавляйте условия доставки.']);
-            }
             if ($profile->isDirty('service_tariffs') && $profile->service_tariffs !== null) {
                 $profile->service_tariffs = app(\App\Services\Shipping\WarehouseServices::class)->validateTariffs($profile->service_tariffs ?? []);
             }

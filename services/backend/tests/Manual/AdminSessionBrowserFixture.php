@@ -106,14 +106,6 @@ if ($operation === 'manual-warehouse-state') {
     exit(0);
 }
 
-if ($operation === 'pending-warehouse-state') {
-    $warehouse = \App\Models\Inventory\Warehouse::where('name', 'Тест склада без адреса')->first();
-    echo json_encode($warehouse ? ['address' => $warehouse->address, 'pending' => $warehouse->addressPending(),
-        'pickup_enabled' => $warehouse->pickup_enabled, 'profile_count' => $warehouse->deliveryProfiles()->count(),
-        'edit' => \App\Filament\Resources\Shipping\Warehouses\WarehouseResource::getUrl('edit', ['record' => $warehouse], panel: 'admin_sv')] : null, JSON_THROW_ON_ERROR);
-    exit(0);
-}
-
 if ($operation === 'weekly-warehouse-state' || $operation === 'weekly-store-state') {
     $schedule = $operation === 'weekly-warehouse-state'
         ? \App\Models\Inventory\Warehouse::query()->where('name','Тестовый склад (график)')->sole()->pickup_opening_hours

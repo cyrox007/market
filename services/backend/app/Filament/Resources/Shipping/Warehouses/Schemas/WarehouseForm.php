@@ -97,10 +97,6 @@ class WarehouseForm
                                             $set('manual_address', []);
                                         }),
                                 ])->columnSpanFull(),
-                            Checkbox::make('address_pending')->label('Пока без адреса (только остатки)')->live()
-                                ->helperText('Самовывоз и доставка недоступны до заполнения адреса. Можно добавить адрес позже.')
-                                ->visible(fn (Get $get, ?Warehouse $record): bool => $get('source_type') === 'physical'
-                                    && (! $record?->exists || $record->addressPending()))->columnSpanFull(),
                             \App\Filament\Forms\DirectorySelectLoading::apply(Select::make('directory_region'), 'регионы')
                                 ->label('1. Регион')->searchable()->live()->dehydrated()
                                 ->visible(fn (Get $get): bool => blank($get('physical_site_id')))
@@ -160,7 +156,7 @@ class WarehouseForm
                                 ->options(fn (Get $get): array => app(WarehouseAddressOptions::class)->initial('buildings', $get('directory_street') ?: $get('directory_locality'), compact: true))
                                 ->visible(fn (Get $get): bool => blank($get('physical_site_id')))
                                 ->label('4. Дом / корпус / строение')
-                                ->required(fn ($get) => $get('source_type') === 'physical' && blank($get('physical_site_id')) && blank($get('manual_address.number')) && ! $get('address_pending'))
+                                ->required(fn ($get) => $get('source_type') === 'physical' && blank($get('physical_site_id')) && blank($get('manual_address.number')))
                                 ->searchable()
                                 ->live()
                                 ->searchPrompt('Введите номер дома')
@@ -234,12 +230,16 @@ class WarehouseForm
                                 ->schema([
                                     TextInput::make('number')->label('Номер дома / корпуса / строения')
                                         ->visible(fn (Get $get): bool => $get('../source_type') === 'physical' && blank($get('../physical_site_id')))
-                                        ->maxLength(80)->live(onBlur: true),
+                                        ->maxLength(80)->live(onBlur: true)
+                                        ->extraInputAttributes(['wire:loading.attr' => 'disabled', 'wire:target' => 'data.directory_region,data.directory_locality,data.directory_street,data.address_external_id,data.physical_site_id']),
                                     Checkbox::make('no_street')->label('В этом адресе нет улицы')->live()
                                         ->visible(fn (Get $get): bool => $get('../source_type') === 'physical' && blank($get('../physical_site_id')) && blank($get('../directory_street'))),
-                                    TextInput::make('latitude')->label('Широта')->numeric()->live(onBlur: true),
-                                    TextInput::make('longitude')->label('Долгота')->numeric()->live(onBlur: true),
+                                    TextInput::make('latitude')->label('Широта')->numeric()->live(onBlur: true)
+                                        ->extraInputAttributes(['wire:loading.attr' => 'disabled', 'wire:target' => 'data.directory_region,data.directory_locality,data.directory_street,data.address_external_id,data.physical_site_id']),
+                                    TextInput::make('longitude')->label('Долгота')->numeric()->live(onBlur: true)
+                                        ->extraInputAttributes(['wire:loading.attr' => 'disabled', 'wire:target' => 'data.directory_region,data.directory_locality,data.directory_street,data.address_external_id,data.physical_site_id']),
                                     Checkbox::make('confirmed')->label('Подтверждаю номер здания и точку на карте')->live()
+                                        ->extraInputAttributes(['wire:loading.attr' => 'disabled', 'wire:target' => 'data.directory_region,data.directory_locality,data.directory_street,data.address_external_id,data.physical_site_id'])
                                         ->helperText('Подтвердите при создании или изменении ручного адреса.')
                                         ->visible(fn (Get $get): bool => $get('../source_type') === 'physical' && blank($get('../physical_site_id')))->columnSpanFull(),
                                 ])->columns(2)->columnSpanFull(),
@@ -251,11 +251,9 @@ class WarehouseForm
                     Tab::make('Доставка')->schema([
                         Text::make('Сначала сохраните склад — затем здесь можно будет настроить территории, цены и сроки.')
                             ->visible(fn (?Warehouse $record): bool => ! $record?->exists),
-                        Text::make('Заполните проверенный адрес склада, чтобы настроить условия доставки.')
-                            ->visible(fn (?Warehouse $record): bool => $record?->addressPending() ?? false),
                         Livewire::make(DeliveryProfilesRelationManager::class, fn (?Warehouse $record): array => [
                             'ownerRecord' => $record, 'pageClass' => EditWarehouse::class,
-                        ])->key('warehouse-delivery-profiles')->visible(fn (?Warehouse $record): bool => (bool) $record?->exists && ! $record->addressPending()),
+                        ])->key('warehouse-delivery-profiles')->visible(fn (?Warehouse $record): bool => (bool) $record?->exists),
                     ]),
                 ]),
 

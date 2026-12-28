@@ -70,7 +70,6 @@ class EditWarehouse extends EditRecord
                 'confirmed' => false,
             ];
         }
-        $data['address_pending'] = $this->getRecord()->addressPending();
         $data['address_external_id'] = $snapshot['selectionId'] ?? $data['address_external_id'] ?? null;
         foreach (['region' => 'directory_region', 'locality' => 'directory_locality', 'street' => 'directory_street'] as $kind => $field) {
             $item = collect($snapshot['path'] ?? [])->last(fn (array $item): bool => ($item['kind'] ?? null) === $kind);

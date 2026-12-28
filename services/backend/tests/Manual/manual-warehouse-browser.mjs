@@ -15,7 +15,7 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
     if(request.method()==='POST' && new URL(request.url()).pathname.includes('/livewire/update')) {
       for(const component of request.postDataJSON()?.components??[]) {
         const updates=Object.fromEntries(Object.entries(component.updates??{}).filter(([key])=>
-          /^data\.(?:manual_address(?:\.(?:number|latitude|longitude|confirmed|no_street))?|directory_(?:region|locality|street)|address_external_id|physical_site_id|address_pending)$/.test(key)));
+          /^data\.(?:manual_address(?:\.(?:number|latitude|longitude|confirmed|no_street))?|directory_(?:region|locality|street)|address_external_id|physical_site_id)$/.test(key)));
         if(Object.keys(updates).length || component.calls?.some(call=>call.method==='create')) {
           console.log('MANUAL_WAREHOUSE_SYNTHETIC_UPDATES', updates, Object.keys(component.updates??{}), component.calls?.map(call=>call.method));
         }
@@ -25,24 +25,37 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
 
   const field = name => form.locator(`[id$=".${name}"]:visible`);
   const wireState = () => form.evaluate(() => {
-    let element=document.querySelector('[id$=".address_pending"]');
+    let element=document.querySelector('[id$=".manual_address.number"]');
     while(element && !element.hasAttribute('wire:id')) element=element.parentElement;
     if(!element) throw new Error('Warehouse Livewire component not found');
     const wire=window.Livewire.find(element.getAttribute('wire:id'));
-    return JSON.parse(JSON.stringify({manual:wire.$get('data.manual_address'),pending:wire.$get('data.address_pending')}));
+    return JSON.parse(JSON.stringify({manual:wire.$get('data.manual_address')}));
   });
+  const waitUpdate = key => form.waitForResponse(response => {
+    if (response.request().method() !== 'POST' || !new URL(response.url()).pathname.includes('/livewire/update')) return false;
+    return response.request().postDataJSON()?.components?.some(component => Object.hasOwn(component.updates??{},key));
+  });
+  const settleUpdate = async response => {
+    const received = await response;
+    assert.equal(received.status(),200);
+    await received.finished();
+    await form.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  };
   const typeAndBlur = async (name, value) => {
     const input=field(name);
     await input.fill('');
     await input.pressSequentially(value);
+    assert.equal(await input.inputValue(),value,'keyboard input '+name);
+    const response = name.startsWith('manual_address.') ? waitUpdate('data.'+name) : null;
     await input.press('Tab');
-    await form.waitForLoadState('networkidle');
+    if(response) await settleUpdate(response);
   };
 
   const select = async (name, label) => {
     await form.locator(`div[x-load][x-data*="data.${name}"] .fi-select-input-btn:visible`).click();
+    const response = waitUpdate('data.'+name);
     await form.getByRole('option', {name: label}).click();
-    await form.waitForLoadState('networkidle');
+    await settleUpdate(response);
   };
   const openAddress = async () => {
     await form.getByText('Адрес', {exact: true}).first().click();
@@ -54,35 +67,6 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
   mkdirSync(screenshots, {recursive: true});
   try {
     await form.goto(create);
-    await typeAndBlur('name','Тест склада без адреса');
-    await openAddress();
-    await field('address_pending').check();
-    await form.waitForLoadState('networkidle');
-    assert.equal((await wireState()).pending, true);
-    assert.equal(fixture('pending-warehouse-state'), null);
-    await save.click();
-    await form.waitForURL(url=>url.pathname===listPath);
-    const pending = fixture('pending-warehouse-state');
-    assert.equal(pending.pending, true);
-    assert.equal(pending.address, null);
-    assert.equal(pending.pickup_enabled, false);
-    assert.equal(pending.profile_count, 0);
-    await form.goto(pending.edit);
-    await openAddress();
-    assert.equal(await field('address_pending').isChecked(), true);
-    await form.screenshot({path:screenshots+'/pending-warehouse-reopened.png',fullPage:true,animations:'disabled'});
-    await select('directory_region', /Тестовая область/);
-    await select('directory_locality', /Тестовый город/);
-    await select('directory_street', /Тестовая/);
-    await select('address_external_id', /д. 12/);
-    await save.click();
-    await form.waitForURL(url=>url.pathname===listPath);
-    const completed = fixture('pending-warehouse-state');
-    assert.equal(completed.pending, false);
-    assert.equal(completed.address, 'Тестовая область, Тестовый город, ул. Тестовая, д. 12');
-    assert.equal(completed.pickup_enabled, false);
-    console.log('PENDING_WAREHOUSE_BROWSER_PASS');
-    await form.goto(create);
     await typeAndBlur('name','Тест ручного склада');
     await openAddress();
     await select('directory_region', /Тестовая область/);
@@ -92,8 +76,9 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
     await typeAndBlur('manual_address.number', '14Б');
     await typeAndBlur('manual_address.latitude', '51.1234567');
     await typeAndBlur('manual_address.longitude', '39.7654321');
+    const confirmUpdate=waitUpdate('data.manual_address.confirmed');
     await field('manual_address.confirmed').check();
-    await form.waitForLoadState('networkidle');
+    await settleUpdate(confirmUpdate);
     const actual=await wireState();
     console.log('MANUAL_WAREHOUSE_SYNTHETIC_WIRE_STATE',actual);
     assert.equal(actual.manual.number,'14Б');

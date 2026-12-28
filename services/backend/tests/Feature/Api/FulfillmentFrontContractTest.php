@@ -420,30 +420,6 @@ class FulfillmentFrontContractTest extends TestCase
         $this->assertSame(51.1234567, $pickup['latitude']);
     }
 
-    public function test_pending_stock_warehouse_never_becomes_pickup_or_remote_source(): void
-    {
-        $sku = Product::factory()->create(['stock' => 20]);
-        $pending = Warehouse::create(['name' => 'Synthetic pending stock', 'source_type' => 'physical',
-            'stock_mode' => 'quantity', 'is_active' => true, 'pickup_enabled' => false, 'meta' => ['address_pending' => true]]);
-        $pending->productStocks()->create(['product_id' => $sku->id, 'quantity' => 20]);
-        $this->warehouse($sku, ['pickup_enabled' => true], quantity: 0);
-        \App\Models\Payment\PaymentMethod::create(['code' => 'card', 'name' => 'Карта', 'is_active' => true, 'is_enabled' => true, 'gateway' => 'manual']);
-        $data = ['directory_external_id' => 'house', 'items' => [['product_id' => $sku->id, 'quantity' => 2]]];
-        $this->postJson('/api/v1/shipping/pickup-options', $data)->assertOk()->assertJsonCount(0, 'pickup');
-        $this->assertEmpty(app(\App\Services\Shipping\FulfillmentSourceResolver::class)->resolve($sku, ['directory_external_id' => 'house']));
-        $this->postJson('/api/v1/orders', ['items' => $data['items'], 'accept_offer' => true, 'accept_personal_data' => true,
-            'contact_name' => 'Synthetic', 'contact_phone' => '+79991234567', 'contact_email' => 'pending-stock@example.test',
-            'payment_method' => 'card', 'delivery_type' => 'pickup', 'pickup_directory_external_id' => 'house', 'warehouse_id' => $pending->id])
-            ->assertUnprocessable();
-        $this->postJson('/api/v1/orders', ['items' => $data['items'], 'accept_offer' => true, 'accept_personal_data' => true,
-            'contact_name' => 'Synthetic', 'contact_phone' => '+79991234567', 'contact_email' => 'pending-stock@example.test',
-            'payment_method' => 'card', 'delivery_type' => 'delivery', 'directory_external_id' => 'house', 'warehouse_id' => $pending->id])
-            ->assertUnprocessable();
-        $this->assertDatabaseCount('orders', 0);
-        $this->assertEquals(20, $pending->productStocks()->first()->quantity);
-        $this->assertEquals(0, $pending->productStocks()->first()->reserved_quantity);
-    }
-
     public function test_direct_order_uses_only_selected_sku_and_preserves_cart(): void
     {
         $sku = Product::factory()->create(['price' => 1000, 'stock' => 20]);

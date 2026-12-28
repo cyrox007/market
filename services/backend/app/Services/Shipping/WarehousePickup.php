@@ -96,7 +96,6 @@ class WarehousePickup
             $source = null;
             if (! $hasFullStock($stocks)) {
                 $source = $warehouses->first(fn ($candidate) => $candidate->id !== $warehouse->id
-                    && ! $candidate->addressPending()
                     && filled($candidate->physicalSite?->address ?? $candidate->address)
                     && $hasFullStock($stocksByWarehouse[$candidate->id]));
                 if ($source) {

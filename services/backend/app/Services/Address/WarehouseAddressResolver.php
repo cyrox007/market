@@ -146,39 +146,10 @@ class WarehouseAddressResolver
                 || ($data['stock_mode'] ?? $record->stock_mode) !== 'quantity')) {
             throw ValidationException::withMessages(['physical_site_id' => 'Этот склад хранит остатки магазина. Сначала измените связь в магазине; нельзя незаметно перенести склад или превратить его в виртуальную фабрику.']);
         }
-        $pending = in_array($data['address_pending'] ?? false, [true, 1, '1'], true);
-        $wasPending = $record?->addressPending() ?? false;
-        unset($data['address_pending']);
-        // The workflow marker is maintained only here, never supplied as client metadata.
-        if ($allowManualBuilding) { unset($data['meta']); }
-        $meta = $record?->meta ?? [];
         $manualInput = is_array($data['manual_address'] ?? null) ? $data['manual_address'] : [];
         $manual = filled($manualInput['number'] ?? null)
             || in_array($manualInput['confirmed'] ?? false, [true, 1, '1'], true);
         $wasManual = ($record?->address_snapshot['source'] ?? null) === 'manual_building';
-        if ($pending && ! $manual && ! $site && blank($data['address_external_id'] ?? null)) {
-            if (! $allowManualBuilding || ($record?->exists && ! $wasPending)
-                || ($data['source_type'] ?? $record?->source_type ?? 'physical') !== 'physical'
-                || ($data['stock_mode'] ?? $record?->stock_mode ?? 'quantity') !== 'quantity'
-                || ($data['pickup_enabled'] ?? $record?->pickup_enabled ?? false)
-                || ($record?->exists && ($record->deliveryProfiles()->exists() || $record->stores()->exists()))) {
-                throw ValidationException::withMessages(['data.address_pending' => 'Режим без адреса разрешён только новому складу с фактическими остатками, без самовывоза и профилей доставки.']);
-            }
-            unset($data['directory_region'], $data['directory_locality'], $data['directory_street'], $data['manual_address']);
-            $meta['address_pending'] = true;
-
-            return array_merge($data, ['address' => null, 'address_external_id' => null, 'gar_guid' => null,
-                'kladr_code' => null, 'address_snapshot' => null, 'latitude' => null, 'longitude' => null,
-                'coordinate_source' => null, 'coordinate_precision' => null, 'pickup_enabled' => false, 'meta' => $meta]);
-        }
-        if ($pending && ! $allowManualBuilding) {
-            throw ValidationException::withMessages(['data.address_pending' => 'Режим без адреса доступен только в форме склада.']);
-        }
-        if ($wasPending) {
-            unset($meta['address_pending']);
-            $data['meta'] = $meta;
-        }
-
         if ($manual) {
             if (! $allowManualBuilding || $site || ($data['source_type'] ?? $record?->source_type ?? 'physical') !== 'physical'
                 || ($data['stock_mode'] ?? $record?->stock_mode ?? 'quantity') !== 'quantity') {
