@@ -85,6 +85,26 @@ if ($operation === 'seed') {
     exit(0);
 }
 
+if ($operation === 'kit-stock-seed') {
+    $kit = Product::factory()->create(['name' => 'Синтетический комплект остатки', 'sku' => null, 'is_variable' => true, 'is_sellable_bundle' => true, 'stock' => 0]);
+    $group = Product::factory()->create(['name' => 'Синтетические составляющие', 'sku' => null, 'is_variable' => true, 'sold_only_in_bundle' => true]);
+    $top = Product::factory()->create(['name' => 'Синтетическая общая составляющая', 'sold_only_in_bundle' => true, 'price' => 6870]);
+    $kit->sellableBundleGroups()->attach([$group->id => ['sort_order' => 0], $top->id => ['sort_order' => 1]]);
+    $warehouse = \App\Models\Inventory\Warehouse::create(['name' => 'Липецк тест', 'source_type' => 'physical', 'stock_mode' => 'quantity', 'is_active' => true]);
+    $warehouse->productStocks()->create(['product_id' => $top->id, 'quantity' => 243]);
+    foreach ([110,187,213] as $i => $count) {
+        $part = Product::factory()->create(['parent_product_id' => $group->id, 'sku' => 'SMOKE-PHYSICAL-'.($i+1), 'price' => 25470]);
+        $offer = Product::factory()->create(['name' => 'Синтетическое ТП '.($i+1), 'parent_product_id' => $kit->id, 'sku' => 'SMOKE-KIT-'.($i+1), 'stock' => 0]);
+        app(\App\Services\Product\SellableBundle::class)->saveOfferComposition($offer, [
+            ['group_id' => $group->id, 'product_id' => $part->id, 'quantity' => 1],
+            ['group_id' => $top->id, 'product_id' => $top->id, 'quantity' => 1],
+        ]);
+        $warehouse->productStocks()->create(['product_id' => $part->id, 'quantity' => $count]);
+    }
+    echo json_encode(['index' => ProductResource::getUrl('index', panel: 'admin_sv'), 'edit' => ProductResource::getUrl('edit', ['record' => $kit], panel: 'admin_sv')], JSON_THROW_ON_ERROR);
+    exit(0);
+}
+
 $product = Product::query()->where('sku', $sku)->sole();
 if ($operation === 'private-link-snapshot') {
     $link = PrivatePriceLink::query()->where('product_id', $product->id)->sole();

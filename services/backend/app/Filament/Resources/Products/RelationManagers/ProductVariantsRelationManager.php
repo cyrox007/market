@@ -594,16 +594,24 @@ class ProductVariantsRelationManager extends RelationManager
                         ? 'Остаток (склады)'
                         : 'Остаток')
                     ->numeric()
-                    ->sortable()
-                    ->formatStateUsing(function (Product $record): string {
+                    ->sortable(fn (): bool => ! $this->getOwnerRecord()->is_sellable_bundle)
+                    ->state(function (Product $record, RelationManager $livewire): int {
+                        $bundle = self::bundleStockProjection($record, $livewire);
+                        if ($bundle !== null) { return $bundle['total']; }
                         if (! ProductStockSettings::getInstance()->warehouse_accounting_enabled) {
-                            return (string) (int) ($record->getAttributes()['stock'] ?? 0);
+                            return (int) ($record->getAttributes()['stock'] ?? 0);
                         }
 
                         $resolved = app(WarehouseStockResolver::class)->resolveForProduct($record, null);
 
-                        return (string) (int) round($resolved ?? 0);
+                        return (int) round($resolved ?? 0);
                     }),
+
+                TextColumn::make('warehouse_kit_stock')
+                    ->label('Остатки по складам')->html()
+                    ->visible(fn (): bool => (bool) $this->getOwnerRecord()->is_sellable_bundle)
+                    ->state(fn (Product $record, RelationManager $livewire): string => app(\App\Services\Product\AdminBundleStockDisplay::class)->warehouseHtml(self::bundleStockProjection($record, $livewire) ?? ['configured' => false, 'warehouses' => []]))
+                    ->tooltip('Свободные комплекты из физических составляющих'),
 
                 TextColumn::make('state')
                     ->label('Статус')
@@ -1021,6 +1029,13 @@ class ProductVariantsRelationManager extends RelationManager
 
         return app(AttachProductsToVariableProductAction::class)->newCategoryNames($owner, $products);
     }
+    private static function bundleStockProjection(Product $record, RelationManager $livewire): ?array
+    {
+        $records = $livewire->getTableRecords();
+        $page = method_exists($records, 'getCollection') ? $records->getCollection() : $records;
+        return app(\App\Services\Product\AdminBundleStockDisplay::class)->forRecord($record, $page)['bundle'];
+    }
+
     private static function kitSkuOptions(Product $group, Product $root, string $search = ''): array
     {
         return Product::active()->with('parentProduct')->withExists('sellableBundleComponents')
