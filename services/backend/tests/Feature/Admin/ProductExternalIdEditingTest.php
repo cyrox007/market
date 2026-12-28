@@ -51,11 +51,15 @@ class ProductExternalIdEditingTest extends TestCase
     public function test_linked_price_is_read_only_until_operator_explicitly_locks_it(): void
     {
         config([
-            'catalog_import.config.svetofor_1c.stock_auto_enabled'=>true,
+            'catalog_import.config.svetofor_1c.stock_auto_enabled'=>false,
             'catalog_import.config.svetofor_1c.stock_bulk_enabled'=>true,
             'catalog_import.config.svetofor_1c.price_auto_enabled'=>true,
         ]);
         $product = Product::factory()->create(['external_id'=>'linked','is_variable'=>false,'price'=>1200,'original_price'=>1500]);
+        $run = \Illuminate\Support\Facades\DB::table('catalog_transfer_runs')->insertGetId(['status'=>'running','apply_enabled'=>true]);
+        $file = \Illuminate\Support\Facades\DB::table('catalog_transfer_files')->insertGetId(['run_id'=>$run,'name'=>'synthetic','path'=>'synthetic','mapping'=>'{}','status'=>'done']);
+        \Illuminate\Support\Facades\DB::table('catalog_transfer_rows')->insert(['run_id'=>$run,'file_id'=>$file,'row_number'=>1,'code'=>'linked','status'=>'applied',
+            'applied_product_id'=>$product->id,'source'=>'{}','price'=>1200,'table_applied_at'=>now()]);
         $page = Livewire::test(EditProduct::class, ['record'=>$product->id])->assertFormFieldDisabled('price');
         $product->updateQuietly(['price'=>1300]);
         $page->fillForm(['name'=>'New name'])->call('save')->assertHasFormErrors(['name']);

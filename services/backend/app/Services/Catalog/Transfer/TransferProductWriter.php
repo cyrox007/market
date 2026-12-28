@@ -3,6 +3,7 @@
 namespace App\Services\Catalog\Transfer;
 
 use App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction;
+use App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh;
 use App\Models\Product\Attribute;
 use App\Models\Product\AttributeValue;
 use App\Models\Product\Product;
@@ -108,7 +109,8 @@ class TransferProductWriter
                 $product->price = 0;
                 $product->state = 'draft';
             }
-            if ($price !== null) {
+            $pricePreserved = $price !== null && RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($product);
+            if ($price !== null && ! $pricePreserved) {
                 $product->price = $price;
             }
             if (isset($data['status'])) {
@@ -130,7 +132,8 @@ class TransferProductWriter
             }
             DB::table('catalog_transfer_rows')->where('id', $rowId)->update([
                 'applied_product_id' => $product->id, 'product_created' => $created,
-                'table_applied_at' => now(), 'message' => $created ? 'Создан из таблицы. Ожидает дополнения.' : 'Обновлён из таблицы. Ожидает дополнения.', 'updated_at' => now(),
+                'table_applied_at' => now(), 'message' => ($created ? 'Создан из таблицы. Ожидает дополнения.' : 'Обновлён из таблицы. Ожидает дополнения.')
+                    .($pricePreserved ? ' Базовая цена сохранена согласно источнику или ручной блокировке.' : ''), 'updated_at' => now(),
             ]);
             app(CatalogTransfer::class)->log($row->run_id, ($created ? 'Создан' : 'Обновлён').' товар ID '.$product->id.' из таблицы.', $row->code);
 
@@ -199,7 +202,12 @@ class TransferProductWriter
             // Existing inventory action creates missing warehouses by 1C ID and applies a complete stock snapshot.
             if ($grouped) {
                 $apiPrice = $data['price'] ?? null;
-                if (is_numeric($apiPrice) && is_finite((float) $apiPrice) && (float) $apiPrice >= 0) {
+                // A just-created grouped draft without its first genuine price
+                // may still be enriched; a previously managed SKU is not overwritten.
+                $initialDraftPrice = (bool) $row->product_created && (string) $product->state === 'draft'
+                    && (float) $product->price <= 0 && ! $product->onec_price_locked && (float) $apiPrice > 0;
+                if (is_numeric($apiPrice) && is_finite((float) $apiPrice) && (float) $apiPrice >= 0
+                    && (! RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($product) || $initialDraftPrice)) {
                     $product->price = $apiPrice;
                     if ((string) $product->state === 'draft') {
                         $tableStatus = strtolower((string) ($protected['status'] ?? 'true'));

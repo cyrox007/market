@@ -119,6 +119,39 @@ class CatalogTransferTest extends TestCase
         \App\Services\Catalog\Transfer\OzonTransfer::requirePriceForPurchase($incomplete);
     }
 
+    public function test_ozon_enrichment_preserves_explicitly_managed_or_locked_existing_draft_price(): void
+    {
+        config(['catalog_transfer.ozon_client_id'=>'synthetic','catalog_transfer.ozon_api_key'=>'synthetic',
+            'catalog_import.config.svetofor_1c.base_url'=>'https://api.svetofor-mebel.ru',
+            'catalog_import.config.svetofor_1c.price_auto_enabled'=>true]);
+        $product=Product::factory()->create(['external_id'=>'00001','sku'=>'00001','state'=>'draft','price'=>2800,'original_price'=>3000]);
+        $run=DB::table('catalog_transfer_runs')->insertGetId(['status'=>'running','apply_enabled'=>true]);
+        $file=DB::table('catalog_transfer_files')->insertGetId(['run_id'=>$run,'name'=>'synthetic','path'=>'synthetic','mapping'=>'{}','status'=>'done']);
+        $id=DB::table('catalog_transfer_rows')->insertGetId(['run_id'=>$run,'file_id'=>$file,'row_number'=>1,'code'=>'00001','status'=>'pending',
+            'source'=>json_encode(['ozon_product_id'=>'101'])]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'api-seller.ozon.ru/v3/product/info/list'=>Http::response(['items'=>[['id'=>101,'offer_id'=>'00001','name'=>'Fixture name']]]),
+            'api-seller.ozon.ru/v1/product/info/description'=>Http::response(['result'=>['description'=>'Fixture description']]),
+            'api.svetofor-mebel.ru/*/products/00001'=>Http::response(['externalId'=>'00001','price'=>1000]),
+            'api.svetofor-mebel.ru/*/products/00001/stocks'=>Http::response([]),
+        ]);
+        $service=app(\App\Services\Catalog\Transfer\OzonTransfer::class);
+        $result=null;
+        for ($attempt=0;$attempt<4;$attempt++) {
+            try {
+                $result=$service->process(DB::table('catalog_transfer_rows')->find($id),true);
+                break;
+            } catch (TransferRetry) {
+                $this->travel(2)->seconds(); // Respect the original per-host import throttle.
+            }
+        }
+        $this->assertSame('applied',$result[0] ?? null);
+        $this->assertEquals(2800,$product->fresh()->price);
+        $this->assertEquals(3000,$product->fresh()->original_price);
+        $this->assertEquals('Fixture name',$product->fresh()->name);
+    }
+
     public function test_complete_ozon_group_keeps_sku_ids_and_incomplete_group_is_published_separately(): void
     {
         $run = DB::table('catalog_transfer_runs')->insertGetId(['status' => 'running', 'apply_enabled' => true]);
