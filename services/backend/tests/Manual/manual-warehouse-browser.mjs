@@ -11,7 +11,7 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
   const origin = new URL(create).origin;
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   const form = await context.newPage();
-  const field = name => form.locator(`[id="data.${name}"]:visible`);
+  const field = name => form.locator(`[id$=".${name}"]:visible`);
   const select = async (name, label) => {
     await form.locator(`div[x-load][x-data*="data.${name}"] .fi-select-input-btn:visible`).click();
     await form.getByRole('option', {name: label}).click();
@@ -66,5 +66,10 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
     assert.equal(state.address_external_id, '9900100000000010001');
     assert.equal(state.kladr_code, '9900100000000010001');
     console.log('MANUAL_WAREHOUSE_BROWSER_PASS');
+  } catch (error) {
+    await form.screenshot({path:screenshots+'/manual-warehouse-error.png',fullPage:true,animations:'disabled'}).catch(()=>{});
+    console.log('MANUAL_WAREHOUSE_BROWSER_FIELDS', await form.locator('input:visible,button[id]:visible').evaluateAll(nodes=>nodes.map(node=>node.id).filter(Boolean)));
+    console.log('MANUAL_WAREHOUSE_BROWSER_PAGE', new URL(form.url()).pathname);
+    throw error;
   } finally { await context.close(); }
 }
