@@ -23,6 +23,7 @@
 | Файл | Статус | Пояснение |
 | --- | --- | --- |
 | [`market-docs/a07-storefront-width-review.md`](a07-storefront-width-review.md) | **ПРОВЕРИТЬ** | Сравнение A/B/C, ширина витрины не утверждена |
+| [`market-docs/ai-interior-visualization.md`](ai-interior-visualization.md) | **ОСНОВА / ПРОЕКТ** | Контракт AI-01 и проектные этапы AI-02–AI-09, не действующий генератор |
 | [`market-docs/address-directory-frontend-launch.md`](address-directory-frontend-launch.md) | **ОСНОВА** | Основной документ своего модуля |
 | [`market-docs/address-geolocation-contract.md`](address-geolocation-contract.md) | **ПРОВЕРИТЬ** | частично устарел; детали выбирать по более позднему address-directory-frontend-launch |
 | [`market-docs/address-launch-readiness.md`](address-launch-readiness.md) | **ИСТОРИЯ** | Снимок старого этапа — не руководство внедрения |

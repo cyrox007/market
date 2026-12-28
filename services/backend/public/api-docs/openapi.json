@@ -6712,6 +6712,137 @@
         }
       }
     },
+    "/api/v1/products/{id}/visualization-reference": {
+      "get": {
+        "operationId": "getCatalogVisualizationReference",
+        "summary": "AI-01: кандидаты фотографии точного SKU для визуализации",
+        "description": "Только активный самостоятельный товар или конкретное активное ТП активного родителя. Комплекты, наследованные фотографии, отсутствие или непригодные локальные оригиналы явно обозначаются. До трех собственных оригиналов public диска: SHA-256 фактических байтов, размер и заголовок изображения; не подтверждает качество, право передачи или готовность маски. Цены, наличие, склад и внешние вызовы не входят в контракт.",
+        "tags": [
+          "Products"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Точный SKU и результат предварительной проверки; candidate не означает результат генерации",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "product_id",
+                    "parent_id",
+                    "sku",
+                    "name",
+                    "slug",
+                    "status",
+                    "references"
+                  ],
+                  "properties": {
+                    "product_id": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "parent_id": {
+                      "type": "integer",
+                      "format": "int64",
+                      "nullable": true
+                    },
+                    "sku": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "slug": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "candidate",
+                        "no_own_photo",
+                        "inherited_photo_only",
+                        "no_usable_photo",
+                        "bundle_not_supported"
+                      ]
+                    },
+                    "references": {
+                      "type": "array",
+                      "maxItems": 3,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "media_id",
+                          "source",
+                          "sha256",
+                          "bytes",
+                          "mime_type",
+                          "width",
+                          "height"
+                        ],
+                        "properties": {
+                          "media_id": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "own_catalog_photo"
+                            ]
+                          },
+                          "sha256": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          },
+                          "bytes": {
+                            "type": "integer",
+                            "maximum": 8388608
+                          },
+                          "mime_type": {
+                            "type": "string",
+                            "enum": [
+                              "image/jpeg",
+                              "image/png",
+                              "image/webp"
+                            ]
+                          },
+                          "width": {
+                            "type": "integer",
+                            "minimum": 256
+                          },
+                          "height": {
+                            "type": "integer",
+                            "minimum": 256
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SKU не найден, неактивен, является родителем группы или не продается отдельно"
+          },
+          "429": {
+            "description": "Превышено ограничение запросов"
+          }
+        }
+      }
+    },
     "/api/v1/products/{id}/related": {
       "get": {
         "operationId": "getRelatedProducts",

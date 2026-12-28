@@ -125,6 +125,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/sale', [ProductController::class, 'sale']);
         Route::get('/search', [ProductController::class, 'search']);
         Route::get('/collections/{slug}', [ProductController::class, 'collection']);
+        Route::get('/{id}/visualization-reference', [ProductController::class, 'visualizationReference'])->where('id', '[1-9][0-9]{0,17}')->middleware('throttle:20,1');
         Route::get('/{id}/bundle', [ProductController::class, 'bundle']);
         Route::get('/{id}/related', [ProductController::class, 'related']);
         Route::get('/{productId}/reviews', [ReviewController::class, 'index']);
