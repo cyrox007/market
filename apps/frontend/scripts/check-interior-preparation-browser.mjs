@@ -14,7 +14,7 @@ try {
  await Promise.race([new Promise(ok=>fixture.stdout.on('data',d=>{if(d.toString().includes('fixture ready'))ok(true);})),once(fixture,'exit').then(code=>{throw Error('Fixture closed: '+code);})]);
  browser=await pw.chromium.launch({executablePath:process.env.AI03_BROWSER,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
  const context=await browser.newContext({viewport:{width:390,height:844}});await context.addInitScript(()=>{localStorage.setItem('region_first_visit_modal_shown','true');localStorage.setItem('cookie_consent_v1','accepted');});
- const page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>errors.push(e.message));
+ const page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error'&&/hydration|react error #4(18|23|25)/i.test(m.text()))errors.push(m.text());});
  const headers={'access-control-allow-origin':origin,'access-control-allow-credentials':'true','access-control-allow-headers':'content-type,x-csrf-token,idempotency-key','access-control-allow-methods':'GET,POST,DELETE,OPTIONS','cache-control':'private, no-store'};
  await context.route('**/*',async route=>{
   const req=route.request(),u=new URL(req.url()),p=u.pathname,m=req.method();
@@ -40,8 +40,9 @@ try {
  });
  assert.equal((await page.goto(origin+'/product/fixture-variable?variant=900',{waitUntil:'domcontentloaded'})).status(),200);
  await page.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+ await page.getByRole('heading',{name:'Вариативный товар — стол из массива',exact:true}).waitFor();
  const button=page.getByRole('button',{name:'Примерить в своей комнате'});
- if(disabled){assert.equal(await button.count(),0);assert.equal(events.length,0);writeFileSync(join(out,'report.json'),JSON.stringify({disabled:true,events,errors},null,2));assert.deepEqual(errors,[]);console.log('AI03_DEFAULT_OFF_PASS');}
+ if(disabled){assert.equal(await button.count(),0);assert.equal(events.length,0);writeFileSync(join(out,'report.json'),JSON.stringify({sha:process.env.A08_SHA??null,disabled:true,events,errors},null,2));assert.deepEqual(errors,[]);console.log('AI03_DEFAULT_OFF_PASS');}
  else {
   room=Buffer.from(await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=320;canvas.height=300;const ctx=canvas.getContext('2d');ctx.fillStyle='#ded4c5';ctx.fillRect(0,0,320,220);ctx.fillStyle='#987e60';ctx.fillRect(0,220,320,80);ctx.fillStyle='#f9f8f2';ctx.fillRect(45,28,110,110);ctx.fillStyle='#728b91';ctx.fillRect(45,78,110,5);return canvas.toDataURL('image/jpeg',0.9).split(',')[1];}),'base64');
   await button.click();const dialog=page.getByRole('dialog',{name:'Примерка в интерьере'});await dialog.getByText('Артикул TEST-900').waitFor();await dialog.getByText(/Генерация пока не подключена/).waitFor();
@@ -58,7 +59,7 @@ try {
   await dialog.getByRole('button',{name:'Закрыть'}).click();await dialog.waitFor({state:'hidden'});
   await page.getByRole('button',{name:'Сосна',exact:true}).click();await page.waitForFunction(()=>new URL(location.href).searchParams.get('variant')==='900');await button.click();
   await dialog.getByText(/Фото подготовлено\. Это не результат генерации/).waitFor();await dialog.getByRole('button',{name:'Удалить фото'}).click();await dialog.getByLabelText('Фото вашей комнаты').waitFor();assert.equal(deleted,1);assert.equal(jobs.size,0);assert.equal(postCount,1);
-  assert.deepEqual(errors,[]);writeFileSync(join(out,'report.json'),JSON.stringify({disabled:false,synthetic:true,generated:false,postCount,deleted,events,errors},null,2));console.log('AI03_STOREFRONT_BROWSER_PASS');
+  assert.deepEqual(errors,[]);writeFileSync(join(out,'report.json'),JSON.stringify({sha:process.env.A08_SHA??null,disabled:false,synthetic:true,generated:false,postCount,deleted,events,errors},null,2));console.log('AI03_STOREFRONT_BROWSER_PASS');
  }
  await context.close();
 } finally {await browser?.close();fixture.kill('SIGTERM');await Promise.race([once(fixture,'exit'),new Promise(r=>setTimeout(r,2000))]);}

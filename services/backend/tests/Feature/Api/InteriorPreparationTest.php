@@ -238,7 +238,7 @@ class InteriorPreparationTest extends TestCase
         $this->upload($owner, $otherSelection, $this->jpeg(), 'abcdefghijklmnop-2')->assertAccepted();
         $otherId = $this->upload($other, $selection, $this->jpeg())->assertAccepted()->json('id');
         $query = self::API.'?product_id='.$selection['product_id'];
-        $this->actingAs($owner)->getJson($query)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id)->assertJsonMissingPath('data.0.user_id');
+        $this->actingAs($owner)->getJson($query)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.reference_sha256', $selection['reference_sha256'])->assertJsonMissingPath('data.0.user_id');
         $this->actingAs($other)->getJson($query)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $otherId);
         $availability = $this->actingAs($owner)->getJson(self::API.'/availability')->assertOk()->assertJsonStructure(['csrf_token', 'consent_version']);
         self::assertStringContainsString('no-store', $availability->headers->get('Cache-Control'));
@@ -282,6 +282,6 @@ class InteriorPreparationTest extends TestCase
         $exif = "Exif\0\0".$tiff;
         $comment = 'SYNTHETIC_GPS_COMMENT';
 
-        return "\xff\xd8\xff\xe1".pack('n', strlen($exif) + 2).$exif."\xff\xfe".pack('n', strlen($comment) + 2).$comment.substr($this->jpeg(),2);
+        return "\xff\xd8\xff\xe1".pack('n', strlen($exif) + 2).$exif."\xff\xfe".pack('n', strlen($comment) + 2).$comment.substr($this->jpeg(), 2);
     }
 }
