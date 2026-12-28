@@ -9,12 +9,15 @@ const pw = process.env.PLAYWRIGHT_MODULE ? await import(pathToFileURL(resolve(pr
 const app=resolve(fileURLToPath(new URL('../',import.meta.url))); const out=resolve(process.env.AI03_OUTPUT??'ai03-evidence');mkdirSync(out,{recursive:true});
 const port=Number(process.env.A06_API_PORT??19450);const origin=`http://127.0.0.1:${port+1}`;const disabled=process.env.AI03_EXPECT_DISABLED==='1';
 const fixture=spawn(process.execPath,[fileURLToPath(new URL('./check-a06-review.mjs',import.meta.url))],{env:{...process.env,A06_APP:app,A06_API_PORT:String(port),A06_OUTPUT:out,A06_FIXTURE_ONLY:'1',A06_WAIT_ATTEMPTS:'1000',PRODUCT_CONTRACT:'1',AUTH_MODE:'restored'},stdio:['ignore','pipe','inherit']});
-let browser;const events=[];const errors=[];const jobs=new Map();let room;let postCount=0;let deleted=0;
+let browser,page;const events=[];const errors=[];const jobs=new Map();let room;let postCount=0;let deleted=0;
 try {
  await Promise.race([new Promise(ok=>fixture.stdout.on('data',d=>{if(d.toString().includes('fixture ready'))ok(true);})),once(fixture,'exit').then(code=>{throw Error('Fixture closed: '+code);})]);
  browser=await pw.chromium.launch({executablePath:process.env.AI03_BROWSER,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
- const context=await browser.newContext({viewport:{width:390,height:844}});await context.addInitScript(()=>{localStorage.setItem('region_first_visit_modal_shown','true');localStorage.setItem('cookie_consent_v1','accepted');});
- const page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error'&&/hydration|react error #4(18|23|25)/i.test(m.text()))errors.push(m.text());});
+ const context=await browser.newContext({viewport:{width:390,height:844}});
+ // SSR treats browsers without a session cookie as guests. Use the existing synthetic fixture convention only.
+ await context.addCookies([{name:'laravel-session',value:'fixture-ai03-auth',url:origin}]);
+ await context.addInitScript(()=>{localStorage.setItem('region_first_visit_modal_shown','true');localStorage.setItem('cookie_consent_v1','accepted');});
+ page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error'&&/hydration|react error #4(18|23|25)/i.test(m.text()))errors.push(m.text());});
  const headers={'access-control-allow-origin':origin,'access-control-allow-credentials':'true','access-control-allow-headers':'content-type,x-csrf-token,idempotency-key','access-control-allow-methods':'GET,POST,DELETE,OPTIONS','cache-control':'private, no-store'};
  await context.route('**/*',async route=>{
   const req=route.request(),u=new URL(req.url()),p=u.pathname,m=req.method();
@@ -44,6 +47,7 @@ try {
  const button=page.getByRole('button',{name:'Примерить в своей комнате'});
  if(disabled){assert.equal(await button.count(),0);assert.equal(events.length,0);writeFileSync(join(out,'report.json'),JSON.stringify({sha:process.env.A08_SHA??null,disabled:true,events,errors},null,2));assert.deepEqual(errors,[]);console.log('AI03_DEFAULT_OFF_PASS');}
  else {
+  await page.getByRole('button',{name:'Кабинет',exact:true}).filter({visible:true}).first().waitFor();
   room=Buffer.from(await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=320;canvas.height=300;const ctx=canvas.getContext('2d');ctx.fillStyle='#ded4c5';ctx.fillRect(0,0,320,220);ctx.fillStyle='#987e60';ctx.fillRect(0,220,320,80);ctx.fillStyle='#f9f8f2';ctx.fillRect(45,28,110,110);ctx.fillStyle='#728b91';ctx.fillRect(45,78,110,5);return canvas.toDataURL('image/jpeg',0.9).split(',')[1];}),'base64');
   await button.click();const dialog=page.getByRole('dialog',{name:'Примерка в интерьере'});await dialog.getByText('Артикул TEST-900').waitFor();await dialog.getByText(/Генерация пока не подключена/).waitFor();
   assert.equal(await dialog.getByRole('button',{name:'Подготовить фото'}).isEnabled(),false);
@@ -62,4 +66,8 @@ try {
   assert.deepEqual(errors,[]);writeFileSync(join(out,'report.json'),JSON.stringify({sha:process.env.A08_SHA??null,disabled:false,synthetic:true,generated:false,postCount,deleted,events,errors},null,2));console.log('AI03_STOREFRONT_BROWSER_PASS');
  }
  await context.close();
+} catch(error) {
+ if(page){await page.screenshot({path:join(out,'failure-synthetic.png')}).catch(()=>{});}
+ writeFileSync(join(out,'failure-report.json'),JSON.stringify({sha:process.env.A08_SHA??null,synthetic:true,pathname:page?new URL(page.url()).pathname:null,events,errors,message:String(error)},null,2));
+ throw error;
 } finally {await browser?.close();fixture.kill('SIGTERM');await Promise.race([once(fixture,'exit'),new Promise(r=>setTimeout(r,2000))]);}

@@ -56,7 +56,19 @@ describe('room preparation API client', () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', request);
     await expect(api.roomPreparation.photo('synthetic')).rejects.toBeTruthy();
-    expect(await api.roomPreparation.photo('synthetic')).toBeInstanceOf(Blob);
+    const preview = await api.roomPreparation.photo('synthetic');
+    expect(preview.type).toBe('image/jpeg');
+    expect(preview.size).toBe(2);
+    const bytes =
+      typeof preview.arrayBuffer === 'function'
+        ? await preview.arrayBuffer()
+        : await new Promise<ArrayBuffer>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result as ArrayBuffer);
+            reader.onerror = reject;
+            reader.readAsArrayBuffer(preview);
+          });
+    expect(Array.from(new Uint8Array(bytes))).toEqual([1, 2]);
     expect(await api.roomPreparation.cancel('synthetic', 'csrf')).toBeUndefined();
   });
 });
