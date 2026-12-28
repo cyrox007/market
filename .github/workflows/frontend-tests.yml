@@ -133,6 +133,29 @@ jobs:
           name: market-a08-browser
           path: ${{ runner.temp }}/a08-evidence
 
+      - name: AI-03 default-off storefront check
+        env:
+          AI03_EXPECT_DISABLED: '1'
+          AI03_OUTPUT: ${{ runner.temp }}/market-ai03/default-off
+        run: node apps/frontend/scripts/check-interior-preparation-browser.mjs
+      - name: Build isolated AI-03 pilot and check real storefront in Chromium
+        env:
+          VITE_INTERIOR_PREPARATION_PILOT: 'true'
+          AI03_OUTPUT: ${{ runner.temp }}/market-ai03/pilot
+        run: |
+          cd apps/frontend
+          npm exec -- vite build --outDir dist/client --manifest
+          npm exec -- vite build --ssr src/entry-server.tsx --outDir dist/server
+          npm exec -- vite build --ssr src/lib/api-ssr.ts --outDir dist/server/lib
+          cd ../..
+          node apps/frontend/scripts/check-interior-preparation-browser.mjs
+      - name: Upload AI-03 synthetic storefront evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-ai03-preparation-browser
+          path: ${{ runner.temp }}/market-ai03
+
   market-pwa:
     runs-on: ubuntu-24.04
     timeout-minutes: 18

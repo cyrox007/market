@@ -14,11 +14,19 @@ final class InteriorPreparationController extends Controller
 {
     public function __construct(private readonly RoomPreparations $preparations, private readonly VisualizationProvider $provider) {}
 
-    public function availability()
+    public function availability(Request $request)
     {
         return response()->json(['preparation_enabled' => config('interior_visualization.enabled') === true,
-            'generation' => $this->provider->availability(), 'consent_version' => config('interior_visualization.consent_version'),
+            'generation' => $this->provider->availability(), 'csrf_token' => $request->session()->token(), 'consent_version' => config('interior_visualization.consent_version'),
             'consent_description' => 'Фото используется только для локальной подготовки, не отправляется наружу. Доступ истекает через 24 часа, после чего файл удаляется плановой очисткой; его можно удалить раньше. Генерация недоступна.']);
+    }
+
+    public function index(Request $request)
+    {
+        $data = $request->validate(['product_id' => ['required', 'integer', 'min:1']]);
+        $rows = $this->preparations->ownedForProduct((int) $request->user()->id, (int) $data['product_id']);
+
+        return response()->json(['data' => $rows->map(fn (InteriorRoomPreparation $row): array => $this->projection($row))->all()]);
     }
 
     public function store(Request $request, RoomPhoto $normalizer)
@@ -57,7 +65,7 @@ final class InteriorPreparationController extends Controller
 
     private function projection(InteriorRoomPreparation $row): array
     {
-        return ['id' => $row->id, 'status' => $row->status, 'product_id' => (int) $row->product_id, 'media_id' => (int) $row->media_id,
+        return ['id' => $row->id, 'status' => $row->status, 'product_id' => (int) $row->product_id, 'media_id' => (int) $row->media_id, 'reference_sha256' => $row->reference_sha256,
             'room' => ['width' => (int) $row->room_width, 'height' => (int) $row->room_height, 'bytes' => (int) $row->room_bytes],
             'expires_at' => $row->expires_at->toIso8601String(), 'failure_code' => $row->failure_code,
             'generation' => $this->provider->availability(), 'generated' => false, 'cleanup_pending' => (bool) $row->cleanup_pending];

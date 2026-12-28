@@ -6726,7 +6726,43 @@
         ],
         "responses": {
           "200": {
-            "description": "Состояние подготовки, disabled/unconfigured генерации и версия технического согласия"
+            "description": "Состояние подготовки, disabled/unconfigured генерации, версия технического согласия и CSRF-токен только для текущей авторизованной сессии, private no-store",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "preparation_enabled",
+                    "generation",
+                    "csrf_token",
+                    "consent_version",
+                    "consent_description"
+                  ],
+                  "properties": {
+                    "preparation_enabled": {
+                      "type": "boolean"
+                    },
+                    "generation": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "unconfigured"
+                      ]
+                    },
+                    "csrf_token": {
+                      "type": "string",
+                      "description": "Только для текущей авторизованной сессии, не сохранять в browser storage"
+                    },
+                    "consent_version": {
+                      "type": "string"
+                    },
+                    "consent_description": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           },
           "401": {
             "description": "Требуется авторизация"
@@ -6741,6 +6777,131 @@
       }
     },
     "/api/v1/interior-preparations": {
+      "get": {
+        "operationId": "listInteriorPreparationsForSku",
+        "summary": "Восстановить собственные подготовки выбранного SKU",
+        "tags": [
+          "Products"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Только доступные проекты владельца, до пяти",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "maxItems": 5,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "status",
+                          "product_id",
+                          "media_id",
+                          "reference_sha256",
+                          "room",
+                          "expires_at",
+                          "generation",
+                          "generated"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "uploading",
+                              "queued",
+                              "prepared",
+                              "failed",
+                              "cancelled"
+                            ]
+                          },
+                          "product_id": {
+                            "type": "integer"
+                          },
+                          "media_id": {
+                            "type": "integer"
+                          },
+                          "reference_sha256": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          },
+                          "room": {
+                            "type": "object",
+                            "properties": {
+                              "width": {
+                                "type": "integer"
+                              },
+                              "height": {
+                                "type": "integer"
+                              },
+                              "bytes": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "expires_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "failure_code": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "generation": {
+                            "type": "string",
+                            "enum": [
+                              "disabled",
+                              "unconfigured"
+                            ]
+                          },
+                          "generated": {
+                            "type": "boolean",
+                            "enum": [
+                              false
+                            ]
+                          },
+                          "cleanup_pending": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "422": {
+            "description": "Требуется точный ID SKU"
+          }
+        }
+      },
       "post": {
         "operationId": "createInteriorPreparation",
         "summary": "Подготовка приватного фото комнаты (пилот, по умолчанию выключен)",
@@ -6832,6 +6993,7 @@
                     "status",
                     "product_id",
                     "media_id",
+                    "reference_sha256",
                     "room",
                     "expires_at",
                     "generation",
@@ -6857,6 +7019,10 @@
                     },
                     "media_id": {
                       "type": "integer"
+                    },
+                    "reference_sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
                     },
                     "room": {
                       "type": "object",
@@ -6963,6 +7129,7 @@
                     "status",
                     "product_id",
                     "media_id",
+                    "reference_sha256",
                     "room",
                     "expires_at",
                     "generation",
@@ -6988,6 +7155,10 @@
                     },
                     "media_id": {
                       "type": "integer"
+                    },
+                    "reference_sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
                     },
                     "room": {
                       "type": "object",

@@ -227,6 +227,29 @@ class InteriorPreparationTest extends TestCase
         self::assertSame([], Storage::disk('local')->allFiles('interior-room'));
     }
 
+    public function test_owner_can_restore_only_projects_of_exact_sku_and_delete_after_pilot_disabled(): void
+    {
+        config(['interior_visualization.enabled' => true]);
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+        $selection = $this->reference();
+        $otherSelection = $this->reference();
+        $id = $this->upload($owner, $selection, $this->jpeg())->assertAccepted()->json('id');
+        $this->upload($owner, $otherSelection, $this->jpeg(), 'abcdefghijklmnop-2')->assertAccepted();
+        $otherId = $this->upload($other, $selection, $this->jpeg())->assertAccepted()->json('id');
+        $query = self::API.'?product_id='.$selection['product_id'];
+        $this->actingAs($owner)->getJson($query)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id)->assertJsonMissingPath('data.0.user_id');
+        $this->actingAs($other)->getJson($query)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $otherId);
+        $availability = $this->actingAs($owner)->getJson(self::API.'/availability')->assertOk()->assertJsonStructure(['csrf_token', 'consent_version']);
+        self::assertStringContainsString('no-store', $availability->headers->get('Cache-Control'));
+        config(['interior_visualization.enabled' => false]);
+        $this->actingAs($owner)->getJson($query)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.generation', 'disabled');
+        $this->actingAs($owner)->deleteJson(self::API.'/'.$id)->assertNoContent();
+        $this->actingAs($owner)->getJson($query)->assertOk()->assertJsonCount(0, 'data');
+        $this->actingAs($other)->getJson($query)->assertOk()->assertJsonPath('data.0.id', $otherId);
+        Http::assertNothingSent();
+    }
+
     private function upload(User $owner, array $selection, string $bytes, string $key = 'abcdefghijklmnop')
     {
         return $this->actingAs($owner)->post(self::API, $selection + ['photo' => UploadedFile::fake()->createWithContent('private-room-original.jpg', $bytes)], ['Accept' => 'application/json', 'Idempotency-Key' => $key]);
@@ -245,7 +268,7 @@ class InteriorPreparationTest extends TestCase
     private function jpeg(int $width = 320, int $height = 300): string
     {
         $image = imagecreatetruecolor($width, $height);
-        imagefill($image,0,0,imagecolorallocate($image,45,95,160));
+        imagefill($image, 0, 0, imagecolorallocate($image, 45, 95, 160));
         ob_start();
         imagejpeg($image);
 
@@ -259,6 +282,6 @@ class InteriorPreparationTest extends TestCase
         $exif = "Exif\0\0".$tiff;
         $comment = 'SYNTHETIC_GPS_COMMENT';
 
-        return "\xff\xd8\xff\xe1".pack('n',strlen($exif) + 2).$exif."\xff\xfe".pack('n',strlen($comment) + 2).$comment.substr($this->jpeg(),2);
+        return "\xff\xd8\xff\xe1".pack('n', strlen($exif) + 2).$exif."\xff\xfe".pack('n', strlen($comment) + 2).$comment.substr($this->jpeg(),2);
     }
 }

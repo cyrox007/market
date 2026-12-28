@@ -251,6 +251,7 @@ Route::prefix('v1')->group(function () {
     Route::middleware(['api-session', 'auth:sanctum'])->group(function () {
         Route::prefix('interior-preparations')->middleware([\App\Http\Middleware\InteriorPreparationPrivacy::class, \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class, 'throttle:30,1,interior-preparations'])->group(function () {
             Route::get('/availability', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'availability']);
+            Route::get('/', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'index']);
             Route::post('/', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'store'])->middleware('throttle:5,1,interior-upload');
             Route::get('/{id}', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'show'])->whereUuid('id');
             Route::get('/{id}/photo', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'photo'])->whereUuid('id');

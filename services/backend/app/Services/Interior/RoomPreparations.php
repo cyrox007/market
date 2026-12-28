@@ -102,6 +102,14 @@ final class RoomPreparations
         });
     }
 
+    /** Restore only this owner's still accessible projects for the exact displayed SKU. */
+    public function ownedForProduct(int $owner, int $productId): \Illuminate\Database\Eloquent\Collection
+    {
+        return Preparation::query()->where('user_id', $owner)->where('product_id', $productId)->where('expires_at', '>', now())
+            ->where(fn ($q) => $q->where('status', '!=', 'cancelled')->orWhere('cleanup_pending', true))
+            ->orderByDesc('created_at')->orderByDesc('id')->limit(5)->get();
+    }
+
     public function owned(int $owner, string $id): Preparation
     {
         return Preparation::query()->where('user_id', $owner)->whereKey($id)->where('expires_at', '>', now())->firstOrFail();
@@ -232,7 +240,7 @@ final class RoomPreparations
         try {
             PrepareInteriorRoom::dispatch($id);
         } catch (\Throwable $e) {
-            logger()->warning('interior_preparation_dispatch_failed',['failure_type' => $e::class]);
+            logger()->warning('interior_preparation_dispatch_failed', ['failure_type' => $e::class]);
         }
     }
 }
