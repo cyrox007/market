@@ -148,6 +148,26 @@ final class RoomPreparations
         });
     }
 
+    /** Caller holds the project row lock. Publish only after reading back the exact stored bytes. */
+    public function storeVerifiedResult(Preparation $row, #[\SensitiveParameter] array $result): bool
+    {
+        if (config('filesystems.disks.local.driver') !== 'local') {
+            return false;
+        }
+        try {
+            $disk = Storage::disk('local');
+            if ($disk->put($row->resultPath(), $result['bytes'], ['visibility' => 'private'])
+                && $this->verifiedBytes($row->resultPath(), strlen($result['bytes']), $result['sha256']) !== null) {
+                return true;
+            }
+            $disk->delete($row->resultPath());
+        } catch (\Throwable) {
+            // Access remains closed; TTL cleanup owns any interrupted/partial private file.
+        }
+
+        return false;
+    }
+
     private function verifiedBytes(string $relative, int $length, string $digest): ?string
     {
         if (config('filesystems.disks.local.driver') !== 'local') {

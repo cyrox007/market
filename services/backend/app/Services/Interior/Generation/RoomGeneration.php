@@ -8,7 +8,6 @@ use App\Services\Interior\RoomPhoto;
 use App\Services\Interior\RoomPreparations;
 use App\Services\Product\CatalogVisualizationReference;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -136,7 +135,7 @@ final class RoomGeneration
                 return;
             }
             if ($state === 'completed') {
-                if ($result === null || config('filesystems.disks.local.driver') !== 'local' || ! Storage::disk('local')->put($current->resultPath(), $result['bytes'], ['visibility' => 'private'])) {
+                if ($result === null || ! $this->preparations->storeVerifiedResult($current, $result)) {
                     $current->update(['generation_status' => 'unknown', 'generation_next_at' => null]);
 
                     return;

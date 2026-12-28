@@ -431,6 +431,37 @@ class InteriorPreparationTest extends TestCase
         self::assertCount(2, $transport->requests);
     }
 
+    public function test_partial_result_write_is_never_published_as_generated(): void
+    {
+        [$transport] = $this->generationFixture('immediate');
+        $owner = User::factory()->create();
+        $selection = $this->reference();
+        $selection['consent_version'] = $this->actingAs($owner)->getJson(self::API.'/availability')->json('consent_version');
+        $id = $this->upload($owner, $selection, $this->jpeg())->assertAccepted()->json('id');
+        app(RoomPreparations::class)->prepare($id);
+        $this->runGeneration($id);
+        $row = Preparation::findOrFail($id);
+        $disk = Storage::disk('local');
+        $failing = \Mockery::mock($disk)->makePartial();
+        $failing->shouldReceive('put')->once()->andReturnUsing(function ($path, $bytes, $options) use ($disk) {
+            // Simulate a short local write that incorrectly reports success.
+            $disk->put($path, substr($bytes, 0, 100), $options);
+
+            return true;
+        });
+        Storage::set('local', $failing);
+        $this->travel(2)->minutes();
+        $this->runGeneration($id);
+        Storage::set('local', $disk);
+        self::assertSame('unknown', $row->fresh()->generation_status);
+        self::assertNull($row->fresh()->result_sha256);
+        $this->actingAs($owner)->getJson(self::API.'/'.$id)->assertOk()->assertJsonPath('generated', false);
+        $this->actingAs($owner)->getJson(self::API.'/'.$id.'/result')->assertNotFound();
+        $disk->assertMissing($row->resultPath());
+        $disk->assertExists($row->privatePath());
+        self::assertCount(2, $transport->requests);
+    }
+
     public function test_transport_rejects_unapproved_locator_without_any_outbound_request(): void
     {
         $this->generationFixture();
