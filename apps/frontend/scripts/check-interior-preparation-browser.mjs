@@ -47,7 +47,8 @@ try {
  const button=page.getByRole('button',{name:'Примерить в своей комнате'});
  if(disabled){assert.equal(await button.count(),0);assert.equal(events.length,0);writeFileSync(join(out,'report.json'),JSON.stringify({sha:process.env.A08_SHA??null,disabled:true,events,errors},null,2));assert.deepEqual(errors,[]);console.log('AI03_DEFAULT_OFF_PASS');}
  else {
-  await page.getByRole('button',{name:'Кабинет',exact:true}).filter({visible:true}).first().waitFor();
+  // Mobile BottomBar uses 'Профиль'; aria-expanded exists only for an authenticated account.
+  await page.locator('nav[aria-label="Нижнее меню"] button[aria-label="Профиль"][aria-expanded]').waitFor();
   room=Buffer.from(await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=320;canvas.height=300;const ctx=canvas.getContext('2d');ctx.fillStyle='#ded4c5';ctx.fillRect(0,0,320,220);ctx.fillStyle='#987e60';ctx.fillRect(0,220,320,80);ctx.fillStyle='#f9f8f2';ctx.fillRect(45,28,110,110);ctx.fillStyle='#728b91';ctx.fillRect(45,78,110,5);return canvas.toDataURL('image/jpeg',0.9).split(',')[1];}),'base64');
   await button.click();const dialog=page.getByRole('dialog',{name:'Примерка в интерьере'});await dialog.getByText('Артикул TEST-900').waitFor();await dialog.getByText(/Генерация пока не подключена/).waitFor();
   assert.equal(await dialog.getByRole('button',{name:'Подготовить фото'}).isEnabled(),false);
