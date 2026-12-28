@@ -249,6 +249,14 @@ Route::prefix('v1')->group(function () {
     });
     // Используем api-session для поддержки сессий и auth:sanctum для проверки аутентификации
     Route::middleware(['api-session', 'auth:sanctum'])->group(function () {
+        Route::prefix('interior-preparations')->middleware([\App\Http\Middleware\InteriorPreparationPrivacy::class, \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class, 'throttle:30,1,interior-preparations'])->group(function () {
+            Route::get('/availability', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'availability']);
+            Route::post('/', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'store'])->middleware('throttle:5,1,interior-upload');
+            Route::get('/{id}', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'show'])->whereUuid('id');
+            Route::get('/{id}/photo', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'photo'])->whereUuid('id');
+            Route::delete('/{id}', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'cancel'])->whereUuid('id');
+        });
+
         Route::prefix('notifications')->middleware('throttle:60,1')->group(function () {
             Route::get('/', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'index']);
             Route::get('/summary', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'summary']);

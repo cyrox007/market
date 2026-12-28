@@ -51,6 +51,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->bind(\App\Services\Interior\VisualizationProvider::class, \App\Services\Interior\UnconfiguredVisualizationProvider::class);
         $this->app->scoped(\App\Services\Documents\DocumentMediaTransactions::class);
         $this->app->bind(\App\Services\CustomerNotifications\CustomerMailSender::class, \App\Services\CustomerNotifications\OrderMailSender::class);
         $this->app->bind(\App\Services\CustomerNotifications\WebPush\PushTransport::class, \App\Services\CustomerNotifications\WebPush\BrowserPushTransport::class);

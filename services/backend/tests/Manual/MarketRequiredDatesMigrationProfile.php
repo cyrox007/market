@@ -123,6 +123,7 @@ function requiredDatesSchema(): void
         'telegram_updates' => ['received_at'], 'telegram_callbacks' => ['expires_at'],
         'telegram_replies' => ['available_at', 'expires_at'],
         'onec_stock_refresh_states' => ['last_attempt_at', 'next_attempt_at'],
+        'interior_room_preparations' => ['consented_at', 'expires_at'],
     ];
     foreach ($columns as $table => $names) {
         foreach ($names as $name) {
@@ -141,6 +142,19 @@ function requiredDatesBehavior(int $document): void
 {
     $date = '2026-01-02 03:04:05';
     $later = '2026-01-03 04:05:06';
+    $room = ['id'=>'00000000-0000-4000-8000-000000000022','key_hash'=>str_repeat('a',64),'fingerprint'=>str_repeat('b',64),'product_id'=>1,'media_id'=>1,'reference_sha256'=>str_repeat('c',64),'room_sha256'=>str_repeat('d',64),'room_width'=>320,'room_height'=>300,'room_bytes'=>100,'consent_version'=>'synthetic','status'=>'queued'];
+    try {
+        DB::table('interior_room_preparations')->insert($room + ['consented_at'=>$date]);
+        throw new RuntimeException('Interior room accepted missing TTL');
+    } catch (QueryException $error) { requireDates(str_contains($error->getMessage(), 'expires_at'), 'Wrong interior room TTL failure'); }
+    DB::table('interior_room_preparations')->insert($room + ['consented_at'=>$date,'expires_at'=>$later]);
+    DB::table('interior_room_preparations')->where('id',$room['id'])->update(['dispatch_attempts'=>1]);
+    $roomDates=DB::table('interior_room_preparations')->where('id',$room['id'])->first(['consented_at','expires_at']);
+    requireDates($roomDates->consented_at===$date && $roomDates->expires_at===$later, 'Preparation retry altered consent or TTL');
+    try { (require database_path('migrations/2026_12_28_160000_create_interior_room_preparations.php'))->down(); throw new RuntimeException('Interior rollback accepted pending private files'); }
+    catch (RuntimeException $error) { requireDates(str_contains($error->getMessage(),'подготовок комнаты'), 'Unexpected rollback result'); }
+    DB::table('interior_room_preparations')->where('id',$room['id'])->delete();
+
     $event = DB::table('customer_notification_events')->insertGetId(['event_key' => 'synthetic-timestamp-event', 'type' => 'synthetic', 'title' => 'Synthetic', 'body' => 'Synthetic', 'occurred_at' => $date]);
     DB::table('customer_notification_events')->where('id', $event)->update(['read_at' => $later]);
     requireDates(DB::table('customer_notification_events')->where('id', $event)->value('occurred_at') === $date, 'Read state altered the event time');
