@@ -145,12 +145,17 @@ class WarehouseAddressResolver
                 || ($data['stock_mode'] ?? $record->stock_mode) !== 'quantity')) {
             throw ValidationException::withMessages(['physical_site_id' => 'Этот склад хранит остатки магазина. Сначала измените связь в магазине; нельзя незаметно перенести склад или превратить его в виртуальную фабрику.']);
         }
-        $manual = in_array($data['manual_building'] ?? false, [true, 1, '1'], true);
+        $manual = filled($data['manual_building_number'] ?? null)
+            || in_array($data['manual_building'] ?? false, [true, 1, '1'], true)
+            || in_array($data['manual_building_confirmed'] ?? false, [true, 1, '1'], true);
         $wasManual = ($record?->address_snapshot['source'] ?? null) === 'manual_building';
         if ($manual) {
             if (! $allowManualBuilding || $site || ($data['source_type'] ?? $record?->source_type ?? 'physical') !== 'physical'
                 || ($data['stock_mode'] ?? $record?->stock_mode ?? 'quantity') !== 'quantity') {
                 throw ValidationException::withMessages(['data.manual_building_number' => 'Ручной адрес доступен только для отдельного физического склада с фактическими остатками.']);
+            }
+            if (filled($data['address_external_id'] ?? null)) {
+                throw ValidationException::withMessages(['data.manual_building_number' => 'Очистите выбранное здание справочника перед ручным вводом.']);
             }
             $resolved = $this->manualBuilding($data, $record);
             unset($data['directory_region'], $data['directory_locality'], $data['directory_street'],

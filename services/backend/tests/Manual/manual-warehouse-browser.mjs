@@ -19,7 +19,7 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
   };
   const openAddress = async () => {
     await form.getByText('Адрес', {exact: true}).first().click();
-    await field('manual_building').waitFor();
+    await form.getByText('Здания нет в справочнике / уточнить точку', {exact:true}).waitFor();
   };
   const save = form.getByRole('button', {name: 'Сохранить', exact: true});
   const listPath = new URL(create).pathname.replace(/\/create$/, '');
@@ -32,15 +32,12 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
     await select('directory_region', /Тестовая область/);
     await select('directory_locality', /Тестовый город/);
     await select('directory_street', /Тестовая/);
-    await field('manual_building').check();
-    await form.waitForLoadState('networkidle');
-    assert.equal(await field('manual_building').isChecked(), true);
+    await form.getByText('Здания нет в справочнике / уточнить точку', {exact:true}).click();
     await field('manual_building_number').fill('14Б');
     await field('latitude').fill('51.1234567');
     await field('longitude').fill('39.7654321');
     await field('manual_building_confirmed').check();
     await form.waitForLoadState('networkidle');
-    assert.equal(await field('manual_building').isChecked(), true);
     assert.equal(await field('manual_building_confirmed').isChecked(), true);
     assert.equal(await field('manual_building_number').inputValue(), '14Б');
     assert.equal(await field('latitude').inputValue(), '51.1234567');
@@ -59,6 +56,7 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
     assert.equal(Number(state.longitude), 39.7654321);
     await form.goto(edit);
     await openAddress();
+    await field('manual_building_number').waitFor();
     assert.equal(await field('manual_building_number').inputValue(), '14Б');
     await form.screenshot({path: screenshots+'/manual-warehouse-reopened.png', fullPage:true, animations:'disabled'});
     await save.click();
@@ -66,8 +64,6 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
     assert.deepEqual(fixture('manual-warehouse-state'), state);
     await form.goto(edit);
     await openAddress();
-    await field('manual_building').uncheck();
-    await form.waitForLoadState('networkidle');
     await select('address_external_id', /д. 12/);
     await form.getByText('Тестовая область, Тестовый город, ул. Тестовая, д. 12', {exact:true}).waitFor();
     await save.click();

@@ -62,8 +62,7 @@ class EditWarehouse extends EditRecord
         if (is_string($snapshot)) {
             $snapshot = json_decode($snapshot, true);
         }
-        $data['manual_building'] = ($snapshot['source'] ?? null) === 'manual_building';
-        if ($data['manual_building']) {
+        if (($snapshot['source'] ?? null) === 'manual_building') {
             $data['manual_building_number'] = $snapshot['manualSelection']['number'] ?? null;
             $data['manual_no_street'] = blank($snapshot['manualSelection']['street'] ?? null);
             $data['manual_building_confirmed'] = false;
