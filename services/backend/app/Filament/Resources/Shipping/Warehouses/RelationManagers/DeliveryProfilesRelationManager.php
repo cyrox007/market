@@ -177,6 +177,9 @@ class DeliveryProfilesRelationManager extends RelationManager
 
     public function tariffData(array $data): array
     {
+        if ($this->getOwnerRecord()->fresh()->addressPending()) {
+            throw ValidationException::withMessages(['name' => 'Сначала заполните проверенный адрес склада.']);
+        }
         unset($data['use_profile_tariffs']);
         $selected = array_flip(array_map('intval', $data['map_selected'] ?? []));
         $data['map_zones'] = ($data['coverage_type'] ?? null) === 'zone'

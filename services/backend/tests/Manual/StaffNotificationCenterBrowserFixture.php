@@ -122,6 +122,27 @@ if (PHP_SAPI === 'cli-server') {
                 return \Illuminate\Support\Facades\Http::response(['target'=>['kind'=>'building','source'=>'gar','externalId'=>'p01-house','name'=>'10','latitude'=>52.6,'longitude'=>39.6,'coordinatePrecision'=>'building'], 'path'=>[['kind'=>'region','externalId'=>'region48','name'=>'Липецкая область'],['kind'=>'locality','externalId'=>'city48','name'=>'Липецк']], 'label'=>'Липецк, тестовый дом 10']);
             });
         }
+        if (($_SERVER['HTTP_X_MANUAL_WAREHOUSE_SMOKE'] ?? '') === '1') {
+            $region = ['kind'=>'region','source'=>'kladr','externalId'=>'9900000000000','name'=>'Тестовая область','label'=>'Тестовая область'];
+            $city = ['kind'=>'locality','source'=>'kladr','externalId'=>'9900100000000','name'=>'Тестовый город','label'=>'Тестовая область, Тестовый город','type'=>'г.','latitude'=>51.2,'longitude'=>39.2];
+            $street = ['kind'=>'street','source'=>'kladr','externalId'=>'99001000000000100','name'=>'Тестовая','label'=>'Тестовая область, Тестовый город, ул. Тестовая','type'=>'ул.'];
+            $house = ['kind'=>'building','source'=>'kladr','externalId'=>'9900100000000010001','name'=>'12','label'=>'Тестовая область, Тестовый город, ул. Тестовая, д. 12','latitude'=>51.21,'longitude'=>39.21,'coordinatePrecision'=>'building'];
+            \Illuminate\Support\Facades\Http::preventStrayRequests();
+            \Illuminate\Support\Facades\Http::fake(function ($request) use ($region, $city, $street, $house) {
+                if ($request->method() !== 'GET' || ! str_contains(parse_url($request->url(), PHP_URL_PATH), '/api/v2/address/')) {
+                    throw new RuntimeException('Unexpected request in isolated manual warehouse fixture.');
+                }
+                $payload = match (basename(parse_url($request->url(), PHP_URL_PATH))) {
+                    'regions' => [$region], 'localities' => [$city], 'streets' => [$street], 'buildings' => [$house],
+                    $region['externalId'] => ['target'=>$region,'path'=>[$region],'label'=>$region['label']],
+                    $city['externalId'] => ['target'=>$city,'path'=>[$region,$city],'label'=>$city['label']],
+                    $street['externalId'] => ['target'=>$street,'path'=>[$region,$city,$street],'label'=>$street['label']],
+                    $house['externalId'] => ['target'=>$house,'path'=>[$region,$city,$street,$house],'label'=>$house['label']],
+                    default => [],
+                };
+                return \Illuminate\Support\Facades\Http::response($payload);
+            });
+        }
         DB::listen(static function (QueryExecuted $query) use (&$historyQueries): void {
             // Отдельно считаем загрузку полных записей по ID. Проекция счётчика не входит.
             $sql = strtolower($query->sql);

@@ -7,6 +7,7 @@ use App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfiles
 use App\Models\Inventory\Warehouse;
 use App\Services\Address\AddressDirectoryClient;
 use App\Services\Address\WarehouseAddressOptions;
+use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -70,6 +71,10 @@ class WarehouseForm
                             Toggle::make('is_active')
                                 ->label('Активен')
                                 ->default(true),
+                            Checkbox::make('address_pending')->label('Пока без адреса (только остатки)')->live()
+                                ->helperText('Самовывоз и доставка недоступны до заполнения адреса. Можно добавить адрес позже.')
+                                ->visible(fn (Get $get, ?Warehouse $record): bool => $get('source_type') === 'physical'
+                                    && (! $record?->exists || $record->addressPending()))->columnSpanFull(),
                             Toggle::make('pickup_enabled')->label('Разрешить самовывоз со склада')->default(false)
                                 ->helperText('Для физического склада с фактическими остатками. Связанный магазин настраивает выдачу отдельно.'),
                             \App\Filament\Forms\PickupOpeningHoursFields::timezone('pickup_timezone', 'Часовой пояс самовывоза', 'pickup_opening_hours', 'pickup_opening_exceptions')
@@ -147,7 +152,7 @@ class WarehouseForm
                                 ->options(fn (Get $get): array => app(WarehouseAddressOptions::class)->initial('buildings', $get('directory_street') ?: $get('directory_locality'), compact: true))
                                 ->visible(fn (Get $get): bool => blank($get('physical_site_id')))
                                 ->label('4. Дом / корпус / строение')
-                                ->required(fn ($get) => $get('source_type') === 'physical' && blank($get('physical_site_id')))
+                                ->required(fn ($get) => $get('source_type') === 'physical' && blank($get('physical_site_id')) && ! $get('address_pending'))
                                 ->searchable()
                                 ->live()
                                 ->searchPrompt('Введите номер дома')
@@ -218,9 +223,11 @@ class WarehouseForm
                     Tab::make('Доставка')->schema([
                         Text::make('Сначала сохраните склад — затем здесь можно будет настроить территории, цены и сроки.')
                             ->visible(fn (?Warehouse $record): bool => ! $record?->exists),
+                        Text::make('Заполните проверенный адрес склада, чтобы настроить условия доставки.')
+                            ->visible(fn (?Warehouse $record): bool => $record?->addressPending() ?? false),
                         Livewire::make(DeliveryProfilesRelationManager::class, fn (?Warehouse $record): array => [
                             'ownerRecord' => $record, 'pageClass' => EditWarehouse::class,
-                        ])->key('warehouse-delivery-profiles')->visible(fn (?Warehouse $record): bool => (bool) $record?->exists),
+                        ])->key('warehouse-delivery-profiles')->visible(fn (?Warehouse $record): bool => (bool) $record?->exists && ! $record->addressPending()),
                     ]),
                 ]),
 
