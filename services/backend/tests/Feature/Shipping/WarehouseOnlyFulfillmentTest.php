@@ -264,6 +264,14 @@ class WarehouseOnlyFulfillmentTest extends TestCase
         }
         $this->assertSame(2.0,(float)$this->warehouse->productStocks()->first()->reserved_quantity);
         $this->assertSame(5.0,(float)$this->warehouse->productStocks()->first()->quantity);
+        if ($bankOutcome==='paid') {
+            // Real verified callback handler; only its external client is mocked.
+            $job = new \App\Jobs\ProcessSberbankCallbackJob(['mdOrder'=>$bankId,'orderNumber'=>$order->number]);
+            $this->assertTrue($job->reconcile(app(\App\Contracts\Gateway\GatewayLoggerInterface::class)));
+            $this->assertTrue(app(\App\Services\Order\OrderCooling::class)->isPaid($order->fresh()));
+            $this->assertSame('manager_processing',$order->fresh()->status);
+            $this->assertSame(2.0,(float)$this->warehouse->productStocks()->first()->reserved_quantity);
+        }
         $this->travel(61)->minutes();
         app(\App\Services\Order\OrderCooling::class)->advance($order->id);
         $order=$order->fresh();
