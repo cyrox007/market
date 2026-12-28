@@ -3,13 +3,9 @@
     lat: $wire.entangle('{{ $prefix }}latitude'),
     lon: $wire.entangle('{{ $prefix }}longitude'),
     centre: $wire.entangle('{{ $prefix }}map_centre'),
-    @if($manualAddress ?? false)
-    manualNumber: $wire.entangle('{{ $prefix }}manual_address.number'),
-    manualLat: $wire.entangle('{{ $prefix }}manual_address.latitude'),
-    manualLon: $wire.entangle('{{ $prefix }}manual_address.longitude'),
-    @else
-    manualNumber: null, manualLat: null, manualLon: null,
-    @endif
+    manualNumber: {{ ($manualAddress ?? false) ? '$wire.entangle(\''.$prefix.'manual_address.number\')' : 'null' }},
+    manualLat: {{ ($manualAddress ?? false) ? '$wire.entangle(\''.$prefix.'manual_address.latitude\')' : 'null' }},
+    manualLon: {{ ($manualAddress ?? false) ? '$wire.entangle(\''.$prefix.'manual_address.longitude\')' : 'null' }},
     usesManual() { return this.manualNumber != null && String(this.manualNumber).trim() !== ''; },
     point() { return this.usesManual() ? [this.manualLat, this.manualLon] : [this.lat, this.lon]; },
     pointReady() { return this.point().every(value => value != null && value !== ''); },

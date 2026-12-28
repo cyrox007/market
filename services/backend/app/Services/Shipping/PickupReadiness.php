@@ -9,7 +9,7 @@ class PickupReadiness
 {
     public function ready(Warehouse $warehouse, ?Store $store = null): bool
     {
-        if (! $warehouse->is_active || $warehouse->source_type !== 'physical' || $warehouse->stock_mode !== 'quantity'
+        if ($warehouse->addressPending() || ! $warehouse->is_active || $warehouse->source_type !== 'physical' || $warehouse->stock_mode !== 'quantity'
             || blank($warehouse->physicalSite?->address ?? $warehouse->address)) {
             return false;
         }
