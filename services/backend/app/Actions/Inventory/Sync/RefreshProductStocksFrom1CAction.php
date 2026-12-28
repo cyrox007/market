@@ -27,6 +27,7 @@ class RefreshProductStocksFrom1CAction
      *   skipped:int,
      *   errors:int,
      *   warehouse_rows:int,
+     *   blocked_stock_rows:int,
      *   error_messages:list<string>
      * }
      */
@@ -64,6 +65,7 @@ class RefreshProductStocksFrom1CAction
      *   skipped:int,
      *   errors:int,
      *   warehouse_rows:int,
+     *   blocked_stock_rows:int,
      *   error_messages:list<string>
      * }
      */
@@ -119,7 +121,7 @@ class RefreshProductStocksFrom1CAction
         try {
             $rows = $this->client->fetchProductStocks($externalId, strict: true);
             $result = $this->applySnapshot->execute($product, $rows, $externalId);
-            return $result['missing_stock_rows'] ? 'partial_snapshot' : 'success';
+            return $result['blocked_stock_rows'] ? 'pending_order_movement' : ($result['missing_stock_rows'] ? 'partial_snapshot' : 'success');
         } catch (\UnexpectedValueException) {
             return 'invalid_snapshot';
         } catch (\Throwable $e) {
@@ -147,7 +149,7 @@ class RefreshProductStocksFrom1CAction
                 return ['result' => 'identity_changed'];
             }
             $applied = $this->applySnapshot->execute($product, $entry['stocks'], $externalId, $entry['price'], $syncPrice, $dryRun, $retryDerived);
-            return ['result' => $applied['missing_stock_rows'] ? 'partial_snapshot' : 'success', ...$applied];
+            return ['result' => $applied['blocked_stock_rows'] ? 'pending_order_movement' : ($applied['missing_stock_rows'] ? 'partial_snapshot' : 'success'), ...$applied];
         } catch (\Throwable $e) {
             if ($e->getMessage() === 'derived_pending') {
                 return ['result' => 'derived_pending', 'price_result' => 'derived_pending'];
@@ -188,6 +190,7 @@ class RefreshProductStocksFrom1CAction
      *   skipped:int,
      *   errors:int,
      *   warehouse_rows:int,
+     *   blocked_stock_rows:int,
      *   error_messages:list<string>
      * } $result
      */
@@ -206,11 +209,17 @@ class RefreshProductStocksFrom1CAction
 
             $result['synced']++;
             $result['warehouse_rows'] += $applied['warehouse_rows'];
+            $result['blocked_stock_rows'] += $applied['blocked_stock_rows'] ?? 0;
+            if (($applied['blocked_stock_rows'] ?? 0) > 0) {
+                $result['errors']++;
+                $result['error_messages'][] = 'Часть остатков требует сверки движений заказов с 1С.';
+            }
 
             Log::info('1C stock refresh: product updated', [
                 'product_id' => $product->id,
                 'external_id' => $externalId,
                 'warehouse_rows' => $applied['warehouse_rows'],
+                'blocked_stock_rows' => $applied['blocked_stock_rows'] ?? 0,
                 'total_stock' => $applied['total_stock'],
             ]);
         } catch (\Throwable $e) {
@@ -236,6 +245,7 @@ class RefreshProductStocksFrom1CAction
      *   skipped:int,
      *   errors:int,
      *   warehouse_rows:int,
+     *   blocked_stock_rows:int,
      *   error_messages:list<string>
      * }
      */
@@ -247,6 +257,7 @@ class RefreshProductStocksFrom1CAction
             'skipped' => 0,
             'errors' => 0,
             'warehouse_rows' => 0,
+            'blocked_stock_rows' => 0,
             'error_messages' => [],
         ];
     }

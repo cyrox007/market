@@ -3,7 +3,6 @@
 namespace App\Services\Catalog\Integrations;
 
 use App\Models\CatalogImportRun;
-use App\Models\Inventory\ProductWarehouseStock;
 use App\Models\Inventory\Warehouse;
 use App\Models\Product\Attribute;
 use App\Models\Product\AttributeValue;
@@ -175,7 +174,8 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         $payloadKeys = isset($row['_payload_keys']) && is_array($row['_payload_keys']) ? $row['_payload_keys'] : [];
         $hasPrice = in_array('price', $payloadKeys, true) || in_array('basePrice', $payloadKeys, true);
 
-        if ($hasPrice && array_key_exists('price', $row) && $row['price'] !== null) {
+        if ($hasPrice && array_key_exists('price', $row) && $row['price'] !== null
+            && ! \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($product)) {
             $product->price = (float) $row['price'];
             $product->saveQuietly();
             $this->syncParentPriceIfVariant($product);
@@ -193,7 +193,8 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         Log::debug('Catalog import: minute sync skipped product price update', [
             'product_id' => $product->id,
             'external_id' => $product->external_id,
-            'reason' => 'price_absent_in_payload',
+            'reason' => \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($product)
+                ? 'base_price_protected' : 'price_absent_in_payload',
         ]);
     }
 
@@ -949,7 +950,8 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
 
     protected function syncProductPriceFromCache(Product $product, string $externalId): bool
     {
-        if ((bool) $product->onec_price_locked || app(\App\Services\Catalog\Transfer\TransferTableAuthority::class)->owns($product, 'price')) {
+        if (\App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($product)
+            || app(\App\Services\Catalog\Transfer\TransferTableAuthority::class)->owns($product, 'price')) {
             return false;
         }
         if ($externalId === '') {
@@ -995,43 +997,13 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             'external_id' => $externalId,
             'rows' => $rows,
         ]);
-        $warehouseIds = [];
-        foreach ($rows as $row) {
-            $stockId = (string) ($row['stockId'] ?? '');
-            if ($stockId === '') {
-                continue;
-            }
-            $count = $this->adaptStockQuantity($row['count'] ?? 0);
+        $rows = array_map(fn (array $row): array => [
+            ...$row,
+            'count' => $this->adaptStockQuantity($row['count'] ?? 0),
+        ], $rows);
+        app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class)
+            ->execute($product, $rows, preserveMissing: true);
 
-            $warehouse = Warehouse::updateOrCreate(
-                ['external_id' => $stockId],
-                ['name' => (string) ($row['stockName'] ?? $stockId), 'is_active' => true]
-            );
-
-            $warehouseIds[] = (int) $warehouse->id;
-            ProductWarehouseStock::withoutEvents(function () use ($product, $warehouse, $count): void {
-                ProductWarehouseStock::updateOrCreate(
-                    ['product_id' => $product->id, 'warehouse_id' => $warehouse->id],
-                    ['quantity' => $count]
-                );
-            });
-        }
-
-        // 🔥 Пересчитываем общий остаток и обновляем поле stock у товара
-        $totalStock = ProductWarehouseStock::where('product_id', $product->id)->sum('quantity');
-        $product->stock = $totalStock;
-        Log::info('Catalog import: saving product stock', [
-            'product_id' => $product->id,
-            'total_stock' => $totalStock,
-        ]);
-        $product->saveQuietly();
-        app(\App\Observers\ProductWarehouseStockObserver::class)
-            ->invalidateFor([(int) $product->id], $warehouseIds);
-
-        Log::info('Catalog import: product stock updated', [
-            'product_id' => $product->id,
-            'total_stock' => $totalStock,
-        ]);
     }
 
     /**
@@ -1447,7 +1419,9 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
     {
         $variant->name = (string) ($row['name'] ?? $variant->name ?? '');
         $variant->slug = (string) ($row['slug'] ?? Str::slug($row['name'] ?? $variant->name ?? ''));
-        $variant->price = (float) ($row['price'] ?? $variant->price ?? 0);
+        if (! \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($variant)) {
+            $variant->price = (float) ($row['price'] ?? $variant->price ?? 0);
+        }
 
         if (! $isUpdate) {
             $variant->original_price = array_key_exists('original_price', $row) ? $row['original_price'] : null;
@@ -1532,7 +1506,8 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         }
 
         $tableAuthority = app(\App\Services\Catalog\Transfer\TransferTableAuthority::class);
-        if ((! $isUpdate || in_array('price', $payloadKeys, true) || in_array('basePrice', $payloadKeys, true)) && ! $tableAuthority->owns($product, 'price')) {
+        if ((! $isUpdate || in_array('price', $payloadKeys, true) || in_array('basePrice', $payloadKeys, true)) && ! \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($product)
+            && ! $tableAuthority->owns($product, 'price')) {
             $product->price = (float) ($row['price'] ?? $product->price ?? 0);
         }
 

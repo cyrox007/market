@@ -15,12 +15,12 @@ class ApplyOneCStockSnapshotAction
      * @param list<array<string,mixed>> $rows
      * @return array{warehouse_rows:int,total_stock:float}
      */
-    public function execute(Product $product, array $rows, ?string $expectedExternalId = null, ?string $basePrice = null, bool $syncPrice = false, bool $dryRun = false, bool $retryDerived = false): array
+    public function execute(Product $product, array $rows, ?string $expectedExternalId = null, ?string $basePrice = null, bool $syncPrice = false, bool $dryRun = false, bool $retryDerived = false, bool $preserveMissing = false): array
     {
         if ($expectedExternalId !== null) {
             return $this->reconcileExplicit($product, $rows, $expectedExternalId, $basePrice, $syncPrice, $dryRun, $retryDerived);
         }
-        return DB::transaction(function () use ($product, $rows): array {
+        return DB::transaction(function () use ($product, $rows, $preserveMissing): array {
             // Составная форма сначала блокирует строку ТП, затем складские остатки.
             // Синхронизация 1С использует тот же порядок, не удерживая складскую строку в ожидании ТП.
             $fresh = Product::query()->lockForUpdate()->findOrFail($product->id);
@@ -30,6 +30,8 @@ class ApplyOneCStockSnapshotAction
                 ->map(fn ($id) => (int) $id)->all();
             $seenWarehouseIds = [];
             $warehouseRows = 0;
+            $blockedRows = 0;
+            $fence = app(\App\Services\Inventory\OneCOrderStockFence::class);
 
             foreach ($rows as $row) {
                 $stockExternalId = trim((string) (
@@ -59,6 +61,14 @@ class ApplyOneCStockSnapshotAction
                 ];
                 $warehouse = Warehouse::query()->updateOrCreate(['external_id' => $stockExternalId], $attributes);
 
+                ProductWarehouseStock::query()->where('product_id', $product->id)
+                    ->where('warehouse_id', $warehouse->id)->lockForUpdate()->first();
+                if ($fence->pending($warehouse->id, $product->id)) {
+                    $seenWarehouseIds[] = (int) $warehouse->id;
+                    $blockedRows++;
+                    $warehouseRows++;
+                    continue;
+                }
                 ProductWarehouseStock::withoutEvents(function () use ($product, $warehouse, $quantity): void {
                     ProductWarehouseStock::query()->updateOrCreate(
                         [
@@ -90,9 +100,15 @@ class ApplyOneCStockSnapshotAction
                 );
             }
 
-            ProductWarehouseStock::withoutEvents(
-                fn () => $staleQuery->update(['quantity' => 0])
-            );
+            // Retain legacy complete-snapshot semantics for unfenced rows only.
+            // The strict automatic paths below never infer a zero from omission.
+            foreach ($preserveMissing ? [] : $staleQuery->orderBy('warehouse_id')->lockForUpdate()->get() as $stale) {
+                if ($fence->pending($stale->warehouse_id, $product->id)) {
+                    $blockedRows++;
+                    continue;
+                }
+                ProductWarehouseStock::withoutEvents(fn () => $stale->update(['quantity' => 0]));
+            }
 
             $totalStock = (float) ProductWarehouseStock::query()
                 ->where('product_id', $product->id)
@@ -110,6 +126,7 @@ class ApplyOneCStockSnapshotAction
 
             return [
                 'warehouse_rows' => $warehouseRows,
+                'blocked_stock_rows' => $blockedRows,
                 'total_stock' => $totalStock,
             ];
         });
@@ -143,7 +160,7 @@ class ApplyOneCStockSnapshotAction
                 throw new \RuntimeException('identity_changed');
             }
             if ($fresh->is_sellable_bundle || ($fresh->is_variable && ! $fresh->isVariant()) || $parent?->is_sellable_bundle) {
-                return ['warehouse_rows'=>0,'changed_stock_rows'=>0,'missing_stock_rows'=>0,'total_stock'=>(float)$fresh->stock,'price_result'=>'derived'];
+                return ['warehouse_rows'=>0,'changed_stock_rows'=>0,'missing_stock_rows'=>0,'blocked_stock_rows'=>0,'total_stock'=>(float)$fresh->stock,'price_result'=>'derived'];
             }
 
             $codes = array_column($rows, 'stockId');
@@ -163,10 +180,16 @@ class ApplyOneCStockSnapshotAction
                 ->whereNotNull('external_id')->where('external_id', '!=', '')
                 ->where('source_type', 'physical')->where('stock_mode', 'quantity')->count();
             $changed = [];
+            $blockedRows = 0;
+            $fence = app(\App\Services\Inventory\OneCOrderStockFence::class);
             foreach ($rows as $row) {
                 $warehouse = $warehouses->get($row['stockId']);
                 $old = $existing->get($warehouse->id);
                 $quantity = $this->normalizeQuantity($row['count']);
+                if ($fence->pending($warehouse->id, $fresh->id)) {
+                    $blockedRows++;
+                    continue;
+                }
                 if ($old && (float) $old->quantity === $quantity) {
                     continue;
                 }
@@ -180,12 +203,12 @@ class ApplyOneCStockSnapshotAction
             }
 
             // Only ordinary base price from a valid 1C-linked physical item.
-            // Table-owned prices and explicit operator locks take precedence.
+            // Explicit 1C price mode supersedes historical table price only;
+            // explicit operator locks and every other field retain precedence.
             $priceResult = 'disabled';
             if ($syncPrice) {
                 $priceResult = match (true) {
                     (bool) $fresh->onec_price_locked => 'locked',
-                    app(\App\Services\Catalog\Transfer\TransferTableAuthority::class)->owns($fresh, 'price') => 'authority_conflict',
                     $basePrice === null => 'unknown_price',
                     (float) $fresh->price === (float) $basePrice => 'unchanged',
                     default => 'changed',
@@ -228,6 +251,7 @@ class ApplyOneCStockSnapshotAction
             return [
                 'warehouse_rows' => count($rows),
                 'changed_stock_rows' => count($changed),
+                'blocked_stock_rows' => $blockedRows,
                 'missing_stock_rows' => $missingRows,
                 'total_stock' => $totalStock,
                 'price_result' => $priceResult,

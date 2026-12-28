@@ -39,9 +39,19 @@ final class RunAutomaticOneCStockRefresh
 
     public static function managesPrice(Product $product, ?bool $manualLock = null): bool
     {
-        return self::enabled() && self::priceEnabled() && filled($product->external_id)
-            && ! ($manualLock ?? (bool) $product->onec_price_locked)
-            && ! app(\App\Services\Catalog\Transfer\TransferTableAuthority::class)->owns($product, 'price');
+        // The explicit price flag is source authority, independently of the
+        // scheduler (including operator-only initial reconciliation).
+        $code = (string) $product->external_id;
+        return self::priceEnabled() && $product->exists && $code !== '' && trim($code) === $code && mb_strlen($code) <= 36
+            && ! $product->is_sellable_bundle && ! ($product->is_variable && ! $product->isVariant())
+            && ! $product->parentProduct?->is_sellable_bundle
+            && ! ($manualLock ?? (bool) $product->onec_price_locked);
+    }
+
+    /** Other import paths must not overwrite an existing managed or explicitly locked base price. */
+    public static function preservesBasePriceFromImport(Product $product): bool
+    {
+        return $product->exists && ((bool) $product->onec_price_locked || self::managesPrice($product));
     }
 
     private static function bulkBatchSize(): int

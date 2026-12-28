@@ -71,7 +71,7 @@ jobs:
         run: php -r '$pdo=new PDO("mysql:host=127.0.0.1;dbname=activity_audit_ci","audit_test","audit_test"); echo $pdo->query("SELECT VERSION()")->fetchColumn(), PHP_EOL;'
       - name: Bounded stock refresh on isolated MySQL
         run: |
-          vendor/bin/phpunit tests/Feature/Actions/Inventory/AutomaticOneCStockRefreshTest.php tests/Feature/Actions/Inventory/OneCStockRefreshTest.php
+          vendor/bin/phpunit tests/Feature/Actions/Inventory/AutomaticOneCStockRefreshTest.php tests/Feature/Actions/Inventory/OneCStockRefreshTest.php tests/Feature/Actions/Inventory/OneCOrderStockFenceTest.php
           php artisan migrate:fresh --force
       - name: Telegram adapter on isolated MySQL
         run: |
@@ -134,6 +134,7 @@ jobs:
           vendor/bin/phpunit tests/Feature/Pricing/PrivateOfferPriorityTest.php
           vendor/bin/phpunit tests/Feature/Pricing/CheckoutPriceConfirmationTest.php
           vendor/bin/phpunit tests/Feature/Actions/Inventory/BulkOneCReconciliationTest.php
+          vendor/bin/phpunit tests/Feature/Admin/CatalogTransferApplyTest.php
           php artisan migrate:fresh --force
           vendor/bin/phpunit tests/Manual/CheckoutPriceRaceMysqlTest.php
           php artisan migrate:fresh --force

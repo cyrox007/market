@@ -118,18 +118,27 @@ class BulkOneCReconciliationTest extends TestCase
         $this->assertDatabaseHas('onec_stock_refresh_states',['product_id'=>$b->id,'last_result'=>'unknown_warehouse']);
     }
 
-    public function test_dry_run_reports_conflicts_and_changes_without_modifying_prices_stocks_or_state(): void
+    public function test_explicit_onec_price_policy_supersedes_historical_table_price_without_mutating_dry_run(): void
     {
         $a=$this->sku('A'); $b=$this->sku('B');
         $run=DB::table('catalog_transfer_runs')->insertGetId(['status'=>'running','apply_enabled'=>true]);
         $file=DB::table('catalog_transfer_files')->insertGetId(['run_id'=>$run,'name'=>'synthetic','path'=>'synthetic','mapping'=>'{}','status'=>'done']);
         DB::table('catalog_transfer_rows')->insert(['run_id'=>$run,'file_id'=>$file,'row_number'=>1,'code'=>'B','status'=>'applied',
-            'applied_product_id'=>$b->id,'source'=>'{}','price'=>1200,'table_applied_at'=>now()]);
+            'applied_product_id'=>$b->id,'source'=>json_encode(['product_data'=>['description'=>'historical table content']]),'price'=>1200,'table_applied_at'=>now()]);
         Http::fake(fn($request)=>Http::response($this->response($request['externalIds'])));
+        $authority=app(\App\Services\Catalog\Transfer\TransferTableAuthority::class);
+        $this->assertTrue($authority->owns($b,'price'));
+        $this->assertTrue($authority->owns($b,'description'));
+        config(['catalog_import.config.svetofor_1c.price_auto_enabled'=>false]);
+        $disabled=app(RunAutomaticOneCStockRefresh::class)->preview();
+        $this->assertSame(2,$disabled['price_disabled']);
+        $this->assertFalse(RunAutomaticOneCStockRefresh::managesPrice($b));
+        config(['catalog_import.config.svetofor_1c.price_auto_enabled'=>true]);
+        $this->assertTrue(RunAutomaticOneCStockRefresh::managesPrice($b)); // scheduler is deliberately OFF
         $stats=app(RunAutomaticOneCStockRefresh::class)->preview();
         $this->assertTrue($stats['complete']);
-        $this->assertSame(1,$stats['price_authority_conflict']);
-        $this->assertSame(1,$stats['price_changed']);
+        $this->assertSame(0,$stats['price_authority_conflict']);
+        $this->assertSame(2,$stats['price_changed']);
         $this->assertSame(4,$stats['stock_rows_changed']);
         foreach ([$a,$b] as $product) {
             $this->assertEquals(1200,$product->fresh()->price);
@@ -137,11 +146,14 @@ class BulkOneCReconciliationTest extends TestCase
             $this->assertDatabaseHas('product_warehouse_stocks',['product_id'=>$product->id,'warehouse_id'=>$this->lp->id,'quantity'=>9,'reserved_quantity'=>2]);
         }
         $this->assertDatabaseCount('onec_stock_refresh_states',0);
-        config(['catalog_import.config.svetofor_1c.stock_auto_enabled'=>true]);
-        $stats=app(RunAutomaticOneCStockRefresh::class)->execute();
-        $this->assertSame(1,$stats['price_authority_conflict']);
-        $this->assertEquals(1200,$b->fresh()->price);
+        $stats=app(RunAutomaticOneCStockRefresh::class)->initialPass();
+        $this->assertSame(2,$stats['price_changed']);
+        $this->assertEquals(1000.25,$b->fresh()->price);
+        $this->assertEquals(1500,$b->fresh()->original_price);
         $this->assertEquals(5,$b->fresh()->stock);
+        $this->assertTrue($authority->owns($b,'price'));
+        $this->assertTrue($authority->owns($b,'description'));
+        $this->assertDatabaseHas('catalog_transfer_rows',['applied_product_id'=>$b->id,'price'=>1200]);
     }
 
     public function test_derived_price_failure_retries_after_physical_commit_without_rewriting_stock(): void
