@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+
+export async function checkManualWarehouse(page, warehouseEdit, fixture) {
+  const create = warehouseEdit.replace(/\/[^/]+\/edit$/, '/create');
+  const context = await page.context().browser().newContext({
+    storageState: await page.context().storageState(),
+    viewport: {width: 1440, height: 1100},
+    extraHTTPHeaders: {'X-Manual-Warehouse-Smoke': '1'},
+  });
+  const origin = new URL(create).origin;
+  await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  const form = await context.newPage();
+  const field = name => form.locator(`[id="data.${name}"]:visible`);
+  const select = async (name, label) => {
+    await form.locator(`div[x-load][x-data*="data.${name}"] .fi-select-input-btn:visible`).click();
+    await form.getByRole('option', {name: label}).click();
+  };
+  const openAddress = async () => {
+    await form.getByText('Адрес', {exact: true}).first().click();
+    await field('manual_building').waitFor();
+  };
+  const save = form.getByRole('button', {name: 'Сохранить', exact: true});
+  const listPath = new URL(create).pathname.replace(/\/create$/, '');
+  const screenshots = '/tmp/staff-notifications-browser';
+  mkdirSync(screenshots, {recursive: true});
+  try {
+    await form.goto(create);
+    await field('name').fill('Тест ручного склада');
+    await openAddress();
+    await select('directory_region', /Тестовая область/);
+    await select('directory_locality', /Тестовый город/);
+    await select('directory_street', /Тестовая/);
+    await field('manual_building').click();
+    await field('manual_building_number').fill('14Б');
+    await field('latitude').fill('51.1234567');
+    await field('longitude').fill('39.7654321');
+    await field('manual_building_confirmed').click();
+    assert.equal(fixture('manual-warehouse-state'), null, 'no save before explicit submit');
+    await form.screenshot({path: screenshots+'/manual-warehouse-before-save.png', fullPage: true, animations:'disabled'});
+    await save.click();
+    await form.waitForURL(url=>url.pathname===listPath);
+    let state = fixture('manual-warehouse-state');
+    const edit = state.edit;
+    assert.equal(state.address, 'Тестовая область, Тестовый город, ул. Тестовая, д. 14Б');
+    assert.equal(state.gar_guid, null);
+    assert.equal(state.kladr_code, null);
+    assert.equal(state.address_external_id, null);
+    assert.equal(Number(state.latitude), 51.1234567);
+    assert.equal(Number(state.longitude), 39.7654321);
+    await form.goto(edit);
+    await openAddress();
+    assert.equal(await field('manual_building_number').inputValue(), '14Б');
+    await form.screenshot({path: screenshots+'/manual-warehouse-reopened.png', fullPage:true, animations:'disabled'});
+    await save.click();
+    await form.waitForURL(url=>url.pathname===listPath);
+    assert.deepEqual(fixture('manual-warehouse-state'), state);
+    await form.goto(edit);
+    await openAddress();
+    await field('manual_building').click();
+    await select('address_external_id', /д. 12/);
+    await form.getByText('Тестовая область, Тестовый город, ул. Тестовая, д. 12', {exact:true}).waitFor();
+    await save.click();
+    await form.waitForURL(url=>url.pathname===listPath);
+    state = fixture('manual-warehouse-state');
+    assert.equal(state.address_external_id, '9900100000000010001');
+    assert.equal(state.kladr_code, '9900100000000010001');
+    console.log('MANUAL_WAREHOUSE_BROWSER_PASS');
+  } finally { await context.close(); }
+}
