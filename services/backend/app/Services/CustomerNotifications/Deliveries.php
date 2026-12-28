@@ -19,13 +19,24 @@ final class Deliveries
 
     public function registerMail(CustomerNotificationEvent $event, Order $order): CustomerNotificationDelivery
     {
+        return $this->registerMailRecipient($event, $order->contact_email);
+    }
+
+    public function registerSupportMail(CustomerNotificationEvent $event): ?CustomerNotificationDelivery
+    {
+        $recipient = app(SupportReplyMailSender::class)->recipient($event);
+        return $recipient === null ? null : $this->registerMailRecipient($event, $recipient);
+    }
+
+    private function registerMailRecipient(CustomerNotificationEvent $event, ?string $email): CustomerNotificationDelivery
+    {
         if (DB::transactionLevel() === 0) {
             throw new LogicException('Доставка должна создаваться в транзакции факта.');
         }
         $now = now();
         CustomerNotificationDelivery::query()->upsert([[
             'event_id' => $event->id, 'channel' => 'mail', 'recipient_key' => 'legacy',
-            'contact_digest' => self::digest($order->contact_email),
+            'contact_digest' => self::digest($email),
             'state' => 'pending', 'available_at' => $now,
         ]], ['event_id', 'channel', 'recipient_key'], ['event_id']);
         $delivery = $event->deliveries()->where('channel', 'mail')->where('recipient_key', 'legacy')->firstOrFail();
@@ -91,14 +102,25 @@ final class Deliveries
         if ($claim->channel !== 'mail') { $this->finish($id,$token,'skipped','not_applicable'); return; }
         try {
             $event = $claim->event()->with('order')->firstOrFail();
-            $order = $event->order;
-            if (! $order || $order->user_id !== $event->owner_id || ! $claim->contact_digest
-                || ! hash_equals($claim->contact_digest, self::digest($order->contact_email) ?? '')) {
-                $this->finish($id, $token, 'skipped', 'recipient_changed');
-                return;
+            if ($event->type === 'support.reply') {
+                $sender = app(SupportReplyMailSender::class);
+                $recipient = $sender->recipient($event);
+                if (! $recipient || ! $claim->contact_digest
+                    || ! hash_equals($claim->contact_digest, self::digest($recipient) ?? '')) {
+                    $this->finish($id, $token, 'skipped', 'recipient_changed');
+                    return;
+                }
+                $prepared = $sender->prepare($event, $recipient);
+            } else {
+                $order = $event->order;
+                if (! $order || $order->user_id !== $event->owner_id || ! $claim->contact_digest
+                    || ! hash_equals($claim->contact_digest, self::digest($order->contact_email) ?? '')) {
+                    $this->finish($id, $token, 'skipped', 'recipient_changed');
+                    return;
+                }
+                // Подготовка полностью до точки фактического запуска транспорта.
+                $prepared = $sender->prepare($event, $order);
             }
-            // Подготовка полностью до точки фактического запуска транспорта.
-            $prepared = $sender->prepare($event, $order);
             if ($prepared === null) {
                 $this->finish($id, $token, 'skipped', 'not_applicable');
                 return;

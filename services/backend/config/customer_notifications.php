@@ -7,6 +7,7 @@ return [
         'status' => env('CUSTOMER_NOTIFICATION_MAIL_STATUS', false),
         'cancelled' => env('CUSTOMER_NOTIFICATION_MAIL_CANCELLED', false),
         'extended' => env('CUSTOMER_NOTIFICATION_MAIL_EXTENDED', false),
+        'support_reply' => env('CUSTOMER_NOTIFICATION_MAIL_SUPPORT_REPLY', false),
     ],
     'web_push' => [
         'enabled' => env('CUSTOMER_NOTIFICATION_WEB_PUSH_ENABLED', false),
