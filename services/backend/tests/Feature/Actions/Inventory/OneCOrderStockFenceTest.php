@@ -11,6 +11,38 @@ use Tests\TestCase;
 
 class OneCOrderStockFenceTest extends TestCase
 {
+    public function test_confirmation_keeps_other_order_fences_and_refuses_inflight_refresh(): void
+    {
+        $product = Product::factory()->create(['external_id'=>'SKU']);
+        $source = Warehouse::create(['name'=>'Source','external_id'=>'WH','source_type'=>'physical','stock_mode'=>'quantity']);
+        $source->productStocks()->create(['product_id'=>$product->id,'quantity'=>2]);
+        $terminal = Order::factory()->create(['status'=>'delivered']);
+        $active = Order::factory()->create(['status'=>'manager_processing']);
+        $quote = ['stock_mode'=>'quantity','warehouse_id'=>$source->id,'stock_state'=>'consumed','items'=>[['product_id'=>$product->id,'quantity'=>1]]];
+        DB::transaction(function () use ($terminal,$active,$quote) {
+            app(OneCOrderStockFence::class)->record($terminal->id,$quote);
+            app(OneCOrderStockFence::class)->record($active->id,[...$quote,'stock_state'=>'reserved']);
+        });
+        $args = ['warehouse'=>$source->id,'product'=>$product->id,'--quantity'=>'2','--reference'=>'fixture'];
+        $question = 'Confirm all local terminal movements for this exact source and SKU are included in the observed 1C stock, and all prior stock requests are drained?';
+        config(['catalog_import.config.svetofor_1c.stock_auto_enabled'=>true]);
+        $this->artisan('inventory:confirm-1c-order-stock',$args)->assertFailed();
+        config(['catalog_import.config.svetofor_1c.stock_auto_enabled'=>false,'catalog_import.config.svetofor_1c.legacy_catalog_sync_enabled'=>false]);
+        $lock = \Illuminate\Support\Facades\Cache::lock('onec-stock-product:'.$product->id,900);
+        $this->assertTrue($lock->get());
+        try {
+            $this->artisan('inventory:confirm-1c-order-stock',$args)->expectsConfirmation($question,'yes')->assertFailed();
+        } finally {
+            $lock->release();
+        }
+        $this->artisan('inventory:confirm-1c-order-stock',$args)->expectsConfirmation($question,'yes')->assertSuccessful();
+        $this->assertDatabaseHas('onec_order_stock_fences',['order_id'=>$terminal->id,'confirmation_reference'=>'fixture']);
+        $this->assertDatabaseHas('onec_order_stock_fences',['order_id'=>$active->id,'confirmed_at'=>null]);
+        $sync=app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class);
+        $this->assertSame(1,$sync->execute($product,[['stockId'=>'WH','count'=>3]],'SKU')['blocked_stock_rows']);
+        $this->assertEquals(2,$source->productStocks()->first()->quantity);
+    }
+
     public function test_external_identity_reassignment_does_not_remove_fence(): void
     {
         $product = Product::factory()->create(['external_id'=>'SKU-ORIGINAL']);
