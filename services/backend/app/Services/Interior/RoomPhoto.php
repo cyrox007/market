@@ -25,6 +25,16 @@ final class RoomPhoto
         if ($bytes === false || strlen($bytes) > self::MAX_BYTES) {
             $this->invalid();
         }
+
+        return $this->normalizeBytes($bytes);
+    }
+
+    /** Reuse one full bounded in-memory decoder; no temporary room/result files outside managed storage. */
+    public function normalizeBytes(#[\SensitiveParameter] string $bytes): array
+    {
+        if (strlen($bytes) < 1 || strlen($bytes) > self::MAX_BYTES) {
+            $this->invalid();
+        }
         $header = @getimagesizefromstring($bytes);
         if (! $header || ! in_array($header['mime'], ['image/jpeg', 'image/png', 'image/webp'], true)
             || min($header[0], $header[1]) < 256 || max($header[0], $header[1]) > 8192 || $header[0] * $header[1] > self::MAX_PIXELS) {
@@ -49,13 +59,26 @@ final class RoomPhoto
         } finally {
             restore_error_handler();
         }
-        unset($bytes);
         if (! $image || $decodeWarning) {
             $this->invalid();
         }
         // Orient all eight EXIF cases before stripping metadata. Missing EXIF is ordinary.
-        $orientation = $header['mime'] === 'image/jpeg' && function_exists('exif_read_data')
-            ? (int) (@exif_read_data($path)['Orientation'] ?? 1) : 1;
+        $orientation = 1;
+        if ($header['mime'] === 'image/jpeg') {
+            $stream = fopen('php://memory', 'w+b');
+            if (! $stream) {
+                $this->invalid();
+            }
+            try {
+                if (fwrite($stream, $bytes) !== strlen($bytes) || ! rewind($stream)) {
+                    $this->invalid();
+                }
+                $orientation = (int) (@exif_read_data($stream)['Orientation'] ?? 1);
+            } finally {
+                fclose($stream);
+            }
+        }
+        unset($bytes);
         if (in_array($orientation, [2, 4, 5, 7], true)) {
             imageflip($image, $orientation === 4 ? IMG_FLIP_VERTICAL : IMG_FLIP_HORIZONTAL);
         }

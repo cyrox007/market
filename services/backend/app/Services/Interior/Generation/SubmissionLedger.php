@@ -2,7 +2,7 @@
 
 namespace App\Services\Interior\Generation;
 
-/** A future durable implementation MUST atomically claim once before any billable POST. Not wired in AI-03. */
+/** Durable implementation atomically claims once before any billable POST. */
 interface SubmissionLedger
 {
     public function claim(string $attemptId, string $fingerprint, string $providerScope): bool;

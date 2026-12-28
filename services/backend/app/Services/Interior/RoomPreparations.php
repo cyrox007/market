@@ -5,6 +5,7 @@ namespace App\Services\Interior;
 use App\Jobs\PrepareInteriorRoom;
 use App\Models\InteriorRoomPreparation as Preparation;
 use App\Models\User;
+use App\Services\Interior\Generation\GenerationConfiguration;
 use App\Services\Product\CatalogVisualizationReference;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -13,7 +14,7 @@ use Illuminate\Validation\ValidationException;
 
 final class RoomPreparations
 {
-    public function __construct(private readonly CatalogVisualizationReference $references) {}
+    public function __construct(private readonly CatalogVisualizationReference $references, private readonly GenerationConfiguration $configuration) {}
 
     public function create(int $owner, string $key, array $selection, array $photo): Preparation
     {
@@ -39,6 +40,7 @@ final class RoomPreparations
                 'id' => (string) Str::uuid(), 'user_id' => $owner, 'key_hash' => $keyHash, 'fingerprint' => $fingerprint,
                 'product_id' => $selection['product_id'], 'media_id' => $selection['media_id'], 'reference_sha256' => $selection['reference_sha256'],
                 'room_sha256' => $photo['sha256'], 'room_width' => $photo['width'], 'room_height' => $photo['height'], 'room_bytes' => strlen($photo['bytes']),
+                'generation_scope' => $selection['consent_version'] === $this->configuration->consentVersion() ? ($this->configuration->settings()['consent_scope'] ?? null) : null,
                 'consent_version' => $selection['consent_version'], 'consented_at' => now(), 'status' => 'uploading', 'expires_at' => now()->addDay(),
             ]);
         });
@@ -97,8 +99,10 @@ final class RoomPreparations
             if (! $failure && $this->photoBytes($row) === null) {
                 $failure = 'room_missing_or_changed';
             }
-            // Only local input verification is complete; no generated result exists.
-            $row->update(['status' => $failure ? 'failed' : 'prepared', 'failure_code' => $failure, 'next_dispatch_at' => null]);
+            // Local input preparation is not a generated result. Only explicit scoped external consent can queue generation.
+            $generation = ! $failure && $row->generation_scope && $row->generation_scope === ($this->configuration->settings()['consent_scope'] ?? null) && $row->consent_version === $this->configuration->consentVersion();
+            $row->update(['status' => $failure ? 'failed' : 'prepared', 'failure_code' => $failure, 'next_dispatch_at' => null,
+                'generation_status' => $generation ? 'queued' : ($row->generation_scope ? 'failed' : null), 'generation_next_at' => $generation ? now() : null]);
         });
     }
 
@@ -127,22 +131,38 @@ final class RoomPreparations
         });
     }
 
-    private function photoBytes(Preparation $row): ?string
+    public function photoBytes(Preparation $row): ?string
+    {
+        return $this->verifiedBytes($row->privatePath(), (int) $row->room_bytes, $row->room_sha256);
+    }
+
+    public function result(int $owner, string $id): string
+    {
+        return DB::transaction(function () use ($owner, $id): string {
+            $row = Preparation::query()->where('user_id', $owner)->whereKey($id)->where('expires_at', '>', now())->lockForUpdate()->firstOrFail();
+            abort_unless($row->status === 'prepared' && $row->generation_status === 'completed', 404);
+            $bytes = $this->verifiedBytes($row->resultPath(), (int) $row->result_bytes, (string) $row->result_sha256);
+            abort_if($bytes === null, 404);
+
+            return $bytes;
+        });
+    }
+
+    private function verifiedBytes(string $relative, int $length, string $digest): ?string
     {
         if (config('filesystems.disks.local.driver') !== 'local') {
             return null;
         }
         $disk = Storage::disk('local');
         $root = realpath($disk->path(''));
-        $path = realpath($disk->path($row->privatePath()));
-        $length = (int) $row->room_bytes;
+        $path = realpath($disk->path($relative));
         if ($root === false || $path === false || ! str_starts_with($path, rtrim($root, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR) || ! is_file($path)
             || $length < 1 || $length > 8 * 1024 * 1024 || @filesize($path) !== $length) {
             return null;
         }
         $bytes = @file_get_contents($path, false, null, 0, $length + 1);
 
-        return is_string($bytes) && strlen($bytes) === $length && hash_equals($row->room_sha256, hash('sha256', $bytes)) ? $bytes : null;
+        return is_string($bytes) && strlen($bytes) === $length && hash_equals($digest, hash('sha256', $bytes)) ? $bytes : null;
     }
 
     public function cancel(int $owner, string $id): bool
@@ -150,7 +170,7 @@ final class RoomPreparations
         return DB::transaction(function () use ($owner, $id): bool {
             $row = Preparation::query()->where('user_id', $owner)->whereKey($id)->where('expires_at', '>', now())->lockForUpdate()->firstOrFail();
             // Revoke access first within the same row lock as preparation/preview.
-            $row->update(['status' => 'cancelled', 'next_dispatch_at' => null, 'cleanup_pending' => true]);
+            $row->update(['status' => 'cancelled', 'next_dispatch_at' => null, 'generation_next_at' => null, 'generation_dispatch_token' => null, 'cleanup_pending' => true]);
             $removed = $this->removeFile($row);
             if ($removed) {
                 $row->update(['cleanup_pending' => false]);
@@ -168,7 +188,14 @@ final class RoomPreparations
             }
             $disk = Storage::disk('local');
 
-            return ! $disk->exists($row->privatePath()) || ($disk->delete($row->privatePath()) && ! $disk->exists($row->privatePath()));
+            $removed = true;
+            foreach ([$row->privatePath(), $row->resultPath()] as $path) {
+                if ($disk->exists($path) && (! $disk->delete($path) || $disk->exists($path))) {
+                    $removed = false;
+                }
+            }
+
+            return $removed;
         } catch (\Throwable) {
             return false;
         }

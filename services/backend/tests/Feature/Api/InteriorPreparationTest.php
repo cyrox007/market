@@ -250,6 +250,196 @@ class InteriorPreparationTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_generation_is_scoped_consented_once_and_result_is_private_verified_and_deleted(): void
+    {
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+        $selection = $this->reference();
+        [$transport, $downloader] = $this->generationFixture();
+        $consent = $this->actingAs($owner)->getJson(self::API.'/availability')->assertOk()->assertJsonPath('generation', 'available');
+        $consent->assertJsonMissingPath('key')->assertJsonMissingPath('provider_scope');
+        self::assertStringContainsString('Alibaba Cloud Qwen', $consent->json('consent_description'));
+        $this->upload($owner, $selection, $this->jpeg())->assertUnprocessable();
+        $selection['consent_version'] = $consent->json('consent_version');
+        $id = $this->upload($owner, $selection, $this->jpeg(360, 300))->assertAccepted()->assertJsonPath('generated', false)->json('id');
+        $this->upload($owner, $selection, $this->jpeg(360, 300))->assertAccepted()->assertJsonPath('id', $id);
+        app(RoomPreparations::class)->prepare($id);
+        $row = Preparation::findOrFail($id);
+        self::assertSame('queued', $row->generation_status);
+        $this->runGeneration($id);
+        self::assertSame('accepted', $row->fresh()->generation_status);
+        self::assertCount(1, $transport->requests);
+        $body = $transport->requests[0][3];
+        $images = $body['input']['messages'][0]['content'];
+        $expectedRoom = Storage::disk('local')->get($row->privatePath());
+        self::assertSame('data:image/jpeg;base64,'.base64_encode($expectedRoom), $images[0]['image']);
+        $source = Product::findOrFail($selection['product_id'])->getFirstMedia('images');
+        $reference = app(\App\Services\Interior\RoomPhoto::class)->normalizeBytes(Storage::disk('public')->get($source->getPathRelativeToRoot()));
+        self::assertSame('data:image/jpeg;base64,'.base64_encode($reference['bytes']), $images[1]['image']);
+        self::assertSame(1, $body['parameters']['n']);
+        $this->actingAs($owner)->getJson(self::API.'/'.$id.'/result')->assertNotFound();
+        $this->travel(2)->minutes();
+        $this->runGeneration($id);
+        self::assertSame('accepted', $row->fresh()->generation_status);
+        $this->travel(2)->minutes();
+        $this->runGeneration($id);
+        self::assertSame('completed', $row->fresh()->generation_status);
+        self::assertSame(['POST', 'GET', 'GET'], array_column($transport->requests, 0));
+        self::assertCount(1, $downloader->urls);
+        $this->actingAs($owner)->getJson(self::API.'/'.$id)->assertOk()->assertJsonPath('generated', true)->assertJsonPath('generation_status', 'completed')
+            ->assertJsonMissingPath('task_id')->assertJsonMissingPath('result_sha256')->assertJsonMissingPath('generation_scope');
+        $generated = $this->actingAs($owner)->get(self::API.'/'.$id.'/result')->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        self::assertStringContainsString('no-store', $generated->headers->get('Cache-Control'));
+        self::assertNotSame($expectedRoom, $generated->getContent());
+        self::assertSame($row->fresh()->result_sha256, hash('sha256', $generated->getContent()));
+        Storage::disk('public')->assertMissing($row->resultPath());
+        $this->actingAs($other)->getJson(self::API.'/'.$id.'/result')->assertNotFound();
+        $this->actingAs($owner)->deleteJson(self::API.'/'.$id)->assertNoContent();
+        Storage::disk('local')->assertMissing($row->resultPath());
+        Storage::disk('local')->assertMissing($row->privatePath());
+        $this->actingAs($owner)->getJson(self::API.'/'.$id.'/result')->assertNotFound();
+        self::assertSame(1, \Illuminate\Support\Facades\DB::table('interior_generation_attempts')->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_ambiguous_submission_not_retried_and_budget_not_refunded_by_cancel(): void
+    {
+        [$transport] = $this->generationFixture('timeout', 1);
+        $owner = User::factory()->create();
+        $selection = $this->reference();
+        $selection['consent_version'] = $this->actingAs($owner)->getJson(self::API.'/availability')->json('consent_version');
+        $id = $this->upload($owner, $selection, $this->jpeg())->assertAccepted()->json('id');
+        app(RoomPreparations::class)->prepare($id);
+        $this->runGeneration($id);
+        self::assertSame('unknown', Preparation::findOrFail($id)->generation_status);
+        $this->travel(3)->minutes();
+        app(\App\Services\Interior\Generation\RoomGeneration::class)->dispatchPending();
+        self::assertCount(1, $transport->requests);
+        $this->actingAs($owner)->deleteJson(self::API.'/'.$id)->assertNoContent();
+        $id2 = $this->upload($owner, $selection, $this->jpeg(), 'abcdefghijklmnop-2')->assertAccepted()->json('id');
+        app(RoomPreparations::class)->prepare($id2);
+        $this->runGeneration($id2);
+        self::assertCount(1, $transport->requests);
+        self::assertSame('failed', Preparation::findOrFail($id2)->generation_status);
+        self::assertSame(1, \Illuminate\Support\Facades\DB::table('interior_generation_attempts')->count());
+    }
+
+    public function test_prior_local_consent_and_changed_provider_or_reference_never_send(): void
+    {
+        config(['interior_visualization.enabled' => true]);
+        $owner = User::factory()->create();
+        $selection = $this->reference();
+        $local = $this->upload($owner, $selection, $this->jpeg())->assertAccepted()->json('id');
+        [$transport] = $this->generationFixture();
+        app(RoomPreparations::class)->prepare($local);
+        self::assertNull(Preparation::findOrFail($local)->generation_status);
+        $selection['consent_version'] = $this->actingAs($owner)->getJson(self::API.'/availability')->json('consent_version');
+        $id = $this->upload($owner, $selection, $this->jpeg(), 'abcdefghijklmnop-2')->assertAccepted()->json('id');
+        app(RoomPreparations::class)->prepare($id);
+        $media = Product::findOrFail($selection['product_id'])->getFirstMedia('images');
+        Storage::disk('public')->put($media->getPathRelativeToRoot(), $this->jpeg(330, 300));
+        $this->runGeneration($id);
+        self::assertSame('failed', Preparation::findOrFail($id)->generation_status);
+        $selection = $this->reference();
+        $selection['consent_version'] = $this->actingAs($owner)->getJson(self::API.'/availability')->json('consent_version');
+        $id = $this->upload($owner, $selection, $this->jpeg(), 'abcdefghijklmnop-3')->assertAccepted()->json('id');
+        app(RoomPreparations::class)->prepare($id);
+        config(['interior_visualization.generation.key' => 'different-synthetic-key']);
+        app(\App\Services\Interior\Generation\RoomGeneration::class)->dispatchPending();
+        self::assertCount(0, $transport->requests);
+    }
+
+    public function test_cancellation_during_result_import_does_not_restore_file_or_access(): void
+    {
+        [$transport,$downloader] = $this->generationFixture('immediate');
+        $owner = User::factory()->create();
+        $selection = $this->reference();
+        $selection['consent_version'] = $this->actingAs($owner)->getJson(self::API.'/availability')->json('consent_version');
+        $id = $this->upload($owner, $selection, $this->jpeg())->assertAccepted()->json('id');
+        app(RoomPreparations::class)->prepare($id);
+        $this->runGeneration($id);
+        $downloader->before = fn () => app(RoomPreparations::class)->cancel($owner->id, $id);
+        $this->travel(2)->minutes();
+        $this->runGeneration($id);
+        $row = Preparation::findOrFail($id);
+        self::assertSame('cancelled', $row->status);
+        self::assertNull($row->result_sha256);
+        Storage::disk('local')->assertMissing($row->resultPath());
+        Storage::disk('local')->assertMissing($row->privatePath());
+        self::assertCount(2, $transport->requests);
+        $this->actingAs($owner)->getJson(self::API.'/'.$id.'/result')->assertNotFound();
+    }
+
+    public function test_transport_rejects_unapproved_locator_without_any_outbound_request(): void
+    {
+        $this->generationFixture();
+        $transport = app(\App\Services\Interior\Generation\QwenHttpTransport::class);
+        foreach (['http://fixture.oss-ap-southeast-1.aliyuncs.com/x', 'https://other.example.test/x', 'https://fixture.oss-ap-southeast-1.aliyuncs.com:444/x', 'https://fixture.oss-ap-southeast-1.aliyuncs.com@other.example.test/x'] as $locator) {
+            self::assertNull($transport->download($locator));
+        }
+    }
+
+    private function generationFixture(string $mode = 'normal', int $limit = 3): array
+    {
+        config(['interior_visualization.enabled' => true, 'interior_visualization.generation' => [
+            'enabled' => true, 'provider' => 'qwen', 'workspace' => 'fixture', 'region' => 'ap-southeast-1',
+            'model' => 'qwen-image-2.1-pro', 'credential_profile' => 'fixture', 'key' => 'synthetic-only-key-123',
+            'result_hosts' => 'fixture.oss-ap-southeast-1.aliyuncs.com', 'daily_limit' => $limit,
+        ]]);
+        $transport = new class($mode) implements \App\Services\Interior\Generation\ImageProviderTransport
+        {
+            public array $requests = [];
+
+            public function __construct(private string $mode) {}
+
+            public function request(string $method, string $endpoint, array $headers, ?array $body = null): array
+            {
+                $this->requests[] = [$method, $endpoint, $headers, $body];
+                if ($this->mode === 'timeout') {
+                    throw new \RuntimeException('Synthetic timeout');
+                }
+                $task = '00000000-0000-4000-8000-000000000001';
+                $state = $method === 'POST' ? 'PENDING' : ($this->mode === 'normal' && count($this->requests) === 2 ? 'RUNNING' : 'SUCCEEDED');
+
+                return ['status' => 200, 'body' => ['output' => ['task_status' => $state, 'task_id' => $task,
+                    'choices' => [['message' => ['content' => [['image' => 'https://fixture.oss-ap-southeast-1.aliyuncs.com/synthetic.jpg']]]]]]]];
+            }
+        };
+        $downloader = new class($this->jpeg(380, 300)) implements \App\Services\Interior\Generation\ResultImageDownloader
+        {
+            public array $urls = [];
+
+            public $before = null;
+
+            public function __construct(private string $bytes) {}
+
+            public function download(string $locator): ?string
+            {
+                $this->urls[] = $locator;
+                if ($this->before) {
+                    ($this->before)();
+                }
+
+                return $this->bytes;
+            }
+        };
+        $this->app->instance(\App\Services\Interior\Generation\ImageProviderTransport::class, $transport);
+        $this->app->instance(\App\Services\Interior\Generation\ResultImageDownloader::class, $downloader);
+
+        return [$transport, $downloader];
+    }
+
+    private function runGeneration(string $id): void
+    {
+        $service = app(\App\Services\Interior\Generation\RoomGeneration::class);
+        $service->dispatchPending();
+        $token = Preparation::findOrFail($id)->generation_dispatch_token;
+        self::assertNotNull($token);
+        $job = new \App\Jobs\GenerateInteriorRoom($id, $token);
+        $job->handle($service);
+        $job->handle($service);
+    }
+
     private function upload(User $owner, array $selection, string $bytes, string $key = 'abcdefghijklmnop')
     {
         return $this->actingAs($owner)->post(self::API, $selection + ['photo' => UploadedFile::fake()->createWithContent('private-room-original.jpg', $bytes)], ['Accept' => 'application/json', 'Idempotency-Key' => $key]);

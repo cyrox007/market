@@ -254,6 +254,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'index']);
             Route::post('/', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'store'])->middleware('throttle:5,1,interior-upload');
             Route::get('/{id}', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'show'])->whereUuid('id');
+            Route::get('/{id}/result', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'result'])->whereUuid('id');
             Route::get('/{id}/photo', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'photo'])->whereUuid('id');
             Route::delete('/{id}', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'cancel'])->whereUuid('id');
         });

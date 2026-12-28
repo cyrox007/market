@@ -149,7 +149,12 @@ jobs:
           npm exec -- vite build --ssr src/lib/api-ssr.ts --outDir dist/server/lib
           cd ../..
           node apps/frontend/scripts/check-interior-preparation-browser.mjs
-      - name: Upload AI-03 synthetic storefront evidence
+      - name: AI-04 synthetic generation flow on real Chromium
+        env:
+          AI04_EXPECT_GENERATION: '1'
+          AI03_OUTPUT: ${{ runner.temp }}/market-ai03/generation-pilot
+        run: node apps/frontend/scripts/check-interior-preparation-browser.mjs
+      - name: Upload AI-03/04 synthetic storefront evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:

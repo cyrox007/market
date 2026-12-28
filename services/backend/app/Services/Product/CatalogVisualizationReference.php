@@ -10,8 +10,11 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 final class CatalogVisualizationReference
 {
     private const MAX_MEDIA = 3;
+
     private const MAX_BYTES = 8 * 1024 * 1024;
+
     private const MAX_PIXELS = 24_000_000;
+
     private const MIME = ['image/jpeg', 'image/png', 'image/webp'];
 
     public function resolve(int $productId): array
@@ -50,8 +53,48 @@ final class CatalogVisualizationReference
         return $identity + ['status' => $status, 'references' => $references];
     }
 
+    /** Return bytes only for the current own, eligible reference and exact previously confirmed digest. */
+    public function bytesForSelection(int $productId, int $mediaId, string $sha256): ?string
+    {
+        try {
+            $data = $this->resolve($productId);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            return null;
+        }
+        foreach ($data['references'] as $candidate) {
+            if ($candidate['media_id'] !== $mediaId || ! hash_equals($candidate['sha256'], $sha256)) {
+                continue;
+            }
+            $media = Media::query()->find($mediaId);
+            if (! $media || (int) $media->model_id !== $productId || $media->model_type !== (new Product)->getMorphClass()) {
+                return null;
+            }
+            $bytes = $this->mediaBytes($media);
+
+            return $bytes !== null && hash_equals($sha256, hash('sha256', $bytes)) ? $bytes : null;
+        }
+
+        return null;
+    }
+
     private function reference(Media $media): ?array
     {
+        $bytes = $this->mediaBytes($media);
+        if ($bytes === null) {
+            return null;
+        }
+        $image = getimagesizefromstring($bytes);
+
+        return [
+            'media_id' => (int) $media->id, 'source' => 'own_catalog_photo',
+            'sha256' => hash('sha256', $bytes), 'bytes' => strlen($bytes), 'mime_type' => $image['mime'],
+            'width' => $image[0], 'height' => $image[1],
+        ];
+    }
+
+    private function mediaBytes(Media $media): ?string
+    {
+
         // AI-01 deliberately supports only the existing local public disk. No HTTP, cloud or private files.
         if ($media->disk !== 'public' || config('filesystems.disks.public.driver') !== 'local'
             || config('filesystems.disks.public.visibility') !== 'public'
@@ -79,15 +122,6 @@ final class CatalogVisualizationReference
             return null;
         }
 
-        return [
-            'media_id' => (int) $media->id,
-            'source' => 'own_catalog_photo',
-            'sha256' => hash('sha256', $bytes),
-            'bytes' => strlen($bytes),
-            'mime_type' => $image['mime'],
-            'width' => $image[0],
-            'height' => $image[1],
-            // No local path, access token, external ID, or arbitrary input URL is returned.
-        ];
+        return $bytes;
     }
 }

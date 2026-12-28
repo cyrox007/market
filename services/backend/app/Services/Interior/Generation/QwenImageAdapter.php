@@ -5,7 +5,7 @@ namespace App\Services\Interior\Generation;
 use InvalidArgumentException;
 use Throwable;
 
-/** Candidate protocol verified with isolated synthetic transport only. No live transport, secrets or runtime binding. */
+/** Qwen async protocol; actual provider acceptance remains a separately approved pilot. */
 final class QwenImageAdapter implements GenerationAdapter
 {
     private const REGIONS = ['ap-southeast-1', 'us-east-1', 'cn-beijing', 'cn-hongkong', 'eu-central-1', 'ap-northeast-1'];
@@ -21,12 +21,17 @@ final class QwenImageAdapter implements GenerationAdapter
     public function __construct(private readonly ImageProviderTransport $transport, private readonly SubmissionLedger $ledger,
         string $workspace, string $region, private readonly string $model, string $credentialProfile)
     {
+        $this->providerScope = self::scope($workspace, $region, $this->model, $credentialProfile);
+        $this->origin = 'https://'.$workspace.'.'.$region.'.maas.aliyuncs.com';
+    }
+
+    public static function scope(string $workspace, string $region, string $model, string $credentialProfile): string
+    {
         if (! preg_match('/^[a-z0-9][a-z0-9-]{0,62}$/D', $workspace) || ! in_array($region, self::REGIONS, true) || ! in_array($model, self::MODELS, true) || ! preg_match('/^[a-z0-9._-]{1,64}$/D', $credentialProfile)) {
             throw new InvalidArgumentException('Unsupported configured provider workspace, region or model.');
         }
-        $this->origin = 'https://'.$workspace.'.'.$region.'.maas.aliyuncs.com';
-        // Non-secret credential profile revision; future transport must use its matching key.
-        $this->providerScope = hash('sha256', json_encode([$this->origin, $this->model, $credentialProfile], JSON_THROW_ON_ERROR));
+
+        return hash('sha256', json_encode(['https://'.$workspace.'.'.$region.'.maas.aliyuncs.com', $model, $credentialProfile], JSON_THROW_ON_ERROR));
     }
 
     public function submit(string $attemptId, GenerationImage $room, GenerationImage $product): array

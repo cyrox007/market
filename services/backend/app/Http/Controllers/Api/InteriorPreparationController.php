@@ -17,8 +17,8 @@ final class InteriorPreparationController extends Controller
     public function availability(Request $request)
     {
         return response()->json(['preparation_enabled' => config('interior_visualization.enabled') === true,
-            'generation' => $this->provider->availability(), 'csrf_token' => $request->session()->token(), 'consent_version' => config('interior_visualization.consent_version'),
-            'consent_description' => 'Фото используется только для локальной подготовки, не отправляется наружу. Доступ истекает через 24 часа, после чего файл удаляется плановой очисткой; его можно удалить раньше. Генерация недоступна.']);
+            'generation' => $this->provider->availability(), 'csrf_token' => $request->session()->token(), 'consent_version' => $this->provider->consentVersion(),
+            'consent_description' => $this->provider->consentDescription()]);
     }
 
     public function index(Request $request)
@@ -37,7 +37,7 @@ final class InteriorPreparationController extends Controller
         $data = $request->validate([
             'photo' => ['required', 'file', 'max:8192'], 'product_id' => ['required', 'integer', 'min:1'], 'media_id' => ['required', 'integer', 'min:1'],
             'reference_sha256' => ['required', 'regex:/^[a-f0-9]{64}$/D'], 'consent' => ['required', 'accepted'],
-            'consent_version' => ['required', Rule::in([config('interior_visualization.consent_version')])],
+            'consent_version' => ['required', Rule::in([$this->provider->consentVersion()])],
         ]);
         $photo = $normalizer->normalize($data['photo']);
         unset($data['photo']);
@@ -58,6 +58,11 @@ final class InteriorPreparationController extends Controller
         return response($this->preparations->preview((int) $request->user()->id, $id), 200, ['Content-Type' => 'image/jpeg', 'Content-Disposition' => 'inline']);
     }
 
+    public function result(Request $request, string $id)
+    {
+        return response($this->preparations->result((int) $request->user()->id, $id), 200, ['Content-Type' => 'image/jpeg', 'Content-Disposition' => 'inline']);
+    }
+
     public function cancel(Request $request, string $id)
     {
         return $this->preparations->cancel((int) $request->user()->id, $id) ? response()->noContent() : response()->json(['status' => 'cancelled', 'cleanup_pending' => true], 202);
@@ -68,6 +73,6 @@ final class InteriorPreparationController extends Controller
         return ['id' => $row->id, 'status' => $row->status, 'product_id' => (int) $row->product_id, 'media_id' => (int) $row->media_id, 'reference_sha256' => $row->reference_sha256,
             'room' => ['width' => (int) $row->room_width, 'height' => (int) $row->room_height, 'bytes' => (int) $row->room_bytes],
             'expires_at' => $row->expires_at->toIso8601String(), 'failure_code' => $row->failure_code,
-            'generation' => $this->provider->availability(), 'generated' => false, 'cleanup_pending' => (bool) $row->cleanup_pending];
+            'generation' => $this->provider->availability(), 'generation_status' => $row->status === 'cancelled' ? null : $row->generation_status, 'generated' => $row->status === 'prepared' && $row->generation_status === 'completed', 'cleanup_pending' => (bool) $row->cleanup_pending];
     }
 }

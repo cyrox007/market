@@ -235,13 +235,13 @@ export interface VisualizationReference {
   references: { media_id: number; source: 'own_catalog_photo'; sha256: string; bytes: number; mime_type: string; width: number; height: number }[];
 }
 export interface RoomPreparationAvailability {
-  preparation_enabled: boolean; generation: 'disabled' | 'unconfigured'; csrf_token: string;
+  preparation_enabled: boolean; generation: 'disabled' | 'unconfigured' | 'available'; csrf_token: string;
   consent_version: string; consent_description: string;
 }
 export interface RoomPreparation {
   id: string; status: 'uploading' | 'queued' | 'prepared' | 'failed' | 'cancelled'; product_id: number; media_id: number; reference_sha256: string;
   room: { width: number; height: number; bytes: number }; expires_at: string; failure_code: string | null;
-  generation: 'disabled' | 'unconfigured'; generated: false; cleanup_pending: boolean;
+  generation: 'disabled' | 'unconfigured' | 'available'; generation_status?: 'queued' | 'submitting' | 'accepted' | 'completed' | 'failed' | 'unknown' | null; generated: boolean; cleanup_pending: boolean;
 }
 
 export const api = {
@@ -257,6 +257,7 @@ export const api = {
     },
     get: (id: string, signal?: AbortSignal) => fetchAPI<RoomPreparation>(`/interior-preparations/${encodeURIComponent(id)}`, {signal, cache: 'no-store'}, null),
     photo: (id: string, signal?: AbortSignal) => fetchAPI<Blob>(`/interior-preparations/${encodeURIComponent(id)}/photo`, {signal, cache: 'no-store'}, null, 'jpeg'),
+    result: (id: string, signal?: AbortSignal) => fetchAPI<Blob>(`/interior-preparations/${encodeURIComponent(id)}/result`, {signal, cache: 'no-store'}, null, 'jpeg'),
     cancel: (id: string, csrfToken: string, signal?: AbortSignal) => fetchAPI<{status:'cancelled';cleanup_pending:true} | undefined>(`/interior-preparations/${encodeURIComponent(id)}`, {method:'DELETE', signal, cache: 'no-store', headers:{'X-CSRF-TOKEN':csrfToken}}, null, 'json-or-empty'),
   },
 

@@ -18,6 +18,17 @@ const statusLabel: Record<RoomPreparation['status'], string> = {
   failed: 'Не удалось подготовить фото',
   cancelled: 'Доступ к фото закрыт',
 };
+const generationLabel = {
+  queued: 'Визуализация ожидает обработки',
+  submitting: 'Передаём запрос на визуализацию',
+  accepted: 'Создаётся визуализация',
+  completed: 'Визуализация готова',
+  failed: 'Визуализацию создать не удалось',
+  unknown: 'Не удалось подтвердить результат запроса. Повтор автоматически не отправляется.',
+};
+const generationPending = (project: RoomPreparation) =>
+  ['uploading', 'queued'].includes(project.status) ||
+  ['queued', 'submitting', 'accepted'].includes(project.generation_status ?? '');
 const referenceMessage: Record<VisualizationReference['status'], string> = {
   candidate: '',
   no_own_photo: 'У этого товара пока нет подходящей собственной фотографии.',
@@ -79,6 +90,7 @@ export default function InteriorPreparationControl({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [generatedPreview, setGeneratedPreview] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [pollStopped, setPollStopped] = useState(false);
   const operation = useRef<AbortController | null>(null);
@@ -186,8 +198,28 @@ export default function InteriorPreparationControl({
   }, [open, busy, loading, project?.id, previewable]);
 
   useEffect(() => {
+    setGeneratedPreview(null);
+    if (!open || busy || loading || !project?.generated || project.generation_status !== 'completed') return;
+    const controller = new AbortController();
+    let active = true;
+    let url: string | null = null;
+    void bounded(controller, (signal) => api.roomPreparation.result(project.id, signal))
+      .then((blob) => {
+        if (!active) return;
+        url = URL.createObjectURL(blob);
+        setGeneratedPreview(url);
+      })
+      .catch(() => { if (active) setError('Не удалось открыть сохранённую визуализацию.'); });
+    return () => {
+      active = false;
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [open, busy, loading, project?.id, project?.generated, project?.generation_status]);
+
+  useEffect(() => {
     setPollStopped(false);
-    if (!open || busy || loading || !project || !['uploading', 'queued'].includes(project.status))
+    if (!open || busy || loading || !project || !generationPending(project))
       return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -200,8 +232,8 @@ export default function InteriorPreparationControl({
         );
         if (!active) return;
         acceptProject(next);
-        if (next.product_id !== skuId || !['uploading', 'queued'].includes(next.status)) return;
-        if (++count < 10) timer = setTimeout(() => void poll(), 2000);
+        if (next.product_id !== skuId || !generationPending(next)) return;
+        if (++count < 10) timer = setTimeout(() => void poll(), next.status === 'prepared' ? 10000 : 2000);
         else setPollStopped(true);
       } catch (reason) {
         if (active) {
@@ -210,7 +242,7 @@ export default function InteriorPreparationControl({
         }
       }
     };
-    timer = setTimeout(() => void poll(), 2000);
+    timer = setTimeout(() => void poll(), project.status === 'prepared' ? 10000 : 2000);
     return () => {
       active = false;
       controller.abort();
@@ -218,7 +250,7 @@ export default function InteriorPreparationControl({
     };
     // A queued status is stable; reset only on the selected project/state or explicit operation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, busy, loading, project?.id, project?.status, skuId, acceptProject]);
+  }, [open, busy, loading, project?.id, project?.status, project?.generation_status, skuId, acceptProject]);
 
   const start = () => {
     if (skuId === null || isAuthLoading) return;
@@ -324,6 +356,7 @@ export default function InteriorPreparationControl({
       );
       if (!mounted.current) return;
       setPreview(null);
+      setGeneratedPreview(null);
       if (result?.cleanup_pending)
         acceptProject({ ...project, status: 'cancelled', cleanup_pending: true });
       else {
@@ -359,7 +392,9 @@ export default function InteriorPreparationControl({
             Визуализация будет приблизительной. Форма, оттенок и масштаб могут отличаться.
           </p>
           <p role="status" className="rounded-btn bg-surface-grey p-3 text-ink">
-            Генерация пока не подключена. Сейчас доступна только локальная подготовка фото.
+            {availability?.generation === 'available'
+              ? 'После вашего согласия будет создана одна приблизительная визуализация выбранного товара.'
+              : 'Генерация пока не подключена. Сейчас доступна только локальная подготовка фото.'}
           </p>
           {loading && <p role="status">Проверяем выбранный товар…</p>}
           {error && (
@@ -391,8 +426,18 @@ export default function InteriorPreparationControl({
             <>
               <p role="status" className="font-medium">
                 {statusLabel[project.status]}
-                {project.status === 'prepared' ? '. Это не результат генерации.' : '.'}
+                {project.status === 'prepared' && !project.generation_status ? '. Это не результат генерации.' : '.'}
               </p>
+              {project.generation_status && <p role="status">{generationLabel[project.generation_status]}</p>}
+              {project.status === 'prepared' && !project.generation_status && availability?.generation === 'available' && (
+                <p>Это фото было подготовлено локально. Для визуализации с новым согласием удалите его и выберите фото снова.</p>
+              )}
+              {generatedPreview && project.generated && (
+                <figure>
+                  <img src={generatedPreview} alt="Приблизительная визуализация выбранного товара в комнате" className="max-h-96 w-full rounded-btn object-contain" />
+                  <figcaption className="text-ink-secondary">Приблизительное изображение, не точный размер или гарантия соответствия оттенка.</figcaption>
+                </figure>
+              )}
               {preview && (
                 <img
                   src={preview}
@@ -467,7 +512,7 @@ export default function InteriorPreparationControl({
                       label={availability.consent_description}
                     />
                     <Button fullWidth type="submit" isLoading={busy} disabled={!file || !consent}>
-                      Подготовить фото
+                      {availability?.generation === 'available' ? 'Создать визуализацию' : 'Подготовить фото'}
                     </Button>
                   </form>
                 )}

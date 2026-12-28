@@ -46,6 +46,16 @@ function disks(string $dir): void
 {
     config(['filesystems.disks.local.root' => $dir.'/private', 'filesystems.disks.public.root' => $dir.'/public']);
 }
+function generationConfig(): array
+{
+    config(['interior_visualization.enabled' => true, 'interior_visualization.generation' => [
+        'enabled' => true, 'provider' => 'qwen', 'workspace' => 'fixture', 'region' => 'ap-southeast-1',
+        'model' => 'qwen-image-2.1-pro', 'credential_profile' => 'fixture', 'key' => 'synthetic-only-key-123',
+        'result_hosts' => 'fixture.oss-ap-southeast-1.aliyuncs.com', 'daily_limit' => 2,
+    ]]);
+
+    return app(\App\Services\Interior\Generation\GenerationConfiguration::class)->settings();
+}
 if (isset($argv[1])) {
     [, $phase,$dir,$barrier,$index] = $argv;
     disks($dir);
@@ -74,6 +84,11 @@ if (isset($argv[1])) {
                 throw new RuntimeException('Cancel failed.');
             }
         }
+    } elseif (in_array($phase, ['generation_same', 'generation_budget'], true)) {
+        $config = generationConfig();
+        $id = $phase === 'generation_same' ? $fixture['generation_ids'][0] : $fixture['generation_ids'][(int) $index + 1];
+        $claimed = app(\App\Services\Interior\Generation\DatabaseSubmissionLedger::class)->claim($id, str_repeat('a', 64), $config['provider_scope']);
+        file_put_contents($barrier.'.'.$index.'.result', $claimed ? 'claimed' : 'blocked');
     } else {
         throw new RuntimeException('Unknown phase.');
     }
@@ -111,6 +126,8 @@ $dir = sys_get_temp_dir().'/interior-race-'.bin2hex(random_bytes(8));
 mkdir($dir, 0700);
 disks($dir);
 $owner = User::factory()->create();
+$generationOwners = [];
+$generationIds = [];
 try {
     $img = imagecreatetruecolor(320, 300);
     ob_start();
@@ -134,12 +151,34 @@ try {
     race('cancel', $dir);
     app(RoomPreparations::class)->prepare($first->id);
     check($first->fresh()->status === 'cancelled' && ! Storage::disk('local')->exists($first->privatePath()), 'cancel and worker serialized; retry cannot resurrect photo');
+    $generation = generationConfig();
+    $selection['consent_version'] = app(\App\Services\Interior\Generation\GenerationConfiguration::class)->consentVersion();
+    foreach (range(0, 2) as $i) {
+        $generationOwner = User::factory()->create();
+        $generationOwners[] = $generationOwner->id;
+        $row = app(RoomPreparations::class)->create($generationOwner->id, 'synthetic-generation-key-'.$i, $selection, ['bytes' => $bytes, 'sha256' => hash('sha256', $bytes), 'width' => 320, 'height' => 300]);
+        app(RoomPreparations::class)->prepare($row->id);
+        $row->fresh()->update(['generation_status' => 'submitting']);
+        $generationIds[] = $row->id;
+    }
+    $fixture['generation_ids'] = $generationIds;
+    file_put_contents($dir.'/fixture.json', json_encode($fixture));
+    $results = race('generation_same', $dir);
+    check(count(array_filter($results, fn ($v) => $v === 'claimed')) === 1 && DB::table('interior_generation_attempts')->where('id', $generationIds[0])->count() === 1, 'two generation workers same UUID exactly one durable claim');
+    $results = race('generation_budget', $dir);
+    check(count(array_filter($results, fn ($v) => $v === 'claimed')) === 1 && DB::table('interior_generation_attempts')->whereIn('id', $generationIds)->count() === 2, 'cross-owner daily last slot exactly one claim');
     echo 'INTERIOR_PREPARATION_MYSQL_RACE_PASS'.PHP_EOL;
+    echo 'INTERIOR_GENERATION_MYSQL_RACE_PASS'.PHP_EOL;
 } finally {
     foreach (Preparation::where('user_id', $owner->id)->get() as $row) {
-        app(RoomPreparations::class)->cancel($owner->id,$row->id);
+        app(RoomPreparations::class)->cancel($owner->id, $row->id);
         $row->delete();
     }
+    foreach (Preparation::whereIn('user_id', $generationOwners)->get() as $row) {
+        app(RoomPreparations::class)->cancel($row->user_id, $row->id);
+        $row->delete();
+    }
+    DB::table('interior_generation_attempts')->whereIn('id', $generationIds)->delete();
     // Only the unique local CI fixture directory, never a project/production path.
     (new \Illuminate\Filesystem\Filesystem)->deleteDirectory($dir);
 }
