@@ -59,10 +59,10 @@ try {
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:join(out,'mobile-prepared.png')});
   await page.setViewportSize({width:1440,height:900});await page.waitForTimeout(300);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:join(out,'desktop-prepared.png')});
   await dialog.getByRole('button',{name:'Закрыть'}).click();await dialog.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:'Дуб',exact:true}).click();await page.waitForFunction(()=>new URL(location.href).searchParams.get('variant')==='901');await button.click();
+  const variantPicker=page.getByRole('combobox',{name:'Цвет:',exact:true});assert.equal(await variantPicker.locator('option[value=oak]').textContent(),'Дуб');await variantPicker.selectOption('oak');await page.waitForFunction(()=>new URL(location.href).searchParams.get('variant')==='901');await button.click();
   await dialog.getByText(/только общее фото/).waitFor();assert.equal(await dialog.getByAltText('Ваше подготовленное фото комнаты').count(),0);assert.equal(await dialog.getByRole('button',{name:'Подготовить фото'}).count(),0);
   await dialog.getByRole('button',{name:'Закрыть'}).click();await dialog.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:'Сосна',exact:true}).click();await page.waitForFunction(()=>new URL(location.href).searchParams.get('variant')==='900');await button.click();
+  assert.equal(await variantPicker.locator('option[value=pine]').textContent(),'Сосна');await variantPicker.selectOption('pine');await page.waitForFunction(()=>new URL(location.href).searchParams.get('variant')==='900');await button.click();
   await dialog.getByText(/Фото подготовлено\. Это не результат генерации/).waitFor();await dialog.getByRole('button',{name:'Удалить фото'}).click();await dialog.getByLabel('Фото вашей комнаты').waitFor();assert.equal(deleted,1);assert.equal(jobs.size,0);assert.equal(postCount,1);
   assert.deepEqual(errors,[]);writeFileSync(join(out,'report.json'),JSON.stringify({sha:process.env.A08_SHA??null,disabled:false,synthetic:true,generated:false,postCount,deleted,events,errors},null,2));console.log('AI03_STOREFRONT_BROWSER_PASS');
  }
