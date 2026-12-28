@@ -6,6 +6,8 @@ import { checkPrivatePriceClipboard, checkPrivatePriceComposition } from './priv
 import { checkWeeklySchedule } from './weekly-schedule-browser.mjs';
 import { checkPendingWarehouse } from './pending-warehouse-browser.mjs';
 
+import { checkManualWarehouse } from './manual-warehouse-browser.mjs';
+
 const origin = 'http://127.0.0.1:19845';
 if (process.env.ADMIN_SESSION_BROWSER_SMOKE !== '1') throw new Error('Требуется изолированный стенд.');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
@@ -113,6 +115,8 @@ try {
   console.log('PASS: real order and sales menu SVG icons, original sidebar groups, no placeholder dots.');
   await checkWeeklySchedule(page, warehouse_edit, store_edit, fixture);
   await checkPendingWarehouse(page, warehouse_edit, fixture);
+
+  await checkManualWarehouse(page, warehouse_edit, fixture);
 } finally {
   if (holder) holder.stdin.end('release\n');
   await browser.close();

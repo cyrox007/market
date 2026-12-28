@@ -63,6 +63,14 @@ class EditWarehouse extends EditRecord
             $snapshot = json_decode($snapshot, true);
         }
         $data['address_pending'] = $this->getRecord()->addressPending();
+        if (($snapshot['source'] ?? null) === 'manual_building') {
+            $data['manual_address'] = [
+                'number' => $snapshot['manualSelection']['number'] ?? null,
+                'no_street' => blank($snapshot['manualSelection']['street'] ?? null),
+                'latitude' => $data['latitude'] ?? null, 'longitude' => $data['longitude'] ?? null,
+                'confirmed' => false,
+            ];
+        }
         $data['address_external_id'] = $snapshot['selectionId'] ?? $data['address_external_id'] ?? null;
         foreach (['region' => 'directory_region', 'locality' => 'directory_locality', 'street' => 'directory_street'] as $kind => $field) {
             $item = collect($snapshot['path'] ?? [])->last(fn (array $item): bool => ($item['kind'] ?? null) === $kind);
@@ -85,6 +93,6 @@ class EditWarehouse extends EditRecord
 
     protected function mutateFormDataBeforeSave(array $data): array
     {
-        return app(\App\Services\Address\WarehouseAddressResolver::class)->prepare($data, $this->getRecord(), allowAddressPending: true);
+        return app(\App\Services\Address\WarehouseAddressResolver::class)->prepare($data, $this->getRecord(), allowAddressPending: true, allowManualBuilding: true);
     }
 }

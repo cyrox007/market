@@ -11,6 +11,6 @@ class CreateWarehouse extends CreateRecord
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        return app(\App\Services\Address\WarehouseAddressResolver::class)->prepare($data, allowAddressPending: true);
+        return app(\App\Services\Address\WarehouseAddressResolver::class)->prepare($data, allowAddressPending: true, allowManualBuilding: true);
     }
 }

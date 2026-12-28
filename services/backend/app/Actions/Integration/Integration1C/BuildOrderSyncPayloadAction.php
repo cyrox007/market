@@ -34,6 +34,11 @@ class BuildOrderSyncPayloadAction
                 ?? ($order->delivery_type === 'pickup' ? null : ($order->checkout_snapshot !== null
                     ? ($order->checkout_snapshot['address']['directory_external_id'] ?? null) : $order->address?->directory_external_id)),
             'addressDetails' => $order->fulfillment_snapshot['address_directory']['details'] ?? null,
+            ...(($order->fulfillment_snapshot['address_directory']['source'] ?? null) === 'manual_building' ? [
+                'addressSource' => 'manual_building',
+                'addressLatitude' => $order->fulfillment_snapshot['address_directory']['latitude'],
+                'addressLongitude' => $order->fulfillment_snapshot['address_directory']['longitude'],
+            ] : []),
             ...app(\App\Services\Address\FulfillmentAddress::class)->integrationCodes($order->fulfillment_snapshot['address_directory'] ?? null),
             'addressKladrHierarchy' => collect($order->fulfillment_snapshot['address_directory']['path'] ?? [])
                 ->filter(fn (array $node): bool => filled($node['kladrCode'] ?? null))

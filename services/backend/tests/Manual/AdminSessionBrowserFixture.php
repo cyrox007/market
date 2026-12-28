@@ -107,6 +107,11 @@ if ($operation === 'pending-warehouse-state') {
         'edit' => \App\Filament\Resources\Shipping\Warehouses\WarehouseResource::getUrl('edit', ['record' => $warehouse], panel: 'admin_sv')] : null, JSON_THROW_ON_ERROR);
     exit(0);
 }
+if ($operation === 'manual-warehouse-state') {
+    $warehouse = \App\Models\Inventory\Warehouse::where('name', 'Тест ручного склада')->first();
+    echo json_encode($warehouse ? $warehouse->only(['address', 'latitude', 'longitude', 'address_external_id', 'gar_guid', 'kladr_code', 'address_snapshot']) + ['pending' => $warehouse->addressPending(), 'pickup_enabled' => $warehouse->pickup_enabled, 'edit' => \App\Filament\Resources\Shipping\Warehouses\WarehouseResource::getUrl('edit', ['record' => $warehouse], panel: 'admin_sv')] : null, JSON_THROW_ON_ERROR);
+    exit(0);
+}
 
 if ($operation === 'weekly-warehouse-state' || $operation === 'weekly-store-state') {
     $schedule = $operation === 'weekly-warehouse-state'
