@@ -30,6 +30,9 @@ class EditProduct extends EditRecord
     #[\Livewire\Attributes\Locked]
     public string $openedProductVersion = '';
 
+    #[\Livewire\Attributes\Locked]
+    public array $openedBasePrice = [];
+
     public function hasDatabaseTransactions(): bool
     {
         return true;
@@ -38,7 +41,7 @@ class EditProduct extends EditRecord
     private function productVersion(Product $product): string
     {
         // The separate immutable 1C-code guard remains authoritative for that field.
-        $attributes = \Illuminate\Support\Arr::except($product->getRawOriginal(), ['external_id', 'updated_at']);
+        $attributes = \Illuminate\Support\Arr::except($product->getRawOriginal(), ['external_id', 'updated_at', 'price', 'onec_price_locked']);
         ksort($attributes);
 
         return hash('sha256', serialize($attributes));
@@ -59,6 +62,7 @@ class EditProduct extends EditRecord
     {
         parent::mount($record);
         $this->openedProductVersion = $this->productVersion($this->getRecord());
+        $this->openedBasePrice = \App\Services\Product\ManualBasePrice::snapshot($this->getRecord());
         if ($this->getRecord()->isVariant() && $this->getRecord()->parentProduct !== null) {
             $this->redirect(ProductResource::getUrl('edit', ['record' => $this->getRecord()->parentProduct]));
             return;
@@ -101,6 +105,20 @@ class EditProduct extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('useOneCPrice')
+                ->label('Брать цену из 1С')
+                ->visible(fn (): bool => $this->getRecord()->onec_price_locked && \App\Services\Product\ManualBasePrice::linked($this->getRecord()))
+                ->authorize(fn (): bool => ProductResource::canEdit($this->getRecord()))
+                ->requiresConfirmation()
+                ->modalDescription('Снять ручную защиту? Текущая цена не меняется сейчас; она будет обновляться при следующей синхронизации 1С.')
+                ->action(function (): void {
+                    $fresh = \App\Services\Product\ManualBasePrice::release($this->getRecord(), $this->openedBasePrice);
+                    $this->getRecord()->refresh();
+                    $this->openedBasePrice = \App\Services\Product\ManualBasePrice::snapshot($fresh);
+                    $this->data['price'] = $fresh->price;
+                    Notification::make()->title('Автоматическое обновление цены разрешено')->success()->send();
+                }),
+
             Action::make('openParentProduct')
                 ->label('Корневой товар')
                 ->icon('heroicon-o-arrow-uturn-left')
@@ -278,8 +296,13 @@ class EditProduct extends EditRecord
                     $offer = app(ConvertProductWithOneCCode::class)->execute(
                         $livewire->getRecord(),
                         (string) $data['external_id'],
-                        function (Product $parent) use ($data, $stocks, $path): Product {
-                            $offer = ProductVariantsRelationManager::createOffer($parent, $data, $path);
+                        function (Product $parent) use ($data, $stocks, $path, $livewire): Product {
+                            if (\App\Services\Product\ManualBasePrice::snapshot($parent) !== $livewire->openedBasePrice) {
+                                throw ValidationException::withMessages([
+                                    filled($path) ? $path.'.price' : 'price' => 'Цена исходной карточки изменилась. Обновите форму перед переносом.',
+                                ]);
+                            }
+                            $offer = ProductVariantsRelationManager::createOffer($parent, $data, $path, [...$livewire->openedBasePrice, 'preserve_lock'=>(bool)$parent->onec_price_locked]);
                             $offer->warehouseStocks()->createMany($stocks);
 
                             return $offer;
@@ -305,6 +328,9 @@ class EditProduct extends EditRecord
     private function refreshAfterOneCConversion(bool $movedStocks = false): void
     {
         $this->getRecord()->refresh();
+        $this->openedProductVersion = $this->productVersion($this->getRecord());
+        $this->openedBasePrice = \App\Services\Product\ManualBasePrice::snapshot($this->getRecord());
+        $this->data['price'] = $this->getRecord()->price;
         $this->data['external_id'] = null;
         $this->data['is_variable'] = true;
 
@@ -392,10 +418,7 @@ class EditProduct extends EditRecord
 
                 $data['external_id'] = $value === '' ? null : $value;
             }
-            if (\App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::managesPrice($current,
-                (bool) ($data['onec_price_locked'] ?? $current->onec_price_locked))) {
-                unset($data['price']);
-            }
+            $data = \App\Services\Product\ManualBasePrice::updateData($current, $data, $this->openedBasePrice, 'data.price');
             // Filament keeps the original record instance for afterSave/form state.
             $record->setRawAttributes($current->getAttributes(), true);
             try {
@@ -460,7 +483,10 @@ class EditProduct extends EditRecord
             }
 
             $product->flushCache();
-            $this->openedProductVersion = $this->productVersion($product->fresh());
+            $fresh = $product->fresh();
+            $this->openedProductVersion = $this->productVersion($fresh);
+            $this->openedBasePrice = \App\Services\Product\ManualBasePrice::snapshot($fresh);
+            $this->data['price'] = $fresh->price;
 
         }
     }
