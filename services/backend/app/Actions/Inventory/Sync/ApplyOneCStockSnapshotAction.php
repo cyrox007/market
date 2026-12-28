@@ -180,12 +180,12 @@ class ApplyOneCStockSnapshotAction
             }
 
             // Only ordinary base price from a valid 1C-linked physical item.
-            // Table-owned prices and explicit operator locks take precedence.
+            // Explicit 1C price mode supersedes historical table price only;
+            // explicit operator locks and every other field retain precedence.
             $priceResult = 'disabled';
             if ($syncPrice) {
                 $priceResult = match (true) {
                     (bool) $fresh->onec_price_locked => 'locked',
-                    app(\App\Services\Catalog\Transfer\TransferTableAuthority::class)->owns($fresh, 'price') => 'authority_conflict',
                     $basePrice === null => 'unknown_price',
                     (float) $fresh->price === (float) $basePrice => 'unchanged',
                     default => 'changed',

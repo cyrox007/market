@@ -175,7 +175,8 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         $payloadKeys = isset($row['_payload_keys']) && is_array($row['_payload_keys']) ? $row['_payload_keys'] : [];
         $hasPrice = in_array('price', $payloadKeys, true) || in_array('basePrice', $payloadKeys, true);
 
-        if ($hasPrice && array_key_exists('price', $row) && $row['price'] !== null) {
+        if ($hasPrice && array_key_exists('price', $row) && $row['price'] !== null
+            && ! \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($product)) {
             $product->price = (float) $row['price'];
             $product->saveQuietly();
             $this->syncParentPriceIfVariant($product);
@@ -193,7 +194,8 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         Log::debug('Catalog import: minute sync skipped product price update', [
             'product_id' => $product->id,
             'external_id' => $product->external_id,
-            'reason' => 'price_absent_in_payload',
+            'reason' => \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($product)
+                ? 'base_price_protected' : 'price_absent_in_payload',
         ]);
     }
 
@@ -949,7 +951,8 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
 
     protected function syncProductPriceFromCache(Product $product, string $externalId): bool
     {
-        if ((bool) $product->onec_price_locked || app(\App\Services\Catalog\Transfer\TransferTableAuthority::class)->owns($product, 'price')) {
+        if (\App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($product)
+            || app(\App\Services\Catalog\Transfer\TransferTableAuthority::class)->owns($product, 'price')) {
             return false;
         }
         if ($externalId === '') {
@@ -1447,7 +1450,9 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
     {
         $variant->name = (string) ($row['name'] ?? $variant->name ?? '');
         $variant->slug = (string) ($row['slug'] ?? Str::slug($row['name'] ?? $variant->name ?? ''));
-        $variant->price = (float) ($row['price'] ?? $variant->price ?? 0);
+        if (! \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($variant)) {
+            $variant->price = (float) ($row['price'] ?? $variant->price ?? 0);
+        }
 
         if (! $isUpdate) {
             $variant->original_price = array_key_exists('original_price', $row) ? $row['original_price'] : null;
@@ -1532,7 +1537,8 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
         }
 
         $tableAuthority = app(\App\Services\Catalog\Transfer\TransferTableAuthority::class);
-        if ((! $isUpdate || in_array('price', $payloadKeys, true) || in_array('basePrice', $payloadKeys, true)) && ! $tableAuthority->owns($product, 'price')) {
+        if ((! $isUpdate || in_array('price', $payloadKeys, true) || in_array('basePrice', $payloadKeys, true)) && ! \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($product)
+            && ! $tableAuthority->owns($product, 'price')) {
             $product->price = (float) ($row['price'] ?? $product->price ?? 0);
         }
 
