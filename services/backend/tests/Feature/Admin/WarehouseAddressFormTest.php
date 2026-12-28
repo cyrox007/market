@@ -275,6 +275,31 @@ class WarehouseAddressFormTest extends TestCase
             && $request['parentExternalId'] === 'region48');
     }
 
+    public function test_operator_saves_handling_formulas_in_existing_delivery_profile(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        $warehouse = Warehouse::create(['name' => 'Склад']);
+        $manual = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => true, 'requires_elevator' => false, 'max_floor' => 20]);
+        $lift = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => false, 'requires_elevator' => true]);
+        $profile = $warehouse->deliveryProfiles()->create([
+            'name' => 'Тариф', 'coverage_type' => 'radius', 'radius_km' => 10,
+            'base_price' => 100, 'delivery_days_min' => 1, 'delivery_days_max' => 2,
+        ]);
+        $manager = Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
+            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
+        ]);
+        $manager->callTableAction('edit', $profile, data: ['service_tariffs' => ['handling' => [
+            ['id' => $manual->id, 'first_floor_price' => 300, 'next_floor_price' => 200],
+            ['id' => $lift->id, 'weight_limit_kg' => 50, 'weight_up_to_price' => 300, 'weight_over_price' => 500],
+        ]]])->assertHasNoTableActionErrors();
+        $tariffs = $profile->fresh()->service_tariffs['handling'];
+        $this->assertEquals(200, $tariffs[0]['next_floor_price']);
+        $this->assertEquals(50, $tariffs[1]['weight_limit_kg']);
+        $this->assertEquals(500, $tariffs[1]['weight_over_price']);
+        $manager->callTableAction('edit', $profile->fresh(), data: ['name' => 'Новый тариф'])->assertHasNoTableActionErrors();
+        $this->assertEquals($tariffs, $profile->fresh()->service_tariffs['handling']);
+    }
+
     public function test_operator_uploads_a_map_and_picks_zones_for_the_profile(): void
     {
         $square = fn (float $shift) => [[[39.5 + $shift, 52.5], [39.7 + $shift, 52.5], [39.7 + $shift, 52.7], [39.5 + $shift, 52.7], [39.5 + $shift, 52.5]]];

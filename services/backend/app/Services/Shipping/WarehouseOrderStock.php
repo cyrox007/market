@@ -88,6 +88,11 @@ class WarehouseOrderStock
             throw ValidationException::withMessages(['delivery' => 'Параметры склада изменились. Пересчитайте заказ.']);
         }
         if ($quote['stock_mode'] === 'availability') {
+            if (isset($quote['_handling_weight_units'])) {
+                $products = Product::whereIn('id', array_column($quote['items'], 'product_id'))
+                    ->orderBy('id')->lockForUpdate()->get();
+                app(WarehouseServices::class)->assertShipmentWeight($quote, $products);
+            }
             $quotedBackorders = $quote['backorder_items'] ?? [];
             $quote['backorder_items'] = [];
             $quote['contains_backorder'] = false;
@@ -110,6 +115,7 @@ class WarehouseOrderStock
             $stocks = [];
             $products = Product::whereIn('id', array_column($quote['items'], 'product_id'))
                 ->lockForUpdate()->get()->keyBy('id');
+            app(WarehouseServices::class)->assertShipmentWeight($quote, $products);
             $backordered = [];
             foreach (collect($quote['items'])->sortBy('product_id') as $item) {
                 $sku = $products->get($item['product_id']);

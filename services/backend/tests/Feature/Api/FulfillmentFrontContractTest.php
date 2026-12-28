@@ -318,6 +318,75 @@ class FulfillmentFrontContractTest extends TestCase
         $this->postJson('/api/v1/shipping/quote', $data)->assertUnprocessable()->assertJsonValidationErrors('additional_services.0.price');
     }
 
+    public function test_weighted_lift_is_recalculated_from_actual_quantity_and_reconfirmed_on_change(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        $sku = Product::factory()->create(['stock' => 5, 'weight' => 25]);
+        $lift = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => false, 'requires_elevator' => true, 'code' => 'LIFT']);
+        $warehouse = $this->warehouse($sku, profile: ['service_tariffs' => ['handling' => [
+            ['id' => $lift->id, 'weight_limit_kg' => 50, 'weight_up_to_price' => 300, 'weight_over_price' => 500],
+        ]]]);
+        \App\Models\Payment\PaymentMethod::create(['code'=>'card','name'=>'Карта','is_active'=>true,'is_enabled'=>true,'gateway'=>'manual']);
+        $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 2])->assertCreated();
+        $selection = ['directory_external_id' => 'house', 'warehouse_id' => $warehouse->id, 'delivery_handling_type_id' => $lift->id];
+        $quote = $this->postJson('/api/v1/shipping/quote', $selection)->assertOk()
+            ->assertJsonPath('selected.handling_cost', 300)->assertJsonPath('selected.service_options.handling.0.base_price', 300);
+        $order = [...$selection, 'contact_name' => 'Synthetic', 'contact_phone' => '+79991234567', 'contact_email' => 'lift@example.test',
+            'payment_method' => 'card', 'delivery_type' => 'delivery', 'accept_offer' => true, 'accept_personal_data' => true,
+            'expected_fulfillment_cost' => $quote->json('selected.total_fulfillment_cost')];
+        $sku->update(['weight' => 25.0001]);
+        $this->postJson('/api/v1/orders', $order)->assertConflict();
+        $this->assertDatabaseCount('orders', 0);
+        $updated = $this->postJson('/api/v1/shipping/quote', $selection)->assertOk()->assertJsonPath('selected.handling_cost', 500);
+        $this->postJson('/api/v1/orders', [...$order, 'expected_fulfillment_cost' => $updated->json('selected.total_fulfillment_cost')])
+            ->assertCreated()->assertJsonPath('order.delivery_cost', 1500);
+        $this->assertSame(500.0, (float) \App\Models\Order\Order::latest('id')->firstOrFail()->fulfillment_snapshot['handling_cost']);
+    }
+
+    public function test_weight_change_after_quote_before_reservation_rejects_order_atomically(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        $sku = Product::factory()->create(['stock' => 5, 'weight' => 25]);
+        $lift = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => false, 'requires_elevator' => true]);
+        $warehouse = $this->warehouse($sku, profile: ['service_tariffs' => ['handling' => [
+            ['id' => $lift->id, 'weight_limit_kg' => 50, 'weight_up_to_price' => 300, 'weight_over_price' => 500],
+        ]]]);
+        \App\Models\Payment\PaymentMethod::create(['code'=>'card','name'=>'Карта','is_active'=>true,'is_enabled'=>true,'gateway'=>'manual']);
+        $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 2])->assertCreated();
+        $selection = ['directory_external_id' => 'house', 'warehouse_id' => $warehouse->id, 'delivery_handling_type_id' => $lift->id];
+        $quote = $this->postJson('/api/v1/shipping/quote', $selection)->assertOk()
+            ->assertJsonPath('selected.handling_cost', 300)->assertJsonMissingPath('selected._handling_weight_units');
+        \Illuminate\Support\Facades\Event::listen('eloquent.creating: '.\App\Models\Order\Order::class,
+            fn () => $sku->update(['weight' => 30]));
+        $this->postJson('/api/v1/orders', [...$selection, 'contact_name' => 'Synthetic', 'contact_phone' => '+79991234567',
+            'contact_email' => 'lift-race@example.test', 'payment_method' => 'card', 'delivery_type' => 'delivery',
+            'accept_offer' => true, 'accept_personal_data' => true, 'expected_fulfillment_cost' => $quote->json('selected.total_fulfillment_cost')])
+            ->assertConflict()->assertJsonPath('code', 'price_changed');
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertEquals(0, $warehouse->productStocks()->first()->reserved_quantity);
+    }
+
+    public function test_unknown_weight_omits_lift_but_does_not_remove_manual_tariff(): void
+    {
+        $sku = Product::factory()->create(['stock' => 5, 'weight' => null]);
+        $lift = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => false, 'requires_elevator' => true, 'code' => 'LIFT']);
+        $manual = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => true, 'requires_elevator' => false, 'code' => 'MANUAL', 'max_floor' => 20]);
+        $this->warehouse($sku, profile: ['service_tariffs' => ['handling' => [
+            ['id' => $lift->id, 'weight_limit_kg' => 50, 'weight_up_to_price' => 300, 'weight_over_price' => 500],
+            ['id' => $manual->id, 'first_floor_price' => 300, 'next_floor_price' => 200],
+        ]]]);
+        $data = ['directory_external_id' => 'house', 'items' => [['product_id' => $sku->id, 'quantity' => 1]]];
+        $this->postJson('/api/v1/shipping/quote', $data)->assertOk()
+            ->assertJsonPath('selected.service_options.handling_weight_unavailable', true)
+            ->assertJsonCount(1, 'selected.service_options.handling')->assertJsonPath('selected.service_options.handling.0.id', $manual->id);
+        $this->postJson('/api/v1/shipping/quote', [...$data, 'delivery_handling_type_id' => $lift->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('delivery_handling_type_id');
+        foreach ([1 => 300, 3 => 700, 20 => 4100] as $floor => $price) {
+            $this->postJson('/api/v1/shipping/quote', [...$data, 'delivery_handling_type_id' => $manual->id, 'delivery_floor' => $floor])
+                ->assertOk()->assertJsonPath('selected.handling_cost', $price);
+        }
+    }
+
     public function test_delivery_order_recalculates_services_and_reserves_the_selected_stock(): void
     {
         $sku = Product::factory()->create(['stock' => 20]);

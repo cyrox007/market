@@ -154,6 +154,8 @@ jobs:
           vendor/bin/phpunit tests/Feature/Api/OneCOrderStatusUpdateTest.php
           vendor/bin/phpunit tests/Feature/Api/OneCOrdersReadTest.php
           vendor/bin/phpunit tests/Feature/Shipping/WarehouseOnlyFulfillmentTest.php --filter 'test_cross_|test_online_pickup'
+          vendor/bin/phpunit tests/Feature/Api/FulfillmentFrontContractTest.php --filter 'weighted_lift|unknown_weight|weight_change_after_quote'
+          vendor/bin/phpunit tests/Feature/Shipping/MultiWarehouseBundleDeliveryTest.php --filter weighted_handling
 
   audit-mysql-customer:
     runs-on: ubuntu-latest

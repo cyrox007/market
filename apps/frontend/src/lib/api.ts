@@ -1600,6 +1600,7 @@ export interface WarehouseOption {
   warehouse_id: number; warehouse_name: string; delivery_cost: number; assembly_cost: number;
   total_fulfillment_cost: number; service_options: {
     assembly: { available: boolean; required: boolean; price: number | null };
+    handling_weight_unavailable?: boolean;
     handling: Array<{ id: number; name: string; requires_floor: boolean; max_floor?: number }>;
     additional: Array<{ id: number; name: string; price: number }>;
   };
