@@ -122,6 +122,7 @@ function requiredDatesSchema(): void
         'legal_document_acceptances' => ['accepted_at'],
         'telegram_updates' => ['received_at'], 'telegram_callbacks' => ['expires_at'],
         'telegram_replies' => ['available_at', 'expires_at'],
+        'onec_stock_refresh_states' => ['last_attempt_at', 'next_attempt_at'],
     ];
     foreach ($columns as $table => $names) {
         foreach ($names as $name) {

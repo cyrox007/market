@@ -69,6 +69,10 @@ jobs:
       - run: cp .env.example .env && php artisan key:generate
       - name: Verify isolated database
         run: php -r '$pdo=new PDO("mysql:host=127.0.0.1;dbname=activity_audit_ci","audit_test","audit_test"); echo $pdo->query("SELECT VERSION()")->fetchColumn(), PHP_EOL;'
+      - name: Bounded stock refresh on isolated MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Actions/Inventory/AutomaticOneCStockRefreshTest.php tests/Feature/Actions/Inventory/OneCStockRefreshTest.php
+          php artisan migrate:fresh --force
       - name: Telegram adapter on isolated MySQL
         run: |
           vendor/bin/phpunit tests/Feature/TelegramAdapterTest.php
@@ -129,6 +133,7 @@ jobs:
           vendor/bin/phpunit tests/Feature/Pricing/PrivateOfferBundleFulfillmentTest.php
           vendor/bin/phpunit tests/Feature/Pricing/PrivateOfferPriorityTest.php
           vendor/bin/phpunit tests/Feature/Pricing/CheckoutPriceConfirmationTest.php
+          vendor/bin/phpunit tests/Feature/Actions/Inventory/BulkOneCReconciliationTest.php
           php artisan migrate:fresh --force
           vendor/bin/phpunit tests/Manual/CheckoutPriceRaceMysqlTest.php
           php artisan migrate:fresh --force

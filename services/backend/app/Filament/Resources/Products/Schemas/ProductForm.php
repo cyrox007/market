@@ -182,8 +182,11 @@ class ProductForm
                     ->label(__('filament/admin_sv/product_resource.price'))
                     ->prefix('₽')
                     ->required()
-                    ->helperText('Цена продажи')
+                    ->disabled(fn ($get, $record): bool => $record instanceof Product && \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::managesPrice($record, (bool) $get('onec_price_locked')))
+                    ->helperText('Цена продажи; для связанного товара под управлением 1С включите ручную блокировку для редактирования.')
                     ->columnSpanFull(),
+
+                ...self::onecPriceLockFields(),
 
                 DecimalProductInput::make('original_price')
                     ->label(__('filament/admin_sv/product_resource.original_price'))
@@ -364,6 +367,16 @@ class ProductForm
                     ->columnSpanFull(),
             ])
             ->columns(1);
+    }
+
+    protected static function onecPriceLockFields(): array
+    {
+        return [
+            Toggle::make('onec_price_locked')
+                ->label('Сохранять базовую цену вручную')->live()
+                ->helperText('Включите, чтобы автоматическая синхронизация 1С не меняла эту базовую цену. Остатки продолжат обновляться.')
+                ->default(false)->columnSpanFull(),
+        ];
     }
 
     protected static function dimensionsSection(): Section

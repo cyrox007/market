@@ -163,12 +163,18 @@ class ProductVariantsRelationManager extends RelationManager
                         ->label('Цена')
                         ->prefix('₽')
                         ->required()
-                        ->disabled(fn (): bool => (bool) $parentProduct->is_sellable_bundle)
-                        ->dehydrated(fn (): bool => ! $parentProduct->is_sellable_bundle)
+                        ->disabled(fn ($get, $record): bool => (bool) $parentProduct->is_sellable_bundle || ($record instanceof Product
+                            && \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::managesPrice($record, (bool) $get('onec_price_locked'))))
                         ->default(fn() => $parentProduct->is_sellable_bundle ? 0 : $parentProduct->price)
                         ->helperText($parentProduct->is_sellable_bundle
                             ? 'Цена комплекта формируется суммой цен конкретных SKU в модальном редакторе «Состав комплекта».'
                             : 'Цена вариации'),
+
+                    \Filament\Forms\Components\Toggle::make('onec_price_locked')
+                        ->label('Сохранять цену вручную')->live()
+                        ->helperText('Не обновлять базовую цену этой вариации из 1С; остатки обновляются.')
+                        ->default(false)
+                        ->visible(fn (): bool => ! $parentProduct->is_sellable_bundle),
 
                     DecimalProductInput::make('original_price')
                         ->label('Старая цена')
@@ -889,6 +895,10 @@ class ProductVariantsRelationManager extends RelationManager
                             }
                             unset($data['offer_attributes']);
                             SyncVariantVariationAttributesAction::stripVariationFormKeys($data);
+                            if (\App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::managesPrice($record,
+                                (bool) ($data['onec_price_locked'] ?? $record->onec_price_locked))) {
+                                unset($data['price']);
+                            }
                             self::saveWithExternalIdValidation(function () use ($record, $data): Product {
                                 $record->update($data);
 

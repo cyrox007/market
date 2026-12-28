@@ -33,7 +33,7 @@ class CartStockReservations
         if ($excludeOwn && ($owner = $this->owner())) { $q->where('owner_hash', '!=', $owner); }
         $stock = DB::table('product_warehouse_stocks')->where('warehouse_id', $warehouseId)->where('product_id', $productId);
         // InnoDB current reads: a snapshot taken before waiting for a stock lock must not hide another buyer's reservation.
-        if (DB::transactionLevel() > 0) {
+        if (DB::transactionLevel() > 0 && ! request()->attributes->get('checkout_stock_precheck')) {
             $orders = (float) $stock->lockForUpdate()->value('reserved_quantity');
             $cartQuantity = (float) $q->lockForUpdate()->get(['quantity'])->sum('quantity');
         } else {

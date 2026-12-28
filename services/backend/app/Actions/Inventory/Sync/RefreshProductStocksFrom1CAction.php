@@ -7,6 +7,7 @@ namespace App\Actions\Inventory\Sync;
 use App\Models\Product\Product;
 use App\Services\Inventory\Integrations\OneCInventoryStockClient;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Cache;
 
 class RefreshProductStocksFrom1CAction
 {
@@ -101,6 +102,86 @@ class RefreshProductStocksFrom1CAction
     }
 
     /**
+     * One known local position, strict snapshot, no legacy catalog import or
+     * raw upstream failure logs. Return only a safe diagnostic category.
+     */
+    public function executeAutomatic(int $productId, string $externalId): string
+    {
+        $product = Product::find($productId);
+        if (! $product || trim((string) $product->external_id) !== $externalId
+            || Product::where('external_id', $product->external_id)->whereKeyNot($productId)->exists()) {
+            return 'identity_changed';
+        }
+        $lock = Cache::lock('onec-stock-product:'.$productId, 900);
+        if (! $lock->get()) {
+            return 'busy';
+        }
+        try {
+            $rows = $this->client->fetchProductStocks($externalId, strict: true);
+            $result = $this->applySnapshot->execute($product, $rows, $externalId);
+            return $result['missing_stock_rows'] ? 'partial_snapshot' : 'success';
+        } catch (\UnexpectedValueException) {
+            return 'invalid_snapshot';
+        } catch (\Throwable $e) {
+            return match ($e->getMessage()) {
+                'identity_changed' => 'identity_changed',
+                'api_configuration' => 'api_configuration',
+                'unknown_warehouse' => 'unknown_warehouse',
+                default => 'failed',
+            };
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /** The caller owns the same per-SKU cache lock from before the bulk HTTP request. */
+    public function applyAutomaticSnapshot(int $productId, string $externalId, array $entry, bool $syncPrice, bool $dryRun, bool $retryDerived = false): array
+    {
+        if (($entry['status'] ?? null) !== 'found') {
+            return ['result' => $entry['status'] ?? 'invalid_snapshot'];
+        }
+        try {
+            $product = Product::find($productId);
+            if (! $product || (string) $product->external_id !== $externalId
+                || Product::where('external_id', $externalId)->whereKeyNot($productId)->exists()) {
+                return ['result' => 'identity_changed'];
+            }
+            $applied = $this->applySnapshot->execute($product, $entry['stocks'], $externalId, $entry['price'], $syncPrice, $dryRun, $retryDerived);
+            return ['result' => $applied['missing_stock_rows'] ? 'partial_snapshot' : 'success', ...$applied];
+        } catch (\Throwable $e) {
+            if ($e->getMessage() === 'derived_pending') {
+                return ['result' => 'derived_pending', 'price_result' => 'derived_pending'];
+            }
+            return ['result' => match ($e->getMessage()) {
+                'identity_changed' => 'identity_changed',
+                'unknown_warehouse' => 'unknown_warehouse',
+                'invalid_snapshot' => 'invalid_snapshot',
+                default => 'failed',
+            }];
+        }
+    }
+
+    public function fetchAutomaticStock(string $id): array
+    {
+        return $this->client->fetchProductStocks($id, strict:true);
+    }
+
+    public function fetchAutomaticPrice(string $id): ?string
+    {
+        return $this->client->fetchProductBasePrice($id);
+    }
+
+    public function fetchChangedProductIds(string $changedAfter): array
+    {
+        return $this->client->fetchChangedProductIds($changedAfter);
+    }
+
+    public function fetchAutomaticSnapshots(array $externalIds): array
+    {
+        return $this->client->fetchProductSnapshots($externalIds);
+    }
+
+    /**
      * @param array{
      *   targets:int,
      *   synced:int,
@@ -112,9 +193,16 @@ class RefreshProductStocksFrom1CAction
      */
     private function refreshOne(Product $product, string $externalId, array &$result): void
     {
+        $lock = Cache::lock('onec-stock-product:'.$product->id, 900);
+        $locked = false;
         try {
-            $rows = $this->client->fetchProductStocks($externalId);
-            $applied = $this->applySnapshot->execute($product, $rows);
+            $locked = $lock->get();
+            if (! $locked) {
+                throw new \RuntimeException('Обновление остатков этой позиции уже выполняется.');
+            }
+            $strict = RunAutomaticOneCStockRefresh::bulkEnabled() || RunAutomaticOneCStockRefresh::priceEnabled();
+            $rows = $this->client->fetchProductStocks($externalId, strict:$strict);
+            $applied = $this->applySnapshot->execute($product, $rows, $strict ? $externalId : null);
 
             $result['synced']++;
             $result['warehouse_rows'] += $applied['warehouse_rows'];
@@ -134,6 +222,10 @@ class RefreshProductStocksFrom1CAction
                 'external_id' => $externalId,
                 'error' => $e->getMessage(),
             ]);
+        } finally {
+            if ($locked) {
+                $lock->release();
+            }
         }
     }
 

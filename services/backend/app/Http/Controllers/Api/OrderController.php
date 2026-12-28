@@ -255,6 +255,11 @@ class OrderController extends Controller
     private function storeOrder(Request $request, ?\Vanilo\Cart\Contracts\Cart $telegramCart = null, ?array $telegramConsents = null, ?string $telegramFulfillmentSignature = null, ?\App\Models\TelegramDialogue $telegramDialogue = null): JsonResponse
     {
         $telegram = $telegramCart !== null;
+        $previousStockPrecheck = $request->attributes->get('checkout_stock_precheck');
+        $hadStockPrecheck = $request->attributes->has('checkout_stock_precheck');
+        // Preflight quotes must not lock stock before the authoritative SKU locks.
+        // The final reservation checks current quantity under lock before payment.
+        $request->attributes->set('checkout_stock_precheck', true);
         try {
             if ($telegram) {
                 $request->validate([
@@ -555,6 +560,7 @@ class OrderController extends Controller
             $gatewayClientConfig = null;
             $guestToken = $telegram ? null : bin2hex(random_bytes(32));
 
+            $request->attributes->remove('checkout_stock_precheck');
             DB::beginTransaction();
             try {
                 if ($crossSourcePickup) {
@@ -882,6 +888,9 @@ class OrderController extends Controller
                 'message' => 'Ошибка при создании заказа',
                 'error' => config('app.debug') ? $e->getMessage() : 'Внутренняя ошибка сервера',
             ], 500);
+        } finally {
+            if ($hadStockPrecheck) { $request->attributes->set('checkout_stock_precheck', $previousStockPrecheck); }
+            else { $request->attributes->remove('checkout_stock_precheck'); }
         }
     }
 

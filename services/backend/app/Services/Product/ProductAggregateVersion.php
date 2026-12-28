@@ -109,7 +109,7 @@ final class ProductAggregateVersion
             $data['root'] = $this->modelData($root, self::PARENT_FIELDS);
             $offerFields = self::PARENT_FIELDS;
             if (! $root->is_sellable_bundle && $scope !== 'root') {
-                array_push($offerFields, 'price', 'original_price', 'backorder');
+                array_push($offerFields, 'price', 'original_price', 'backorder', 'onec_price_locked');
             }
             $data['offer'] = $this->modelData($offer, $offerFields);
             $data += $this->attributeData($root, $offer, $ids);
