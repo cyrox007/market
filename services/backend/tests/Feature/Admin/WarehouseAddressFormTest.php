@@ -71,9 +71,12 @@ class WarehouseAddressFormTest extends TestCase
             'name' => 'Synthetic manual warehouse', 'source_type' => 'physical', 'stock_mode' => 'quantity',
             'directory_region' => $region['externalId'], 'directory_locality' => $city['externalId'],
             'directory_street' => $street['externalId'],
-            'manual_building_number' => '14Б', 'latitude' => 51.1234567, 'longitude' => 39.7654321,
-            'manual_building_confirmed' => true,
-        ])->call('create')->assertHasNoFormErrors();
+            'manual_address' => ['number' => '14Б', 'latitude' => 51.1234567, 'longitude' => 39.7654321, 'confirmed' => true],
+        ])->set('data.address_external_id', null)->set('data.physical_site_id', null)
+            ->set('data.directory_street', (int) $street['externalId'])
+            ->assertFormSet(['manual_address.number' => '14Б', 'manual_address.confirmed' => true,
+                'manual_address.latitude' => 51.1234567, 'manual_address.longitude' => 39.7654321])
+            ->call('create')->assertHasNoFormErrors();
         $warehouse = Warehouse::where('name', 'Synthetic manual warehouse')->firstOrFail();
         $this->assertSame('Тестовая область, Тестовый город, ул. Тестовая, д. 14Б', $warehouse->address);
         $this->assertNull($warehouse->address_external_id);
@@ -87,11 +90,11 @@ class WarehouseAddressFormTest extends TestCase
             'addressKladrCode' => $street['externalId'], 'addressKladrLevel' => 'street',
         ], app(\App\Services\Address\FulfillmentAddress::class)->integrationCodes($snapshot));
         Livewire::test(EditWarehouse::class, ['record' => $warehouse->getRouteKey()])
-            ->assertFormSet(['manual_building_number' => '14Б', 'directory_street' => $street['externalId']])
+            ->assertFormSet(['manual_address.number' => '14Б', 'directory_street' => $street['externalId']])
             ->fillForm(['name' => 'Renamed manual warehouse'])->call('save')->assertHasNoFormErrors();
         $this->assertSame($warehouse->address, $warehouse->fresh()->address);
         Livewire::test(EditWarehouse::class, ['record' => $warehouse->getRouteKey()])
-            ->fillForm(['manual_building_number' => null, 'address_external_id' => $building['externalId'].'::12',
+            ->fillForm(['manual_address.number' => null, 'address_external_id' => $building['externalId'].'::12',
                 'latitude' => 51.2234567, 'longitude' => 39.8654321])
             ->call('save')->assertHasNoFormErrors();
         $this->assertSame($building['externalId'], $warehouse->fresh()->address_external_id);

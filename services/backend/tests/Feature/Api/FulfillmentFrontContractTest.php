@@ -387,6 +387,9 @@ class FulfillmentFrontContractTest extends TestCase
                     ['kind' => 'street', 'externalId' => 'street', 'kladrCode' => '99001000000000100']]]]);
         \App\Models\Payment\PaymentMethod::create(['code' => 'card', 'name' => 'Карта', 'is_active' => true, 'is_enabled' => true, 'gateway' => 'manual']);
         $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 2])->assertCreated();
+        $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'house', 'items' => [['product_id' => $sku->id, 'quantity' => 2]]])
+            ->assertOk()->assertJsonPath('pickup.0.warehouse_id', $warehouse->id)
+            ->assertJsonPath('pickup.0.address', $address);
         $response = $this->postJson('/api/v1/orders', ['contact_name' => 'Покупатель', 'contact_phone' => '+79991234567', 'contact_email' => 'manual-pickup@example.test',
             'payment_method' => 'card', 'delivery_type' => 'pickup', 'pickup_directory_external_id' => 'house', 'warehouse_id' => $warehouse->id])
             ->assertCreated()->assertJsonPath('order.fulfillment.warehouse_id', $warehouse->id)

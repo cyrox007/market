@@ -11,6 +11,18 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
   const origin = new URL(create).origin;
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   const form = await context.newPage();
+  form.on('request', request => {
+    if(request.method()==='POST' && new URL(request.url()).pathname.includes('/livewire/update')) {
+      for(const component of request.postDataJSON()?.components??[]) {
+        const updates=Object.fromEntries(Object.entries(component.updates??{}).filter(([key])=>
+          /^data\.(?:manual_address(?:\.(?:number|latitude|longitude|confirmed|no_street))?|directory_(?:region|locality|street)|address_external_id|physical_site_id)$/.test(key)));
+        if(Object.keys(updates).length || component.calls?.some(call=>call.method==='create')) {
+          console.log('MANUAL_WAREHOUSE_SYNTHETIC_UPDATES', updates, component.calls?.map(call=>call.method));
+        }
+      }
+    }
+  });
+
   const field = name => form.locator(`[id$=".${name}"]:visible`);
   const select = async (name, label) => {
     await form.locator(`div[x-load][x-data*="data.${name}"] .fi-select-input-btn:visible`).click();
@@ -19,7 +31,7 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
   };
   const openAddress = async () => {
     await form.getByText('Адрес', {exact: true}).first().click();
-    await form.getByText('Здания нет в справочнике / уточнить точку', {exact:true}).waitFor();
+    await form.getByText('Здания нет в справочнике', {exact:true}).waitFor();
   };
   const save = form.getByRole('button', {name: 'Сохранить', exact: true});
   const listPath = new URL(create).pathname.replace(/\/create$/, '');
@@ -32,16 +44,16 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
     await select('directory_region', /Тестовая область/);
     await select('directory_locality', /Тестовый город/);
     await select('directory_street', /Тестовая/);
-    await form.getByText('Здания нет в справочнике / уточнить точку', {exact:true}).click();
-    await field('manual_building_number').fill('14Б');
-    await field('latitude').fill('51.1234567');
-    await field('longitude').fill('39.7654321');
-    await field('manual_building_confirmed').check();
+    await form.getByText('Здания нет в справочнике', {exact:true}).click();
+    await field('manual_address.number').fill('14Б');
+    await field('manual_address.latitude').fill('51.1234567');
+    await field('manual_address.longitude').fill('39.7654321');
+    await field('manual_address.confirmed').check();
     await form.waitForLoadState('networkidle');
-    assert.equal(await field('manual_building_confirmed').isChecked(), true);
-    assert.equal(await field('manual_building_number').inputValue(), '14Б');
-    assert.equal(await field('latitude').inputValue(), '51.1234567');
-    assert.equal(await field('longitude').inputValue(), '39.7654321');
+    assert.equal(await field('manual_address.confirmed').isChecked(), true);
+    assert.equal(await field('manual_address.number').inputValue(), '14Б');
+    assert.equal(await field('manual_address.latitude').inputValue(), '51.1234567');
+    assert.equal(await field('manual_address.longitude').inputValue(), '39.7654321');
     assert.equal(fixture('manual-warehouse-state'), null, 'no save before explicit submit');
     await form.screenshot({path: screenshots+'/manual-warehouse-before-save.png', fullPage: true, animations:'disabled'});
     await save.click();
@@ -56,8 +68,8 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
     assert.equal(Number(state.longitude), 39.7654321);
     await form.goto(edit);
     await openAddress();
-    await field('manual_building_number').waitFor();
-    assert.equal(await field('manual_building_number').inputValue(), '14Б');
+    await field('manual_address.number').waitFor();
+    assert.equal(await field('manual_address.number').inputValue(), '14Б');
     await form.screenshot({path: screenshots+'/manual-warehouse-reopened.png', fullPage:true, animations:'disabled'});
     await save.click();
     await form.waitForURL(url=>url.pathname===listPath);

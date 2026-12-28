@@ -38,17 +38,17 @@ class WarehouseAddressResolverTest extends TestCase
         Http::fake(['*/hierarchy/s' => Http::response(['target' => $street, 'path' => [$region, $city, $street], 'label' => 'Synthetic region, city, street']),
             '*/hierarchy/c' => Http::response(['target' => $city, 'path' => [$region, $city], 'label' => 'Synthetic region, city'])]);
         $resolver = app(WarehouseAddressResolver::class);
-        $data = ['name' => 'Synthetic warehouse', 'manual_building' => true, 'manual_building_confirmed' => true,
+        $data = ['name' => 'Synthetic warehouse',
             'directory_region' => 'r', 'directory_locality' => 'c', 'directory_street' => 's',
-            'manual_building_number' => '11Б', 'latitude' => 51.1234567, 'longitude' => 39.7654321,
+            'manual_address' => ['number' => '11Б', 'latitude' => 51.1234567, 'longitude' => 39.7654321, 'confirmed' => true],
             'gar_guid' => 'forged', 'kladr_code' => 'forged', 'address' => 'forged'];
         foreach ([
-            ['manual_building_confirmed' => false], ['directory_region' => 'wrong'], ['directory_locality' => 'wrong'],
-            ['directory_street' => null], ['latitude' => null], ['longitude' => 181], ['source_type' => 'supplier'],
-            ['stock_mode' => 'availability'], ['manual_building_number' => ''],
+            ['manual_address' => ['confirmed' => false]], ['directory_region' => 'wrong'], ['directory_locality' => 'wrong'],
+            ['directory_street' => null], ['manual_address' => ['latitude' => null]], ['manual_address' => ['longitude' => 181]], ['source_type' => 'supplier'],
+            ['stock_mode' => 'availability'], ['manual_address' => ['number' => '']],
         ] as $invalid) {
             try {
-                $resolver->prepare(array_replace($data, $invalid), allowManualBuilding: true);
+                $resolver->prepare(array_replace_recursive($data, $invalid), allowManualBuilding: true);
                 $this->fail('Invalid manual address was accepted.');
             } catch (ValidationException) {
                 $this->addToAssertionCount(1);
@@ -66,9 +66,9 @@ class WarehouseAddressResolverTest extends TestCase
         $this->assertNull($resolved['kladr_code']);
         $warehouse = Warehouse::create($resolved);
         Cache::flush();
-        $saved = $resolver->prepare(array_replace($data, ['manual_building_confirmed' => false]), $warehouse, allowManualBuilding: true);
+        $saved = $resolver->prepare(array_replace_recursive($data, ['manual_address' => ['confirmed' => false]]), $warehouse, allowManualBuilding: true);
         $this->assertSame($warehouse->address_snapshot, $saved['address_snapshot']);
-        $locality = $resolver->prepare(array_replace($data, ['directory_street' => null, 'manual_no_street' => true]), allowManualBuilding: true);
+        $locality = $resolver->prepare(array_replace_recursive($data, ['directory_street' => null, 'manual_address' => ['no_street' => true]]), allowManualBuilding: true);
         $fulfillment = app(\App\Services\Address\FulfillmentAddress::class);
         $this->assertSame(['addressGarGuid' => null, 'addressBuildingKladrCode' => null, 'addressKladrCode' => $city['kladrCode'],
             'addressKladrLevel' => 'locality'], $fulfillment->integrationCodes($fulfillment->snapshot($locality['address_snapshot'])));

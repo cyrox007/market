@@ -3,15 +3,29 @@
     lat: $wire.entangle('{{ $prefix }}latitude'),
     lon: $wire.entangle('{{ $prefix }}longitude'),
     centre: $wire.entangle('{{ $prefix }}map_centre'),
+    @if($manualAddress ?? false)
+    manualNumber: $wire.entangle('{{ $prefix }}manual_address.number'),
+    manualLat: $wire.entangle('{{ $prefix }}manual_address.latitude'),
+    manualLon: $wire.entangle('{{ $prefix }}manual_address.longitude'),
+    @else
+    manualNumber: null, manualLat: null, manualLon: null,
+    @endif
+    usesManual() { return this.manualNumber != null && String(this.manualNumber).trim() !== ''; },
+    point() { return this.usesManual() ? [this.manualLat, this.manualLon] : [this.lat, this.lon]; },
+    pointReady() { return this.point().every(value => value != null && value !== ''); },
+    setPoint(lat, lon) {
+        if (this.usesManual()) { this.manualLat = lat; this.manualLon = lon; }
+        else { this.lat = lat; this.lon = lon; }
+    },
     map: null, marker: null, observer: null, timer: null, attempts: 0, failed: false, disposed: false,
     sync() {
         if (!this.map) return;
-        const valid = this.lat !== null && this.lat !== '' && this.lon !== null && this.lon !== '';
+        const valid = this.pointReady();
         if (valid) {
-            const point = [Number(this.lat), Number(this.lon)];
+            const point = this.point().map(Number);
             if (!this.marker) {
                 this.marker = L.marker(point, {draggable: true, icon: L.divIcon({html: '📍', className: '', iconSize: [28, 36], iconAnchor: [14, 36]})}).addTo(this.map);
-                this.marker.on('dragend', () => { const p = this.marker.getLatLng(); this.lat = p.lat; this.lon = p.lng; });
+                this.marker.on('dragend', () => { const p = this.marker.getLatLng(); this.setPoint(p.lat,p.lng); });
             }
             this.marker.setLatLng(point);
             this.map.setView(point, 17);
@@ -35,9 +49,12 @@
             this.map = L.map(this.$refs.canvas).setView([55.75, 37.62], 5);
             this.map.attributionControl.setPrefix(false);
             L.tileLayer(@js(config('address_directory.map_tiles')), {maxZoom: 19, attribution: '© OpenStreetMap contributors'}).addTo(this.map);
-            this.map.on('click', (e) => { this.lat = e.latlng.lat; this.lon = e.latlng.lng; this.sync(); });
+            this.map.on('click', (e) => { this.setPoint(e.latlng.lat,e.latlng.lng); this.sync(); });
             this.$watch('lat', () => this.sync());
             this.$watch('lon', () => this.sync());
+            this.$watch('manualNumber', () => this.sync());
+            this.$watch('manualLat', () => this.sync());
+            this.$watch('manualLon', () => this.sync());
             this.$watch('centre', () => this.sync());
             this.observer = new ResizeObserver(() => this.map.invalidateSize());
             this.observer.observe(this.$refs.canvas);
@@ -48,7 +65,7 @@
     destroy() { this.disposed = true; clearTimeout(this.timer); this.observer?.disconnect(); this.map?.remove(); }
 }">
     <p x-cloak x-show="failed" role="alert">Не удалось загрузить карту. Проверьте соединение. <button type="button" x-on:click="retry()">Повторить</button></p>
-    <p style="margin-bottom: 8px" x-text="lat !== null && lat !== '' ? 'Точка адреса задана. Проверьте положение: сопоставление здания может быть неточным. При необходимости перетащите метку.' : (centre?.message ?? 'Выберите регион, населённый пункт, улицу и дом. Если координат здания нет, укажите точку на карте.')"></p>
+    <p style="margin-bottom: 8px" x-text="pointReady() ? 'Точка адреса задана. Проверьте положение: сопоставление здания может быть неточным. При необходимости перетащите метку.' : (centre?.message ?? 'Выберите регион, населённый пункт, улицу и дом. Если координат здания нет, укажите точку на карте.')"></p>
     <div wire:ignore x-ref="canvas" style="height: 320px; border-radius: 8px; z-index: 0"></div>
     <p style="margin-top: 8px; font-size: 12px">Подложка карты загружается из OpenStreetMap. Центр населённого пункта не сохраняется как точка адреса.</p>
 </div>

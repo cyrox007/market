@@ -53,20 +53,21 @@ class WarehouseAddressResolver
 
     private function manualBuilding(array $data, ?Warehouse $record): array
     {
-        $error = static fn (string $message) => ValidationException::withMessages(['data.manual_building_number' => $message]);
+        $error = static fn (string $message) => ValidationException::withMessages(['data.manual_address.number' => $message]);
         $region = $data['directory_region'] ?? null;
         $locality = $data['directory_locality'] ?? null;
         $street = $data['directory_street'] ?? null;
         $region = is_int($region) ? (string) $region : $region;
         $locality = is_int($locality) ? (string) $locality : $locality;
         $street = is_int($street) ? (string) $street : $street;
-        $number = $data['manual_building_number'] ?? null;
-        $lat = $data['latitude'] ?? null;
-        $lon = $data['longitude'] ?? null;
+        $manual = $data['manual_address'] ?? [];
+        $number = $manual['number'] ?? null;
+        $lat = $manual['latitude'] ?? null;
+        $lon = $manual['longitude'] ?? null;
 
         if (! is_string($region) || blank($region) || ! is_string($locality) || blank($locality)
             || (filled($street) && ! is_string($street))
-            || (blank($street) && ! in_array($data['manual_no_street'] ?? false, [true, 1, '1'], true))
+            || (blank($street) && ! in_array($manual['no_street'] ?? false, [true, 1, '1'], true))
             || ! is_string($number) || ! preg_match('/^\d[\p{L}\p{N} .\/\-]{0,79}$/uD', trim($number))
             || ! is_numeric($lat) || ! is_numeric($lon) || ! is_finite((float) $lat) || ! is_finite((float) $lon)
             || abs((float) $lat) > 90 || abs((float) $lon) > 180) {
@@ -81,7 +82,7 @@ class WarehouseAddressResolver
             && abs((float) $record->longitude - (float) $lon) < .00000005) {
             return $record->only(['address_external_id', 'gar_guid', 'kladr_code', 'address', 'address_snapshot', 'latitude', 'longitude', 'coordinate_source', 'coordinate_precision']);
         }
-        if (! in_array($data['manual_building_confirmed'] ?? false, [true, 1, '1'], true)) {
+        if (! in_array($manual['confirmed'] ?? false, [true, 1, '1'], true)) {
             throw $error('Подтвердите, что номер здания и точка проверены.');
         }
 
@@ -145,25 +146,25 @@ class WarehouseAddressResolver
                 || ($data['stock_mode'] ?? $record->stock_mode) !== 'quantity')) {
             throw ValidationException::withMessages(['physical_site_id' => 'Этот склад хранит остатки магазина. Сначала измените связь в магазине; нельзя незаметно перенести склад или превратить его в виртуальную фабрику.']);
         }
-        $manual = filled($data['manual_building_number'] ?? null)
-            || in_array($data['manual_building'] ?? false, [true, 1, '1'], true)
-            || in_array($data['manual_building_confirmed'] ?? false, [true, 1, '1'], true);
+        $manualInput = is_array($data['manual_address'] ?? null) ? $data['manual_address'] : [];
+        $manual = filled($manualInput['number'] ?? null)
+            || in_array($manualInput['confirmed'] ?? false, [true, 1, '1'], true);
         $wasManual = ($record?->address_snapshot['source'] ?? null) === 'manual_building';
         if ($manual) {
             if (! $allowManualBuilding || $site || ($data['source_type'] ?? $record?->source_type ?? 'physical') !== 'physical'
                 || ($data['stock_mode'] ?? $record?->stock_mode ?? 'quantity') !== 'quantity') {
-                throw ValidationException::withMessages(['data.manual_building_number' => 'Ручной адрес доступен только для отдельного физического склада с фактическими остатками.']);
+                throw ValidationException::withMessages(['data.manual_address.number' => 'Ручной адрес доступен только для отдельного физического склада с фактическими остатками.']);
             }
             if (filled($data['address_external_id'] ?? null)) {
-                throw ValidationException::withMessages(['data.manual_building_number' => 'Очистите выбранное здание справочника перед ручным вводом.']);
+                throw ValidationException::withMessages(['data.manual_address.number' => 'Очистите выбранное здание справочника перед ручным вводом.']);
             }
             $resolved = $this->manualBuilding($data, $record);
             unset($data['directory_region'], $data['directory_locality'], $data['directory_street'],
-                $data['manual_building'], $data['manual_building_number'], $data['manual_building_confirmed'], $data['manual_no_street']);
+                $data['manual_address']);
 
             return array_merge($data, $resolved);
         }
-        unset($data['manual_building'], $data['manual_building_number'], $data['manual_building_confirmed'], $data['manual_no_street']);
+        unset($data['manual_address']);
         $previous = $record?->address_snapshot['selectionId'] ?? $record?->address_external_id;
         $id = array_key_exists('address_external_id', $data) ? $data['address_external_id'] : $previous;
         if ($site) {

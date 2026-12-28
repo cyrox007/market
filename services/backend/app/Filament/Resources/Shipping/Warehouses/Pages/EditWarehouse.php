@@ -63,9 +63,12 @@ class EditWarehouse extends EditRecord
             $snapshot = json_decode($snapshot, true);
         }
         if (($snapshot['source'] ?? null) === 'manual_building') {
-            $data['manual_building_number'] = $snapshot['manualSelection']['number'] ?? null;
-            $data['manual_no_street'] = blank($snapshot['manualSelection']['street'] ?? null);
-            $data['manual_building_confirmed'] = false;
+            $data['manual_address'] = [
+                'number' => $snapshot['manualSelection']['number'] ?? null,
+                'no_street' => blank($snapshot['manualSelection']['street'] ?? null),
+                'latitude' => $data['latitude'] ?? null, 'longitude' => $data['longitude'] ?? null,
+                'confirmed' => false,
+            ];
         }
         $data['address_external_id'] = $snapshot['selectionId'] ?? $data['address_external_id'] ?? null;
         foreach (['region' => 'directory_region', 'locality' => 'directory_locality', 'street' => 'directory_street'] as $kind => $field) {
