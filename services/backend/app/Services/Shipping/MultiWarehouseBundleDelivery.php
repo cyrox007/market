@@ -28,27 +28,18 @@ class MultiWarehouseBundleDelivery
         }
         if ($quantities === []) { return []; }
 
-        $backorders = \App\Models\Product\Product::whereIn('id', array_keys($quantities))->pluck('backorder', 'id');
+        $products = \App\Models\Product\Product::whereIn('id', array_keys($quantities))->get();
+        $backorders = $products->pluck('backorder', 'id');
         $sources = [];
         foreach ($warehouses as $warehouse) {
             $distance = $point ? app(WarehouseDistance::class)->kilometres(
                 $warehouse, $point['latitude'], $point['longitude']
             ) : null;
 
-            $profile = $warehouse->deliveryProfiles->first(function ($profile) use ($warehouse, $destination, $distance, $selection): bool {
-                if (! app(WarehouseCoverage::class)->profileMatches($profile, $warehouse, $destination)
-                    || ! empty($profile->constraints) || ($profile->price_per_km > 0 && $distance === null)) {
-                    return false;
-                }
-                try {
-                    // Every shipment must have explicit tariffs for the selected services.
-                    app(WarehouseServices::class)->calculate($profile, $selection);
-                    return true;
-                } catch (ValidationException $e) {
-                    return false;
-                }
-            });
-            if (! $profile) {
+            $profiles = $warehouse->deliveryProfiles->filter(fn ($profile) =>
+                app(WarehouseCoverage::class)->profileMatches($profile, $warehouse, $destination)
+                && empty($profile->constraints) && ($profile->price_per_km <= 0 || $distance !== null));
+            if ($profiles->isEmpty()) {
                 continue;
             }
             $eligible = [];
@@ -76,12 +67,9 @@ class MultiWarehouseBundleDelivery
                 continue;
             }
             $sources[$warehouse->id] = [
-                'warehouse' => $warehouse, 'profile' => $profile,
+                'warehouse' => $warehouse, 'profiles' => $profiles,
                 'eligible' => $eligible, 'distance' => $distance,
                 'physical' => $stocks->map(fn ($stock) => max(0, (int) floor($stock->quantity)))->all(),
-                'services' => app(WarehouseServices::class)->calculate($profile, $selection),
-                'service_options' => app(WarehouseServices::class)->options($profile),
-                'transport' => round((float) $profile->base_price + (float) $profile->price_per_km * ($distance ?? 0), 2),
             ];
         }
 
@@ -96,6 +84,7 @@ class MultiWarehouseBundleDelivery
         // rates. Each source contributes only its physically available units.
         $pending = $quantities;
         $allocations = [];
+        $profileCache = [];
         while ($pending !== []) {
             $best = null;
             foreach ($sources as $warehouseId => $source) {
@@ -109,18 +98,37 @@ class MultiWarehouseBundleDelivery
                 if (! $coverage) {
                     continue;
                 }
+                $weight = app(WarehouseServices::class)->shipmentWeight($products, $coverage);
+                // Availability of a tariff depends on whether weight is known, not its amount.
+                // Cache per warehouse and weight-known state; reprice the winning shipment below.
+                $cacheKey = $warehouseId.':'.($weight === null ? 'unknown' : 'known');
+                if (! array_key_exists($cacheKey, $profileCache)) {
+                    $profileCache[$cacheKey] = $source['profiles']->first(function ($profile) use ($selection, $weight): bool {
+                        try {
+                            app(WarehouseServices::class)->calculate($profile, $selection, $weight);
+                            return true;
+                        } catch (ValidationException $error) {
+                            return false;
+                        }
+                    });
+                }
+                $profile = $profileCache[$cacheKey];
+                if (! $profile) {
+                    continue;
+                }
+                $transport = round((float) $profile->base_price + (float) $profile->price_per_km * ($source['distance'] ?? 0), 2);
                 $preorders = $source['warehouse']->stock_mode === 'quantity'
                     ? collect($coverage)->map(fn ($qty, $id) => max(0, $qty - ($source['physical'][$id] ?? 0)))->sum() : 0;
-                $score = [$preorders, -count($coverage), $source['transport'], (int) $warehouseId];
+                $score = [$preorders, -count($coverage), $transport, (int) $warehouseId];
                 if ($best === null || $score < $best['score']) {
-                    $best = ['score' => $score, 'id' => $warehouseId, 'source' => $source, 'items' => $coverage];
+                    $best = ['score' => $score, 'id' => $warehouseId, 'source' => $source, 'items' => $coverage, 'profile' => $profile, 'transport' => $transport];
                 }
             }
             if ($best === null) {
                 return [];
             }
             $warehouse = $best['source']['warehouse'];
-            $profile = $best['source']['profile'];
+            $profile = $best['profile'];
             $items = collect($best['items'])->map(fn (int $quantity, int $id) => [
                 'product_id' => (int) $id, 'quantity' => $quantity,
                 'preorder_quantity' => $warehouse->stock_mode === 'quantity' ? max(0, $quantity - ($best['source']['physical'][$id] ?? 0)) : 0,
@@ -129,7 +137,7 @@ class MultiWarehouseBundleDelivery
             foreach ($best['items'] as $skuId => $qty) {
                 $sourceSubtotal += (float) ($unitPrices[$skuId] ?? 0) * $qty;
             }
-            $transportCost = $best['source']['transport'];
+            $transportCost = $best['transport'];
             if ($profile->free_delivery_threshold !== null
                 && $sourceSubtotal >= (float) $profile->free_delivery_threshold) {
                 $transportCost = 0.0;
@@ -142,6 +150,12 @@ class MultiWarehouseBundleDelivery
                 if ($physical < $qty) {
                     $backordered[] = ['product_id' => (int) $skuId, 'quantity' => (int) $qty];
                 }
+            }
+            $weight = app(WarehouseServices::class)->shipmentWeight($products, $best['items']);
+            try {
+                $services = app(WarehouseServices::class)->calculate($profile, $selection, $weight);
+            } catch (ValidationException $error) {
+                return []; // Do not guess the weight or charge another warehouse's tariff.
             }
             $allocations[] = [
                 'backorder_items' => $backordered,
@@ -156,8 +170,8 @@ class MultiWarehouseBundleDelivery
                 'profile_fingerprint' => hash('sha256', json_encode($profile->getAttributes())),
                 'items' => $items,
                 'transport_cost' => $transportCost,
-                ...$best['source']['services'],
-                'service_options' => $best['source']['service_options'],
+                ...$services,
+                'service_options' => app(WarehouseServices::class)->options($profile, $weight),
                 'processing_days_min' => 0,
                 'processing_days_max' => 0,
                 'delivery_days_min' => (int) $profile->delivery_days_min,

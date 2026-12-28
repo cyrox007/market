@@ -995,3 +995,26 @@ it('never falls back to the ordinary cart when an invalid or revoked prepared of
   expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeDisabled();
   expect(api.orders.create).not.toHaveBeenCalled();
 });
+
+it('allows explicit removal of unavailable weighted lift and shows the reason after recalculation', async () => {
+  const available = { warehouse_id: 4, warehouse_name: 'Центральный', delivery_cost: 500, assembly_cost: 0,
+    total_fulfillment_cost: 500, service_options: {
+      assembly: { available: false, required: false, price: null },
+      handling: [{ id: 8, name: 'Лифт', requires_floor: false }], additional: [],
+    },
+  };
+  vi.mocked(api.shipping.quote)
+    .mockResolvedValueOnce({available: true, subtotal: 1000, options: [available], selected: available})
+    .mockRejectedValueOnce({status: 422, data: {message: 'Подъём на лифте недоступен: не указан вес одного или нескольких товаров.'}})
+    .mockResolvedValue({available: true, subtotal: 1000, options: [], selected: {...available,
+      service_options: {...available.service_options, handling: [], handling_weight_unavailable: true}}});
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  fireEvent.click(screen.getByText('Выбрать дом'));
+  fireEvent.click(await screen.findByRole('checkbox', {name: 'Подъём / занос'}));
+  const clear = await screen.findByRole('button', {name: 'Снять подъём и пересчитать'});
+  expect(screen.getByRole('button', {name: 'Оформить заказ'})).toBeDisabled();
+  fireEvent.click(clear);
+  expect(await screen.findByText(/Стоимость можно уточнить у менеджера/)).toBeInTheDocument();
+  await waitFor(() => expect(api.shipping.quote).toHaveBeenLastCalledWith(expect.objectContaining({delivery_handling_type_id: null})));
+  expect(api.orders.create).not.toHaveBeenCalled();
+});

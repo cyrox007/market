@@ -22,7 +22,7 @@ class WarehouseDeliveryQuoteResource extends JsonResource
     /** Never leak internal fingerprints, including nested warehouse allocations. */
     public static function sanitizeOption(array $option): array
     {
-        $private = ['profile_fingerprint', 'warehouse_fingerprint', 'store_fingerprint', 'global_stock_deltas', 'source_warehouse_fingerprint',
+        $private = ['_handling_weight_units', 'profile_fingerprint', 'warehouse_fingerprint', 'store_fingerprint', 'global_stock_deltas', 'source_warehouse_fingerprint',
             'source_warehouse_id', 'source_warehouse_external_id', 'source_warehouse_name', 'pickup_destination', 'pickup_source_confirmed'];
         $public = Arr::except($option, $private);
         if (isset($option['pickup_destination'])) {
