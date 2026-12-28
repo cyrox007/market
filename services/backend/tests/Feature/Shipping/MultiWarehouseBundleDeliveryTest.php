@@ -568,6 +568,13 @@ class MultiWarehouseBundleDeliveryTest extends TestCase
         app(WarehouseOrderStock::class)->consume($order);
 
         $this->assertSame('consumed', $order->fresh()->fulfillment_snapshot['stock_state']);
+        $this->assertDatabaseHas('onec_order_stock_fences', ['order_id'=>$order->id, 'warehouse_id'=>$first->id, 'product_id'=>$wardrobe->id, 'movement_state'=>'consumed', 'confirmed_at'=>null]);
+        $this->assertDatabaseHas('onec_order_stock_fences', ['order_id'=>$order->id, 'warehouse_id'=>$second->id, 'product_id'=>$top->id, 'movement_state'=>'consumed', 'confirmed_at'=>null]);
+        $first->update(['external_id'=>'FIRST-FENCE']);
+        $second->update(['external_id'=>'SECOND-FENCE']);
+        $sync = app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class);
+        $this->assertSame(1,$sync->execute($wardrobe,[['stockId'=>'FIRST-FENCE','count'=>2]])['blocked_stock_rows']);
+        $this->assertSame(1,$sync->execute($top,[['stockId'=>'SECOND-FENCE','count'=>2]])['blocked_stock_rows']);
         $this->assertEquals(1, $first->productStocks()->first()->quantity);
         $this->assertEquals(1, $second->productStocks()->first()->quantity);
         $this->assertEquals(0, $first->productStocks()->first()->reserved_quantity);

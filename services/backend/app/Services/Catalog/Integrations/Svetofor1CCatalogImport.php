@@ -3,7 +3,6 @@
 namespace App\Services\Catalog\Integrations;
 
 use App\Models\CatalogImportRun;
-use App\Models\Inventory\ProductWarehouseStock;
 use App\Models\Inventory\Warehouse;
 use App\Models\Product\Attribute;
 use App\Models\Product\AttributeValue;
@@ -998,43 +997,13 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
             'external_id' => $externalId,
             'rows' => $rows,
         ]);
-        $warehouseIds = [];
-        foreach ($rows as $row) {
-            $stockId = (string) ($row['stockId'] ?? '');
-            if ($stockId === '') {
-                continue;
-            }
-            $count = $this->adaptStockQuantity($row['count'] ?? 0);
+        $rows = array_map(fn (array $row): array => [
+            ...$row,
+            'count' => $this->adaptStockQuantity($row['count'] ?? 0),
+        ], $rows);
+        app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class)
+            ->execute($product, $rows, preserveMissing: true);
 
-            $warehouse = Warehouse::updateOrCreate(
-                ['external_id' => $stockId],
-                ['name' => (string) ($row['stockName'] ?? $stockId), 'is_active' => true]
-            );
-
-            $warehouseIds[] = (int) $warehouse->id;
-            ProductWarehouseStock::withoutEvents(function () use ($product, $warehouse, $count): void {
-                ProductWarehouseStock::updateOrCreate(
-                    ['product_id' => $product->id, 'warehouse_id' => $warehouse->id],
-                    ['quantity' => $count]
-                );
-            });
-        }
-
-        // 🔥 Пересчитываем общий остаток и обновляем поле stock у товара
-        $totalStock = ProductWarehouseStock::where('product_id', $product->id)->sum('quantity');
-        $product->stock = $totalStock;
-        Log::info('Catalog import: saving product stock', [
-            'product_id' => $product->id,
-            'total_stock' => $totalStock,
-        ]);
-        $product->saveQuietly();
-        app(\App\Observers\ProductWarehouseStockObserver::class)
-            ->invalidateFor([(int) $product->id], $warehouseIds);
-
-        Log::info('Catalog import: product stock updated', [
-            'product_id' => $product->id,
-            'total_stock' => $totalStock,
-        ]);
     }
 
     /**

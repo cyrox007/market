@@ -26,7 +26,9 @@ class WarehouseOrderStock
             return;
         }
         if (($quote['stock_mode'] ?? null) === 'multi') {
-            $order->update(['fulfillment_snapshot' => app(MultiWarehouseBundleStock::class)->reserve($order, $quote)]);
+            $quote = app(MultiWarehouseBundleStock::class)->reserve($order, $quote);
+            app(\App\Services\Inventory\OneCOrderStockFence::class)->record($order->id, $quote);
+            $order->update(['fulfillment_snapshot' => $quote]);
             return;
         }
         if (($quote['mode'] ?? null) === 'pickup') {
@@ -166,6 +168,7 @@ class WarehouseOrderStock
             }
         }
         $quote['stock_state'] = 'reserved';
+        app(\App\Services\Inventory\OneCOrderStockFence::class)->record($order->id, $quote);
         $order->update(['fulfillment_snapshot' => $quote]);
     }
 
@@ -179,6 +182,7 @@ class WarehouseOrderStock
             }
             if (($quote['stock_mode'] ?? null) === 'multi') {
                 $quote = app(MultiWarehouseBundleStock::class)->release($quote);
+                app(\App\Services\Inventory\OneCOrderStockFence::class)->record($locked->id, $quote);
                 $locked->update(['fulfillment_snapshot' => $quote]);
                 return collect($quote['warehouse_allocations'])->map(fn (array $source): array => [
                     'success' => true, 'warehouse_id' => $source['warehouse_id'],
@@ -203,6 +207,7 @@ class WarehouseOrderStock
                 }
             }
             $quote['stock_state'] = 'released';
+            app(\App\Services\Inventory\OneCOrderStockFence::class)->record($locked->id, $quote);
             $locked->update(['fulfillment_snapshot' => $quote]);
 
             return [['success' => true, 'warehouse_id' => $quote['warehouse_id']]];
@@ -216,7 +221,9 @@ class WarehouseOrderStock
             $quote = $locked->fulfillment_snapshot;
             if (($quote['stock_state'] ?? null) !== 'reserved' || ($quote['reservation_version'] ?? 1) !== 2) { return; }
             if (($quote['stock_mode'] ?? null) === 'multi') {
-                $locked->update(['fulfillment_snapshot' => app(MultiWarehouseBundleStock::class)->consume($quote)]);
+                $quote = app(MultiWarehouseBundleStock::class)->consume($quote);
+                app(\App\Services\Inventory\OneCOrderStockFence::class)->record($locked->id, $quote);
+                $locked->update(['fulfillment_snapshot' => $quote]);
                 return;
             }
             if (($quote['stock_mode'] ?? null) === 'availability') {
@@ -228,6 +235,7 @@ class WarehouseOrderStock
                     }
                 }
                 $quote['stock_state'] = 'consumed';
+                app(\App\Services\Inventory\OneCOrderStockFence::class)->record($locked->id, $quote);
                 $locked->update(['fulfillment_snapshot' => $quote]);
                 return;
             }
@@ -240,6 +248,7 @@ class WarehouseOrderStock
                 $stock->decrement('reserved_quantity', $item['quantity']);
             }
             $quote['stock_state'] = 'consumed';
+            app(\App\Services\Inventory\OneCOrderStockFence::class)->record($locked->id, $quote);
             $locked->update(['fulfillment_snapshot' => $quote]);
         });
     }

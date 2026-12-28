@@ -138,6 +138,7 @@ class EditProduct extends EditRecord
                                     "Обновлено: {$result['synced']}; "
                                     ."пропущено: {$result['skipped']}; "
                                     ."ошибок: {$result['errors']}."
+                                    .(($result['blocked_stock_rows'] ?? 0) > 0 ? " Некоторые склады требуют сверки движений заказов." : "")
                                 )
                                 ->warning()
                                 ->send();
