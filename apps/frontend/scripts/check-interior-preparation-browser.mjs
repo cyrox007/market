@@ -52,7 +52,7 @@ try {
   room=Buffer.from(await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=320;canvas.height=300;const ctx=canvas.getContext('2d');ctx.fillStyle='#ded4c5';ctx.fillRect(0,0,320,220);ctx.fillStyle='#987e60';ctx.fillRect(0,220,320,80);ctx.fillStyle='#f9f8f2';ctx.fillRect(45,28,110,110);ctx.fillStyle='#728b91';ctx.fillRect(45,78,110,5);return canvas.toDataURL('image/jpeg',0.9).split(',')[1];}),'base64');
   await button.click();const dialog=page.getByRole('dialog',{name:'Примерка в интерьере'});await dialog.getByText('Артикул TEST-900').waitFor();await dialog.getByText(/Генерация пока не подключена/).waitFor();
   assert.equal(await dialog.getByRole('button',{name:'Подготовить фото'}).isEnabled(),false);
-  await dialog.getByLabelText('Фото вашей комнаты').setInputFiles({name:'synthetic-room.jpg',mimeType:'image/jpeg',buffer:room});await dialog.getByText('Согласие на локальную подготовку тестового фото').click();
+  await dialog.getByLabel('Фото вашей комнаты').setInputFiles({name:'synthetic-room.jpg',mimeType:'image/jpeg',buffer:room});await dialog.getByText('Согласие на локальную подготовку тестового фото').click();
   await dialog.getByRole('button',{name:'Подготовить фото'}).click();await dialog.getByText(/Фото подготовлено\. Это не результат генерации/).waitFor();
   await dialog.getByAltText('Ваше подготовленное фото комнаты').waitFor();await page.waitForFunction(()=>{const i=document.querySelector('img[alt="Ваше подготовленное фото комнаты"]');return i?.complete&&i.naturalWidth===320;});
   assert.equal(postCount,1);assert.equal(await dialog.getByRole('button',{name:/Сгенерировать|Оплатить/}).count(),0);
@@ -63,7 +63,7 @@ try {
   await dialog.getByText(/только общее фото/).waitFor();assert.equal(await dialog.getByAltText('Ваше подготовленное фото комнаты').count(),0);assert.equal(await dialog.getByRole('button',{name:'Подготовить фото'}).count(),0);
   await dialog.getByRole('button',{name:'Закрыть'}).click();await dialog.waitFor({state:'hidden'});
   await page.getByRole('button',{name:'Сосна',exact:true}).click();await page.waitForFunction(()=>new URL(location.href).searchParams.get('variant')==='900');await button.click();
-  await dialog.getByText(/Фото подготовлено\. Это не результат генерации/).waitFor();await dialog.getByRole('button',{name:'Удалить фото'}).click();await dialog.getByLabelText('Фото вашей комнаты').waitFor();assert.equal(deleted,1);assert.equal(jobs.size,0);assert.equal(postCount,1);
+  await dialog.getByText(/Фото подготовлено\. Это не результат генерации/).waitFor();await dialog.getByRole('button',{name:'Удалить фото'}).click();await dialog.getByLabel('Фото вашей комнаты').waitFor();assert.equal(deleted,1);assert.equal(jobs.size,0);assert.equal(postCount,1);
   assert.deepEqual(errors,[]);writeFileSync(join(out,'report.json'),JSON.stringify({sha:process.env.A08_SHA??null,disabled:false,synthetic:true,generated:false,postCount,deleted,events,errors},null,2));console.log('AI03_STOREFRONT_BROWSER_PASS');
  }
  await context.close();
