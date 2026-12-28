@@ -7,6 +7,7 @@ use App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfiles
 use App\Models\Inventory\Warehouse;
 use App\Services\Address\AddressDirectoryClient;
 use App\Services\Address\WarehouseAddressOptions;
+use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -144,7 +145,7 @@ class WarehouseForm
                                     }
                                     $set('map_centre', app(\App\Services\Address\WarehouseMapContext::class)->focus($state ? 'street' : 'locality', $state ?: $get('directory_locality')));
                                 })->helperText('Нет улицы — ищите здание без неё.'),
-                            Toggle::make('manual_building')
+                            Checkbox::make('manual_building')
                                 ->label('Здания нет в справочнике')
                                 ->helperText('Выберите улицу из справочника, затем укажите номер здания и точное место.')
                                 ->visible(fn (Get $get): bool => $get('source_type') === 'physical' && blank($get('physical_site_id')))
@@ -154,7 +155,7 @@ class WarehouseForm
                                         $set($field, null);
                                     }
                                 }),
-                            Toggle::make('manual_no_street')->label('В этом адресе нет улицы')
+                            Checkbox::make('manual_no_street')->label('В этом адресе нет улицы')
                                 ->visible(fn (Get $get): bool => $get('manual_building') && blank($get('directory_street'))),
                             TextInput::make('manual_building_number')->label('4. Номер дома / корпуса / строения')
                                 ->visible(fn (Get $get): bool => (bool) $get('manual_building'))
@@ -231,7 +232,7 @@ class WarehouseForm
                                 ->visible(fn (Get $get): bool => (bool) $get('manual_building'))->dehydratedWhenHidden(),
                             TextInput::make('longitude')->label('Долгота')->numeric()
                                 ->visible(fn (Get $get): bool => (bool) $get('manual_building'))->dehydratedWhenHidden(),
-                            Toggle::make('manual_building_confirmed')->label('Подтверждаю номер здания и точку на карте')
+                            Checkbox::make('manual_building_confirmed')->label('Подтверждаю номер здания и точку на карте')
                                 ->helperText('Подтвердите при создании или изменении адреса.')
                                 ->visible(fn (Get $get): bool => (bool) $get('manual_building'))->columnSpanFull(),
                             \Filament\Forms\Components\Hidden::make('map_centre')->dehydrated(false),
