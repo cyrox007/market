@@ -84,6 +84,10 @@ jobs:
           grep -Fxq MARKET_TIMESTAMP_PENDING_UPGRADE_PASS /tmp/required-dates.log
           grep -Fxq MARKET_TIMESTAMP_UPGRADE_DATES_PASS /tmp/required-dates.log
           grep -Fxq MARKET_TIMESTAMP_FRESH_DATES_PASS /tmp/required-dates.log
+      - name: Verify price and stock overlap on the same isolated MySQL 5.7 profile
+        run: |
+          php artisan migrate:fresh --force
+          vendor/bin/phpunit tests/Manual/CheckoutPriceRaceMysqlTest.php
       - name: Stop only isolated MySQL test container
         if: always()
         run: docker rm -f "$MYSQL57_CONTAINER" >/dev/null 2>&1 || true

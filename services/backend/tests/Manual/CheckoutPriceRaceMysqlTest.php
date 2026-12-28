@@ -20,10 +20,16 @@ final class CheckoutPriceRaceMysqlTest extends TestCase
     public function test_manager_revocation_after_precheck_is_seen_by_locked_bundle_reprice(): void
     {
         $reader = DB::connection();
+        $legacyProfile = $reader->getDatabaseName() === 'market_timestamp_ci'
+            && in_array(getenv('MARKET_MYSQL57_EXPLICIT_DEFAULTS'), ['0', '1'], true);
         if (getenv('CI') !== 'true' || ! app()->environment('testing') || $reader->getDriverName() !== 'mysql'
-            || $reader->getDatabaseName() !== 'activity_audit_ci' || (string) $reader->getConfig('host') !== '127.0.0.1'
+            || ($reader->getDatabaseName() !== 'activity_audit_ci' && ! $legacyProfile) || (string) $reader->getConfig('host') !== '127.0.0.1'
             || $reader->transactionLevel() !== 0 || ! empty($reader->getConfig('url'))) {
             throw new \RuntimeException('Expected freshly migrated isolated MySQL CI checkout race profile.');
+        }
+        if ($legacyProfile) {
+            $this->assertStringStartsWith('5.7.44', (string) DB::selectOne('SELECT VERSION() AS version')->version);
+            $this->assertSame((int) getenv('MARKET_MYSQL57_EXPLICIT_DEFAULTS'), (int) DB::selectOne('SELECT @@explicit_defaults_for_timestamp AS mode')->mode);
         }
         $this->assertSame('REPEATABLE-READ', strtoupper((string) DB::selectOne('SELECT @@transaction_isolation AS isolation_level')->isolation_level));
         $this->assertSame(0, DB::table('orders')->count());
