@@ -163,18 +163,11 @@ class ProductVariantsRelationManager extends RelationManager
                         ->label('Цена')
                         ->prefix('₽')
                         ->required()
-                        ->disabled(fn ($get, $record): bool => (bool) $parentProduct->is_sellable_bundle || ($record instanceof Product
-                            && \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::managesPrice($record, (bool) $get('onec_price_locked'))))
+                        ->disabled(fn (): bool => (bool) $parentProduct->is_sellable_bundle)
                         ->default(fn() => $parentProduct->is_sellable_bundle ? 0 : $parentProduct->price)
                         ->helperText($parentProduct->is_sellable_bundle
                             ? 'Цена комплекта формируется суммой цен конкретных SKU в модальном редакторе «Состав комплекта».'
-                            : 'Цена вариации'),
-
-                    \Filament\Forms\Components\Toggle::make('onec_price_locked')
-                        ->label('Сохранять цену вручную')->live()
-                        ->helperText('Не обновлять базовую цену этой вариации из 1С; остатки обновляются.')
-                        ->default(false)
-                        ->visible(fn (): bool => ! $parentProduct->is_sellable_bundle),
+                            : 'Цена вариации. Ручное изменение цены с кодом 1С сохраняется до возврата к автоматической цене.'),
 
                     DecimalProductInput::make('original_price')
                         ->label('Старая цена')
@@ -494,10 +487,11 @@ class ProductVariantsRelationManager extends RelationManager
         return $code === '' ? null : $code;
     }
 
-    public static function createOffer(Product $parentProduct, array $data, ?string $formPath): Product
+    public static function createOffer(Product $parentProduct, array $data, ?string $formPath, ?array $defaultPrice = null): Product
     {
         $data['is_variable'] = false;
         $data['parent_product_id'] = $parentProduct->id;
+        $data = \App\Services\Product\ManualBasePrice::createData($data, $parentProduct, $defaultPrice);
 
         $formDataForSync = $data;
         $overrides = $data['offer_attributes'] ?? [];
@@ -759,7 +753,7 @@ class ProductVariantsRelationManager extends RelationManager
                                 throw new \Exception('Нельзя создавать торговые предложения для торговых предложений');
                             }
 
-                            return self::createOffer($parentProduct, $data, $this->getMountedActionSchema()?->getStatePath());
+                            return self::createOffer($parentProduct, $data, $this->getMountedActionSchema()?->getStatePath(), $this->openedAggregatePrices['create'] ?? null);
                         });
                     }),
             ])
@@ -895,10 +889,11 @@ class ProductVariantsRelationManager extends RelationManager
                             }
                             unset($data['offer_attributes']);
                             SyncVariantVariationAttributesAction::stripVariationFormKeys($data);
-                            if (\App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::managesPrice($record,
-                                (bool) ($data['onec_price_locked'] ?? $record->onec_price_locked))) {
-                                unset($data['price']);
-                            }
+                            $fresh = Product::lockForUpdate()->findOrFail($record->id);
+                            $path = $this->getMountedActionSchema()?->getStatePath();
+                            $data = \App\Services\Product\ManualBasePrice::updateData($fresh, $data,
+                                $this->openedAggregatePrices['edit'] ?? [], filled($path) ? $path.'.price' : 'price');
+                            $record->setRawAttributes($fresh->getRawOriginal(), true);
                             self::saveWithExternalIdValidation(function () use ($record, $data): Product {
                                 $record->update($data);
 
@@ -909,6 +904,17 @@ class ProductVariantsRelationManager extends RelationManager
                             }
                             return $record;
                         });
+                    }),
+                Action::make('useOneCPrice')
+                    ->label('Брать цену из 1С')
+                    ->visible(fn (Product $record): bool => $record->onec_price_locked && \App\Services\Product\ManualBasePrice::linked($record))
+                    ->authorize(fn (Product $record): bool => ProductResource::canEdit($this->getOwnerRecord()) && ProductResource::canEdit($record))
+                    ->requiresConfirmation()
+                    ->modalDescription('Снять ручную защиту? Текущая цена не меняется сейчас; она будет обновляться при следующей синхронизации 1С.')
+                    ->mountUsing(fn (Product $record) => $this->rememberAggregate('useOneCPrice', $record))
+                    ->action(function (Product $record): void {
+                        \App\Services\Product\ManualBasePrice::release($record, $this->openedAggregatePrices['useOneCPrice'] ?? []);
+                        Notification::make()->title('Автоматическое обновление цены разрешено')->success()->send();
                     }),
                 Action::make('detach')
                     ->label('Отвязать')
