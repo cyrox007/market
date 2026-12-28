@@ -263,13 +263,13 @@ it('shows the upcoming digital ruble but cannot select it or submit an order', a
   expect(api.orders.create).not.toHaveBeenCalled();
 });
 
-async function contacts() {
+async function contacts(paymentLabel = 'Наличными при получении') {
   fireEvent.change(screen.getByLabelText('Фамилия'), { target: { value: 'Иванов' } });
   fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Покупатель' } });
   fireEvent.change(screen.getByLabelText('Телефон'), { target: { value: '+79001234567' } });
   fireEvent.change(screen.getByLabelText('Почта'), { target: { value: 'buyer@example.test' } });
   await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Наличными при получении' })).toBeChecked(),
+    expect(screen.getByRole('radio', { name: paymentLabel })).toBeChecked(),
   );
 }
 it('joins the three contact fields into the server contact_name without extra spaces', async () => {
@@ -445,10 +445,9 @@ it('does not present normal weekly hours where pickup readiness is unknown', asy
   expect(notice).not.toHaveTextContent('09:00–18:00');
 });
 
-it('allows cross-source pickup only with pay on receipt and truthful confirmation notice', async () => {
+it('allows cross-source pickup online even with cash unavailable and keeps truthful confirmation notice', async () => {
   vi.mocked(api.paymentMethods.list).mockResolvedValue({ data: [
     { id: 1, code: 'card_sberbank', name: 'Сбербанк', is_active: true, sort_order: 0 },
-    { id: 2, code: 'cash', name: 'Наличные', is_active: true, sort_order: 1 },
   ] });
   const signature = 'c'.repeat(64);
   vi.mocked(api.shipping.pickupOptions).mockResolvedValue({ pickup: [{
@@ -460,14 +459,15 @@ it('allows cross-source pickup only with pay on receipt and truthful confirmatio
   fireEvent.click(screen.getByRole('radio', { name: /Самовывоз/ }));
   fireEvent.click(await screen.findByRole('combobox', { name: 'Точка самовывоза' }));
   fireEvent.click(await screen.findByRole('option', { name: 'Тула — Адрес склада' }));
-  await waitFor(() => expect(screen.getByRole('radio', { name: 'Наличными при получении' })).toBeChecked());
-  expect(screen.getByRole('radio', { name: 'Онлайн' })).toBeDisabled();
-  await contacts();
-  expect(screen.getByRole('status', { name: 'Готовность самовывоза' })).toHaveTextContent('Товар поступит с другого склада. Срок подтвердит менеджер; оплата при получении.');
+  await waitFor(() => expect(screen.getByRole('radio', { name: 'Онлайн' })).toBeChecked());
+  expect(screen.getByRole('radio', { name: 'Онлайн' })).toBeEnabled();
+  expect(screen.getByRole('radio', { name: 'Наличными при получении' })).toBeDisabled();
+  await contacts('Онлайн');
+  expect(screen.getByRole('status', { name: 'Готовность самовывоза' })).toHaveTextContent('Товар поступит с другого склада. Срок подтвердит менеджер.');
   fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
   await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(1));
   expect(vi.mocked(api.orders.create).mock.calls[0][0]).toMatchObject({
-    payment_method: 'cash', delivery_type: 'pickup', warehouse_id: 4, expected_pickup_signature: signature,
+    payment_method: 'card_sberbank', delivery_type: 'pickup', warehouse_id: 4, expected_pickup_signature: signature,
   });
 });
 

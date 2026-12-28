@@ -151,7 +151,7 @@ jobs:
           vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
           vendor/bin/phpunit tests/Feature/Api/OneCOrderStatusUpdateTest.php
           vendor/bin/phpunit tests/Feature/Api/OneCOrdersReadTest.php
-          vendor/bin/phpunit tests/Feature/Shipping/WarehouseOnlyFulfillmentTest.php --filter test_cross_
+          vendor/bin/phpunit tests/Feature/Shipping/WarehouseOnlyFulfillmentTest.php --filter 'test_cross_|test_online_pickup'
 
   audit-mysql-customer:
     runs-on: ubuntu-latest
