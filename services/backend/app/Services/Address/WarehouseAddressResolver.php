@@ -51,7 +51,7 @@ class WarehouseAddressResolver
         ];
     }
 
-    public function prepare(array $data, ?Warehouse $record = null): array
+    public function prepare(array $data, ?Warehouse $record = null, bool $allowAddressPending = false): array
     {
         $siteId = array_key_exists('physical_site_id', $data) ? $data['physical_site_id'] : $record?->physical_site_id;
         $site = $siteId ? \App\Models\Inventory\PhysicalSite::find($siteId) : null;
@@ -63,6 +63,33 @@ class WarehouseAddressResolver
                 || ($data['source_type'] ?? $record->source_type) !== 'physical'
                 || ($data['stock_mode'] ?? $record->stock_mode) !== 'quantity')) {
             throw ValidationException::withMessages(['physical_site_id' => 'Этот склад хранит остатки магазина. Сначала измените связь в магазине; нельзя незаметно перенести склад или превратить его в виртуальную фабрику.']);
+        }
+        $pending = in_array($data['address_pending'] ?? false, [true, 1, '1'], true);
+        $wasPending = $record?->addressPending() ?? false;
+        unset($data['address_pending']);
+        if ($allowAddressPending) { unset($data['meta']); }
+        $meta = $record?->meta ?? [];
+        if ($pending && ! $site && blank($data['address_external_id'] ?? null)) {
+            if (! $allowAddressPending || ($record?->exists && ! $wasPending)
+                || ($data['source_type'] ?? $record?->source_type ?? 'physical') !== 'physical'
+                || ($data['stock_mode'] ?? $record?->stock_mode ?? 'quantity') !== 'quantity'
+                || ($data['pickup_enabled'] ?? $record?->pickup_enabled ?? false)
+                || ($record?->exists && ($record->deliveryProfiles()->exists() || $record->stores()->exists()))) {
+                throw ValidationException::withMessages(['data.address_pending' => 'Режим без адреса разрешён только новому складу с фактическими остатками, без самовывоза и профилей доставки.']);
+            }
+            unset($data['directory_region'], $data['directory_locality'], $data['directory_street']);
+            $meta['address_pending'] = true;
+
+            return array_merge($data, ['address' => null, 'address_external_id' => null, 'gar_guid' => null,
+                'kladr_code' => null, 'address_snapshot' => null, 'latitude' => null, 'longitude' => null,
+                'coordinate_source' => null, 'coordinate_precision' => null, 'pickup_enabled' => false, 'meta' => $meta]);
+        }
+        if ($pending && ! $allowAddressPending) {
+            throw ValidationException::withMessages(['data.address_pending' => 'Режим без адреса доступен только в форме склада.']);
+        }
+        if ($wasPending) {
+            unset($meta['address_pending']);
+            $data['meta'] = $meta;
         }
         $previous = $record?->address_snapshot['selectionId'] ?? $record?->address_external_id;
         $id = array_key_exists('address_external_id', $data) ? $data['address_external_id'] : $previous;

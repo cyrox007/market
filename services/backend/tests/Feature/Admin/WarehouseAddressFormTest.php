@@ -56,6 +56,52 @@ class WarehouseAddressFormTest extends TestCase
         $this->assertSame('warehouse_point', $warehouse->coordinate_precision);
     }
 
+    public function test_pending_warehouse_records_stock_only_until_verified_address(): void
+    {
+        Http::fake(['*' => Http::response([
+            'target' => ['kind' => 'building', 'source' => 'kladr', 'externalId' => '123', 'name' => '12'],
+            'path' => [['kind' => 'locality', 'externalId' => 'city', 'label' => 'Synthetic city']],
+            'label' => 'Synthetic city, ДОМ 12',
+        ])]);
+        Livewire::test(CreateWarehouse::class)->fillForm([
+            'name' => 'Synthetic pending warehouse', 'source_type' => 'physical', 'stock_mode' => 'quantity',
+            'external_id' => 'synthetic-pending-stock', 'address_pending' => true, 'pickup_enabled' => false,
+        ])->call('create')->assertHasNoFormErrors();
+        $warehouse = Warehouse::where('external_id', 'synthetic-pending-stock')->firstOrFail();
+        $this->assertTrue($warehouse->addressPending());
+        $this->assertNull($warehouse->address);
+        $this->assertNull($warehouse->latitude);
+        $this->assertFalse($warehouse->pickup_enabled);
+        $this->assertFalse(app(\App\Services\Shipping\PickupReadiness::class)->ready($warehouse));
+        Livewire::test(EditWarehouse::class, ['record' => $warehouse->getRouteKey()])
+            ->assertFormSet(['address_pending' => true])
+            ->fillForm(['pickup_enabled' => true])->call('save')->assertHasErrors(['data.address_pending']);
+        $this->assertFalse($warehouse->fresh()->pickup_enabled);
+        $manager = Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
+            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
+        ]);
+        try {
+            $manager->instance()->tariffData(['name' => 'Forbidden delivery']);
+            $this->fail('Admin profile mutation must reject a pending warehouse.');
+        } catch (\Illuminate\Validation\ValidationException) {
+            $this->addToAssertionCount(1);
+        }
+        try {
+            $warehouse->deliveryProfiles()->create(['name' => 'Forbidden direct profile', 'coverage_type' => 'locations',
+                'base_price' => 100, 'delivery_days_min' => 1, 'delivery_days_max' => 2]);
+            $this->fail('Direct profile creation must reject a pending warehouse.');
+        } catch (\Illuminate\Validation\ValidationException) {
+            $this->addToAssertionCount(1);
+        }
+        $this->assertFalse($warehouse->deliveryProfiles()->exists());
+        Livewire::test(EditWarehouse::class, ['record' => $warehouse->getRouteKey()])
+            ->fillForm(['directory_locality' => 'city', 'address_external_id' => '123::12', 'latitude' => 51.2, 'longitude' => 39.3])
+            ->call('save')->assertHasNoFormErrors();
+        $this->assertFalse($warehouse->fresh()->addressPending());
+        $this->assertSame('Synthetic city, ДОМ 12', $warehouse->fresh()->address);
+        $this->assertFalse($warehouse->fresh()->pickup_enabled, 'Pickup requires separate activation.');
+    }
+
     public function test_operator_can_configure_warehouse_pickup_schedule_in_existing_form(): void
     {
         Http::fake(['*' => Http::response([
