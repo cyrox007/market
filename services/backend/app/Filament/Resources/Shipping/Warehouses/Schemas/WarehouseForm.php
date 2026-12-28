@@ -92,16 +92,17 @@ class WarehouseForm
                                             $set('latitude', null);
                                             $set('longitude', null);
                                             $set('map_centre', null);
+                                            $set('manual_building', false);
                                         }),
                                 ])->columnSpanFull(),
                             \App\Filament\Forms\DirectorySelectLoading::apply(Select::make('directory_region'), 'регионы')
-                                ->label('1. Регион')->searchable()->live()->dehydrated(false)
+                                ->label('1. Регион')->searchable()->live()->dehydrated(fn (Get $get): bool => (bool) $get('manual_building'))
                                 ->visible(fn (Get $get): bool => blank($get('physical_site_id')))
                                 ->options(fn (): array => app(WarehouseAddressOptions::class)->initial('regions', null))
                                 ->getSearchResultsUsing(fn (string $search): array => app(WarehouseAddressOptions::class)->search('regions', null, $search))
                                 ->getOptionLabelUsing(fn ($value): ?string => $value ? app(AddressDirectoryClient::class)->cachedLabel($value) ?? $value : null)
                                 ->afterStateUpdated(function ($state, Set $set): void {
-                                    foreach (['directory_locality', 'directory_street', 'address_external_id', 'address', 'gar_guid', 'kladr_code', 'latitude', 'longitude', 'map_centre'] as $field) {
+                                    foreach (['directory_locality', 'directory_street', 'address_external_id', 'address', 'gar_guid', 'kladr_code', 'latitude', 'longitude', 'map_centre', 'manual_building_number', 'manual_building_confirmed', 'manual_no_street'] as $field) {
                                         $set($field, null);
                                     }
                                     $set('map_centre', app(\App\Services\Address\WarehouseMapContext::class)->focus('region', $state));
@@ -110,12 +111,12 @@ class WarehouseForm
                                 ->options(fn (Get $get): array => $get('directory_region') ? app(WarehouseAddressOptions::class)->initial('localities', $get('directory_region')) : [])
                                 ->disabled(fn (Get $get): bool => blank($get('directory_region')))
                                 ->visible(fn (Get $get): bool => blank($get('physical_site_id')))
-                                ->label('2. Населённый пункт')->searchable()->live()->dehydrated(false)
+                                ->label('2. Населённый пункт')->searchable()->live()->dehydrated(fn (Get $get): bool => (bool) $get('manual_building'))
                                 ->searchPrompt('Введите минимум две буквы города, посёлка или села')
                                 ->getSearchResultsUsing(fn (string $search, Get $get): array => $get('directory_region') ? app(WarehouseAddressOptions::class)->search('localities', $get('directory_region'), $search) : [])
                                 ->getOptionLabelUsing(fn ($value): ?string => $value ? app(WarehouseAddressOptions::class)->localityLabel((string) $value) ?? $value : null)
                                 ->afterStateUpdated(function ($state, Set $set, Get $get): void {
-                                    foreach (['directory_street', 'address_external_id', 'address', 'gar_guid', 'kladr_code', 'latitude', 'longitude', 'map_centre'] as $field) {
+                                    foreach (['directory_street', 'address_external_id', 'address', 'gar_guid', 'kladr_code', 'latitude', 'longitude', 'map_centre', 'manual_building_number', 'manual_building_confirmed', 'manual_no_street'] as $field) {
                                         $set($field, null);
                                     }
                                     $set('map_centre', app(\App\Services\Address\WarehouseMapContext::class)->focus($state ? 'locality' : 'region', $state ?: $get('directory_region')));
@@ -123,7 +124,7 @@ class WarehouseForm
                             \App\Filament\Forms\DirectorySelectLoading::apply(Select::make('directory_street'), 'улицы', ['directory_locality'])
                                 ->options(fn (Get $get): array => app(WarehouseAddressOptions::class)->initial('streets', $get('directory_locality'), compact: true))
                                 ->visible(fn (Get $get): bool => blank($get('physical_site_id')))
-                                ->label('3. Улица')->searchable()->live()->dehydrated(false)
+                                ->label('3. Улица')->searchable()->live()->dehydrated(fn (Get $get): bool => (bool) $get('manual_building'))
                                 ->disabled(fn (Get $get): bool => blank($get('directory_locality')))
                                 ->getSearchResultsUsing(fn (string $search, Get $get): array => app(WarehouseAddressOptions::class)->search('streets', $get('directory_locality'), $search, compact: true))
                                 ->getOptionLabelUsing(function ($value, ?Warehouse $record): ?string {
@@ -138,16 +139,32 @@ class WarehouseForm
                                     return filled($street['name'] ?? null) ? trim(($street['type'] ?? 'ул.').' '.$street['name']) : (string) $value;
                                 })
                                 ->afterStateUpdated(function ($state, Set $set, Get $get): void {
-                                    foreach (['address_external_id', 'address', 'gar_guid', 'kladr_code', 'latitude', 'longitude'] as $field) {
+                                    foreach (['address_external_id', 'address', 'gar_guid', 'kladr_code', 'latitude', 'longitude', 'manual_building_number', 'manual_building_confirmed', 'manual_no_street'] as $field) {
                                         $set($field, null);
                                     }
                                     $set('map_centre', app(\App\Services\Address\WarehouseMapContext::class)->focus($state ? 'street' : 'locality', $state ?: $get('directory_locality')));
                                 })->helperText('Нет улицы — ищите здание без неё.'),
+                            Toggle::make('manual_building')
+                                ->label('Здания нет в справочнике')
+                                ->helperText('Выберите улицу из справочника, затем укажите номер здания и точное место.')
+                                ->visible(fn (Get $get): bool => $get('source_type') === 'physical' && blank($get('physical_site_id')))
+                                ->default(false)->live()->columnSpanFull()
+                                ->afterStateUpdated(function (Set $set): void {
+                                    foreach (['address_external_id', 'address', 'latitude', 'longitude', 'manual_building_number', 'manual_building_confirmed', 'manual_no_street'] as $field) {
+                                        $set($field, null);
+                                    }
+                                }),
+                            Toggle::make('manual_no_street')->label('В этом адресе нет улицы')
+                                ->visible(fn (Get $get): bool => $get('manual_building') && blank($get('directory_street'))),
+                            TextInput::make('manual_building_number')->label('4. Номер дома / корпуса / строения')
+                                ->visible(fn (Get $get): bool => (bool) $get('manual_building'))
+                                ->required(fn (Get $get): bool => (bool) $get('manual_building'))
+                                ->maxLength(80)->live(onBlur: true),
                             \App\Filament\Forms\DirectorySelectLoading::apply(Select::make('address_external_id'), 'здания', ['directory_locality', 'directory_street'])
                                 ->options(fn (Get $get): array => app(WarehouseAddressOptions::class)->initial('buildings', $get('directory_street') ?: $get('directory_locality'), compact: true))
-                                ->visible(fn (Get $get): bool => blank($get('physical_site_id')))
+                                ->visible(fn (Get $get): bool => blank($get('physical_site_id')) && ! $get('manual_building'))
                                 ->label('4. Дом / корпус / строение')
-                                ->required(fn ($get) => $get('source_type') === 'physical' && blank($get('physical_site_id')))
+                                ->required(fn ($get) => $get('source_type') === 'physical' && blank($get('physical_site_id')) && ! $get('manual_building'))
                                 ->searchable()
                                 ->live()
                                 ->searchPrompt('Введите номер дома')
@@ -209,9 +226,14 @@ class WarehouseForm
                                 }),
 
                             Text::make(fn (Get $get): string => $get('address') ?: 'Выберите здание, чтобы указать адрес склада.')
-                                ->columnSpanFull(),
-                            \Filament\Forms\Components\Hidden::make('latitude'),
-                            \Filament\Forms\Components\Hidden::make('longitude'),
+                                ->visible(fn (Get $get): bool => ! $get('manual_building'))->columnSpanFull(),
+                            TextInput::make('latitude')->label('Широта')->numeric()->live(onBlur: true)
+                                ->visible(fn (Get $get): bool => (bool) $get('manual_building'))->dehydratedWhenHidden(),
+                            TextInput::make('longitude')->label('Долгота')->numeric()->live(onBlur: true)
+                                ->visible(fn (Get $get): bool => (bool) $get('manual_building'))->dehydratedWhenHidden(),
+                            Toggle::make('manual_building_confirmed')->label('Подтверждаю номер здания и точку на карте')
+                                ->helperText('Подтвердите при создании или изменении адреса.')
+                                ->visible(fn (Get $get): bool => (bool) $get('manual_building'))->columnSpanFull(),
                             \Filament\Forms\Components\Hidden::make('map_centre')->dehydrated(false),
                             \Filament\Forms\Components\ViewField::make('_warehouse_map')->view('filament.forms.warehouse-map')->dehydrated(false)->columnSpanFull(),
                         ])->columns(2),

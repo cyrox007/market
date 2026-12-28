@@ -373,6 +373,50 @@ class FulfillmentFrontContractTest extends TestCase
         $this->assertSame(5.0, $warehouse->productStocks()->first()->quantity);
     }
 
+    public function test_manual_warehouse_pickup_preserves_actual_address_and_street_level_in_onec(): void
+    {
+        $sku = Product::factory()->create(['stock' => 20]);
+        $address = 'Synthetic region, city, street, д. 14Б';
+        $warehouse = $this->warehouse($sku, ['pickup_enabled' => true, 'external_id' => 'synthetic-warehouse',
+            'address' => $address, 'latitude' => 51.1234567, 'longitude' => 39.7654321,
+            'address_snapshot' => ['source' => 'manual_building', 'label' => $address,
+                'target' => ['source' => 'manual_building', 'kind' => 'building', 'name' => '14Б',
+                    'latitude' => 51.1234567, 'longitude' => 39.7654321,
+                    'coordinateSource' => 'operator', 'coordinatePrecision' => 'warehouse_point'],
+                'path' => [['kind' => 'region', 'externalId' => 'region48'], ['kind' => 'locality', 'externalId' => 'city48', 'kladrCode' => '9900100000000'],
+                    ['kind' => 'street', 'externalId' => 'street', 'kladrCode' => '99001000000000100']]]]);
+        \App\Models\Payment\PaymentMethod::create(['code' => 'card', 'name' => 'Карта', 'is_active' => true, 'is_enabled' => true, 'gateway' => 'manual']);
+        $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 2])->assertCreated();
+        $response = $this->postJson('/api/v1/orders', ['contact_name' => 'Покупатель', 'contact_phone' => '+79991234567', 'contact_email' => 'manual-pickup@example.test',
+            'payment_method' => 'card', 'delivery_type' => 'pickup', 'pickup_directory_external_id' => 'house', 'warehouse_id' => $warehouse->id])
+            ->assertCreated()->assertJsonPath('order.fulfillment.warehouse_id', $warehouse->id)
+            ->assertJsonPath('order.address_directory.source', 'manual_building')
+            ->assertJsonPath('order.address_directory.label', $address)
+            ->assertJsonPath('order.address_directory.gar_guid', null)
+            ->assertJsonPath('order.address_directory.latitude', 51.1234567);
+        $order = \App\Models\Order\Order::findOrFail($response->json('order.id'));
+        $warehouse->update(['address' => 'changed', 'address_snapshot' => null]);
+        $payload = app(\App\Actions\Integration\Integration1C\BuildOrderSyncPayloadAction::class)->execute($order->fresh());
+        $this->assertSame($address, $payload['address']);
+        $this->assertNull($payload['addressExternalId']);
+        $this->assertNull($payload['addressGarGuid']);
+        $this->assertNull($payload['addressBuildingKladrCode']);
+        $this->assertSame('99001000000000100', $payload['addressKladrCode']);
+        $this->assertSame('street', $payload['addressKladrLevel']);
+        $this->assertSame('synthetic-warehouse', $payload['warehouseExternalId']);
+        $this->assertSame('manual_building', $payload['addressSource']);
+        $this->assertSame(51.1234567, $payload['addressLatitude']);
+        $this->assertSame(39.7654321, $payload['addressLongitude']);
+        $read = (new \App\Http\Resources\OneCOrderReadResource($order->fresh()))->resolve();
+        $pickup = $read['delivery']['pickup']['address'];
+        $this->assertSame($address, $pickup['text']);
+        $this->assertSame('street', $pickup['kladr_level']);
+        $this->assertSame('99001000000000100', $pickup['kladr_code']);
+        $this->assertNull($pickup['building_kladr_code']);
+        $this->assertNull($pickup['gar_guid']);
+        $this->assertSame(51.1234567, $pickup['latitude']);
+    }
+
     public function test_direct_order_uses_only_selected_sku_and_preserves_cart(): void
     {
         $sku = Product::factory()->create(['price' => 1000, 'stock' => 20]);
