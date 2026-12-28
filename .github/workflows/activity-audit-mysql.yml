@@ -125,7 +125,7 @@ jobs:
           set -o pipefail
           php tests/Manual/ProductAggregateMysqlRace.php | tee /tmp/product-aggregate-mysql.log
           grep -Fxq P257_MYSQL_RACE_PASS /tmp/product-aggregate-mysql.log
-          vendor/bin/phpunit tests/Feature/Admin/ProductVariantGroupAdminActionsTest.php
+          vendor/bin/phpunit tests/Feature/Admin/ProductVariantGroupAdminActionsTest.php tests/Feature/Admin/ProductExternalIdEditingTest.php
           vendor/bin/phpunit tests/Feature/Admin/BundleCompositionFormTest.php
           vendor/bin/phpunit tests/Feature/Shipping/SellableBundleCheckoutTest.php
           vendor/bin/phpunit tests/Feature/Shipping/BundlePricingTest.php

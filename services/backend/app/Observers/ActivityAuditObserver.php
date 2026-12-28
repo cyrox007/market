@@ -31,7 +31,7 @@ final class ActivityAuditObserver
         if ($action === 'updated' && ! array_diff($fields, ['updated_at', 'remember_token', 'last_seen_at', 'last_activity_at'])) { return; }
         $details = ['fields' => $fields];
         if ($action === 'updated') {
-            foreach (['is_active','is_enabled','is_coming_soon','allow_preorder','total','price','sale_price','amount_paid'] as $field) {
+            foreach (['is_active','is_enabled','is_coming_soon','allow_preorder','total','price','sale_price','amount_paid','onec_price_locked'] as $field) {
                 if (in_array($field, $fields, true)) { $details['changes'][$field] = [$model->getRawOriginal($field), $model->getAttribute($field)]; }
             }
         }

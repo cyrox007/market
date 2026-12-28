@@ -109,11 +109,14 @@ final class ProductAggregateVersion
             $data['root'] = $this->modelData($root, self::PARENT_FIELDS);
             $offerFields = self::PARENT_FIELDS;
             if (! $root->is_sellable_bundle && $scope !== 'root') {
-                array_push($offerFields, 'price', 'original_price', 'backorder', 'onec_price_locked');
+                array_push($offerFields, 'original_price', 'backorder');
+                if ($scope !== 'offer-edit') {
+                    array_push($offerFields, 'price', 'onec_price_locked');
+                }
             }
             $data['offer'] = $this->modelData($offer, $offerFields);
             $data += $this->attributeData($root, $offer, $ids);
-            if ($scope === 'offer') {
+            if (in_array($scope, ['offer','offer-edit'], true)) {
                 $data['colors'] = $this->rows(DB::table('product_color_rows')->where('product_id', $offerId),
                     ['product_id', 'id', 'color_element_id', 'color_solution_id', 'sort_order']);
                 $data['stocks'] = $this->rows(DB::table('product_warehouse_stocks')->where('product_id', $offerId),
@@ -135,7 +138,7 @@ final class ProductAggregateVersion
             // Считываем режим после блокирующих чтений агрегата: в MySQL обычное
             // чтение впервые создаёт согласованный snapshot для последующего fill.
             $data['warehouse_accounting'] = app(ProductStockSettings::class)->usesWarehouseAccounting();
-            if ($scope === 'offer' && ! $data['warehouse_accounting']) {
+            if (in_array($scope, ['offer','offer-edit'], true) && ! $data['warehouse_accounting']) {
                 // В общем режиме stock является редактируемым полем, а не производным остатком.
                 $data['offer']['stock'] = $offer->getRawOriginal('stock');
                 ksort($data['offer']);
