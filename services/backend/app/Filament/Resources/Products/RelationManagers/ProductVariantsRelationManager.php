@@ -164,11 +164,10 @@ class ProductVariantsRelationManager extends RelationManager
                         ->prefix('₽')
                         ->required()
                         ->disabled(fn (): bool => (bool) $parentProduct->is_sellable_bundle)
-                        ->dehydrated(fn (): bool => ! $parentProduct->is_sellable_bundle)
                         ->default(fn() => $parentProduct->is_sellable_bundle ? 0 : $parentProduct->price)
                         ->helperText($parentProduct->is_sellable_bundle
                             ? 'Цена комплекта формируется суммой цен конкретных SKU в модальном редакторе «Состав комплекта».'
-                            : 'Цена вариации'),
+                            : 'Цена вариации. Ручное изменение цены с кодом 1С сохраняется до возврата к автоматической цене.'),
 
                     DecimalProductInput::make('original_price')
                         ->label('Старая цена')
@@ -488,10 +487,11 @@ class ProductVariantsRelationManager extends RelationManager
         return $code === '' ? null : $code;
     }
 
-    public static function createOffer(Product $parentProduct, array $data, ?string $formPath): Product
+    public static function createOffer(Product $parentProduct, array $data, ?string $formPath, ?array $defaultPrice = null): Product
     {
         $data['is_variable'] = false;
         $data['parent_product_id'] = $parentProduct->id;
+        $data = \App\Services\Product\ManualBasePrice::createData($data, $parentProduct, $defaultPrice);
 
         $formDataForSync = $data;
         $overrides = $data['offer_attributes'] ?? [];
@@ -594,16 +594,24 @@ class ProductVariantsRelationManager extends RelationManager
                         ? 'Остаток (склады)'
                         : 'Остаток')
                     ->numeric()
-                    ->sortable()
-                    ->formatStateUsing(function (Product $record): string {
+                    ->sortable(fn (): bool => ! $this->getOwnerRecord()->is_sellable_bundle)
+                    ->state(function (Product $record, RelationManager $livewire): int {
+                        $bundle = self::bundleStockProjection($record, $livewire);
+                        if ($bundle !== null) { return $bundle['total']; }
                         if (! ProductStockSettings::getInstance()->warehouse_accounting_enabled) {
-                            return (string) (int) ($record->getAttributes()['stock'] ?? 0);
+                            return (int) ($record->getAttributes()['stock'] ?? 0);
                         }
 
                         $resolved = app(WarehouseStockResolver::class)->resolveForProduct($record, null);
 
-                        return (string) (int) round($resolved ?? 0);
+                        return (int) round($resolved ?? 0);
                     }),
+
+                TextColumn::make('warehouse_kit_stock')
+                    ->label('Остатки по складам')->html()
+                    ->visible(fn (): bool => (bool) $this->getOwnerRecord()->is_sellable_bundle)
+                    ->state(fn (Product $record, RelationManager $livewire): string => app(\App\Services\Product\AdminBundleStockDisplay::class)->warehouseHtml(self::bundleStockProjection($record, $livewire) ?? ['configured' => false, 'warehouses' => []]))
+                    ->tooltip('Свободные комплекты из физических составляющих'),
 
                 TextColumn::make('state')
                     ->label('Статус')
@@ -753,7 +761,7 @@ class ProductVariantsRelationManager extends RelationManager
                                 throw new \Exception('Нельзя создавать торговые предложения для торговых предложений');
                             }
 
-                            return self::createOffer($parentProduct, $data, $this->getMountedActionSchema()?->getStatePath());
+                            return self::createOffer($parentProduct, $data, $this->getMountedActionSchema()?->getStatePath(), $this->openedAggregatePrices['create'] ?? null);
                         });
                     }),
             ])
@@ -889,6 +897,11 @@ class ProductVariantsRelationManager extends RelationManager
                             }
                             unset($data['offer_attributes']);
                             SyncVariantVariationAttributesAction::stripVariationFormKeys($data);
+                            $fresh = Product::lockForUpdate()->findOrFail($record->id);
+                            $path = $this->getMountedActionSchema()?->getStatePath();
+                            $data = \App\Services\Product\ManualBasePrice::updateData($fresh, $data,
+                                $this->openedAggregatePrices['edit'] ?? [], filled($path) ? $path.'.price' : 'price');
+                            $record->setRawAttributes($fresh->getRawOriginal(), true);
                             self::saveWithExternalIdValidation(function () use ($record, $data): Product {
                                 $record->update($data);
 
@@ -899,6 +912,17 @@ class ProductVariantsRelationManager extends RelationManager
                             }
                             return $record;
                         });
+                    }),
+                Action::make('useOneCPrice')
+                    ->label('Брать цену из 1С')
+                    ->visible(fn (Product $record): bool => $record->onec_price_locked && \App\Services\Product\ManualBasePrice::linked($record))
+                    ->authorize(fn (Product $record): bool => ProductResource::canEdit($this->getOwnerRecord()) && ProductResource::canEdit($record))
+                    ->requiresConfirmation()
+                    ->modalDescription('Снять ручную защиту? Текущая цена не меняется сейчас; она будет обновляться при следующей синхронизации 1С.')
+                    ->mountUsing(fn (Product $record) => $this->rememberAggregate('useOneCPrice', $record))
+                    ->action(function (Product $record): void {
+                        \App\Services\Product\ManualBasePrice::release($record, $this->openedAggregatePrices['useOneCPrice'] ?? []);
+                        Notification::make()->title('Автоматическое обновление цены разрешено')->success()->send();
                     }),
                 Action::make('detach')
                     ->label('Отвязать')
@@ -1005,6 +1029,13 @@ class ProductVariantsRelationManager extends RelationManager
 
         return app(AttachProductsToVariableProductAction::class)->newCategoryNames($owner, $products);
     }
+    private static function bundleStockProjection(Product $record, RelationManager $livewire): ?array
+    {
+        $records = $livewire->getTableRecords();
+        $page = method_exists($records, 'getCollection') ? $records->getCollection() : $records;
+        return app(\App\Services\Product\AdminBundleStockDisplay::class)->forRecord($record, $page)['bundle'];
+    }
+
     private static function kitSkuOptions(Product $group, Product $root, string $search = ''): array
     {
         return Product::active()->with('parentProduct')->withExists('sellableBundleComponents')

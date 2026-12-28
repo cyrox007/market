@@ -318,6 +318,75 @@ class FulfillmentFrontContractTest extends TestCase
         $this->postJson('/api/v1/shipping/quote', $data)->assertUnprocessable()->assertJsonValidationErrors('additional_services.0.price');
     }
 
+    public function test_weighted_lift_is_recalculated_from_actual_quantity_and_reconfirmed_on_change(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        $sku = Product::factory()->create(['stock' => 5, 'weight' => 25]);
+        $lift = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => false, 'requires_elevator' => true, 'code' => 'LIFT']);
+        $warehouse = $this->warehouse($sku, profile: ['service_tariffs' => ['handling' => [
+            ['id' => $lift->id, 'weight_limit_kg' => 50, 'weight_up_to_price' => 300, 'weight_over_price' => 500],
+        ]]]);
+        \App\Models\Payment\PaymentMethod::create(['code'=>'card','name'=>'Карта','is_active'=>true,'is_enabled'=>true,'gateway'=>'manual']);
+        $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 2])->assertCreated();
+        $selection = ['directory_external_id' => 'house', 'warehouse_id' => $warehouse->id, 'delivery_handling_type_id' => $lift->id];
+        $quote = $this->postJson('/api/v1/shipping/quote', $selection)->assertOk()
+            ->assertJsonPath('selected.handling_cost', 300)->assertJsonPath('selected.service_options.handling.0.base_price', 300);
+        $order = [...$selection, 'contact_name' => 'Synthetic', 'contact_phone' => '+79991234567', 'contact_email' => 'lift@example.test',
+            'payment_method' => 'card', 'delivery_type' => 'delivery', 'accept_offer' => true, 'accept_personal_data' => true,
+            'expected_fulfillment_cost' => $quote->json('selected.total_fulfillment_cost')];
+        $sku->update(['weight' => 25.0001]);
+        $this->postJson('/api/v1/orders', $order)->assertConflict();
+        $this->assertDatabaseCount('orders', 0);
+        $updated = $this->postJson('/api/v1/shipping/quote', $selection)->assertOk()->assertJsonPath('selected.handling_cost', 500);
+        $this->postJson('/api/v1/orders', [...$order, 'expected_fulfillment_cost' => $updated->json('selected.total_fulfillment_cost')])
+            ->assertCreated()->assertJsonPath('order.delivery_cost', 1500);
+        $this->assertSame(500.0, (float) \App\Models\Order\Order::latest('id')->firstOrFail()->fulfillment_snapshot['handling_cost']);
+    }
+
+    public function test_weight_change_after_quote_before_reservation_rejects_order_atomically(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        $sku = Product::factory()->create(['stock' => 5, 'weight' => 25]);
+        $lift = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => false, 'requires_elevator' => true]);
+        $warehouse = $this->warehouse($sku, profile: ['service_tariffs' => ['handling' => [
+            ['id' => $lift->id, 'weight_limit_kg' => 50, 'weight_up_to_price' => 300, 'weight_over_price' => 500],
+        ]]]);
+        \App\Models\Payment\PaymentMethod::create(['code'=>'card','name'=>'Карта','is_active'=>true,'is_enabled'=>true,'gateway'=>'manual']);
+        $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 2])->assertCreated();
+        $selection = ['directory_external_id' => 'house', 'warehouse_id' => $warehouse->id, 'delivery_handling_type_id' => $lift->id];
+        $quote = $this->postJson('/api/v1/shipping/quote', $selection)->assertOk()
+            ->assertJsonPath('selected.handling_cost', 300)->assertJsonMissingPath('selected._handling_weight_units');
+        \Illuminate\Support\Facades\Event::listen('eloquent.creating: '.\App\Models\Order\Order::class,
+            fn () => $sku->update(['weight' => 30]));
+        $this->postJson('/api/v1/orders', [...$selection, 'contact_name' => 'Synthetic', 'contact_phone' => '+79991234567',
+            'contact_email' => 'lift-race@example.test', 'payment_method' => 'card', 'delivery_type' => 'delivery',
+            'accept_offer' => true, 'accept_personal_data' => true, 'expected_fulfillment_cost' => $quote->json('selected.total_fulfillment_cost')])
+            ->assertConflict()->assertJsonPath('code', 'price_changed');
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertEquals(0, $warehouse->productStocks()->first()->reserved_quantity);
+    }
+
+    public function test_unknown_weight_omits_lift_but_does_not_remove_manual_tariff(): void
+    {
+        $sku = Product::factory()->create(['stock' => 5, 'weight' => null]);
+        $lift = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => false, 'requires_elevator' => true, 'code' => 'LIFT']);
+        $manual = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => true, 'requires_elevator' => false, 'code' => 'MANUAL', 'max_floor' => 20]);
+        $this->warehouse($sku, profile: ['service_tariffs' => ['handling' => [
+            ['id' => $lift->id, 'weight_limit_kg' => 50, 'weight_up_to_price' => 300, 'weight_over_price' => 500],
+            ['id' => $manual->id, 'first_floor_price' => 300, 'next_floor_price' => 200],
+        ]]]);
+        $data = ['directory_external_id' => 'house', 'items' => [['product_id' => $sku->id, 'quantity' => 1]]];
+        $this->postJson('/api/v1/shipping/quote', $data)->assertOk()
+            ->assertJsonPath('selected.service_options.handling_weight_unavailable', true)
+            ->assertJsonCount(1, 'selected.service_options.handling')->assertJsonPath('selected.service_options.handling.0.id', $manual->id);
+        $this->postJson('/api/v1/shipping/quote', [...$data, 'delivery_handling_type_id' => $lift->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('delivery_handling_type_id');
+        foreach ([1 => 300, 3 => 700, 20 => 4100] as $floor => $price) {
+            $this->postJson('/api/v1/shipping/quote', [...$data, 'delivery_handling_type_id' => $manual->id, 'delivery_floor' => $floor])
+                ->assertOk()->assertJsonPath('selected.handling_cost', $price);
+        }
+    }
+
     public function test_delivery_order_recalculates_services_and_reserves_the_selected_stock(): void
     {
         $sku = Product::factory()->create(['stock' => 20]);
@@ -371,6 +440,77 @@ class FulfillmentFrontContractTest extends TestCase
         app(\App\Services\Shipping\WarehouseOrderStock::class)->release($order);
         app(\App\Services\Shipping\WarehouseOrderStock::class)->release($order);
         $this->assertSame(5.0, $warehouse->productStocks()->first()->quantity);
+    }
+
+    public function test_pending_stock_warehouse_never_becomes_pickup_or_remote_source(): void
+    {
+        $sku = Product::factory()->create(['stock' => 20]);
+        $pending = Warehouse::create(['name' => 'Synthetic pending stock', 'source_type' => 'physical',
+            'stock_mode' => 'quantity', 'is_active' => true, 'pickup_enabled' => false, 'meta' => ['address_pending' => true]]);
+        $pending->productStocks()->create(['product_id' => $sku->id, 'quantity' => 20]);
+        $this->warehouse($sku, ['pickup_enabled' => true], quantity: 0);
+        \App\Models\Payment\PaymentMethod::create(['code' => 'card', 'name' => 'Карта', 'is_active' => true, 'is_enabled' => true, 'gateway' => 'manual']);
+        $data = ['directory_external_id' => 'house', 'items' => [['product_id' => $sku->id, 'quantity' => 2]]];
+        $this->postJson('/api/v1/shipping/pickup-options', $data)->assertOk()->assertJsonCount(0, 'pickup');
+        $this->assertEmpty(app(\App\Services\Shipping\FulfillmentSourceResolver::class)->resolve($sku, ['directory_external_id' => 'house']));
+        $this->postJson('/api/v1/orders', ['items' => $data['items'], 'accept_offer' => true, 'accept_personal_data' => true,
+            'contact_name' => 'Synthetic', 'contact_phone' => '+79991234567', 'contact_email' => 'pending-stock@example.test',
+            'payment_method' => 'card', 'delivery_type' => 'pickup', 'pickup_directory_external_id' => 'house', 'warehouse_id' => $pending->id])
+            ->assertUnprocessable();
+        $this->postJson('/api/v1/orders', ['items' => $data['items'], 'accept_offer' => true, 'accept_personal_data' => true,
+            'contact_name' => 'Synthetic', 'contact_phone' => '+79991234567', 'contact_email' => 'pending-stock@example.test',
+            'payment_method' => 'card', 'delivery_type' => 'delivery', 'directory_external_id' => 'house', 'warehouse_id' => $pending->id])
+            ->assertUnprocessable();
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertEquals(20, $pending->productStocks()->first()->quantity);
+        $this->assertEquals(0, $pending->productStocks()->first()->reserved_quantity);
+    }
+
+    public function test_manual_warehouse_pickup_preserves_actual_address_and_street_level_in_onec(): void
+    {
+        $sku = Product::factory()->create(['stock' => 20]);
+        $address = 'Synthetic region, city, street, д. 14Б';
+        $warehouse = $this->warehouse($sku, ['pickup_enabled' => true, 'external_id' => 'synthetic-warehouse',
+            'address' => $address, 'latitude' => 51.1234567, 'longitude' => 39.7654321,
+            'address_snapshot' => ['source' => 'manual_building', 'label' => $address,
+                'target' => ['source' => 'manual_building', 'kind' => 'building', 'name' => '14Б',
+                    'latitude' => 51.1234567, 'longitude' => 39.7654321,
+                    'coordinateSource' => 'operator', 'coordinatePrecision' => 'warehouse_point'],
+                'path' => [['kind' => 'region', 'externalId' => 'region48'], ['kind' => 'locality', 'externalId' => 'city48', 'kladrCode' => '9900100000000'],
+                    ['kind' => 'street', 'externalId' => 'street', 'kladrCode' => '99001000000000100']]]]);
+        \App\Models\Payment\PaymentMethod::create(['code' => 'card', 'name' => 'Карта', 'is_active' => true, 'is_enabled' => true, 'gateway' => 'manual']);
+        $this->postJson('/api/v1/cart', ['product_id' => $sku->id, 'quantity' => 2])->assertCreated();
+        $this->postJson('/api/v1/shipping/pickup-options', ['directory_external_id' => 'house', 'items' => [['product_id' => $sku->id, 'quantity' => 2]]])
+            ->assertOk()->assertJsonPath('pickup.0.warehouse_id', $warehouse->id)
+            ->assertJsonPath('pickup.0.address', $address);
+        $response = $this->postJson('/api/v1/orders', ['contact_name' => 'Покупатель', 'contact_phone' => '+79991234567', 'contact_email' => 'manual-pickup@example.test',
+            'payment_method' => 'card', 'delivery_type' => 'pickup', 'pickup_directory_external_id' => 'house', 'warehouse_id' => $warehouse->id])
+            ->assertCreated()->assertJsonPath('order.fulfillment.warehouse_id', $warehouse->id)
+            ->assertJsonPath('order.address_directory.source', 'manual_building')
+            ->assertJsonPath('order.address_directory.label', $address)
+            ->assertJsonPath('order.address_directory.gar_guid', null)
+            ->assertJsonPath('order.address_directory.latitude', 51.1234567);
+        $order = \App\Models\Order\Order::findOrFail($response->json('order.id'));
+        $warehouse->update(['address' => 'changed', 'address_snapshot' => null]);
+        $payload = app(\App\Actions\Integration\Integration1C\BuildOrderSyncPayloadAction::class)->execute($order->fresh());
+        $this->assertSame($address, $payload['address']);
+        $this->assertNull($payload['addressExternalId']);
+        $this->assertNull($payload['addressGarGuid']);
+        $this->assertNull($payload['addressBuildingKladrCode']);
+        $this->assertSame('99001000000000100', $payload['addressKladrCode']);
+        $this->assertSame('street', $payload['addressKladrLevel']);
+        $this->assertSame('synthetic-warehouse', $payload['warehouseExternalId']);
+        $this->assertSame('manual_building', $payload['addressSource']);
+        $this->assertSame(51.1234567, $payload['addressLatitude']);
+        $this->assertSame(39.7654321, $payload['addressLongitude']);
+        $read = (new \App\Http\Resources\OneCOrderReadResource($order->fresh()))->resolve();
+        $pickup = $read['delivery']['pickup']['address'];
+        $this->assertSame($address, $pickup['text']);
+        $this->assertSame('street', $pickup['kladr_level']);
+        $this->assertSame('99001000000000100', $pickup['kladr_code']);
+        $this->assertNull($pickup['building_kladr_code']);
+        $this->assertNull($pickup['gar_guid']);
+        $this->assertSame(51.1234567, $pickup['latitude']);
     }
 
     public function test_direct_order_uses_only_selected_sku_and_preserves_cart(): void

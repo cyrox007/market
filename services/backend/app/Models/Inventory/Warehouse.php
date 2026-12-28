@@ -59,6 +59,13 @@ class Warehouse extends Model
     protected static function booted(): void
     {
         static::saving(function (self $warehouse): void {
+            if ($warehouse->addressPending() && ($warehouse->source_type !== 'physical' || $warehouse->stock_mode !== 'quantity'
+                || $warehouse->pickup_enabled || $warehouse->physical_site_id || filled($warehouse->address)
+                || filled($warehouse->address_external_id) || filled($warehouse->gar_guid) || filled($warehouse->kladr_code)
+                || filled($warehouse->address_snapshot) || filled($warehouse->latitude) || filled($warehouse->longitude)
+                || ($warehouse->exists && $warehouse->deliveryProfiles()->exists()))) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['address_pending' => 'Склад без адреса предназначен только для учёта остатков. Сначала сохраните проверенный адрес.']);
+            }
             if ($warehouse->isDirty('pickup_opening_hours') || $warehouse->isDirty('pickup_timezone') || $warehouse->isDirty('pickup_opening_exceptions')) {
                 if (($warehouse->pickup_opening_hours || $warehouse->pickup_opening_exceptions) && blank($warehouse->pickup_timezone)) {
                     throw \Illuminate\Validation\ValidationException::withMessages(['pickup_timezone' => 'Укажите часовой пояс графика самовывоза.']);
@@ -78,6 +85,11 @@ class Warehouse extends Model
         static::creating(function (self $warehouse): void {
             $warehouse->external_id ??= (string) Str::uuid();
         });
+    }
+
+    public function addressPending(): bool
+    {
+        return ($this->meta['address_pending'] ?? false) === true;
     }
 
     public function manufacturer(): BelongsTo

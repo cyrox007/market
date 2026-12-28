@@ -199,6 +199,9 @@ class OneCOrderReadResource extends JsonResource
                         ? $node['kladrCode'] : $node['externalId']),
                 ])->values()->all(),
             'details' => is_array($details) && $details === [] ? null : $details,
+            ...(($snapshot['source'] ?? null) === 'manual_building' ? [
+                'source' => 'manual_building', 'latitude' => $snapshot['latitude'], 'longitude' => $snapshot['longitude'],
+            ] : []),
         ];
     }
 

@@ -61,6 +61,12 @@ return [
             'stock_auto_enabled' => (bool) env('SVETOFOR_1C_STOCK_AUTO_ENABLED', false),
             'stock_auto_batch_size' => (int) env('SVETOFOR_1C_STOCK_AUTO_BATCH_SIZE', 20),
             'stock_auto_interval_minutes' => (int) env('SVETOFOR_1C_STOCK_AUTO_INTERVAL_MINUTES', 720),
+            'stock_bulk_enabled' => (bool) env('SVETOFOR_1C_STOCK_BULK_ENABLED', false),
+            'stock_bulk_path' => env('SVETOFOR_1C_STOCK_BULK_PATH', '/api/v1/integration/1c/v2/cache/products/snapshot'),
+            'stock_bulk_batch_size' => (int) env('SVETOFOR_1C_STOCK_BULK_BATCH_SIZE', 200),
+            'stock_bulk_batches_per_minute' => (int) env('SVETOFOR_1C_STOCK_BULK_BATCHES_PER_MINUTE', 15),
+            'stock_bulk_interval_minutes' => (int) env('SVETOFOR_1C_STOCK_BULK_INTERVAL_MINUTES', 5),
+            'price_auto_enabled' => (bool) env('SVETOFOR_1C_PRICE_AUTO_ENABLED', false),
 
             // Старый bulk/полный catalog sync оставляем только для legacy-сценариев.
             'stock_sync_path' => env('SVETOFOR_1C_STOCK_SYNC_PATH', '/api/v1/integration/1c/v2/cache/stocks'),

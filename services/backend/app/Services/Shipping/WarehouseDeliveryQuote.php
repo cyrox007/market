@@ -55,6 +55,7 @@ class WarehouseDeliveryQuote
         if ($products->count() !== count($quantities)) {
             throw ValidationException::withMessages(['cart' => 'Товар не найден.']);
         }
+        $weightUnits = app(WarehouseServices::class)->shipmentWeight($products, $quantities);
         $amount = 0;
         $unitPrices = [];
         foreach ($products as $product) {
@@ -119,7 +120,7 @@ class WarehouseDeliveryQuote
                     $price = 0.0;
                 }
                 try {
-                    $services = app(WarehouseServices::class)->calculate($profile, $selection);
+                    $services = app(WarehouseServices::class)->calculate($profile, $selection, $weightUnits);
                 } catch (ValidationException $error) {
                     $serviceErrors = $error;
                     continue;
@@ -132,7 +133,7 @@ class WarehouseDeliveryQuote
                     'warehouse_fingerprint' => hash('sha256', json_encode([$warehouse->getAttributes(), $warehouse->physicalSite?->getAttributes()])),
                     'delivery_cost' => round($price + $services['handling_cost'], 2), 'transport_cost' => $price,
                     ...$services,
-                    'service_options' => app(WarehouseServices::class)->options($profile),
+                    'service_options' => app(WarehouseServices::class)->options($profile, $weightUnits),
                     'total_fulfillment_cost' => round($price + $services['handling_cost'] + $services['assembly_cost'] + $services['additional_services_cost'], 2),
                     'base_price' => (float) $profile->base_price,
                     'free_delivery_threshold' => $profile->free_delivery_threshold === null ? null : (float) $profile->free_delivery_threshold,

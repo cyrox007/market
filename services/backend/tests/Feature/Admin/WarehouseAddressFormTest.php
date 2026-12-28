@@ -56,6 +56,119 @@ class WarehouseAddressFormTest extends TestCase
         $this->assertSame('warehouse_point', $warehouse->coordinate_precision);
     }
 
+    public function test_pending_warehouse_records_stock_only_until_verified_address(): void
+    {
+        Http::fake(['*' => Http::response([
+            'target' => ['kind' => 'building', 'source' => 'kladr', 'externalId' => '123', 'name' => '12'],
+            'path' => [['kind' => 'locality', 'externalId' => 'city', 'label' => 'Synthetic city']],
+            'label' => 'Synthetic city, ДОМ 12',
+        ])]);
+        Livewire::test(CreateWarehouse::class)->fillForm([
+            'name' => 'Synthetic pending warehouse', 'source_type' => 'physical', 'stock_mode' => 'quantity',
+            'external_id' => 'synthetic-pending-stock', 'address_pending' => true, 'pickup_enabled' => false,
+        ])->call('create')->assertHasNoFormErrors();
+        $warehouse = Warehouse::where('external_id', 'synthetic-pending-stock')->firstOrFail();
+        $this->assertTrue($warehouse->addressPending());
+        $this->assertNull($warehouse->address);
+        $this->assertNull($warehouse->latitude);
+        $this->assertFalse($warehouse->pickup_enabled);
+        $this->assertFalse(app(\App\Services\Shipping\PickupReadiness::class)->ready($warehouse));
+        Livewire::test(EditWarehouse::class, ['record' => $warehouse->getRouteKey()])
+            ->assertFormSet(['address_pending' => true])
+            ->fillForm(['pickup_enabled' => true])->call('save')->assertHasErrors(['data.address_pending']);
+        $this->assertFalse($warehouse->fresh()->pickup_enabled);
+        $manager = Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
+            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
+        ]);
+        try {
+            $manager->instance()->tariffData(['name' => 'Forbidden delivery']);
+            $this->fail('Admin profile mutation must reject a pending warehouse.');
+        } catch (\Illuminate\Validation\ValidationException) {
+            $this->addToAssertionCount(1);
+        }
+        try {
+            $warehouse->deliveryProfiles()->create(['name' => 'Forbidden direct profile', 'coverage_type' => 'locations',
+                'base_price' => 100, 'delivery_days_min' => 1, 'delivery_days_max' => 2]);
+            $this->fail('Direct profile creation must reject a pending warehouse.');
+        } catch (\Illuminate\Validation\ValidationException) {
+            $this->addToAssertionCount(1);
+        }
+        $this->assertFalse($warehouse->deliveryProfiles()->exists());
+        Livewire::test(EditWarehouse::class, ['record' => $warehouse->getRouteKey()])
+            ->fillForm(['directory_locality' => 'city', 'address_external_id' => '123::12', 'latitude' => 51.2, 'longitude' => 39.3])
+            ->call('save')->assertHasNoFormErrors();
+        $this->assertFalse($warehouse->fresh()->addressPending());
+        $this->assertSame('Synthetic city, ДОМ 12', $warehouse->fresh()->address);
+        $this->assertFalse($warehouse->fresh()->pickup_enabled, 'Pickup requires separate activation.');
+    }
+
+    public function test_manual_building_preserves_verified_street_and_can_return_to_directory(): void
+    {
+        $region = ['kind' => 'region', 'source' => 'kladr', 'externalId' => '9900000000000', 'label' => 'Тестовая область'];
+        $city = ['kind' => 'locality', 'source' => 'kladr', 'externalId' => '9900100000000', 'label' => 'Тестовый город'];
+        $street = ['kind' => 'street', 'source' => 'kladr', 'externalId' => '99001000000000100', 'label' => 'ул. Тестовая'];
+        $building = ['kind' => 'building', 'source' => 'kladr', 'externalId' => '9900100000000010001', 'name' => '12'];
+        Http::fake([
+            '*/hierarchy/99001000000000100' => Http::response(['target' => $street, 'path' => [$region, $city], 'label' => 'Тестовая область, Тестовый город, ул. Тестовая']),
+            '*/hierarchy/9900100000000010001' => Http::response(['target' => $building, 'path' => [$region, $city, $street], 'label' => 'Тестовая область, Тестовый город, ул. Тестовая, д. 12']),
+            '*' => Http::response([]),
+        ]);
+        Livewire::test(CreateWarehouse::class)->fillForm([
+            'name' => 'Synthetic manual warehouse', 'source_type' => 'physical', 'stock_mode' => 'quantity',
+            'directory_region' => $region['externalId'], 'directory_locality' => $city['externalId'],
+            'directory_street' => $street['externalId'],
+            'manual_address' => ['number' => '14Б', 'latitude' => 51.1234567, 'longitude' => 39.7654321, 'confirmed' => true],
+        ])->set('data.address_external_id', null)->set('data.physical_site_id', null)
+            ->set('data.directory_street', (int) $street['externalId'])
+            ->assertFormSet(['manual_address.number' => '14Б', 'manual_address.confirmed' => true,
+                'manual_address.latitude' => 51.1234567, 'manual_address.longitude' => 39.7654321])
+            ->call('create')->assertHasNoFormErrors();
+        $warehouse = Warehouse::where('name', 'Synthetic manual warehouse')->firstOrFail();
+        $pending = Warehouse::create(['name' => 'Pending manual transition', 'source_type' => 'physical',
+            'stock_mode' => 'quantity', 'is_active' => true, 'pickup_enabled' => false,
+            'meta' => ['address_pending' => true, 'import_note' => 'retain']]);
+        $product = \App\Models\Product\Product::factory()->create();
+        $pending->productStocks()->create(['product_id' => $product->id, 'quantity' => 3]);
+        $input = ['directory_region' => $region['externalId'], 'directory_locality' => $city['externalId'],
+            'directory_street' => $street['externalId'],
+            'manual_address' => ['number' => '14Б', 'latitude' => 51.1234567, 'longitude' => 39.7654321, 'confirmed' => true]];
+        $invalid = $input;
+        $invalid['manual_address']['confirmed'] = false;
+        Livewire::test(EditWarehouse::class, ['record' => $pending->getRouteKey()])
+            ->fillForm($invalid)->call('save')->assertHasErrors(['data.manual_address.number']);
+        $this->assertTrue($pending->fresh()->addressPending());
+        Livewire::test(EditWarehouse::class, ['record' => $pending->getRouteKey()])
+            ->assertFormSet(['address_pending' => true])->fillForm($input)
+            ->call('save')->assertHasNoFormErrors();
+        $pending->refresh();
+        $this->assertFalse($pending->addressPending());
+        $this->assertFalse($pending->pickup_enabled);
+        $this->assertSame('retain', $pending->meta['import_note']);
+        $this->assertSame($warehouse->address, $pending->address);
+        $this->assertEquals(3, $pending->productStocks()->first()->quantity);
+        $this->assertSame('Тестовая область, Тестовый город, ул. Тестовая, д. 14Б', $warehouse->address);
+        $this->assertNull($warehouse->address_external_id);
+        $this->assertNull($warehouse->gar_guid);
+        $this->assertNull($warehouse->kladr_code);
+        $snapshot = app(\App\Services\Address\FulfillmentAddress::class)->snapshot($warehouse->address_snapshot);
+        $this->assertSame(51.1234567, $snapshot['latitude']);
+        $this->assertSame('manual_building', $snapshot['source']);
+        $this->assertSame([
+            'addressGarGuid' => null, 'addressBuildingKladrCode' => null,
+            'addressKladrCode' => $street['externalId'], 'addressKladrLevel' => 'street',
+        ], app(\App\Services\Address\FulfillmentAddress::class)->integrationCodes($snapshot));
+        Livewire::test(EditWarehouse::class, ['record' => $warehouse->getRouteKey()])
+            ->assertFormSet(['manual_address.number' => '14Б', 'directory_street' => $street['externalId']])
+            ->fillForm(['name' => 'Renamed manual warehouse'])->call('save')->assertHasNoFormErrors();
+        $this->assertSame($warehouse->address, $warehouse->fresh()->address);
+        Livewire::test(EditWarehouse::class, ['record' => $warehouse->getRouteKey()])
+            ->fillForm(['manual_address.number' => null, 'address_external_id' => $building['externalId'].'::12',
+                'latitude' => 51.2234567, 'longitude' => 39.8654321])
+            ->call('save')->assertHasNoFormErrors();
+        $this->assertSame($building['externalId'], $warehouse->fresh()->address_external_id);
+        $this->assertSame($building['externalId'], $warehouse->fresh()->kladr_code);
+    }
+
     public function test_operator_can_configure_warehouse_pickup_schedule_in_existing_form(): void
     {
         Http::fake(['*' => Http::response([
@@ -160,6 +273,31 @@ class WarehouseAddressFormTest extends TestCase
         $this->assertTrue((bool) $profile->service_tariffs['requires_assembly']);
         Http::assertSent(fn ($request): bool => str_contains($request->url(), '/address/localities')
             && $request['parentExternalId'] === 'region48');
+    }
+
+    public function test_operator_saves_handling_formulas_in_existing_delivery_profile(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        $warehouse = Warehouse::create(['name' => 'Склад']);
+        $manual = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => true, 'requires_elevator' => false, 'max_floor' => 20]);
+        $lift = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => false, 'requires_elevator' => true]);
+        $profile = $warehouse->deliveryProfiles()->create([
+            'name' => 'Тариф', 'coverage_type' => 'radius', 'radius_km' => 10,
+            'base_price' => 100, 'delivery_days_min' => 1, 'delivery_days_max' => 2,
+        ]);
+        $manager = Livewire::test(\App\Filament\Resources\Shipping\Warehouses\RelationManagers\DeliveryProfilesRelationManager::class, [
+            'ownerRecord' => $warehouse, 'pageClass' => EditWarehouse::class,
+        ]);
+        $manager->callTableAction('edit', $profile, data: ['service_tariffs' => ['handling' => [
+            ['id' => $manual->id, 'first_floor_price' => 300, 'next_floor_price' => 200],
+            ['id' => $lift->id, 'weight_limit_kg' => 50, 'weight_up_to_price' => 300, 'weight_over_price' => 500],
+        ]]])->assertHasNoTableActionErrors();
+        $tariffs = $profile->fresh()->service_tariffs['handling'];
+        $this->assertEquals(200, $tariffs[0]['next_floor_price']);
+        $this->assertEquals(50, $tariffs[1]['weight_limit_kg']);
+        $this->assertEquals(500, $tariffs[1]['weight_over_price']);
+        $manager->callTableAction('edit', $profile->fresh(), data: ['name' => 'Новый тариф'])->assertHasNoTableActionErrors();
+        $this->assertEquals($tariffs, $profile->fresh()->service_tariffs['handling']);
     }
 
     public function test_operator_uploads_a_map_and_picks_zones_for_the_profile(): void

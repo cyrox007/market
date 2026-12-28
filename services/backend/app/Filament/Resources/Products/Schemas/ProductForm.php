@@ -182,7 +182,7 @@ class ProductForm
                     ->label(__('filament/admin_sv/product_resource.price'))
                     ->prefix('₽')
                     ->required()
-                    ->helperText('Цена продажи')
+                    ->helperText('Цена продажи. Ручное изменение цены товара с кодом 1С сохраняется до возврата к автоматической цене.')
                     ->columnSpanFull(),
 
                 DecimalProductInput::make('original_price')
