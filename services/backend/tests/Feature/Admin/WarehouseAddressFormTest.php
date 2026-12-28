@@ -157,10 +157,19 @@ class WarehouseAddressFormTest extends TestCase
             'addressGarGuid' => null, 'addressBuildingKladrCode' => null,
             'addressKladrCode' => $street['externalId'], 'addressKladrLevel' => 'street',
         ], app(\App\Services\Address\FulfillmentAddress::class)->integrationCodes($snapshot));
+        $reordered = $warehouse->address_snapshot;
+        $reordered['manualSelection'] = array_reverse($reordered['manualSelection'], true);
+        $warehouse->update(['address_snapshot' => $reordered]);
+        $hours = [['day' => 1, 'is_closed' => false, 'intervals' => [['opens' => '09:00', 'closes' => '17:30']]]];
         Livewire::test(EditWarehouse::class, ['record' => $warehouse->getRouteKey()])
-            ->assertFormSet(['manual_address.number' => '14Б', 'directory_street' => $street['externalId']])
-            ->fillForm(['name' => 'Renamed manual warehouse'])->call('save')->assertHasNoFormErrors();
-        $this->assertSame($warehouse->address, $warehouse->fresh()->address);
+            ->assertFormSet(['manual_address.number' => '14Б', 'directory_street' => $street['externalId'], 'manual_address.confirmed' => false])
+            ->fillForm(['name' => 'Renamed manual warehouse', 'pickup_enabled' => true, 'pickup_opening_hours' => $hours])
+            ->call('save')->assertHasNoFormErrors();
+        $warehouse->refresh();
+        $this->assertSame('Тестовая область, Тестовый город, ул. Тестовая, д. 14Б', $warehouse->address);
+        $this->assertSame($reordered, $warehouse->address_snapshot);
+        $this->assertTrue($warehouse->pickup_enabled);
+        $this->assertSame($hours, $warehouse->pickup_opening_hours);
         Livewire::test(EditWarehouse::class, ['record' => $warehouse->getRouteKey()])
             ->fillForm(['manual_address.number' => null, 'address_external_id' => $building['externalId'].'::12',
                 'latitude' => 51.2234567, 'longitude' => 39.8654321])

@@ -74,7 +74,9 @@ class EditWarehouse extends EditRecord
         $data['address_external_id'] = $snapshot['selectionId'] ?? $data['address_external_id'] ?? null;
         foreach (['region' => 'directory_region', 'locality' => 'directory_locality', 'street' => 'directory_street'] as $kind => $field) {
             $item = collect($snapshot['path'] ?? [])->last(fn (array $item): bool => ($item['kind'] ?? null) === $kind);
-            $data[$field] = $item['externalId'] ?? null;
+            $data[$field] = ($snapshot['source'] ?? null) === 'manual_building'
+                ? ($snapshot['manualSelection'][$kind] ?? null)
+                : ($item['externalId'] ?? null);
             if (isset($item['externalId'], $item['label'])) {
                 \Illuminate\Support\Facades\Cache::put('address-directory:label:'.sha1($item['externalId']),
                     $item['label'], (int) config('address_directory.cache_ttl'));

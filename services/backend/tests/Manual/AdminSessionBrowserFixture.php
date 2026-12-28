@@ -107,9 +107,18 @@ if ($operation === 'pending-warehouse-state') {
         'edit' => \App\Filament\Resources\Shipping\Warehouses\WarehouseResource::getUrl('edit', ['record' => $warehouse], panel: 'admin_sv')] : null, JSON_THROW_ON_ERROR);
     exit(0);
 }
+if ($operation === 'manual-warehouse-mysql-json-order') {
+    // Reproduce MySQL binary JSON's order-independent object storage on the isolated SQLite browser fixture.
+    $warehouse = \App\Models\Inventory\Warehouse::where('name', 'Тест ручного склада')->sole();
+    $snapshot = $warehouse->address_snapshot;
+    $snapshot['manualSelection'] = array_reverse($snapshot['manualSelection'], true);
+    $warehouse->update(['address_snapshot' => $snapshot]);
+    echo json_encode(true, JSON_THROW_ON_ERROR);
+    exit(0);
+}
 if ($operation === 'manual-warehouse-state') {
     $warehouse = \App\Models\Inventory\Warehouse::where('name', 'Тест ручного склада')->first();
-    echo json_encode($warehouse ? $warehouse->only(['address', 'latitude', 'longitude', 'address_external_id', 'gar_guid', 'kladr_code', 'address_snapshot']) + ['pending' => $warehouse->addressPending(), 'pickup_enabled' => $warehouse->pickup_enabled, 'edit' => \App\Filament\Resources\Shipping\Warehouses\WarehouseResource::getUrl('edit', ['record' => $warehouse], panel: 'admin_sv')] : null, JSON_THROW_ON_ERROR);
+    echo json_encode($warehouse ? $warehouse->only(['address', 'latitude', 'longitude', 'address_external_id', 'gar_guid', 'kladr_code', 'address_snapshot', 'pickup_opening_hours']) + ['pending' => $warehouse->addressPending(), 'pickup_enabled' => $warehouse->pickup_enabled, 'edit' => \App\Filament\Resources\Shipping\Warehouses\WarehouseResource::getUrl('edit', ['record' => $warehouse], panel: 'admin_sv')] : null, JSON_THROW_ON_ERROR);
     exit(0);
 }
 
