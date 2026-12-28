@@ -949,7 +949,7 @@ class Svetofor1CCatalogImport extends AbstractCatalogImport
 
     protected function syncProductPriceFromCache(Product $product, string $externalId): bool
     {
-        if (app(\App\Services\Catalog\Transfer\TransferTableAuthority::class)->owns($product, 'price')) {
+        if ((bool) $product->onec_price_locked || app(\App\Services\Catalog\Transfer\TransferTableAuthority::class)->owns($product, 'price')) {
             return false;
         }
         if ($externalId === '') {

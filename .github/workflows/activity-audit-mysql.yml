@@ -133,6 +133,7 @@ jobs:
           vendor/bin/phpunit tests/Feature/Pricing/PrivateOfferBundleFulfillmentTest.php
           vendor/bin/phpunit tests/Feature/Pricing/PrivateOfferPriorityTest.php
           vendor/bin/phpunit tests/Feature/Pricing/CheckoutPriceConfirmationTest.php
+          vendor/bin/phpunit tests/Feature/Actions/Inventory/BulkOneCReconciliationTest.php
           php artisan migrate:fresh --force
           vendor/bin/phpunit tests/Manual/CheckoutPriceRaceMysqlTest.php
           php artisan migrate:fresh --force

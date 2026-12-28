@@ -105,7 +105,8 @@ final class CheckoutPriceRaceMysqlTest extends TestCase
 
             // A plain SKU price edit races the checkout after the first consistent
             // read too: the fresh locked base must not use that historical view.
-            $ordinary = Product::factory()->create(['name' => 'Synthetic ordinary race', 'price' => 1500, 'stock' => 10]);
+            $ordinary = Product::factory()->create(['name' => 'Synthetic ordinary race', 'price' => 1500, 'stock' => 10, 'external_id'=>'synthetic-race-1c']);
+            $warehouse->update(['external_id'=>'synthetic-race-warehouse']);
             $stock = $warehouse->productStocks()->create(['product_id' => $ordinary->id, 'quantity' => 10]);
             $this->withHeader('X-Private-Price-Context', '');
             $plain = $this->postJson('/api/v1/orders/one-click', ['product_id' => $ordinary->id, 'quantity' => 1])->assertOk()->assertJsonPath('subtotal', 1500);
@@ -115,11 +116,19 @@ final class CheckoutPriceRaceMysqlTest extends TestCase
             app('events')->listen(TransactionBeginning::class, function (TransactionBeginning $event) use (&$ordinaryHit, $reader, $writer, $ordinary): void {
                 if (! $ordinaryHit && $event->connection === $reader && $reader->transactionLevel() === 2) {
                     $ordinaryHit = true;
-                    $writer->transaction(function () use ($writer, $ordinary): void {
-                        if ($writer->table('products')->where('id', $ordinary->id)->update(['price' => 1800]) !== 1) {
-                            throw new \RuntimeException('Expected exactly one synthetic price update');
+                    $previous = DB::getDefaultConnection();
+                    try {
+                        DB::setDefaultConnection('checkout_race_writer');
+                        $applied = app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class)->execute(
+                            Product::findOrFail($ordinary->id), [['stockId'=>'synthetic-race-warehouse','count'=>10]],
+                            'synthetic-race-1c', '1800.00', true
+                        );
+                        if ($applied['price_result'] !== 'changed') {
+                            throw new \RuntimeException('Expected exactly one synthetic 1C price update');
                         }
-                    });
+                    } finally {
+                        DB::setDefaultConnection($previous);
+                    }
                 }
             });
             $this->withHeader('Idempotency-Key', 'r01-ordinary-mysql-race')->postJson('/api/v1/orders', $plainBody + [

@@ -48,4 +48,25 @@ class ProductExternalIdEditingTest extends TestCase
         $page->fillForm(['external_id' => 'stale-code'])->call('save')->assertHasNoFormErrors();
         $this->assertSame('saved-by-another-operator', $product->fresh()->external_id);
     }
+    public function test_linked_price_is_read_only_until_operator_explicitly_locks_it(): void
+    {
+        config([
+            'catalog_import.config.svetofor_1c.stock_auto_enabled'=>true,
+            'catalog_import.config.svetofor_1c.stock_bulk_enabled'=>true,
+            'catalog_import.config.svetofor_1c.price_auto_enabled'=>true,
+        ]);
+        $product = Product::factory()->create(['external_id'=>'linked','is_variable'=>false,'price'=>1200,'original_price'=>1500]);
+        $page = Livewire::test(EditProduct::class, ['record'=>$product->id])->assertFormFieldDisabled('price');
+        $product->updateQuietly(['price'=>1300]);
+        $page->fillForm(['name'=>'New name'])->call('save')->assertHasFormErrors(['name']);
+        $this->assertEquals(1300,$product->fresh()->price);
+        Livewire::test(EditProduct::class, ['record'=>$product->id])
+            ->assertFormFieldDisabled('price')
+            ->fillForm(['onec_price_locked'=>true])->assertFormFieldEnabled('price')
+            ->fillForm(['price'=>1400])->call('save')->assertHasNoFormErrors();
+        $this->assertTrue((bool)$product->fresh()->onec_price_locked);
+        $this->assertEquals(1400,$product->fresh()->price);
+        $this->assertEquals(1500,$product->fresh()->original_price);
+    }
+
 }

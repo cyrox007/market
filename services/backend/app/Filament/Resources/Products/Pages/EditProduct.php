@@ -392,6 +392,10 @@ class EditProduct extends EditRecord
 
                 $data['external_id'] = $value === '' ? null : $value;
             }
+            if (\App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::managesPrice($current,
+                (bool) ($data['onec_price_locked'] ?? $current->onec_price_locked))) {
+                unset($data['price']);
+            }
             // Filament keeps the original record instance for afterSave/form state.
             $record->setRawAttributes($current->getAttributes(), true);
             try {

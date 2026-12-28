@@ -15,35 +15,21 @@ class ApplyOneCStockSnapshotAction
      * @param list<array<string,mixed>> $rows
      * @return array{warehouse_rows:int,total_stock:float}
      */
-    public function execute(Product $product, array $rows, ?string $expectedExternalId = null): array
+    public function execute(Product $product, array $rows, ?string $expectedExternalId = null, ?string $basePrice = null, bool $syncPrice = false, bool $dryRun = false): array
     {
-        return DB::transaction(function () use ($product, $rows, $expectedExternalId): array {
+        if ($expectedExternalId !== null) {
+            return $this->reconcileExplicit($product, $rows, $expectedExternalId, $basePrice, $syncPrice, $dryRun);
+        }
+        return DB::transaction(function () use ($product, $rows): array {
             // Составная форма сначала блокирует строку ТП, затем складские остатки.
             // Синхронизация 1С использует тот же порядок, не удерживая складскую строку в ожидании ТП.
             $fresh = Product::query()->lockForUpdate()->findOrFail($product->id);
-            if ($expectedExternalId !== null && trim((string) $fresh->external_id) !== $expectedExternalId) {
-                throw new \RuntimeException('identity_changed');
-            }
             $product->setRawAttributes($fresh->getRawOriginal(), true)->setRelations([]);
             $affectedWarehouseIds = ProductWarehouseStock::query()
                 ->where('product_id', $product->id)->pluck('warehouse_id')
                 ->map(fn ($id) => (int) $id)->all();
             $seenWarehouseIds = [];
             $warehouseRows = 0;
-
-            // Automatic changes require all exact warehouse codes to have
-            // an operator-created mapping. Never create an unknown source or
-            // partially zero/apply a snapshot that cannot be mapped in full.
-            $knownWarehouses = collect();
-            if ($expectedExternalId !== null) {
-                $codes = array_column($rows, 'stockId');
-                $knownWarehouses = Warehouse::whereIn('external_id', $codes)->get()->keyBy('external_id');
-                foreach ($codes as $code) {
-                    if (! $knownWarehouses->has($code)) {
-                        throw new \RuntimeException('unknown_warehouse');
-                    }
-                }
-            }
 
             foreach ($rows as $row) {
                 $stockExternalId = trim((string) (
@@ -71,9 +57,7 @@ class ApplyOneCStockSnapshotAction
                     'name' => (string) ($row['stockName'] ?? $row['stock_name'] ?? $row['warehouseName'] ?? $row['warehouse_name'] ?? $stockExternalId),
                     'is_active' => true,
                 ];
-                $warehouse = $expectedExternalId !== null
-                    ? $knownWarehouses->get($stockExternalId)
-                    : Warehouse::query()->updateOrCreate(['external_id' => $stockExternalId], $attributes);
+                $warehouse = Warehouse::query()->updateOrCreate(['external_id' => $stockExternalId], $attributes);
 
                 ProductWarehouseStock::withoutEvents(function () use ($product, $warehouse, $quantity): void {
                     ProductWarehouseStock::query()->updateOrCreate(
@@ -127,6 +111,119 @@ class ApplyOneCStockSnapshotAction
             return [
                 'warehouse_rows' => $warehouseRows,
                 'total_stock' => $totalStock,
+            ];
+        });
+    }
+
+    /** Exactly mapped rows only. A missing row is not a zero; reserve columns never change. */
+    private function reconcileExplicit(Product $product, array $rows, string $externalId, ?string $basePrice, bool $syncPrice, bool $dryRun): array
+    {
+        if ($rows === [] || count($rows) > 500 || ($basePrice !== null
+            && (! preg_match('/^\d{1,8}\.\d{2}$/D',$basePrice) || (float)$basePrice <= 0))) {
+            throw new \UnexpectedValueException('invalid_snapshot');
+        }
+        $seen = [];
+        foreach ($rows as $row) {
+            $id = $row['stockId'] ?? null;
+            $count = $row['count'] ?? null;
+            if (! is_string($id) || $id === '' || trim($id) !== $id || mb_strlen($id)>36
+                || ! is_numeric($count) || ! is_finite((float)$count) || (float)$count<0
+                || round((float)$count)>999999999 || isset($seen[mb_strtolower($id)])) {
+                throw new \UnexpectedValueException('invalid_snapshot');
+            }
+            $seen[mb_strtolower($id)] = true;
+        }
+
+        return DB::transaction(function () use ($product, $rows, $externalId, $basePrice, $syncPrice, $dryRun): array {
+            $parentId = $product->parent_product_id;
+            $parent = $parentId ? Product::query()->lockForUpdate()->find($parentId) : null;
+            $fresh = Product::query()->lockForUpdate()->findOrFail($product->id);
+            if ((string) $fresh->external_id !== $externalId || (int) $fresh->parent_product_id !== (int) $parentId
+                || Product::where('external_id', $externalId)->whereKeyNot($fresh->id)->exists()) {
+                throw new \RuntimeException('identity_changed');
+            }
+            if ($fresh->is_sellable_bundle || ($fresh->is_variable && ! $fresh->isVariant()) || $parent?->is_sellable_bundle) {
+                return ['warehouse_rows'=>0,'changed_stock_rows'=>0,'missing_stock_rows'=>0,'total_stock'=>(float)$fresh->stock,'price_result'=>'derived'];
+            }
+
+            $codes = array_column($rows, 'stockId');
+            $warehouses = Warehouse::whereIn('external_id', $codes)->orderBy('id')->lockForUpdate()->get()->keyBy('external_id');
+            foreach ($codes as $code) {
+                $warehouse = $warehouses->get($code);
+                if (! $warehouse || $warehouse->source_type !== 'physical' || $warehouse->stock_mode !== 'quantity') {
+                    throw new \RuntimeException('unknown_warehouse');
+                }
+            }
+
+            $existing = ProductWarehouseStock::query()->where('product_id', $fresh->id)
+                ->orderBy('warehouse_id')->lockForUpdate()->get()->keyBy('warehouse_id');
+            $totalStock = (float) $existing->sum('quantity');
+            $missingWarehouseIds = $existing->keys()->diff($warehouses->pluck('id'))->all();
+            $missingRows = $missingWarehouseIds === [] ? 0 : Warehouse::query()->whereIn('id', $missingWarehouseIds)
+                ->whereNotNull('external_id')->where('external_id', '!=', '')
+                ->where('source_type', 'physical')->where('stock_mode', 'quantity')->count();
+            $changed = [];
+            foreach ($rows as $row) {
+                $warehouse = $warehouses->get($row['stockId']);
+                $old = $existing->get($warehouse->id);
+                $quantity = $this->normalizeQuantity($row['count']);
+                if ($old && (float) $old->quantity === $quantity) {
+                    continue;
+                }
+                $totalStock += $quantity - (float) ($old?->quantity ?? 0);
+                $changed[] = (int) $warehouse->id;
+                if (! $dryRun) {
+                    ProductWarehouseStock::withoutEvents(fn () => ProductWarehouseStock::query()->updateOrCreate(
+                        ['product_id' => $fresh->id, 'warehouse_id' => $warehouse->id], ['quantity' => $quantity]
+                    ));
+                }
+            }
+
+            // Only ordinary base price from a valid 1C-linked physical item.
+            // Table-owned prices and explicit operator locks take precedence.
+            $priceResult = 'disabled';
+            if ($syncPrice) {
+                $priceResult = match (true) {
+                    (bool) $fresh->onec_price_locked => 'locked',
+                    app(\App\Services\Catalog\Transfer\TransferTableAuthority::class)->owns($fresh, 'price') => 'authority_conflict',
+                    $basePrice === null => 'unknown_price',
+                    (float) $fresh->price === (float) $basePrice => 'unchanged',
+                    default => 'changed',
+                };
+                if ($priceResult === 'changed') {
+                    $fresh->price = $basePrice;
+                }
+            }
+            $fresh->stock = $totalStock;
+            $productChanged = $fresh->isDirty(['stock', 'price']);
+            if (! $dryRun && $productChanged) {
+                $fresh->saveQuietly();
+                if ($priceResult === 'changed' && $parent) {
+                    Product::syncParentPriceFromVariants($parent);
+                }
+                if ($priceResult === 'changed') {
+                    // Derived catalog prices are part of the same transaction. A failure
+                    // rolls back the SKU, stock and price rather than losing a retry.
+                    app(\App\Services\Product\SellableBundle::class)->syncOffersUsingComponent((int) $fresh->id);
+                }
+            }
+            if (! $dryRun && ($changed !== [] || $productChanged)) {
+                $productId = (int) $fresh->id;
+                DB::afterCommit(function () use ($productId, $changed, $priceResult, $fresh, $parent): void {
+                    app(\App\Observers\ProductWarehouseStockObserver::class)->invalidateFor([$productId], $changed);
+                    if ($priceResult === 'changed') {
+                        $fresh->flushCache();
+                        $parent?->flushCache();
+                    }
+                });
+            }
+
+            return [
+                'warehouse_rows' => count($rows),
+                'changed_stock_rows' => count($changed),
+                'missing_stock_rows' => $missingRows,
+                'total_stock' => $totalStock,
+                'price_result' => $priceResult,
             ];
         });
     }
