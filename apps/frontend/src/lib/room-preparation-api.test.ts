@@ -71,4 +71,19 @@ describe('room preparation API client', () => {
     expect(Array.from(new Uint8Array(bytes))).toEqual([1, 2]);
     expect(await api.roomPreparation.cancel('synthetic', 'csrf')).toBeUndefined();
   });
+  it('fetches a completed result separately, with the same private JPEG validation', async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(new Response('not an image', {headers: {'Content-Type': 'text/html'}}))
+      .mockResolvedValueOnce(new Response(new Uint8Array([3,4]), {headers: {'Content-Type': 'image/jpeg'}}));
+    vi.stubGlobal('fetch',request);
+    await expect(api.roomPreparation.result('synthetic')).rejects.toBeTruthy();
+    const result = await api.roomPreparation.result('synthetic');
+    expect(result.type).toBe('image/jpeg');
+    expect(result.size).toBe(2);
+    const [url, options] = request.mock.calls[1] as unknown as [string, RequestInit];
+    expect(url).toMatch(/\/interior-preparations\/synthetic\/result$/);
+    expect(options.credentials).toBe('include');
+    expect(options.cache).toBe('no-store');
+  });
+
 });

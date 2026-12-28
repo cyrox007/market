@@ -6919,7 +6919,7 @@
       },
       "post": {
         "operationId": "createInteriorPreparation",
-        "summary": "Подготовка приватного фото комнаты (пилот, по умолчанию выключен)",
+        "summary": "Подготовка приватного фото и, при отдельном согласии, одна визуализация (пилот OFF)",
         "tags": [
           "Products"
         ],
@@ -6987,9 +6987,8 @@
                   },
                   "consent_version": {
                     "type": "string",
-                    "enum": [
-                      "room-preparation-pilot-v1"
-                    ]
+                    "maxLength": 48,
+                    "description": "Точная актуальная версия из availability; локальное согласие не разрешает внешнюю генерацию."
                   }
                 }
               }
@@ -6998,7 +6997,7 @@
         },
         "responses": {
           "202": {
-            "description": "Подготовка входов, не генерация",
+            "description": "Принята подготовка входов; не подтверждение готовой визуализации",
             "content": {
               "application/json": {
                 "schema": {

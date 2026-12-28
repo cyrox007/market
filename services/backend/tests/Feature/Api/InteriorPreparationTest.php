@@ -370,6 +370,67 @@ class InteriorPreparationTest extends TestCase
         $this->actingAs($owner)->getJson(self::API.'/'.$id.'/result')->assertNotFound();
     }
 
+    public function test_generation_recovers_only_a_durably_accepted_task_and_bounds_polling(): void
+    {
+        [$transport] = $this->generationFixture('running');
+        $owner = User::factory()->create();
+        $selection = $this->reference();
+        $selection['consent_version'] = $this->actingAs($owner)->getJson(self::API.'/availability')->json('consent_version');
+        $id = $this->upload($owner, $selection, $this->jpeg())->assertAccepted()->json('id');
+        app(RoomPreparations::class)->prepare($id);
+        $this->runGeneration($id);
+        $row = Preparation::findOrFail($id);
+        self::assertSame('accepted', $row->generation_status);
+        // Model the worker process dying after durable task acceptance but before its local state commit.
+        $row->update(['generation_status' => 'submitting', 'generation_next_at' => now()]);
+        $this->runGeneration($id);
+        self::assertSame('accepted', $row->fresh()->generation_status);
+        self::assertCount(1, $transport->requests);
+        for ($i = 0; $i < 15; $i++) {
+            $this->travel(2)->minutes();
+            $this->runGeneration($id);
+        }
+        self::assertSame('unknown', $row->fresh()->generation_status);
+        self::assertSame(15, (int) $row->fresh()->generation_polls);
+        self::assertCount(16, $transport->requests);
+        foreach (array_slice($transport->requests, 1) as [$method, $url]) {
+            self::assertSame('GET', $method);
+            self::assertStringEndsWith('/api/v1/tasks/00000000-0000-4000-8000-000000000001', $url);
+        }
+        $this->actingAs($owner)->getJson(self::API.'/'.$id.'/result')->assertNotFound();
+        $id2 = $this->upload($owner, $selection, $this->jpeg(), 'abcdefghijklmnop-2')->assertAccepted()->json('id');
+        app(RoomPreparations::class)->prepare($id2);
+        // Crash before task acceptance: recovery must not submit, even when no claim has yet been recorded.
+        Preparation::findOrFail($id2)->update(['generation_status' => 'submitting', 'generation_next_at' => now()]);
+        $this->runGeneration($id2);
+        self::assertSame('unknown', Preparation::findOrFail($id2)->generation_status);
+        self::assertCount(16, $transport->requests);
+    }
+
+    public function test_expired_result_and_corruption_are_not_served_and_cleanup_still_runs_when_disabled(): void
+    {
+        [$transport] = $this->generationFixture('immediate');
+        $owner = User::factory()->create();
+        $selection = $this->reference();
+        $selection['consent_version'] = $this->actingAs($owner)->getJson(self::API.'/availability')->json('consent_version');
+        $id = $this->upload($owner, $selection, $this->jpeg())->assertAccepted()->json('id');
+        app(RoomPreparations::class)->prepare($id);
+        $this->runGeneration($id);
+        $this->travel(2)->minutes();
+        $this->runGeneration($id);
+        $row = Preparation::findOrFail($id);
+        self::assertSame('completed', $row->generation_status);
+        Storage::disk('local')->put($row->resultPath(), 'corrupted');
+        $this->actingAs($owner)->getJson(self::API.'/'.$id.'/result')->assertNotFound();
+        $this->travel(25)->hours();
+        config(['interior_visualization.enabled' => false, 'interior_visualization.generation.enabled' => false]);
+        self::assertSame(1, app(RoomPreparations::class)->prune());
+        Storage::disk('local')->assertMissing($row->resultPath());
+        Storage::disk('local')->assertMissing($row->privatePath());
+        self::assertSame(1, \Illuminate\Support\Facades\DB::table('interior_generation_attempts')->count());
+        self::assertCount(2, $transport->requests);
+    }
+
     public function test_transport_rejects_unapproved_locator_without_any_outbound_request(): void
     {
         $this->generationFixture();
@@ -399,7 +460,7 @@ class InteriorPreparationTest extends TestCase
                     throw new \RuntimeException('Synthetic timeout');
                 }
                 $task = '00000000-0000-4000-8000-000000000001';
-                $state = $method === 'POST' ? 'PENDING' : ($this->mode === 'normal' && count($this->requests) === 2 ? 'RUNNING' : 'SUCCEEDED');
+                $state = $method === 'POST' ? 'PENDING' : (($this->mode === 'running' || ($this->mode === 'normal' && count($this->requests) === 2)) ? 'RUNNING' : 'SUCCEEDED');
 
                 return ['status' => 200, 'body' => ['output' => ['task_status' => $state, 'task_id' => $task,
                     'choices' => [['message' => ['content' => [['image' => 'https://fixture.oss-ap-southeast-1.aliyuncs.com/synthetic.jpg']]]]]]]];
