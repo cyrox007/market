@@ -155,8 +155,13 @@ class GuestMailTemplateEditorTest extends TestCase
 
         $this->assertSame('Шаблоны писем', \App\Filament\Resources\Mail\MailTemplateResource::getNavigationLabel());
 
+        // The growing transactional template registry is paginated. Exercise the
+        // actual operator search rather than assuming a template is on page one.
         Livewire::test(ListMailTemplates::class)
             ->assertStatus(200)
-            ->assertSee('Подтверждение гостевого заказа');
+            ->searchTable('Подтверждение гостевого заказа')
+            ->assertSee('Подтверждение гостевого заказа')
+            ->searchTable('Менеджер ответил на обращение')
+            ->assertSee('Менеджер ответил на обращение');
     }
 }
