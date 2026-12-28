@@ -14,7 +14,20 @@ export async function checkKitStock(page, fixture) {
     await tab.goto(index);
     const search = tab.locator('.fi-ta-search-field input[type=search]:visible');
     const rows = tab.locator('tbody tr.fi-ta-row');
-    await search.fill('SMOKE-KIT');
+    const searchFor = async (value) => {
+      // Initial page already contains the kit/parent summary, so visibility
+      // alone is insufficient to know that the debounced search completed.
+      const response = tab.waitForResponse(item => item.request().method() === 'POST'
+        && new URL(item.url()).pathname.includes('/livewire/update')
+        && item.request().postDataJSON()?.components?.some(component => component.updates?.tableSearch === value));
+      await search.fill(value);
+      const received = await response;
+      assert.equal(received.status(), 200);
+      await received.finished();
+      await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await tab.waitForFunction(() => document.querySelectorAll('tbody tr.fi-ta-row').length === 1);
+    };
+    await searchFor('SMOKE-KIT');
     const root = rows.filter({ hasText: 'Синтетический комплект остатки' });
     await root.getByText('макс. по ТП', { exact: true }).waitFor();
     assert.equal(await rows.count(), 1);
@@ -22,13 +35,13 @@ export async function checkKitStock(page, fixture) {
     const dir = '/tmp/staff-notifications-browser';
     mkdirSync(dir, { recursive: true });
     await tab.screenshot({ path: `${dir}/kit-stock-parent.png`, animations: 'disabled' });
-    await search.fill('SMOKE-KIT-1');
+    await searchFor('SMOKE-KIT-1');
     await root.getByText(/Найдено ТП: Синтетическое ТП 1/).waitFor();
     await root.getByText('Липецк тест: 110', { exact: true }).waitFor();
     assert.equal(await rows.count(), 1);
     assert.equal(await root.getByText('SMOKE-KIT-1', { exact: true }).count(), 1);
     await tab.screenshot({ path: `${dir}/kit-stock-exact-offer.png`, animations: 'disabled' });
-    await search.fill('SMOKE-KIT-2');
+    await searchFor('SMOKE-KIT-2');
     await root.getByText(/Найдено ТП: Синтетическое ТП 2/).waitFor();
     await root.getByText('Липецк тест: 187', { exact: true }).waitFor();
     assert.equal(await rows.count(), 1);
