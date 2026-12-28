@@ -159,7 +159,7 @@ class WarehouseForm
                             TextInput::make('manual_building_number')->label('4. Номер дома / корпуса / строения')
                                 ->visible(fn (Get $get): bool => (bool) $get('manual_building'))
                                 ->required(fn (Get $get): bool => (bool) $get('manual_building'))
-                                ->maxLength(80)->live(onBlur: true),
+                                ->maxLength(80),
                             \App\Filament\Forms\DirectorySelectLoading::apply(Select::make('address_external_id'), 'здания', ['directory_locality', 'directory_street'])
                                 ->options(fn (Get $get): array => app(WarehouseAddressOptions::class)->initial('buildings', $get('directory_street') ?: $get('directory_locality'), compact: true))
                                 ->visible(fn (Get $get): bool => blank($get('physical_site_id')) && ! $get('manual_building'))
@@ -227,9 +227,9 @@ class WarehouseForm
 
                             Text::make(fn (Get $get): string => $get('address') ?: 'Выберите здание, чтобы указать адрес склада.')
                                 ->visible(fn (Get $get): bool => ! $get('manual_building'))->columnSpanFull(),
-                            TextInput::make('latitude')->label('Широта')->numeric()->live(onBlur: true)
+                            TextInput::make('latitude')->label('Широта')->numeric()
                                 ->visible(fn (Get $get): bool => (bool) $get('manual_building'))->dehydratedWhenHidden(),
-                            TextInput::make('longitude')->label('Долгота')->numeric()->live(onBlur: true)
+                            TextInput::make('longitude')->label('Долгота')->numeric()
                                 ->visible(fn (Get $get): bool => (bool) $get('manual_building'))->dehydratedWhenHidden(),
                             Toggle::make('manual_building_confirmed')->label('Подтверждаю номер здания и точку на карте')
                                 ->helperText('Подтвердите при создании или изменении адреса.')

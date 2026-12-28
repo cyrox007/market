@@ -15,6 +15,7 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
   const select = async (name, label) => {
     await form.locator(`div[x-load][x-data*="data.${name}"] .fi-select-input-btn:visible`).click();
     await form.getByRole('option', {name: label}).click();
+    await form.waitForLoadState('networkidle');
   };
   const openAddress = async () => {
     await form.getByText('Адрес', {exact: true}).first().click();
@@ -32,10 +33,18 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
     await select('directory_locality', /Тестовый город/);
     await select('directory_street', /Тестовая/);
     await field('manual_building').click();
+    await form.waitForLoadState('networkidle');
+    assert.equal(await field('manual_building').getAttribute('aria-checked'), 'true');
     await field('manual_building_number').fill('14Б');
     await field('latitude').fill('51.1234567');
     await field('longitude').fill('39.7654321');
     await field('manual_building_confirmed').click();
+    await form.waitForLoadState('networkidle');
+    assert.equal(await field('manual_building').getAttribute('aria-checked'), 'true');
+    assert.equal(await field('manual_building_confirmed').getAttribute('aria-checked'), 'true');
+    assert.equal(await field('manual_building_number').inputValue(), '14Б');
+    assert.equal(await field('latitude').inputValue(), '51.1234567');
+    assert.equal(await field('longitude').inputValue(), '39.7654321');
     assert.equal(fixture('manual-warehouse-state'), null, 'no save before explicit submit');
     await form.screenshot({path: screenshots+'/manual-warehouse-before-save.png', fullPage: true, animations:'disabled'});
     await save.click();
@@ -58,6 +67,7 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
     await form.goto(edit);
     await openAddress();
     await field('manual_building').click();
+    await form.waitForLoadState('networkidle');
     await select('address_external_id', /д. 12/);
     await form.getByText('Тестовая область, Тестовый город, ул. Тестовая, д. 12', {exact:true}).waitFor();
     await save.click();
