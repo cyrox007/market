@@ -118,4 +118,27 @@ class CategoryControllerTest extends TestCase
             ->assertJsonPath('category.description', $html)
             ->assertJsonPath('category.description_text', "Классические & современные шкафы.\nВторая строка.");
     }
+
+    public function test_encoded_paragraph_descriptions_keep_source_and_return_clean_display_text(): void
+    {
+        $source = '<p>Шкафы &amp; полки.</p><p>Вторая строка.</p>';
+        foreach ([e($source), e(e($source)), '<p>'.e($source).'</p>'] as $description) {
+            $category = Category::factory()->create(['description' => $description]);
+            $this->getJson("/api/v1/categories/{$category->slug}")
+                ->assertOk()
+                ->assertJsonPath('category.description', $description)
+                ->assertJsonPath('category.description_text', "Шкафы & полки.\nВторая строка.");
+            $this->assertSame($description, $category->fresh()->description);
+        }
+    }
+
+    public function test_plain_text_description_preserves_existing_title_and_body_contract(): void
+    {
+        $description = "Заголовок\nОбычный текст 100 &lt; 200";
+        $category = Category::factory()->create(['description' => $description]);
+        $this->getJson("/api/v1/categories/{$category->slug}")
+            ->assertOk()
+            ->assertJsonPath('category.description', $description)
+            ->assertJsonPath('category.description_text', null);
+    }
 }

@@ -103,7 +103,14 @@ class OfferInheritedContentTest extends TestCase
         foreach (['<p>Own text</p>', '<p><img src="https://example.com/texture.jpg" alt="Texture"></p>', '0'] as $html) {
             $offer = Product::factory()->create(['parent_product_id' => $parent->id, 'description' => $html]);
             $this->assertSame($html, $offer->getEffectiveDescription());
-            $this->getJson('/api/v1/products/'.$offer->slug)->assertOk()->assertJsonPath('product.description', $html);
+            $display = $this->getJson('/api/v1/products/'.$offer->slug)->assertOk()->json('product.description');
+            if (str_contains($html, '<img')) {
+                $this->assertStringContainsString('<img', $display);
+                $this->assertStringContainsString('https://example.com/texture.jpg', $display);
+                $this->assertStringContainsString('Texture', $display);
+            } else {
+                $this->assertSame($html, $display);
+            }
         }
     }
 
@@ -172,5 +179,24 @@ class OfferInheritedContentTest extends TestCase
         DB::table('products')->where('id', $empty->id)->update(['description' => str_repeat('<p>&nbsp;</p>', 100)]);
         $draft = app(BuildMergedProductDraftAction::class)->execute(collect([$empty->fresh(), $real]));
         $this->assertSame('<p>Real</p>', $draft->description);
+    }
+
+    public function test_legacy_encoded_description_is_sanitized_in_direct_and_nested_storefront_api(): void
+    {
+        $raw = '<p>Общее <strong>описание</strong></p><p>Вторая строка</p>';
+        $encoded = e($raw);
+        $parent = Product::factory()->create(['is_variable' => true, 'description' => $encoded]);
+        $offer = Product::factory()->create(['parent_product_id' => $parent->id, 'description' => null]);
+        $this->getJson('/api/v1/products/'.$offer->slug)
+            ->assertOk()->assertJsonPath('product.description', $raw);
+        $data = $this->getJson('/api/v1/products/'.$parent->slug)->assertOk()->json('product');
+        $this->assertSame($raw, $data['description']);
+        $this->assertSame($raw, collect($data['variants'])->firstWhere('id', $offer->id)['description']);
+        $this->assertSame($encoded, $parent->fresh()->description);
+
+        $offer->update(['description' => e(e('<p>Собственное описание</p>'))]);
+        $this->getJson('/api/v1/products/'.$offer->slug)
+            ->assertOk()->assertJsonPath('product.description', '<p>Собственное описание</p>');
+        $this->assertSame(e(e('<p>Собственное описание</p>')), $offer->fresh()->description);
     }
 }
