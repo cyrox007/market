@@ -193,7 +193,8 @@ final class OzonTransfer
         return $attributes;
     }
 
-    private function match(string $code, bool $lock = false): ?Product
+    /** Local seller article lookup only; no request to Ozon. */
+    public function match(string $code, bool $lock = false): ?Product
     {
         $query = Product::where(fn ($query) => $query->where('external_id', $code)->orWhere('sku', $code))->orderBy('id');
         $matches = ($lock ? $query->lockForUpdate() : $query)->get();

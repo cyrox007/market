@@ -9274,6 +9274,112 @@
         }
       }
     },
+    "/api/v1/products/{id}/ozon-selected-reviews": {
+      "get": {
+        "operationId": "getOzonSelectedReviews",
+        "summary": "Отдельная подборка одобренных оценок Ozon (5 из 5)",
+        "description": "Только подтверждённое конкретное предложение или простой товар. Не учитывается в рейтинге и счётчике отзывов магазина. Импортированные непроверенные записи отсутствуют. По умолчанию выдаются отзывы с текстом; kind=rating_only — оценки без текста. Общие счётчики не зависят от вида и страницы.",
+        "tags": [
+          "Reviews"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "region_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "directory_external_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "text",
+                "rating_only"
+              ],
+              "default": "text"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Страница выбранных оценок",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer"
+                          },
+                          "source_published_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "rating": {
+                            "type": "integer",
+                            "enum": [
+                              5
+                            ]
+                          },
+                          "comment": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "last_page": {
+                      "type": "integer"
+                    },
+                    "text_count": {
+                      "type": "integer"
+                    },
+                    "rating_only_count": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Товар или предложение недоступны"
+          }
+        }
+      }
+    },
     "/api/v1/products/{productId}/reviews": {
       "get": {
         "operationId": "getProductReviews",
