@@ -5,10 +5,8 @@ namespace App\Jobs;
 use App\Models\Payment\FiscalReceipt;
 use App\Models\Payment\SberFiscalDocument;
 use App\Services\Fiscalization\FiscalIdentifiers;
-use App\Services\Payment\LocalSberSimulator;
 use App\Services\Payment\SberbankConnectionSettings;
-use App\Services\Payment\SberbankAcquiringClient;
-use App\Services\Order\PaymentExportFacts;
+use App\Services\Payment\SberPaymentDateReadback;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -37,11 +35,7 @@ final class ReadSberFiscalDocuments implements ShouldQueue, ShouldBeUnique
 
     public static function enabled(): bool
     {
-        return config('fiscalization.sber_readback_enabled')
-            && ! config('local_sber.enabled')
-            && config('payment.sberbank_acquiring.verify_ssl', true)
-            && SberbankConnectionSettings::credentialsPresent()
-            && SberbankConnectionSettings::transportProblems() === [];
+        return SberPaymentDateReadback::enabled();
     }
 
     public function handle(): void
@@ -88,7 +82,7 @@ final class ReadSberFiscalDocuments implements ShouldQueue, ShouldBeUnique
             return;
         }
         [$orderId, $paymentId, $remoteId] = $claim;
-        $this->readMissingBankDate($orderId, $paymentId, $remoteId);
+        app(SberPaymentDateReadback::class)->read($orderId, $paymentId, $remoteId);
 
         try {
             // Official acquiring service, merchant login/password documented for
@@ -150,55 +144,14 @@ final class ReadSberFiscalDocuments implements ShouldQueue, ShouldBeUnique
         }
     }
 
-    private function readMissingBankDate(int $orderId, int $paymentId, string $remoteId): void
-    {
-        $payment = PaymentProxy::query()->find($paymentId);
-        if (! $payment || $payment->bank_paid_at !== null) {
-            return;
-        }
-        // Precisely the existing acquiring status, with raw body logging disabled.
-        // No callback, payment transition, notifications or reconciliation ACK.
-        try {
-            $bank = app(SberbankAcquiringClient::class)->getOrderStatusExtended($remoteId, '', false);
-            DB::transaction(function () use ($bank, $orderId, $paymentId, $remoteId): void {
-                $payment = PaymentProxy::query()->with('method')->whereKey($paymentId)->lockForUpdate()->first();
-                if ($this->boundPayment($payment, $orderId) !== [$orderId, $paymentId, $remoteId]
-                    || $payment->bank_paid_at !== null) {
-                    return;
-                }
-                $expected = (int) round((float) $payment->amount * 100);
-                $paid = (int) round((float) $payment->amount_paid * 100);
-                $amount = filter_var($bank['amount'] ?? null, FILTER_VALIDATE_INT);
-                $deposited = filter_var(data_get($bank, 'paymentAmountInfo.depositedAmount', $amount), FILTER_VALIDATE_INT);
-                if (filter_var($bank['errorCode'] ?? null, FILTER_VALIDATE_INT) !== 0
-                    || ! in_array(filter_var($bank['orderStatus'] ?? null, FILTER_VALIDATE_INT), [2, 4], true)
-                    || $amount !== $expected || $deposited !== $paid
-                    || (isset($bank['currency']) && (string) $bank['currency'] !== '643')
-                    || ! ($date = PaymentExportFacts::validatedSberDate($bank, $payment))) {
-                    return;
-                }
-                DB::table('payments')->where('id', $paymentId)->whereNull('bank_paid_at')->update(['bank_paid_at' => $date]);
-            });
-        } catch (Throwable) {
-            Log::warning('Sber confirmed payment date read failed');
-        }
-    }
-
     private function boundPayment($payment, int $orderId): ?array
     {
-        if (! $payment || $payment->payable_type !== 'order'
-            || (int) $payment->payable_id !== $orderId
-            || ! \App\Models\Order\Order::query()->whereKey($orderId)->exists()
-            || $payment->fiscal_provider === 'ferma'
-            || $payment->currency !== 'RUB' || $payment->method?->gateway !== 'sberbank_acquiring'
-            || (float) $payment->amount_paid <= 0
-            || ! in_array($payment->getRawOriginal('status'), ['paid', 'partially_paid', 'refunded', 'partially_refunded'], true)
-            || ! Str::isUuid((string) $payment->remote_id) || LocalSberSimulator::isSimulatedId((string) $payment->remote_id)
-            || PaymentProxy::query()->where('remote_id', $payment->remote_id)->whereKeyNot($payment->id)->exists()) {
+        // Cash documents remain exclusively scoped to bank-managed fiscalization.
+        if ($payment?->fiscal_provider === 'ferma') {
             return null;
         }
 
-        return [$orderId, (int) $payment->id, (string) $payment->remote_id];
+        return SberPaymentDateReadback::binding($payment, $orderId);
     }
 
     private static function document(array $entry): ?array
