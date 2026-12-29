@@ -37,6 +37,12 @@ class FiscalReceiptsRelationManager extends RelationManager
                 'superseded' => 'Есть новая попытка',
             }),
             TextColumn::make('issued_at')->label('Дата формирования')->dateTime('d.m.Y H:i'),
+            TextColumn::make('receipt_number_in_shift')->label('№ чека')->toggleable(),
+            TextColumn::make('shift_number')->label('Смена')->toggleable(),
+            TextColumn::make('fiscal_storage_number')->label('ФН')->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('fiscal_document_number')->label('ФД')->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('fiscal_sign')->label('ФПД')->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('cash_register_number')->label('РН ККТ')->toggleable(isToggledHiddenByDefault: true),
             TextColumn::make('receipt_url')->label('Электронный чек')
                 ->formatStateUsing(fn () => 'Открыть')->url(fn (FiscalReceipt $record) => $record->receipt_url, true),
             TextColumn::make('reason')->label('Причина')->formatStateUsing(fn (string $state) => __("fiscalization.$state", [], 'ru'))->wrap(),

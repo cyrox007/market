@@ -45,10 +45,12 @@ class FiscalizationTest extends TestCase
             'ferma.ofd.ru/api/Authorization/CreateAuthToken' => Http::response(['Status' => 'Success', 'Data' => ['AuthToken' => 'fake']]),
             'ferma.ofd.ru/api/kkt/cloud/receipt*' => Http::response([], 503),
             'ferma.ofd.ru/api/kkt/cloud/status*' => Http::response(['Status' => 'Success', 'Data' => [
-                'InvoiceId' => $operation,
+                // Ferma exact status may omit both echoed IDs.
                 'StatusName' => 'CONFIRMED',
                 'ReceiptDateUtc' => '2026-05-01T17:00:00',
-                'Device' => ['OfdReceiptUrl' => 'https://check.ofd.ru/rec/123'],
+                'Device' => ['OfdReceiptUrl' => 'https://check.ofd.ru/rec/123',
+                    'RNM' => '0000000005035122', 'FN' => '9999078902013948', 'FDN' => 783,
+                    'FPD' => '1837776948', 'ShiftNumber' => 188, 'ReceiptNumInShift' => 10],
             ]]),
         ]);
 
@@ -59,6 +61,12 @@ class FiscalizationTest extends TestCase
         $this->app->call([new ProcessFiscalReceipt($prepayment->id), 'handle']);
         $this->assertSame('issued', $prepayment->fresh()->state);
         $this->assertNull($prepayment->fresh()->provider_id);
+        $this->assertSame('0000000005035122', $prepayment->fresh()->cash_register_number);
+        $this->assertSame('188', $prepayment->fresh()->shift_number);
+        $this->assertSame('10', $prepayment->fresh()->receipt_number_in_shift);
+        $this->assertSame('9999078902013948', $prepayment->fresh()->fiscal_storage_number);
+        $this->assertSame('783', $prepayment->fresh()->fiscal_document_number);
+        $this->assertSame('1837776948', $prepayment->fresh()->fiscal_sign);
         Http::assertSentCount(4);
         Http::assertSent(fn (Request $request) => str_contains($request->url(), '/cloud/status?')
             && $request['Request'] === ['InvoiceId' => $operation]);
@@ -75,6 +83,46 @@ class FiscalizationTest extends TestCase
         $this->assertSame('ferma', $settlement->provider);
         $this->assertSame(2, $settlement->payload['Request']['CustomerReceipt']['PaymentItems'][0]['PaymentType']);
         $this->assertDatabaseCount('fiscal_receipts', 2);
+    }
+
+    public function test_previously_issued_ferma_receipt_is_enriched_once_and_rejects_conflicts(): void
+    {
+        config(['fiscalization.ferma_readback_enabled' => true, 'fiscalization.login' => 'synthetic',
+            'fiscalization.password' => 'synthetic', 'local_sber.enabled' => false]);
+        [$order, $payment] = $this->prepareOrder();
+        $receipt = FiscalReceipt::create(['order_id' => $order->id, 'payment_id' => $payment->id, 'operation' => 'historical-ferma',
+            'provider' => 'ferma', 'kind' => 'prepayment', 'state' => 'issued', 'amount_minor' => 13000,
+            'provider_id' => 'receipt-known', 'issued_at' => '2026-05-01 14:00:00']);
+        $base = ['StatusName' => 'CONFIRMED', 'ReceiptDateUtc' => '2026-05-01T17:00:00',
+            'Device' => ['ShiftNumber' => '007', 'ReceiptNumInShift' => '001']];
+        Http::preventStrayRequests()->fake([
+            'ferma.ofd.ru/api/Authorization/CreateAuthToken' => Http::response(['Status' => 'Success', 'Data' => ['AuthToken' => 'fake']]),
+            'ferma.ofd.ru/api/kkt/cloud/status*' => Http::sequence()
+                ->push(['Status' => 'Success', 'Data' => $base + ['ReceiptId' => 'wrong']])
+                ->push(['Status' => 'Success', 'Data' => $base])
+                ->push(['Status' => 'Success', 'Data' => array_replace($base, ['Device' => ['ShiftNumber' => '999', 'FDN' => 88]])])
+                ->push(['Status' => 'Success', 'Data' => array_replace($base, ['Device' => ['ShiftNumber' => '007', 'FDN' => 88]])]),
+        ]);
+        $job = new \App\Jobs\ReadFermaFiscalMetadata($receipt->id);
+        $this->app->call([$job, 'handle']);
+        $this->assertNull($receipt->fresh()->shift_number);
+        $this->travel(31)->minutes();
+        $this->app->call([$job, 'handle']);
+        $this->assertSame('007', $receipt->fresh()->shift_number);
+        $this->travel(31)->minutes();
+        $this->app->call([$job, 'handle']);
+        $this->assertNull($receipt->fresh()->fiscal_document_number);
+        $this->assertSame('007', $receipt->fresh()->shift_number);
+        $this->travel(31)->minutes();
+        $this->app->call([$job, 'handle']);
+        $this->assertSame('88', $receipt->fresh()->fiscal_document_number);
+        $this->assertSame('issued', $receipt->fresh()->state);
+        $this->assertSame('receipt-known', $receipt->fresh()->provider_id);
+        $this->assertDatabaseCount('fiscal_receipts', 1);
+        Http::assertSentCount(8);
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/cloud/receipt'));
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), '/cloud/status?')
+            && $request['Request'] === ['ReceiptId' => 'receipt-known']);
     }
 
     public function test_partial_refund_waits_for_bank_confirmation_and_records_a_review(): void

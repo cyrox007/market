@@ -7,6 +7,7 @@ use App\Http\Resources\OneCOrderReadResource;
 use App\Models\Order\Order;
 use App\Models\Order\OrderStatus;
 use App\Models\Payment\PaymentMethod;
+use App\Models\Payment\PaymentRefund;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -120,7 +121,9 @@ class OneCOrdersReadController extends Controller
         $orders = $query->where('id', '>', $afterId)
             ->where('id', '<=', $snapshotMaxId)
             ->with([
-                'items', 'items.product:id,external_id', 'payments', 'additionalServices', 'statusHistory',
+                'items', 'items.product:id,external_id', 'payments', 'payments.method:id,code,gateway',
+                'payments.history' => fn ($q) => $q->whereIn('new_status', ['paid', 'partially_paid'])->select(['id', 'payment_id', 'new_status', 'created_at']),
+                'fiscalReceipts', 'sberFiscalDocuments', 'additionalServices', 'statusHistory',
                 'deliveryHandlingType',
             ])
             ->orderBy('id')
@@ -129,6 +132,11 @@ class OneCOrdersReadController extends Controller
 
         $hasMore = $orders->count() > $limit;
         $page = $orders->take($limit)->values();
+        $refunds = PaymentRefund::query()->whereIn('payment_id', $page->flatMap(fn (Order $order) => $order->payments->pluck('id')))
+            ->orderBy('id')->get()->groupBy('payment_id');
+        foreach ($page as $order) {
+            $order->setRelation('onecRefunds', $order->payments->flatMap(fn ($payment) => $refunds->get($payment->id, collect())));
+        }
         $codes = $page->pluck('payment_method')->filter()->unique()->all();
         $labels = $codes === [] ? [] : PaymentMethod::query()
             ->whereIn('code', $codes)->pluck('name', 'code')->all();

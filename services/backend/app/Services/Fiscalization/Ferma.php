@@ -41,10 +41,12 @@ final class Ferma
         if (! is_array($statuses) || ! array_is_list($statuses)) {
             throw new RuntimeException('ferma_invalid_status_response');
         }
+        // The authenticated exact lookup binds a response without echoed IDs.
+        // Explicitly different IDs are never accepted.
         foreach ($statuses as $status) {
             if (! is_array($status) || (isset($status['InvoiceId']) && $status['InvoiceId'] !== $operation)
                 || ($providerId !== null && isset($status['ReceiptId']) && $status['ReceiptId'] !== $providerId)
-                || ($providerId === null && empty($status['ReceiptId']) && ($status['InvoiceId'] ?? null) !== $operation)) {
+                || (isset($status['ReceiptId']) && (! is_string($status['ReceiptId']) || $status['ReceiptId'] === '' || strlen($status['ReceiptId']) > 255))) {
                 throw new RuntimeException('ferma_unbound_status_response');
             }
         }

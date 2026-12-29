@@ -315,6 +315,11 @@ class Order extends Model implements Payable
         return $this->hasMany(\App\Models\Payment\FiscalReceipt::class);
     }
 
+    public function sberFiscalDocuments(): HasMany
+    {
+        return $this->hasMany(\App\Models\Payment\SberFiscalDocument::class);
+    }
+
     public function gatewayLogs(): HasMany
     {
         return $this->hasMany(GatewayLog::class)->orderByDesc('created_at');

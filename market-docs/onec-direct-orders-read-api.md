@@ -132,7 +132,8 @@ GET /api/v1/integration/1c/orders?payment_method=cash&status=assembling
     "updated_at": "2026-11-23T10:10:00.000000Z",
     "cooling_until": "2026-11-23T10:00:00.000000Z",
     "customer": {"name": "Иван Иванов", "phone": "+79001234567", "email": "buyer@example.test"},
-    "payment": {"method_code": "cash", "method_name": "Наличными", "is_paid": false},
+    "payment": {"method_code": "cash", "method_name": "Наличными", "is_paid": false, "transactions": [], "refunds": []},
+    "fiscal_receipts": [],
     "amounts": {
       "currency": "RUB", "subtotal": "30000.00", "delivery_total": "500.00",
       "handling_in_delivery": "200.00", "assembly": "0.00",
@@ -250,6 +251,11 @@ GET /api/v1/integration/1c/orders?payment_method=cash&status=assembling
 | `meta.mode` | string | Всегда `list`, журнал изменений пока не реализован |
 | `id` | integer | ID заказа **магазина**, не ID API-посредника/1С |
 | `number` | string | Человекочитаемый номер заказа |
+| `exported_to_1c` | boolean | Первый ACK: заказ принят 1С, не подтверждение оплаты |
+| `payment_exported_to_1c` | boolean/null | Второй ACK: оплата принята 1С; false ожидает, null исторически неизвестно |
+| `payment.transactions` | array | Платежи: фактические суммы и даты с источником, см. 5.2 |
+| `payment.refunds` | array | Возвраты и факт подтверждения, см. 5.2 |
+| `fiscal_receipts` | array | Фискальные намерения и подтверждённые кассовые документы, см. 5.2.1 |
 | `status` | string | Машинный код статуса (таблица ниже) |
 | `status_label` | string | Русская подпись к статусу |
 | `created_at` | ISO 8601 UTC/null | Время создания |
@@ -267,6 +273,18 @@ GET /api/v1/integration/1c/orders?payment_method=cash&status=assembling
 | `payment.method_code` | string/null | Код способа оплаты из магазина |
 | `payment.method_name` | string/null | Подпись из текущего справочника методов, не исторический реквизит |
 | `payment.is_paid` | boolean | Есть подтверждённый полностью оплаченный платёж на сумму заказа; `false` также для частичных платежей/оплаты при получении |
+| `payment.transactions` | array | Все сохранённые записи платежей, в том числе неуспешные и частичные |
+| `payment.transactions[].id` | integer | ID платежа |
+| `payment.transactions[].method_code`, `gateway`, `remote_id` | string/null | Метод из справочника, шлюз и идентификатор платежа в шлюзе |
+| `payment.transactions[].status`, `currency` | string | Состояние платежа и валюта |
+| `payment.transactions[].amount`, `amount_paid` | decimal string | Запрошенная и фактически полученная накопленная сумма, не итог заказа |
+| `payment.transactions[].paid_at` | ISO 8601 UTC/null | Время банковского списания, если сохранено; иначе первое локальное подтверждение оплаты (частичной или полной); неизвестно — null |
+| `payment.transactions[].bank_paid_at`, `confirmed_at` | ISO 8601 UTC/null | Точное время списания из проверенного Sber depositedDate и отдельно локальное подтверждение |
+| `payment.transactions[].paid_at_source` | string/null | bank_deposited_date либо local_confirmation; не подменять банковскую дату локальной |
+| `payment.refunds` | array | Сохранённые попытки возврата |
+| `payment.refunds[].id`, `payment_id` | integer | ID возврата и связанного платежа |
+| `payment.refunds[].amount` | decimal string | Сумма возврата |
+| `payment.refunds[].status`, `is_confirmed` | string, boolean | Статус и наличие самостоятельного подтверждения |
 | `amounts.currency` | string | `RUB` |
 | `amounts.subtotal` | decimal string | Стоимость товаров из заказа |
 | `amounts.delivery_total` | decimal string | Общая стоимость доставки, **может включать подъём** |
@@ -276,6 +294,58 @@ GET /api/v1/integration/1c/orders?payment_method=cash&status=assembling
 | `amounts.total` | decimal string | Сохранённая итоговая сумма заказа |
 
 **Важно:** `handling_in_delivery` уже учитывается внутри `delivery_total`. Не складывать все денежные поля механически. Основной результат расчёта — `total`. Цена сохраняется в строке заказа; не пересчитывать её по сегодняшнему каталогу.
+
+#### 5.2.1. Фискальные документы
+
+| Поле | Тип | Значение |
+| --- | --- | --- |
+| `fiscal_receipts` | array | Сохранённые локальные намерения и отдельные подтверждённые банковские чеки |
+| `id`, `record_type` | integer, string | Стабильный ключ — пара (`record_type`, `id`): market_intent или bank_document |
+| `payment_id`, `provider` | integer, string | Связанный платёж, поставщик ferma/sberbank |
+| `provider_receipt_id`, `operation_id` | string/null | ID чека поставщика и идентификатор операции |
+| `operation_type`, `receipt_type`, `kind` | string/null | Коды операции и чека банка; kind — локальный этап prepayment/settlement/refund, у банка null без доказанной связи |
+| `state` | string | Только issued означает сформированный документ. external — намерение в зоне ответственности банка; queued/checking/review/superseded не подтверждают чек |
+| `amount_minor` | integer/null | Сумма в копейках у RUB; у непроверенного намерения — план, а не факт |
+| `issued_at` | ISO 8601 UTC/null | Подтверждённое время Ferma; Сбер возвращает местное время без смещения |
+| `issued_at_local` | string/null | Локальная дата/время кассы Сбера YYYY-MM-DDTHH:mm:ss, без домысла о часовом поясе |
+| `receipt_number_in_shift`, `shift_number` | string/null | Номер чека и смены |
+| `cash_register_number`, `fiscal_storage_number`, `fiscal_document_number`, `fiscal_sign` | string/null | РН ККТ, ФН, ФД, ФПД; сохраняются ведущие нули |
+| `ofd_inn`, `receipt_url` | string/null | ИНН ОФД, проверенная ссылка, если есть |
+
+Пример только добавленных финансовых полей заказа (синтетические данные):
+
+```json
+{
+  "exported_to_1c": true,
+  "payment_exported_to_1c": true,
+  "payment": {
+    "method_code": "card_sberbank",
+    "method_name": "Оплата картой",
+    "is_paid": false,
+    "transactions": [{
+      "id": 44, "method_code": "card_sberbank", "gateway": "sberbank_acquiring",
+      "remote_id": "a67b0ced-c9a4-4cfb-bce3-b9595afaafc1", "status": "partially_paid", "currency": "RUB",
+      "amount": "3500.00", "amount_paid": "1200.00", "paid_at": "2026-12-01T11:59:00.000000Z",
+      "bank_paid_at": "2026-12-01T11:59:00.000000Z", "confirmed_at": "2026-12-01T12:00:00.000000Z",
+      "paid_at_source": "bank_deposited_date"
+    }],
+    "refunds": []
+  },
+  "fiscal_receipts": [{
+    "id": 2, "record_type": "bank_document", "payment_id": 44, "provider": "sberbank",
+    "provider_receipt_id": "822c6862-634c-11ee-8c99-0242ac120002", "operation_id": null,
+    "operation_type": "AUTHORIZATION", "receipt_type": "sell", "kind": null, "state": "issued",
+    "amount_minor": 120000, "issued_at": null, "issued_at_local": "2026-12-01T15:08:00",
+    "receipt_number_in_shift": "10", "shift_number": "188", "cash_register_number": "0000000005035122",
+    "fiscal_storage_number": "9999078902013948", "fiscal_document_number": "783",
+    "fiscal_sign": "1837776948", "ofd_inn": "7709364346", "receipt_url": null
+  }]
+}
+```
+
+Чеки могут появиться после второго ACK. Для сверки ранее полученного заказа хранить его ID или номер и периодически обращаться к `GET /api/v1/integration/1c/orders?order_id=123` (или `?number=...`) — обычная лента после двух ACK намеренно не возвращает заказ. Не сбрасывать флаги ради чека. Дедупликация документов по `record_type,id`, дополнительно подтверждённым `provider,provider_receipt_id`; сумма чеков предоплаты, окончательного расчёта и возврата не равна автоматически сумме полученных денег. GET не вызывает банк/кассу, не выдаёт исходные запросы, PAN, секреты, сырой payload или банковскую форму.
+
+Ferma сохраняет реквизиты из подтверждённого существующего status: точный аутентифицированный запрос по ReceiptId/InvoiceId допустим без повторного ID в ответе, явное несовпадение отклоняется. Старые issued записи не переводятся в другие состояния; можно заполнить только ранее неизвестные поля, если все повторно полученные известные реквизиты совпадают. Для ограниченного чтения старых issued включать отдельно `FISCAL_FERMA_READBACK_ENABLED=true` после подтверждения доступа к Ferma; `php artisan fiscalization:read-ferma-status <receipt_id>` задаёт точный чек. Чтение не использует submit/retry. Для Сбера включать `FISCAL_SBER_READBACK_ENABLED=true` только после подтверждения доступа мерчанта к [официальному getReceiptStatus](https://ecomtest.sberbank.ru/doc/); по умолчанию false. Использованы имеющиеся настройки HTTPS и credentials Sber acquiring, без нового ключа, с обязательной проверкой TLS. Фоновый обработчик читает зарегистрированные external намерения и недавние (обновлённые за 24 часа) подтверждённые Sber-платежи без намерения не ранее 6 минут, до 12 попыток с интервалом 30 минут на источник; по 10 заданий в минуту для каждой очереди. Независимо от режима формирования чеков сайта, чтение не формирует/не повторяет чеки, не переводит external в issued. Повторное чтение может заполнить только null у уже подтверждённого банковского документа; конфликт любого ранее известного значения отвергает дозаполнение. Для исторического платежа дополнительно читается штатный getOrderStatusExtended без сырых логов: depositedDate сохраняется только при совпадении привязки, статуса, суммы и валюты; callback, уведомления, состояние платежа и ACK не вызываются и не меняются. Старый платёж можно отдельно поставить на ограниченную серию чтений командой `php artisan fiscalization:read-sber-status <payment_id>` только при разрешённой настройке; это не подтверждение наличия чека. Для Ferma старые issued проверяются до 12 раз с интервалом 30 минут и максимум 10 заданий в минуту; команда позволяет повторить исчерпанную серию для одного чека. Неизвестные поля остаются null, реальные доступы и выдача Сбером не подтверждены синтетическими тестами.
 
 ### 5.3. Доставка, адрес и распределения
 
