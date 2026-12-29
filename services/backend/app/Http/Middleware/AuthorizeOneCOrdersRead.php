@@ -31,7 +31,8 @@ class AuthorizeOneCOrdersRead
         // Existing environment-managed token continues to work when explicitly
         // enabled; new admin-issued credentials are independent of that switch.
         $expected = (string) config('onec_orders_read.token', '');
-        $legacy = (bool) config('onec_orders_read.enabled', false)
+        $legacy = ! in_array($ability, OneCOrdersAccessTokens::TEST_ABILITIES, true)
+            && (bool) config('onec_orders_read.enabled', false)
             && strlen($expected) >= 32
             && hash_equals(hash('sha256', $expected), hash('sha256', $supplied));
 

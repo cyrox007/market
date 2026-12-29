@@ -72,6 +72,14 @@ Route::prefix('v1')->group(function () {
         [\App\Http\Controllers\Api\OneCOrderStatusController::class, 'update'])
         ->middleware([\App\Http\Middleware\AuthorizeOneCOrderStatusWrite::class]);
 
+    // Explicit, isolated 1C fixture contract. No access to working orders.
+    Route::prefix('/integration/1c/test')->middleware([\App\Http\Middleware\EnableOneCTestOrders::class])->group(function (): void {
+        Route::get('/orders', [\App\Http\Controllers\Api\OneCTestOrdersController::class, 'index'])
+            ->middleware([\App\Http\Middleware\AuthorizeOneCOrdersRead::class.':'.\App\Services\Integration\OneCOrdersAccessTokens::TEST_READ_ABILITY]);
+        Route::post('/orders/status', [\App\Http\Controllers\Api\OneCTestOrdersController::class, 'update'])
+            ->middleware([\App\Http\Middleware\AuthorizeOneCOrdersRead::class.':'.\App\Services\Integration\OneCOrdersAccessTokens::TEST_WRITE_ABILITY]);
+    });
+
     Route::post('/address-directory/detect', [\App\Http\Controllers\Api\AddressDirectoryController::class, 'detect'])->middleware('throttle:address-geo');
     Route::get('/address-directory/status', [\App\Http\Controllers\Api\AddressDirectoryController::class, 'status'])->middleware('throttle:address-read');
     Route::get('/address-directory/hierarchy/{externalId}', [\App\Http\Controllers\Api\AddressDirectoryController::class, 'hierarchy'])->middleware('throttle:address-read');
