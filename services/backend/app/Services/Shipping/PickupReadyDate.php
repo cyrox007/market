@@ -25,10 +25,12 @@ final class PickupReadyDate
             return $this->uncertain($timezone, 'Срок поставки уточняется');
         }
 
-        // Linked stores issue stock from their physical warehouse. A known
-        // collection window must satisfy both configured schedules; a missing
-        // day/graph is unknown, not an implicitly open or closed day.
-        if (! $zone || ($store && $store->timezone !== $zone)) {
+        // A linked pickup point on the very same physical site may share the
+        // warehouse's weekly schedule when the store has no independent hours.
+        // Partial schedules and legacy text are not inferred or overwritten.
+        $inherits = $store && $this->inheritsWeeklySchedule($warehouse, $store);
+        $inheritsZone = $inherits && $store->timezone === null && empty($storeExceptions);
+        if (! $zone || ($store && $store->timezone !== $zone && ! $inheritsZone)) {
             return $this->uncertain($timezone);
         }
 
@@ -43,7 +45,7 @@ final class PickupReadyDate
 
         $now = CarbonImmutable::now($zone);
         $warehouseDays = collect($warehouseHours)->keyBy('day');
-        $storeDays = $store ? collect($storeHours)->keyBy('day') : null;
+        $storeDays = $store ? ($inherits ? $warehouseDays : collect($storeHours)->keyBy('day')) : null;
         $warehouseDates = collect($warehouseExceptions)->keyBy('date');
         $storeDates = $store ? collect($storeExceptions)->keyBy('date') : null;
         // Bounded 31-day horizon covers prolonged holiday closures. Beyond
@@ -51,7 +53,10 @@ final class PickupReadyDate
         for ($offset = 0; $offset <= 31; $offset++) {
             $date = $now->addDays($offset);
             $warehouseDay = $warehouseDates->get($date->toDateString()) ?? $warehouseDays->get($date->dayOfWeekIso);
-            $storeDay = $storeDates?->get($date->toDateString()) ?? $storeDays?->get($date->dayOfWeekIso);
+            // Inheritance follows the effective warehouse day, including an
+            // exceptional opening, unless the store explicitly overrides it.
+            $storeDay = $storeDates?->get($date->toDateString())
+                ?? ($inherits ? $warehouseDay : $storeDays?->get($date->dayOfWeekIso));
             if (! $warehouseDay || ($store && ! $storeDay)) {
                 return $this->uncertain($timezone);
             }
@@ -83,6 +88,17 @@ final class PickupReadyDate
         }
 
         return $this->uncertain($timezone);
+    }
+
+    private function inheritsWeeklySchedule(Warehouse $warehouse, Store $store): bool
+    {
+        return ($store->opening_hours === null || $store->opening_hours === [])
+            && blank($store->hours)
+            && $warehouse->is_active && $warehouse->source_type === 'physical' && $warehouse->stock_mode === 'quantity'
+            && $warehouse->id !== null && $store->is_active && $store->pickup_enabled
+            && (int) $store->warehouse_id === (int) $warehouse->id
+            && $warehouse->physical_site_id !== null && $store->physical_site_id !== null
+            && (int) $store->physical_site_id === (int) $warehouse->physical_site_id;
     }
 
     /** Effective windows on one local day, respecting both known points. */
