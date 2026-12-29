@@ -74,12 +74,22 @@ class OneCOrdersReadTest extends TestCase
             'order_id' => $order->id, 'payment_id' => $payment->id, 'operation' => 'test-1c-actual', 'provider' => 'ferma',
             'kind' => 'prepayment', 'state' => 'checking', 'amount_minor' => 120000, 'payload' => ['secret' => 'never-export-raw-receipt'],
         ]);
+        \App\Models\Payment\PaymentRefund::withoutEvents(function () use ($payment): void {
+            \App\Models\Payment\PaymentRefund::create(['payment_id' => $payment->id, 'refund_id' => 'verified-refund', 'amount' => 250,
+                'gateway' => 'sberbank_acquiring', 'status' => 'completed', 'meta' => ['verified_at' => '2026-12-02', 'secret' => 'never-export-raw-refund']]);
+            \App\Models\Payment\PaymentRefund::create(['payment_id' => $payment->id, 'refund_id' => 'pending-refund', 'amount' => 100,
+                'gateway' => 'sberbank_acquiring', 'status' => 'pending', 'meta' => []]);
+        });
         $result = $this->requestList(['order_id' => $order->id])->assertOk()
             ->assertJsonPath('data.0.payment.is_paid', false)
             ->assertJsonPath('data.0.payment.transactions.0.amount_paid', '1200.00')
             ->assertJsonPath('data.0.payment.transactions.0.paid_at', '2026-12-01T12:00:00.000000Z')
             ->assertJsonPath('data.0.payment.transactions.0.paid_at_source', 'local_confirmation')
             ->assertJsonPath('data.0.payment.transactions.0.bank_paid_at', null)
+            ->assertJsonPath('data.0.payment.refunds.0.amount', '250.00')
+            ->assertJsonPath('data.0.payment.refunds.0.is_confirmed', true)
+            ->assertJsonPath('data.0.payment.refunds.1.amount', '100.00')
+            ->assertJsonPath('data.0.payment.refunds.1.is_confirmed', false)
             ->assertJsonPath('data.0.fiscal_receipts.0.state', 'checking')
             ->assertJsonPath('data.0.fiscal_receipts.0.shift_number', null);
         $this->assertStringNotContainsString('never-export-raw', $result->getContent());

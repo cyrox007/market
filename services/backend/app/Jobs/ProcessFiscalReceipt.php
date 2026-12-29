@@ -107,7 +107,10 @@ final class ProcessFiscalReceipt implements ShouldQueue, ShouldBeUnique
             $url = is_string($host) && str_ends_with(strtolower($host), '.ofd.ru')
                 && parse_url($url, PHP_URL_SCHEME) === 'https' && filter_var($url, FILTER_VALIDATE_URL) ? $url : null;
 
-            return $result + FiscalIdentifiers::fromFerma($status) + [
+            $bound = ($status['InvoiceId'] ?? null) === $receipt->operation
+                || ($receipt->provider_id !== null && ($status['ReceiptId'] ?? null) === $receipt->provider_id);
+
+            return $result + ($bound ? FiscalIdentifiers::fromFerma($status) : []) + [
                 'state' => 'issued',
                 'receipt_url' => $url,
                 'issued_at' => ! empty($status['ReceiptDateUtc'])

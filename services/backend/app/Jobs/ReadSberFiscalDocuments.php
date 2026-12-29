@@ -96,11 +96,24 @@ final class ReadSberFiscalDocuments implements ShouldQueue, ShouldBeUnique
                 if ($this->boundPayment($payment, $orderId) !== [$orderId, $paymentId, $remoteId]) {
                     return;
                 }
+                $documents = [];
+                $ambiguous = [];
                 foreach ($body['receipts'] as $entry) {
                     if (! is_array($entry) || ! ($attributes = self::document($entry))) {
                         continue;
                     }
-                    $identity = ['provider_receipt_id' => $attributes['provider_receipt_id']];
+                    $id = $attributes['provider_receipt_id'];
+                    if (isset($documents[$id]) && $documents[$id] !== $attributes) {
+                        $ambiguous[$id] = true;
+                    }
+                    $documents[$id] = $attributes;
+                }
+                foreach ($documents as $id => $attributes) {
+                    if (isset($ambiguous[$id])) {
+                        Log::warning('Sber fiscal readback ambiguous document');
+                        continue;
+                    }
+                    $identity = ['provider_receipt_id' => $id];
                     unset($attributes['provider_receipt_id']);
                     $document = SberFiscalDocument::query()->firstOrCreate($identity, $attributes + [
                         'order_id' => $orderId, 'payment_id' => $paymentId, 'bank_order_id' => $remoteId,
@@ -125,6 +138,7 @@ final class ReadSberFiscalDocuments implements ShouldQueue, ShouldBeUnique
         if (! $payment || $payment->payable_type !== 'order'
             || (int) $payment->payable_id !== $orderId
             || ! \App\Models\Order\Order::query()->whereKey($orderId)->exists()
+            || $payment->fiscal_provider === 'ferma'
             || $payment->currency !== 'RUB' || $payment->method?->gateway !== 'sberbank_acquiring'
             || (float) $payment->amount_paid <= 0
             || ! in_array($payment->getRawOriginal('status'), ['paid', 'partially_paid', 'refunded', 'partially_refunded'], true)

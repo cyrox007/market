@@ -253,6 +253,9 @@ GET /api/v1/integration/1c/orders?payment_method=cash&status=assembling
 | `number` | string | Человекочитаемый номер заказа |
 | `exported_to_1c` | boolean | Первый ACK: заказ принят 1С, не подтверждение оплаты |
 | `payment_exported_to_1c` | boolean/null | Второй ACK: оплата принята 1С; false ожидает, null исторически неизвестно |
+| `payment.transactions` | array | Платежи: фактические суммы и даты с источником, см. 5.2 |
+| `payment.refunds` | array | Возвраты и факт подтверждения, см. 5.2 |
+| `fiscal_receipts` | array | Фискальные намерения и подтверждённые кассовые документы, см. 5.2.1 |
 | `status` | string | Машинный код статуса (таблица ниже) |
 | `status_label` | string | Русская подпись к статусу |
 | `created_at` | ISO 8601 UTC/null | Время создания |

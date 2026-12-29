@@ -40,10 +40,12 @@ class SberFiscalReadbackTest extends TestCase
             'receiptType' => 'sell_refund', 'payload' => array_replace($entry['payload'], ['total' => 2500, 'fiscalDocumentNumber' => 26])]);
         $pending = array_replace($entry, ['receiptId' => '822c6862-634c-11ee-8c99-0242ac120004', 'receiptStatus' => 2]);
         $changed = array_replace($entry, ['payload' => array_replace($entry['payload'], ['shiftNumber' => 99])]);
+        $ambiguous = array_replace($entry, ['receiptId' => '822c6862-634c-11ee-8c99-0242ac120005']);
+        $conflict = array_replace($ambiguous, ['payload' => array_replace($entry['payload'], ['shiftNumber' => 99])]);
         Http::preventStrayRequests()->fake([
             'ecomtest.sberbank.ru/ecomm/gw/partner/api/ofd/v1/getReceiptStatus' => Http::sequence()
                 ->push(['orderId' => 'other-order', 'receipts' => [$entry]])
-                ->push(['orderId' => $remote, 'receipts' => [$entry, $refund, $pending]])
+                ->push(['orderId' => $remote, 'receipts' => [$entry, $refund, $pending, $ambiguous, $conflict]])
                 ->push(['orderId' => $remote, 'receipts' => [$changed, $refund]]),
         ]);
         $job = new ReadSberFiscalDocuments($intent->id);

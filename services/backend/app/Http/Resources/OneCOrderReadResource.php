@@ -194,7 +194,8 @@ class OneCOrderReadResource extends JsonResource
 
     private function fiscalReceipts($order): array
     {
-        $local = ($order->relationLoaded('fiscalReceipts') ? $order->fiscalReceipts : collect())->sortBy('id')->map(fn ($receipt): array => [
+        $paymentIds = ($order->relationLoaded('payments') ? $order->payments : collect())->pluck('id');
+        $local = ($order->relationLoaded('fiscalReceipts') ? $order->fiscalReceipts : collect())->whereIn('payment_id', $paymentIds)->sortBy('id')->map(fn ($receipt): array => [
             'id' => (int) $receipt->id,
             'record_type' => 'market_intent',
             'payment_id' => (int) $receipt->payment_id,
@@ -213,7 +214,7 @@ class OneCOrderReadResource extends JsonResource
             'receipt_url' => $receipt->state === 'issued' ? $receipt->receipt_url : null,
         ])->values()->all();
 
-        $bank = ($order->relationLoaded('sberFiscalDocuments') ? $order->sberFiscalDocuments : collect())->sortBy('id')->map(fn ($receipt): array => [
+        $bank = ($order->relationLoaded('sberFiscalDocuments') ? $order->sberFiscalDocuments : collect())->whereIn('payment_id', $paymentIds)->sortBy('id')->map(fn ($receipt): array => [
             'id' => (int) $receipt->id,
             'record_type' => 'bank_document',
             'payment_id' => (int) $receipt->payment_id,
