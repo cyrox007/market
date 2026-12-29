@@ -61,6 +61,13 @@ class OneCOrdersReadController extends Controller
 
         // Допуск одинаков для чтения и подтверждения выгрузки.
         $query = Order::query()->eligibleForOneCExport();
+        // Ordinary polling (including pagination and business filters) is the
+        // unfinished two-stage feed. Explicit ACK filters or an exact order
+        // lookup remain available for reconciliation, under the same eligibility.
+        if (!isset($filters['exported_to_1c']) && !isset($filters['payment_exported_to_1c'])
+            && !isset($filters['order_id']) && !isset($filters['number'])) {
+            $query->where('payment_exported_to_1c', false);
+        }
         if (isset($filters['exported_to_1c'])) {
             $query->where('exported_to_1c', $request->boolean('exported_to_1c'));
         }

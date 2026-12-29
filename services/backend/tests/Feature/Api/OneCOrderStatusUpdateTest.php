@@ -192,6 +192,7 @@ class OneCOrderStatusUpdateTest extends TestCase
             ->getJson('/api/v1/integration/1c/orders?'.$query);
         $read('payment_exported_to_1c=false')->assertOk()->assertJsonCount(2, 'data')
             ->assertJsonPath('data.0.exported_to_1c', false)->assertJsonPath('data.0.payment_exported_to_1c', false);
+        $read('')->assertOk()->assertJsonCount(2, 'data');
         $read('payment_exported_to_1c=invalid')->assertUnprocessable()->assertJsonValidationErrors('payment_exported_to_1c');
         $this->send([$first->number], ['acknowledgement' => 'payment'])->assertConflict();
         $this->assertFalse($first->fresh()->exported_to_1c);
@@ -201,6 +202,7 @@ class OneCOrderStatusUpdateTest extends TestCase
             ->assertJsonPath('data.orders.0.payment_exported_to_1c', false);
         $read('payment_exported_to_1c=false')->assertOk()->assertJsonCount(2, 'data')
             ->assertJsonPath('data.0.exported_to_1c', true)->assertJsonPath('data.0.payment.is_paid', false);
+        $read('')->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('data.0.number', $first->number);
         $read('exported_to_1c=false')->assertOk()->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.number', $second->number);
         $this->send([$first->number, $second->number], ['acknowledgement' => 'payment'])->assertConflict();
@@ -221,6 +223,7 @@ class OneCOrderStatusUpdateTest extends TestCase
         $this->send([$second->number], ['acknowledgement' => 'order'])->assertOk();
         $this->send([$second->number], ['acknowledgement' => 'payment'])->assertOk();
         $read('payment_exported_to_1c=false')->assertOk()->assertJsonCount(0, 'data');
+        $read('')->assertOk()->assertJsonCount(0, 'data');
         $read('payment_exported_to_1c=true&order_id='.$second->id)->assertOk()->assertJsonPath('data.0.payment.is_paid', true);
         $this->assertSame($paidBefore, (array) DB::table('payments')->where('id', $paid->id)->first());
         $after = (array) DB::table('orders')->where('id', $first->id)->first();

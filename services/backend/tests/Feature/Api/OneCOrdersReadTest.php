@@ -199,6 +199,37 @@ class OneCOrdersReadTest extends TestCase
         $this->requestList(['exported_to_1c' => ['true']])->assertUnprocessable()->assertJsonValidationErrors('exported_to_1c');
     }
 
+    public function test_default_polling_excludes_completed_and_historical_but_explicit_reconciliation_remains(): void
+    {
+        $new = $this->createReleased();
+        $accepted = $this->createReleased();
+        $completed = $this->createReleased();
+        $historical = $this->createReleased();
+        $hidden = $this->createReleased(['status' => 'manager_processing']);
+        DB::table('orders')->where('id', $accepted->id)->update(['exported_to_1c' => true]);
+        DB::table('orders')->whereIn('id', [$completed->id, $hidden->id])->update(['exported_to_1c' => true, 'payment_exported_to_1c' => true]);
+        DB::table('orders')->where('id', $historical->id)->update(['exported_to_1c' => true, 'payment_exported_to_1c' => null]);
+        $this->requestList()->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.id', $new->id)->assertJsonPath('data.1.id', $accepted->id)
+            ->assertJsonPath('data.1.exported_to_1c', true)->assertJsonPath('data.1.payment_exported_to_1c', false);
+        $this->requestList(['status' => 'assembling'])->assertOk()->assertJsonCount(2, 'data');
+        $page = $this->requestList(['limit' => 1])->assertOk()
+            ->assertJsonPath('data.0.id', $new->id)->assertJsonPath('meta.has_more', true)
+            ->assertJsonPath('meta.snapshot_max_id', $accepted->id);
+        $this->requestList(['limit' => 1, 'after_id' => $page->json('meta.next_after_id'), 'snapshot_max_id' => $page->json('meta.snapshot_max_id')])
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $accepted->id)->assertJsonPath('meta.has_more', false);
+        $this->requestList(['exported_to_1c' => 'false'])->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $new->id);
+        $this->requestList(['exported_to_1c' => 'true'])->assertOk()->assertJsonCount(3, 'data');
+        $this->requestList(['payment_exported_to_1c' => 'false'])->assertOk()->assertJsonCount(2, 'data');
+        $this->requestList(['payment_exported_to_1c' => 'true'])->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $completed->id);
+        $this->requestList(['payment_exported_to_1c' => 'unknown'])->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $historical->id);
+        $this->requestList(['order_id' => $completed->id])->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.payment_exported_to_1c', true);
+        $this->requestList(['number' => $historical->number])->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.payment_exported_to_1c', null);
+        $this->requestList(['order_id' => $completed->id, 'payment_exported_to_1c' => 'false'])->assertOk()->assertJsonCount(0, 'data');
+        $this->requestList(['order_id' => $hidden->id])->assertOk()->assertJsonCount(0, 'data');
+        $this->requestList(['number' => $hidden->number, 'payment_exported_to_1c' => 'true'])->assertOk()->assertJsonCount(0, 'data');
+    }
+
     public function test_rejects_invalid_status_dates_and_page_bounds(): void
     {
         $this->requestList(['status' => 'invalid'])
