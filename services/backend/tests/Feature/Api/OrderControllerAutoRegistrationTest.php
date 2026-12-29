@@ -74,7 +74,24 @@ class OrderControllerAutoRegistrationTest extends TestCase
         ]);
     }
 
-    private function checkout(string $email, ?User $user = null): \Illuminate\Testing\TestResponse
+    public function test_unregistered_and_signed_in_checkout_reject_invalid_contact_names(): void
+    {
+        $this->checkout('invalid@example.test', null, 'Иван/12😀')->assertUnprocessable()->assertJsonValidationErrors('contact_name');
+        $user = User::factory()->create();
+        $this->checkout($user->email, $user, "Иван\tПетров")->assertUnprocessable()->assertJsonValidationErrors('contact_name');
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseMissing('users', ['email' => 'invalid@example.test']);
+    }
+
+    public function test_checkout_accepts_unicode_punctuation_and_single_name(): void
+    {
+        $response = $this->checkout('valid@example.test', null, 'Дюпон-Смирнова Anne-Marie O’Connor')->assertCreated();
+        $this->assertDatabaseHas('orders', ['id' => $response->json('order.id'), 'contact_name' => 'Дюпон-Смирнова Anne-Marie O’Connor']);
+        $response = $this->checkout('single@example.test', null, 'Мария')->assertCreated();
+        $this->assertDatabaseHas('orders', ['id' => $response->json('order.id'), 'contact_name' => 'Мария']);
+    }
+
+    private function checkout(string $email, ?User $user = null, string $name = 'Иванов Иван'): \Illuminate\Testing\TestResponse
     {
         $product = Product::factory()->create(['state' => 'active', 'price' => 1000, 'stock' => 10, 'backorder' => false]);
         if ($user !== null) {
@@ -86,7 +103,7 @@ class OrderControllerAutoRegistrationTest extends TestCase
         }
 
         return $this->postJson('/api/v1/orders', [
-            'contact_name' => 'Иванов Иван',
+            'contact_name' => $name,
             'contact_phone' => '+79991234567',
             'contact_email' => $email,
             'payment_method' => 'card',

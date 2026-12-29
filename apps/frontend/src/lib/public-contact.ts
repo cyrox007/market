@@ -12,6 +12,16 @@ export function canonicalPhone(value: unknown): string | null {
   return null;
 }
 
+/** Display only: preserve an explicitly configured 8, 7 or +7 prefix. */
+export function displayPublicPhone(value: string | null): string | null {
+  const canonical = canonicalPhone(value);
+  if (!canonical || !value) return value;
+  const digits = value.replace(/\D/g, '');
+  const prefix = digits.length === 11 && !value.trim().startsWith('+') ? digits[0] : '+7';
+  const local = canonical.slice(2);
+  return `${prefix} ${local.slice(0, 3)} ${local.slice(3, 6)} ${local.slice(6, 8)} ${local.slice(8)}`;
+}
+
 export const validEmail = (value: unknown): string | null => {
   const text = contactText(value);
   return text.length <= 255 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text) ? text : null;
@@ -44,7 +54,7 @@ export function resolvePublicContact(contact: ContactInfo | null) {
   const email = get('email');
   const hours = (contact?.working_hours ?? [])
     .map(row => [contactText(row?.day), contactText(row?.hours)].filter(Boolean).join(' ')).filter(Boolean);
-  return { phone, phoneHref: phone ? `tel:${canonicalPhone(phone)}` : null, email, hours: hours.length ? hours : contact?.working_hours_configured===false ? ['Пн–Пт 9:00–18:00'] : [] };
+  return { phone: displayPublicPhone(phone), phoneHref: phone ? `tel:${canonicalPhone(phone)}` : null, email, hours: hours.length ? hours : contact?.working_hours_configured===false ? ['Пн–Пт 9:00–18:00'] : [] };
 }
 
 /** Only a confirmed global configured number may initiate a call. Unlike the
@@ -71,7 +81,7 @@ export function resolvePurposeContact(contact: ContactInfo | null, purpose: Cont
     return preferred?contactRowValue(preferred,field):null;
   };
   const phone=select('phone');
-  return {phone,phoneHref:phone?`tel:${canonicalPhone(phone)}`:null,email:select('email')};
+  return {phone:displayPublicPhone(phone),phoneHref:phone?`tel:${canonicalPhone(phone)}`:null,email:select('email')};
 }
 
 export type PublicSocialKind = 'vk' | 'whatsapp';

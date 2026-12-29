@@ -272,6 +272,24 @@ async function contacts(paymentLabel = 'Наличными при получен
     expect(screen.getByRole('radio', { name: paymentLabel })).toBeChecked(),
   );
 }
+it('rejects pasted junk in every checkout name field before sending an order, then accepts legitimate names', async () => {
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  await contacts();
+  fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(() => expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/1\s500/));
+  const fields = ['Фамилия', 'Имя', 'Отчество'];
+  for (const label of fields) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value: 'Иван/12😀' } });
+    expect(screen.getByLabelText(label)).toHaveAttribute('aria-invalid', 'true');
+  }
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  expect(api.orders.create).not.toHaveBeenCalled();
+  for (const [index, value] of ['Дюпон-Смирнова', 'Anne-Marie', "O’Connor"].entries()) {
+    fireEvent.change(screen.getByLabelText(fields[index]), { target: { value } });
+  }
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  await waitFor(() => expect(api.orders.create).toHaveBeenCalledWith(expect.objectContaining({contact_name:'Дюпон-Смирнова Anne-Marie O’Connor'})));
+});
 it('joins the three contact fields into the server contact_name without extra spaces', async () => {
   render(
     <MemoryRouter>

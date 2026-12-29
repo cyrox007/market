@@ -16,7 +16,7 @@ describe('public contact shared cache',()=>{
     const cache=new Map();
     const wrapper=({children}:{children:ReactNode})=><SWRConfig value={{provider:()=>cache,fallback:{'/contact':{contact:old}},revalidateOnMount:false}}>{children}</SWRConfig>;
     const hook=renderHook(()=>usePublicContact(),{wrapper});
-    expect(resolvePublicContact(hook.result.current.contact).phone).toBe('+79000000001');
+    expect(resolvePublicContact(hook.result.current.contact).phone).toBe('+7 900 000 00 01');
     fakes.get.mockRejectedValueOnce(Object.assign(new Error('blocked'),{status:503,data:{code:'contact_settings_reconciliation_required'}}));
     await act(async()=>{ await hook.result.current.mutate().catch(()=>undefined); });
     await waitFor(()=>expect(hook.result.current.contact).toBeNull());
