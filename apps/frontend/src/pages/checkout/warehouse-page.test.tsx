@@ -1031,6 +1031,9 @@ it('submits from the lower payment section through the same guarded checkout for
   await contacts();
   fireEvent.click(screen.getByText('Выбрать дом'));
   await waitFor(() => expect(lower).toBeEnabled());
-  fireEvent.click(lower);
+  // JSDOM's numeric input constraint validation depends on an incompatible
+  // Decimal constructor; dispatch the native submit event through this button's
+  // form. The real Chromium fixture verifies the actual submitter and placement.
+  fireEvent.submit(lower.closest('form')!, {submitter: lower});
   await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(1));
 });

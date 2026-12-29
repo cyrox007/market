@@ -95,8 +95,8 @@ try {
         const lowerSubmit=page.getByRole('button',{name:'Оформить заказ в блоке оплаты',exact:true});
         const summarySubmit=page.getByRole('button',{name:'Оформить заказ',exact:true});
         await lowerSubmit.waitFor({state:'visible'});
-        assert.equal(await lowerSubmit.evaluate(button=>button.form===document.querySelector('form') && button.type==='submit'),true);
-        assert.equal(await summarySubmit.evaluate(button=>button.form===document.querySelector('form')),true);
+        assert.equal(await lowerSubmit.evaluate(button=>button.form?.contains(document.getElementById('checkout-payment')) && button.type==='submit'),true);
+        assert.equal(await summarySubmit.evaluate(button=>button.form?.contains(document.getElementById('checkout-payment'))),true);
         assert.equal(await lowerSubmit.isDisabled(),await summarySubmit.isDisabled());
         const payment=await page.getByRole('heading',{name:'Оплата',exact:true}).boundingBox();
         const lower=await lowerSubmit.boundingBox();
