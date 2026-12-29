@@ -99,11 +99,12 @@ class StoreForm
                         TextInput::make('hours')
                             ->label(__('filament/admin_sv/store_resource.hours'))
                             ->maxLength(255)
-                            ->helperText('Текст для покупателей, например: Пн-Вс: 10:00–22:00. Не используется для расчёта самовывоза — заполните структурированный график ниже.'),
+                            ->helperText('Текст для покупателей, например: Пн-Вс: 10:00–22:00. Если он задан, для расчёта самовывоза также заполните структурированный график ниже.'),
                         Toggle::make('pickup_enabled')->label('Выдавать заказы в этом магазине')->default(true)
                             ->helperText('Самовывоз доступен только при связанном действующем физическом складе с достаточным остатком.'),
                         \App\Filament\Forms\PickupOpeningHoursFields::timezone('timezone', 'Часовой пояс', 'opening_hours', 'opening_exceptions'),
-                        \App\Filament\Forms\PickupOpeningHoursFields::schedule('opening_hours', 'График по дням недели'),
+                        \App\Filament\Forms\PickupOpeningHoursFields::schedule('opening_hours', 'График по дням недели')
+                            ->helperText('Если у пункта выдачи на той же площадке нет собственного недельного графика и текстовых часов, используется график связанного физического склада. Особые дни магазина учитываются отдельно. Если задан хотя бы один день, остальные незаданные дни неизвестны. Изменения вступят в силу после сохранения.'),
                         \App\Filament\Forms\PickupOpeningHoursFields::exceptions('opening_exceptions'),
                         Section::make('Оформление карты')->collapsed()->columnSpanFull()->schema([
                         Textarea::make('yandex_map')

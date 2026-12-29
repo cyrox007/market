@@ -77,7 +77,12 @@ class WarehouseAddressResolver
         $street = $street ?: null;
         $selection = ['region' => $region, 'locality' => $locality, 'street' => $street, 'number' => $number];
         $saved = $record?->address_snapshot ?? [];
-        if (($saved['source'] ?? null) === 'manual_building' && ($saved['manualSelection'] ?? null) === $selection
+        // MySQL JSON objects do not preserve PHP associative insertion order.
+        $savedSelection = $saved['manualSelection'] ?? [];
+        $sameSelection = is_array($savedSelection) && count($savedSelection) === count($selection)
+            && collect($selection)->every(fn ($value, $key): bool =>
+                array_key_exists($key, $savedSelection) && $savedSelection[$key] === $value);
+        if (($saved['source'] ?? null) === 'manual_building' && $sameSelection
             && abs((float) $record->latitude - (float) $lat) < .00000005
             && abs((float) $record->longitude - (float) $lon) < .00000005) {
             return $record->only(['address_external_id', 'gar_guid', 'kladr_code', 'address', 'address_snapshot', 'latitude', 'longitude', 'coordinate_source', 'coordinate_precision']);

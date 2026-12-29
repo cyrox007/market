@@ -6,7 +6,7 @@ import { useWarehouseCheckout } from './hooks/useWarehouseCheckout';
 import { CheckoutContacts } from './components/CheckoutContacts';
 import CheckoutDelivery from './components/CheckoutDelivery';
 import CheckoutPayment from './components/CheckoutPayment';
-import CheckoutSummary from './components/CheckoutSummary';
+import CheckoutSummary, { CheckoutSubmitButton } from './components/CheckoutSummary';
 
 export default function WarehouseCheckout() {
   const checkout = useWarehouseCheckout();
@@ -82,6 +82,7 @@ export default function WarehouseCheckout() {
             />
           </section>
           <CheckoutPayment checkout={checkout} />
+          <CheckoutSubmitButton checkout={checkout} belowPayment />
         </div>
         <CheckoutSummary checkout={checkout} />
       </form>

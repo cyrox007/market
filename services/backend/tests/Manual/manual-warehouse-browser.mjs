@@ -123,6 +123,23 @@ export async function checkManualWarehouse(page, warehouseEdit, fixture) {
     await save.click();
     await form.waitForURL(url=>url.pathname===listPath);
     assert.deepEqual(fixture('manual-warehouse-state'), state);
+    assert.equal(fixture('manual-warehouse-mysql-json-order'), true);
+    const reordered = fixture('manual-warehouse-state');
+    assert.deepEqual(reordered, state, 'only JSON object key order changed');
+    assert.notDeepEqual(Object.keys(reordered.address_snapshot.manualSelection), Object.keys(state.address_snapshot.manualSelection));
+    await form.goto(edit);
+    await field('pickup_enabled').click();
+    await form.getByRole('button', {name: 'Пн–Пт рабочие, Сб–Вс выходные'}).click();
+    await save.click(); // Do not open the address tab or re-confirm the saved point.
+    await form.waitForURL(url=>url.pathname===listPath);
+    const afterSchedule=fixture('manual-warehouse-state');
+    assert.equal(afterSchedule.pickup_enabled, true);
+    assert.equal(afterSchedule.pickup_opening_hours.length, 7);
+    assert.deepEqual(afterSchedule.address_snapshot, reordered.address_snapshot);
+    assert.equal(afterSchedule.address,reordered.address);
+    assert.equal(afterSchedule.latitude,reordered.latitude);
+    assert.equal(afterSchedule.longitude,reordered.longitude);
+    console.log('MANUAL_WAREHOUSE_UNRELATED_SAVE_PASS');
     await form.goto(edit);
     await openAddress();
     await select('address_external_id', /д. 12/);

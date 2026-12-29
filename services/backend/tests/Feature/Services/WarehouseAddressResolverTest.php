@@ -65,9 +65,27 @@ class WarehouseAddressResolverTest extends TestCase
         $this->assertNull($resolved['gar_guid']);
         $this->assertNull($resolved['kladr_code']);
         $warehouse = Warehouse::create($resolved);
+        $snapshot = $warehouse->address_snapshot;
+        $snapshot['manualSelection'] = array_reverse($snapshot['manualSelection'], true);
+        $warehouse->update(['address_snapshot' => $snapshot]);
+        $warehouse->refresh();
         Cache::flush();
+        Http::fake(['*' => Http::response([], 503)]);
         $saved = $resolver->prepare(array_replace_recursive($data, ['manual_address' => ['confirmed' => false]]), $warehouse, allowManualBuilding: true);
         $this->assertSame($warehouse->address_snapshot, $saved['address_snapshot']);
+        foreach ([
+            ['manual_address' => ['number' => '12Б']],
+            ['manual_address' => ['latitude' => 51.1234568]],
+            ['directory_street' => 'other'],
+        ] as $changed) {
+            try {
+                $resolver->prepare(array_replace_recursive($data, $changed, ['manual_address' => ['confirmed' => false]]), $warehouse, allowManualBuilding: true);
+                $this->fail('A changed address must require confirmation.');
+            } catch (ValidationException $error) {
+                $this->assertStringContainsString('Подтвердите', $error->getMessage());
+            }
+        }
+        Http::fake(['*/hierarchy/c' => Http::response(['target' => $city, 'path' => [$region, $city], 'label' => 'Synthetic region, city'])]);
         $locality = $resolver->prepare(array_replace_recursive($data, ['directory_street' => null, 'manual_address' => ['no_street' => true]]), allowManualBuilding: true);
         $fulfillment = app(\App\Services\Address\FulfillmentAddress::class);
         $this->assertSame(['addressGarGuid' => null, 'addressBuildingKladrCode' => null, 'addressKladrCode' => $city['kladrCode'],

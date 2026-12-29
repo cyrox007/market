@@ -26,6 +26,26 @@ export type CheckoutSummaryState = Pick<
   | 'canSubmit'
 > & Partial<Pick<CheckoutState, 'needsReview' | 'pickupReview' | 'canConfirmPrice' | 'confirmNewPrice'>>;
 
+export function CheckoutSubmitButton({ checkout: c, belowPayment = false }: {
+  checkout: Pick<CheckoutState, 'busy' | 'canSubmit'>;
+  belowPayment?: boolean;
+}) {
+  return (
+    <Button
+      type="submit"
+      shape="rounded"
+      size="lg"
+      fullWidth
+      className="shadow-card max-vsm:!h-11 max-vsm:!text-14"
+      aria-label={belowPayment ? 'Оформить заказ в блоке оплаты' : undefined}
+      isLoading={c.busy}
+      disabled={!c.canSubmit}
+    >
+      Оформить заказ
+    </Button>
+  );
+}
+
 export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSummaryState }) {
   const hasAddress = Boolean(c.addressId || c.building);
   const deliveryUnavailable = c.mode === 'delivery' && hasAddress && c.quote?.available === false;
@@ -194,17 +214,7 @@ export default function CheckoutSummary({ checkout: c }: { checkout: CheckoutSum
             {c.pickupReview ? 'Подтвердить новые условия самовывоза' : 'Подтвердить новую стоимость'}
           </Button>
         )}
-        <Button
-          type="submit"
-          shape="rounded"
-          size="lg"
-          fullWidth
-          className="shadow-card max-vsm:!h-11 max-vsm:!text-14"
-          isLoading={c.busy}
-          disabled={!c.canSubmit}
-        >
-          Оформить заказ
-        </Button>
+        <CheckoutSubmitButton checkout={c} />
       </div>
     </aside>
   );

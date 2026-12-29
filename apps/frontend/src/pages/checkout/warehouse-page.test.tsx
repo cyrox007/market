@@ -272,6 +272,24 @@ async function contacts(paymentLabel = 'Наличными при получен
     expect(screen.getByRole('radio', { name: paymentLabel })).toBeChecked(),
   );
 }
+it('rejects pasted junk in every checkout name field before sending an order, then accepts legitimate names', async () => {
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  await contacts();
+  fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(() => expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/1\s500/));
+  const fields = ['Фамилия', 'Имя', 'Отчество'];
+  for (const label of fields) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value: 'Иван/12😀' } });
+    expect(screen.getByLabelText(label)).toHaveAttribute('aria-invalid', 'true');
+  }
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  expect(api.orders.create).not.toHaveBeenCalled();
+  for (const [index, value] of ['Дюпон-Смирнова', 'Anne-Marie', "O’Connor"].entries()) {
+    fireEvent.change(screen.getByLabelText(fields[index]), { target: { value } });
+  }
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  await waitFor(() => expect(api.orders.create).toHaveBeenCalledWith(expect.objectContaining({contact_name:'Дюпон-Смирнова Anne-Marie O’Connor'})));
+});
 it('joins the three contact fields into the server contact_name without extra spaces', async () => {
   render(
     <MemoryRouter>
@@ -1017,4 +1035,23 @@ it('allows explicit removal of unavailable weighted lift and shows the reason af
   expect(await screen.findByText(/Стоимость можно уточнить у менеджера/)).toBeInTheDocument();
   await waitFor(() => expect(api.shipping.quote).toHaveBeenLastCalledWith(expect.objectContaining({delivery_handling_type_id: null})));
   expect(api.orders.create).not.toHaveBeenCalled();
+});
+
+
+it('submits from the lower payment section through the same guarded checkout form', async () => {
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  const lower = screen.getByRole('button', {name: 'Оформить заказ в блоке оплаты'});
+  const summary = screen.getByRole('button', {name: 'Оформить заказ'});
+  expect(lower.closest('form')).toBe(summary.closest('form'));
+  expect(lower).toBeDisabled();
+  fireEvent.click(lower);
+  expect(api.orders.create).not.toHaveBeenCalled();
+  await contacts();
+  fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(() => expect(lower).toBeEnabled());
+  // JSDOM's numeric input constraint validation depends on an incompatible
+  // Decimal constructor; dispatch the native submit event through this button's
+  // form. The real Chromium fixture verifies the actual submitter and placement.
+  fireEvent.submit(lower.closest('form')!, {submitter: lower});
+  await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(1));
 });
