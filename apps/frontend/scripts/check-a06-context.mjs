@@ -26,7 +26,8 @@ const imageEvents = [];
 const port = Number(process.env.A06_API_PORT || 19255);
 const resource = (role, ix, size) => 'http://127.0.0.1:' + port + '/img/' + role + '-' + ix + '-' + size + '.jpg';
 const products = Array.from({length:60},(_,i)=>({id:100+i,on_sale:i%2===1, name:i%2?'Удлинённое название товара — обеденный стул для гостиной из массива дуба №'+i:'Тестовый товар '+i,slug:'fixture-chair-'+i,sku:'TEST-'+i, price:i%2?1234567+i:8500+i,old_price:i%2?1987654:null, stock:8,in_stock:true,stock_known:true,rating:4.5,reviews_count:0,images:[resource('product',i,'desktop')],image:resource('product',i,'desktop'),variants:[],colors:[],specifications:[]}));
-const productContract=process.env.PRODUCT_CONTRACT==='1';
+const galleryContract=process.env.PRODUCT_GALLERY_CONTRACT==='1';
+const productContract=galleryContract||process.env.PRODUCT_CONTRACT==='1';
 const customer={id:73,name:'Тестовый покупатель',email:'synthetic@example.test'};
 const customerB={id:74,name:'Второй покупатель',email:'buyer-b@example.test'};
 const currentBuyer=()=>buyer===2 ? customerB : buyer ? customer : null;
@@ -99,7 +100,7 @@ const api = createServer((req,res)=>{
       const err=broken[path];
       res.writeHead(err||200,{'Content-Type':fixtureMime,'Cache-Control':'public, max-age=3600'}).end(err?'':fixtureImage);
     };
-    return delayImage?setTimeout(send,delayImage):send();
+    return galleryContract&&path.includes('/gallery-4-')?setTimeout(send,1600):delayImage?setTimeout(send,delayImage):send();
   }
   const hit={path, query:parsed.search, via: req.headers.origin ? 'browser' : 'SSR', at:Date.now(), method:req.method}; apiRequests.push(hit);
   hit.offer=req.headers['x-private-price-context']??null;
@@ -152,7 +153,7 @@ const api = createServer((req,res)=>{
       body={product:{...products[1],id:100+n,slug:'fixture-'+kind,sku:'TEST-'+n,
         name:kind==='regular'?'Обычный товар с длинным названием — стул из массива дуба':kind==='bundle'?'Продаваемый комплект — стол и стулья':'Вариативный товар — стол из массива',
         price,stock:local?3:8,stock_scope:local?'destination':'global',old_price:1987654,reviews_count:1,
-        ...(kind==='regular'?{images:[resource('broken-img',0,'desktop'),products[1].image]}:{}),
+        ...(kind==='regular'?{images:galleryContract?Array.from({length:8},(_,i)=>resource(i===6?'broken-img':'gallery',i,'desktop')):[resource('broken-img',0,'desktop'),products[1].image]}:{}),
         ...(kind==='variable'?{is_variable:true,variants:variants.map(v=>({...v,price:v.price+(local?1000:0),stock:local?3:8})),variation_attributes:[{attribute_slug:'variant',attribute_name:'Цвет',type:'string',values:[{slug:'pine',name:'Сосна'},{slug:'oak',name:'Дуб'}]}]}:{}),
         ...(kind==='bundle'?{is_sellable_bundle:true,is_bundle_configured:true,sellable_bundle_components:[{id:3001,product_id:100,sku:'CHAIR',name:'Состав: тестовый стул',quantity:2,unit_price:2000,total:4000}]}:{}),
       }};
@@ -226,7 +227,8 @@ try {
     cartCount=0;
     items=[];
     listFailure=0;
-    const c=await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce'});
+    const galleryWidth=galleryContract?Number(id):1440;
+    const c=await browser.newContext({viewport:{width:galleryWidth,height:900},reducedMotion:'reduce',...(galleryContract&&galleryWidth<768?{hasTouch:true,isMobile:true}: {})});
     await c.route(/^https?:\/\/(?!127\.0\.0\.1(?::|\/))/,r=>r.abort());
     await c.route(/^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/api\/v1(?:\/|$)/,async r=>{
       const u=new URL(r.request().url());
@@ -258,7 +260,74 @@ try {
       await p.getByRole('button',{name:'Кабинет',exact:true}).filter({visible:true}).first().waitFor();
     };
     try{
-      if(id==='r06-offer'){
+      if(galleryContract){
+        const response=await p.goto(origin+'/product/fixture-regular',{waitUntil:'domcontentloaded'});
+        assert.equal(response.status(),200);
+        await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+        const next=p.getByRole('button',{name:'Следующее фото',exact:true}).filter({visible:true});
+        const prev=p.getByRole('button',{name:'Предыдущее фото',exact:true}).filter({visible:true});
+        await next.waitFor();
+        const active=async n=>{
+          if(galleryWidth>=768) await p.getByRole('button',{name:'Фото '+n+' из 8',exact:true}).filter({visible:true}).waitFor();
+          await p.waitForFunction(({n,desktop})=>desktop
+            ? document.querySelector('[aria-label="Фото '+n+' из 8"]')?.getAttribute('aria-current')==='true'
+            : document.querySelector('[data-testid="gallery-dots"]')?.children[n-1]?.getAttribute('data-active')==='true'
+          ,{n,desktop:galleryWidth>=768});
+        };
+        await active(1);
+        if(galleryWidth>=768){
+          const strip=p.getByTestId('gallery-thumbnails');
+          await strip.scrollIntoViewIfNeeded();
+          const before=await p.evaluate(()=>scrollY);
+          await strip.hover();
+          await p.mouse.wheel(0,100);
+          await p.getByRole('button',{name:'Фото 5 из 8',exact:true}).waitFor();
+          assert.equal(await p.evaluate(()=>scrollY),before);
+          await p.mouse.wheel(0,-100);
+          await p.getByRole('button',{name:'Фото 1 из 8',exact:true}).waitFor();
+        }
+        await next.click();await active(2);
+        await next.press('ArrowRight');await active(3);
+        await prev.click();await active(2);
+        // Go directly to a distant end and immediately return; a broken/late
+        // image must never change the selection after the user moves on.
+        await prev.click();await active(1);
+        await prev.click();await active(8);
+        await prev.click();await active(7);
+        if(galleryWidth>=768) await p.getByText('Фото не загрузилось',{exact:true}).waitFor();
+        await next.click();await active(8);
+        await next.click();await active(1);
+        if(galleryWidth>=768){
+          const fifth=p.getByRole('button',{name:'Фото 5 из 8',exact:true});
+          // Scroll the thumbnail window without selecting the main image.
+          await p.getByTestId('gallery-thumbnails').hover();
+          await p.mouse.wheel(0,100);
+          await fifth.click();await active(5);
+          await next.click();await active(6);
+          await p.waitForFunction(()=>document.querySelector('[aria-label="Открыть фото 6 на весь экран"] img')?.complete);
+          await p.waitForTimeout(1700);
+          await active(6);
+          const image=p.getByRole('button',{name:'Открыть фото 6 на весь экран'}).filter({visible:true}).locator('img');
+          assert.match(await image.getAttribute('src'),/gallery-5-desktop/);
+          assert.equal(await image.evaluate(img=>img.naturalWidth>0),true);
+        }
+        if(galleryWidth<768&&engine==='chromium'){
+          const strip=p.getByTestId('gallery-strip');
+          const box=await strip.boundingBox();
+          const cdp=await c.newCDPSession(p);
+          const x=box.x+box.width*.75,y=box.y+box.height*.5;
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+          for(let i=1;i<=8;i++) {
+            await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-box.width*.65*i/8,y}]});
+            await p.waitForTimeout(20);
+          }
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+          await active(2);
+          await cdp.detach();
+        }
+        assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+        changes.push({width:galleryWidth,arrows:true,keyboard:true,wrap:true,images:imageEvents.filter(e=>e.path.includes('/gallery-')||e.path.includes('/broken-img-')).map(e=>e.path)});
+      }else if(id==='r06-offer'){
         buyer=1;
         await c.addCookies([{name:'laravel-session',value:'fixture-a06-auth',url:origin}]);
         const catalog=await p.goto(origin+'/catalog/chairs?offer=42',{waitUntil:'domcontentloaded'});
