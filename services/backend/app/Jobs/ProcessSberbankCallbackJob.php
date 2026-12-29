@@ -219,6 +219,16 @@ class ProcessSberbankCallbackJob implements ShouldQueue
             return $bankOrderStatus === 0;
         }
         $failed = in_array($bankOrderStatus, [3, 6], true);
+        // Sber's depositedDate is Unix milliseconds. Capture it only from
+        // the already verified successful bank status, never from callback.
+        $bankPaidAt = null;
+        $deposited = filter_var($bank['depositedDate'] ?? null, FILTER_VALIDATE_INT);
+        if ($paid && is_int($deposited) && $deposited > 0
+            && $deposited <= now()->addMinutes(5)->getTimestamp() * 1000
+            && $payment->created_at && $deposited >= $payment->created_at->copy()->subMinutes(5)->getTimestamp() * 1000
+            && (! isset($bank['orderId']) || $bank['orderId'] === $boundRemoteId)) {
+            $bankPaidAt = \Illuminate\Support\Carbon::createFromTimestampMsUTC($deposited)->format('Y-m-d H:i:s');
+        }
         $trustedPayload = [
             'operation' => $paid ? 'deposited' : ($failed ? 'declined' : 'pending'),
             'status' => $paid ? 1 : ($failed ? 0 : 'PENDING'),
@@ -231,7 +241,7 @@ class ProcessSberbankCallbackJob implements ShouldQueue
         $request = Request::create('/', 'POST', [], [], [], [], json_encode($trustedPayload));
         $request->headers->set('Content-Type', 'application/json');
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($gateway, $payment, $order, $request, $gatewayLog, $requestIp, $payloadClean): void {
+        \Illuminate\Support\Facades\DB::transaction(function () use ($gateway, $payment, $order, $request, $gatewayLog, $requestIp, $payloadClean, $bankPaidAt): void {
         $order = Order::lockForUpdate()->findOrFail($order->id);
         $payment = $payment->newQuery()->lockForUpdate()->findOrFail($payment->id);
         if ((string) $payment->remote_id !== (string) $request->json('mdOrder')
@@ -245,6 +255,11 @@ class ProcessSberbankCallbackJob implements ShouldQueue
         $handler = new PaymentResponseHandler($payment, $response);
         $handler->writeResponseToHistory();
         $handler->updatePayment();
+        if ($response->wasSuccessful() && $bankPaidAt !== null) {
+            // Only an additional recorded fact; do not trigger payment events.
+            \Illuminate\Support\Facades\DB::table('payments')->where('id', $payment->id)
+                ->whereNull('bank_paid_at')->update(['bank_paid_at' => $bankPaidAt]);
+        }
         if ($beforePayment !== null) { $customerFacts->paymentConfirmed($order, $beforePayment); }
 
         if ($response->getTransactionId()) {

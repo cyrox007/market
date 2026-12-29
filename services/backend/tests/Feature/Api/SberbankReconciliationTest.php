@@ -88,6 +88,17 @@ class SberbankReconciliationTest extends TestCase
         $this->assertSame(1, \App\Models\CustomerNotificationEvent::where('order_id', $order->id)->where('type', 'order.paid')->count());
     }
 
+    public function test_bank_deposited_date_is_saved_only_from_verified_payment(): void
+    {
+        [$order, $payment] = $this->payment();
+        $this->travel(3)->minutes();
+        $deposited = now()->subMinute()->utc()->startOfSecond();
+        $this->simulateSberCallback($order, ['errorCode' => 0, 'orderStatus' => 2, 'amount' => 123456,
+            'orderId' => self::BANK_ID, 'depositedDate' => $deposited->getTimestamp() * 1000]);
+        $this->assertEquals($deposited->format('Y-m-d H:i:s'), $payment->fresh()->bank_paid_at);
+        $this->assertSame('paid', $payment->fresh()->getRawOriginal('status'));
+    }
+
     public function test_payment_return_requires_order_access_and_confirms_status_at_the_bank(): void
     {
         [$order, $payment] = $this->payment();

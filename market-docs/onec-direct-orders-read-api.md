@@ -275,7 +275,9 @@ GET /api/v1/integration/1c/orders?payment_method=cash&status=assembling
 | `payment.transactions[].method_code`, `gateway`, `remote_id` | string/null | Метод из справочника, шлюз и идентификатор платежа в шлюзе |
 | `payment.transactions[].status`, `currency` | string | Состояние платежа и валюта |
 | `payment.transactions[].amount`, `amount_paid` | decimal string | Запрошенная и фактически полученная накопленная сумма, не итог заказа |
-| `payment.transactions[].paid_at` | ISO 8601 UTC/null | Первое сохранённое подтверждение оплаты (частичной или полной); неизвестно, если нет события; это локальная фиксация, не время создания записи и не обещание точного времени банка |
+| `payment.transactions[].paid_at` | ISO 8601 UTC/null | Время банковского списания, если сохранено; иначе первое локальное подтверждение оплаты (частичной или полной); неизвестно — null |
+| `payment.transactions[].bank_paid_at`, `confirmed_at` | ISO 8601 UTC/null | Точное время списания из проверенного Sber depositedDate и отдельно локальное подтверждение |
+| `payment.transactions[].paid_at_source` | string/null | bank_deposited_date либо local_confirmation; не подменять банковскую дату локальной |
 | `payment.refunds` | array | Сохранённые попытки возврата |
 | `payment.refunds[].id`, `payment_id` | integer | ID возврата и связанного платежа |
 | `payment.refunds[].amount` | decimal string | Сумма возврата |
@@ -320,7 +322,9 @@ GET /api/v1/integration/1c/orders?payment_method=cash&status=assembling
     "transactions": [{
       "id": 44, "method_code": "card_sberbank", "gateway": "sberbank_acquiring",
       "remote_id": "a67b0ced-c9a4-4cfb-bce3-b9595afaafc1", "status": "partially_paid", "currency": "RUB",
-      "amount": "3500.00", "amount_paid": "1200.00", "paid_at": "2026-12-01T12:00:00.000000Z"
+      "amount": "3500.00", "amount_paid": "1200.00", "paid_at": "2026-12-01T11:59:00.000000Z",
+      "bank_paid_at": "2026-12-01T11:59:00.000000Z", "confirmed_at": "2026-12-01T12:00:00.000000Z",
+      "paid_at_source": "bank_deposited_date"
     }],
     "refunds": []
   },

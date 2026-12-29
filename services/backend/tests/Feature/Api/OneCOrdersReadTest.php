@@ -78,6 +78,8 @@ class OneCOrdersReadTest extends TestCase
             ->assertJsonPath('data.0.payment.is_paid', false)
             ->assertJsonPath('data.0.payment.transactions.0.amount_paid', '1200.00')
             ->assertJsonPath('data.0.payment.transactions.0.paid_at', '2026-12-01T12:00:00.000000Z')
+            ->assertJsonPath('data.0.payment.transactions.0.paid_at_source', 'local_confirmation')
+            ->assertJsonPath('data.0.payment.transactions.0.bank_paid_at', null)
             ->assertJsonPath('data.0.fiscal_receipts.0.state', 'checking')
             ->assertJsonPath('data.0.fiscal_receipts.0.shift_number', null);
         $this->assertStringNotContainsString('never-export-raw', $result->getContent());
@@ -90,8 +92,12 @@ class OneCOrdersReadTest extends TestCase
             'amount_minor' => 25000, 'issued_at_local' => '2026-12-02T10:00:00', 'shift_number' => '008',
             'receipt_number_in_shift' => '002',
         ]);
+        DB::table('payments')->where('id', $payment->id)->update(['bank_paid_at' => '2026-12-01 11:59:00']);
         $this->requestList()->assertOk()->assertJsonCount(0, 'data');
         $this->requestList(['order_id' => $order->id])->assertOk()->assertJsonCount(2, 'data.0.fiscal_receipts')
+            ->assertJsonPath('data.0.payment.transactions.0.paid_at_source', 'bank_deposited_date')
+            ->assertJsonPath('data.0.payment.transactions.0.paid_at', '2026-12-01T11:59:00.000000Z')
+            ->assertJsonPath('data.0.payment.transactions.0.confirmed_at', '2026-12-01T12:00:00.000000Z')
             ->assertJsonPath('data.0.exported_to_1c', true)
             ->assertJsonPath('data.0.payment_exported_to_1c', true)
             ->assertJsonPath('data.0.fiscal_receipts.0.shift_number', '007')

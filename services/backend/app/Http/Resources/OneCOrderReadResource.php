@@ -86,6 +86,10 @@ class OneCOrderReadResource extends JsonResource
                     'amount' => $this->money($payment->amount),
                     'amount_paid' => $this->money($payment->amount_paid),
                     'paid_at' => PaymentExportFacts::paidAt($payment)?->toISOString(),
+                    'bank_paid_at' => PaymentExportFacts::bankPaidAt($payment)?->toISOString(),
+                    'confirmed_at' => PaymentExportFacts::confirmedAt($payment)?->toISOString(),
+                    'paid_at_source' => PaymentExportFacts::bankPaidAt($payment) ? 'bank_deposited_date'
+                        : (PaymentExportFacts::confirmedAt($payment) ? 'local_confirmation' : null),
                 ])->values()->all(),
                 'refunds' => ($order->relationLoaded('onecRefunds') ? $order->getRelation('onecRefunds') : collect())->map(fn ($refund): array => [
                     'id' => (int) $refund->id,

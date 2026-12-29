@@ -8,6 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
+        Schema::table('payments', fn (Blueprint $table) => $table->timestamp('bank_paid_at')->nullable());
         Schema::table('fiscal_receipts', function (Blueprint $table): void {
             foreach (['receipt_number_in_shift', 'shift_number', 'cash_register_number', 'fiscal_storage_number', 'fiscal_document_number', 'fiscal_sign'] as $field) {
                 $table->string($field, 32)->nullable();
@@ -37,6 +38,7 @@ return new class extends Migration
     public function down(): void
     {
         Schema::dropIfExists('sber_fiscal_documents');
+        Schema::table('payments', fn (Blueprint $table) => $table->dropColumn('bank_paid_at'));
         Schema::table('fiscal_receipts', fn (Blueprint $table) => $table->dropColumn([
             'receipt_number_in_shift', 'shift_number', 'cash_register_number', 'fiscal_storage_number', 'fiscal_document_number', 'fiscal_sign',
         ]));

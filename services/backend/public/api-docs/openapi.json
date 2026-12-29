@@ -3931,9 +3931,30 @@
                     },
                     "paid_at": {
                       "type": "string",
-                      "description": "Первое сохранённое подтверждение полной или частичной оплаты; UTC, не обязательно точное время банка",
+                      "description": "Время подтверждённого банковского списания, если известно; иначе первое локальное подтверждение. UTC; см. paid_at_source.",
                       "nullable": true,
                       "format": "date-time"
+                    },
+                    "bank_paid_at": {
+                      "type": "string",
+                      "description": "Сбер depositedDate из проверенного статуса",
+                      "nullable": true,
+                      "format": "date-time"
+                    },
+                    "confirmed_at": {
+                      "type": "string",
+                      "description": "Локальное время первого подтверждения",
+                      "nullable": true,
+                      "format": "date-time"
+                    },
+                    "paid_at_source": {
+                      "type": "string",
+                      "description": "Источник paid_at",
+                      "nullable": true,
+                      "enum": [
+                        "bank_deposited_date",
+                        "local_confirmation"
+                      ]
                     }
                   }
                 }
