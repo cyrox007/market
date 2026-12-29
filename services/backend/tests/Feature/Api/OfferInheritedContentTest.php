@@ -186,12 +186,17 @@ class OfferInheritedContentTest extends TestCase
         $raw = '<p>Общее <strong>описание</strong></p><p>Вторая строка</p>';
         $encoded = e($raw);
         $parent = Product::factory()->create(['is_variable' => true, 'description' => $encoded]);
-        $offer = Product::factory()->create(['parent_product_id' => $parent->id]);
+        $offer = Product::factory()->create(['parent_product_id' => $parent->id, 'description' => null]);
         $this->getJson('/api/v1/products/'.$offer->slug)
             ->assertOk()->assertJsonPath('product.description', $raw);
         $data = $this->getJson('/api/v1/products/'.$parent->slug)->assertOk()->json('product');
         $this->assertSame($raw, $data['description']);
         $this->assertSame($raw, collect($data['variants'])->firstWhere('id', $offer->id)['description']);
         $this->assertSame($encoded, $parent->fresh()->description);
+
+        $offer->update(['description' => e(e('<p>Собственное описание</p>'))]);
+        $this->getJson('/api/v1/products/'.$offer->slug)
+            ->assertOk()->assertJsonPath('product.description', '<p>Собственное описание</p>');
+        $this->assertSame(e(e('<p>Собственное описание</p>')), $offer->fresh()->description);
     }
 }
