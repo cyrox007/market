@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\OrderResource;
 use App\Rules\PhoneNumberRule;
 use App\Support\PhoneNumber;
+use App\Support\UserName;
 use App\Models\Address\Address;
 use App\Models\Order\Order;
 use App\Models\Order\OrderItem;
@@ -315,7 +316,7 @@ class OrderController extends Controller
             $request->merge(['contact_phone' => PhoneNumber::normalize($request->input('contact_phone'))]);
 
             $validated = $request->validate([
-                'contact_name' => 'required|string|max:255',
+                'contact_name' => ['required', 'string', 'max:255', 'regex:'.UserName::ENTRY_PATTERN],
                 'expected_subtotal' => 'nullable|numeric|min:0',
                 'expected_pricing_signature' => ['nullable', 'string', 'regex:/^[a-f0-9]{64}$/D'],
                 'expected_fulfillment_cost' => 'nullable|numeric|min:0',
@@ -371,7 +372,7 @@ class OrderController extends Controller
                 'address.house' => 'required_with:address|string|max:255',
                 'address.apartment' => 'nullable|string|max:255',
                 'address.entrance' => 'nullable|string|max:255',
-            ]);
+            ], ['contact_name.regex' => 'Используйте только буквы, пробелы, дефис или апостроф.']);
 
             $savedDestination = null;
             if (!empty($validated['address_id'])) {

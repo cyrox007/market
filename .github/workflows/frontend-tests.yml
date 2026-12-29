@@ -65,6 +65,16 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/a08-browser" --no-audit --no-fund --save-exact playwright@1.58.2
           "$RUNNER_TEMP/a08-browser/node_modules/.bin/playwright" install --with-deps chromium firefox webkit
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/a08-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Check checkout names and public phone display in isolated Chromium
+        env:
+          NAME_PHONE_EVIDENCE_DIR: ${{ runner.temp }}/market-name-phone
+        run: node apps/frontend/scripts/check-checkout-name-phone.mjs
+      - name: Upload checkout name and phone evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-checkout-name-phone
+          path: ${{ runner.temp }}/market-name-phone
       - name: Build storefront and SSR
         working-directory: apps/frontend
         run: |

@@ -22,8 +22,18 @@ export function formatCheckoutPhoneInput(value: string, deleting: boolean) {
 
 export function checkoutContactErrors(value: CheckoutContact) {
   const errors: Partial<Record<keyof CheckoutContact, string>> = {};
-  if (!value.lastName.trim()) errors.lastName = 'Введите фамилию.';
-  if (!value.firstName.trim()) errors.firstName = 'Введите имя.';
+  const nameMessage = 'Используйте только буквы, пробелы, дефис или апостроф.';
+  for (const key of ['lastName', 'firstName', 'middleName'] as const) {
+    const raw = value[key];
+    const part = raw.replace(/^ +| +$/g, '');
+    if (!part) {
+      if (key !== 'middleName') errors[key] = key === 'lastName' ? 'Введите фамилию.' : 'Введите имя.';
+    } else if (!/^[\p{L}][\p{L}\p{M}]*(?:(?: +|[-'’])[\p{L}][\p{L}\p{M}]*)*$/u.test(part) || /[\r\n]/.test(part)) {
+      errors[key] = nameMessage;
+    }
+  }
+  const fullName = [value.lastName, value.firstName, value.middleName].map(part => part.trim()).filter(Boolean).join(' ');
+  if ([...fullName].length > 255 && !errors.lastName) errors.lastName = 'Полное ФИО должно содержать не более 255 символов.';
   if (!/^\+7\d{10}$/.test(normalizeCheckoutPhone(value.phone))) {
     errors.phone = 'Введите российский номер телефона: 10 цифр или 11 с 7/8.';
   }
