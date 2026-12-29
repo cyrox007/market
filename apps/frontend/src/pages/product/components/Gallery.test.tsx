@@ -120,3 +120,45 @@ describe('галерея товара: мало фото', () => {
     expect(screen.getByText('Фото скоро появится')).toBeInTheDocument();
   });
 });
+
+describe('управление основным фото', () => {
+  it('колесо листает только длинный столбец и не прокручивает страницу', () => {
+    renderGallery(photos(6));
+    const strip = screen.getByTestId('gallery-thumbnails');
+    const wheel = new WheelEvent('wheel', { deltaY: 100, cancelable: true, bubbles: true });
+    fireEvent(strip, wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(thumbs()[0]).toHaveAttribute('aria-label', 'Фото 2 из 6');
+    fireEvent.wheel(strip, { deltaY: -100 });
+    expect(thumbs()[0]).toHaveAttribute('aria-label', 'Фото 1 из 6');
+  });
+
+  it('стрелки и клавиатура переключают фото, но не открывают просмотр', () => {
+    const { onSelectIndex, onOpen } = renderGallery(photos(6));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Предыдущее фото' })[0]);
+    expect(onSelectIndex).toHaveBeenLastCalledWith(5);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Следующее фото' })[0]);
+    expect(onSelectIndex).toHaveBeenLastCalledWith(1);
+    fireEvent.keyDown(screen.getAllByRole('button', { name: 'Открыть фото 1 на весь экран' })[0], {
+      key: 'ArrowRight',
+    });
+    expect(onSelectIndex).toHaveBeenLastCalledWith(1);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('явно сообщает ошибку фото, не показывает её на другом фото', () => {
+    const { rerender, onSelectIndex, onOpen } = renderGallery(photos(3));
+    fireEvent.error(screen.getAllByAltText('Диван')[0]);
+    expect(screen.getByText('Фото не загрузилось')).toBeInTheDocument();
+    rerender(
+      <Gallery
+        images={photos(3)}
+        productName="Диван"
+        selectedIndex={1}
+        onSelectIndex={onSelectIndex}
+        onOpen={onOpen}
+      />,
+    );
+    expect(screen.queryByText('Фото не загрузилось')).not.toBeInTheDocument();
+  });
+});
