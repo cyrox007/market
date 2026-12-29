@@ -107,6 +107,11 @@ class OneCOrdersAccessTokens
             }
 
             $previous = json_decode($token->abilities, true) ?? [];
+            // A secret already shared with the test database must never be
+            // convertible to a working credential (or the reverse).
+            if ((array_intersect($previous, self::TEST_ABILITIES) !== []) !== (array_intersect($abilities, self::TEST_ABILITIES) !== [])) {
+                throw ValidationException::withMessages(['editingAbilities' => 'Для перехода между тестовым и рабочим доступом выпустите отдельный токен.']);
+            }
             sort($previous);
             sort($abilities);
             if ($previous === $abilities) {

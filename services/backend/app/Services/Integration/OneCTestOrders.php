@@ -64,9 +64,11 @@ final class OneCTestOrders
     {
         $pickup = $number === 'TEST-1C-20261229-002';
         $suffix = $pickup ? '002' : '001';
+        $total = $pickup ? '2.00' : '3.00';
+        $deliveryCost = $pickup ? '0.00' : '1.00';
         $paidAt = '2026-12-29T09:01:00.000000Z';
         $address = [
-            'text' => $pickup ? 'Тула, TEST — синтетический пункт склада 3' : 'Тула, TEST — синтетический адрес доставки',
+            'text' => $pickup ? 'обл. Тульская, г. Тула, ул. 5-я Криволученская, д. 5' : 'Тула, TEST — синтетический адрес доставки',
             'directory_external_id' => 'TEST-ADDRESS-'.$suffix, 'gar_guid' => null, 'kladr_code' => null,
             'building_kladr_code' => null, 'kladr_level' => null, 'kladr_hierarchy' => [], 'details' => null,
         ];
@@ -84,7 +86,7 @@ final class OneCTestOrders
                 'transactions' => [[
                     'id' => $id + 20, 'method_code' => 'card_sberbank', 'gateway' => 'sberbank_acquiring',
                     'remote_id' => 'TEST-PAYMENT-'.$suffix, 'status' => 'paid', 'currency' => 'RUB',
-                    'amount' => '2.00', 'amount_paid' => '2.00', 'paid_at' => $paidAt,
+                    'amount' => $total, 'amount_paid' => $total, 'paid_at' => $paidAt,
                     'bank_paid_at' => $paidAt, 'confirmed_at' => $paidAt, 'paid_at_source' => 'bank_deposited_date',
                 ]],
                 'refunds' => [],
@@ -93,15 +95,15 @@ final class OneCTestOrders
                 'id' => $id + 40, 'record_type' => 'market_intent', 'payment_id' => $id + 20,
                 'provider' => 'ferma', 'provider_receipt_id' => 'TEST-RECEIPT-'.$suffix,
                 'operation_id' => 'TEST-FISCAL-'.$suffix, 'operation_type' => null, 'receipt_type' => null,
-                'kind' => 'prepayment', 'state' => 'issued', 'amount_minor' => 200,
+                'kind' => 'prepayment', 'state' => 'issued', 'amount_minor' => $pickup ? 200 : 300,
                 'issued_at' => '2026-12-29T09:02:00.000000Z', 'issued_at_local' => null,
                 'receipt_number_in_shift' => '910'.$suffix, 'shift_number' => '900'.$suffix,
                 'cash_register_number' => '0000000000000000', 'fiscal_storage_number' => '0000000000000000',
                 'fiscal_document_number' => '920'.$suffix, 'fiscal_sign' => '0000000000',
                 'ofd_inn' => null, 'receipt_url' => null,
             ]],
-            'amounts' => ['currency' => 'RUB', 'subtotal' => '2.00', 'delivery_total' => '0.00',
-                'handling_in_delivery' => '0.00', 'assembly' => '0.00', 'additional_services' => '0.00', 'total' => '2.00'],
+            'amounts' => ['currency' => 'RUB', 'subtotal' => '2.00', 'delivery_total' => $deliveryCost,
+                'handling_in_delivery' => '0.00', 'assembly' => '0.00', 'additional_services' => '0.00', 'total' => $total],
             'delivery' => [
                 'type' => $pickup ? 'pickup' : 'delivery', 'date' => '2026-12-30', 'time' => null,
                 'days_min' => 1, 'days_max' => 1, 'floor' => null, 'requires_assembly' => false, 'handling' => null,

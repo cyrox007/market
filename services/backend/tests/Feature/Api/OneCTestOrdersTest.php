@@ -51,6 +51,17 @@ final class OneCTestOrdersTest extends TestCase
         $this->withHeader('X-1C-Orders-Token', $write)->postJson('/api/v1/integration/1c/orders/status',
             ['order_numbers' => ['ORD20261229000001'], 'acknowledgement' => 'order'])->assertUnauthorized();
         $this->withHeader('X-1C-Orders-Token', $read)->getJson('/api/v1/integration/1c/products')->assertUnauthorized();
+        $actor = User::factory()->create();
+        $tokens = app(OneCOrdersAccessTokens::class);
+        $issued = $tokens->issue('Dedicated test', null, [], $actor->id, null, OneCOrdersAccessTokens::TEST_ABILITIES);
+        try {
+            $tokens->updateAbilities($issued['id'], [OneCOrdersAccessTokens::READ_ABILITY], $actor->id);
+            $this->fail('A distributed test secret must never become a live credential.');
+        } catch (ValidationException $failure) {
+            $this->assertArrayHasKey('editingAbilities', $failure->errors());
+        }
+        $this->assertNull($tokens->authenticate($issued['token'], null, OneCOrdersAccessTokens::READ_ABILITY));
+        $this->assertNotNull($tokens->authenticate($issued['token'], null, OneCOrdersAccessTokens::TEST_READ_ABILITY));
         $this->expectException(ValidationException::class);
         $this->token([OneCOrdersAccessTokens::READ_ABILITY, OneCOrdersAccessTokens::TEST_WRITE_ABILITY]);
     }
@@ -73,8 +84,11 @@ final class OneCTestOrdersTest extends TestCase
             $this->assertSame(37873, $row['items'][0]['product_id']);
             $this->assertSame('TEST00001', $row['items'][0]['product_external_id']);
             $this->assertSame('QA-SBER-2-B7C4', $row['items'][0]['sku']);
-            $this->assertSame('2.00', $row['payment']['transactions'][0]['amount_paid']);
-            $this->assertSame('2.00', $row['amounts']['total']);
+            $pickup = $row['delivery']['type'] === 'pickup';
+            $this->assertSame($pickup ? '2.00' : '3.00', $row['payment']['transactions'][0]['amount_paid']);
+            $this->assertSame($pickup ? '2.00' : '3.00', $row['amounts']['total']);
+            $this->assertSame($pickup ? '0.00' : '1.00', $row['amounts']['delivery_total']);
+            $this->assertSame($pickup ? 200 : 300, $row['fiscal_receipts'][0]['amount_minor']);
             $this->assertNotNull($row['payment']['transactions'][0]['bank_paid_at']);
             $this->assertNotNull($row['fiscal_receipts'][0]['receipt_number_in_shift']);
             $this->assertNotNull($row['fiscal_receipts'][0]['shift_number']);

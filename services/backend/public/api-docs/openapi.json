@@ -13036,12 +13036,12 @@
                   "data": {
                     "orders": [
                       {
-                        "number": "ORD20261224000002",
+                        "number": "TEST-1C-20261229-001",
                         "exported_to_1c": true,
                         "payment_exported_to_1c": false
                       },
                       {
-                        "number": "ORD20261224000003",
+                        "number": "TEST-1C-20261229-002",
                         "exported_to_1c": true,
                         "payment_exported_to_1c": false
                       }
