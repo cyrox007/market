@@ -7,10 +7,11 @@ import { deferred } from '../../test/deferred';
 import { AuthProvider } from '../../contexts/AuthContext';
 
 // Плашка наличия у вариативной карточки: productUtils настоящий, чтобы страница отрисовалась целиком.
-const { productsGet, relatedGet, reviewsGet, addToCart } = vi.hoisted(() => ({
+const { productsGet, relatedGet, reviewsGet, ozonGet, addToCart } = vi.hoisted(() => ({
   productsGet: vi.fn(),
   relatedGet: vi.fn(async () => ({ data: [] as never[] })),
   reviewsGet: vi.fn(async () => ({ data: [] as never[] })),
+  ozonGet: vi.fn(),
   addToCart: vi.fn(async () => ({ was_adjusted: false })),
 }));
 
@@ -81,6 +82,7 @@ vi.mock('../../lib/api', () => ({
       related: relatedGet,
       bundle: vi.fn(async () => ({ data: [] })),
     },
+    ozonSelectedReviews: ozonGet,
     reviews: {
       list: reviewsGet,
     },
@@ -168,6 +170,7 @@ describe('Product page — плашка наличия вариативной к
     vi.clearAllMocks();
     relatedGet.mockReset().mockResolvedValue({ data: [] });
     reviewsGet.mockReset().mockResolvedValue({ data: [] });
+    ozonGet.mockReset().mockResolvedValue({ data: [], total: 0, last_page: 1 });
     // jsdom без matchMedia, а окно «1 клик» по нему выбирает вид (Modal → Sheet)
     window.matchMedia = ((query: string) => ({
       matches: false,
@@ -225,6 +228,36 @@ describe('Product page — плашка наличия вариативной к
       reviews.resolve({ data: [] });
     });
     expect(screen.queryByRole('region', { name: 'Похожие товары' })).toBeNull();
+  });
+
+  it('показывает выбранные отзывы Ozon только в открытой вкладке и по точному торговому предложению', async () => {
+    productsGet.mockResolvedValue({ product: {
+      ...mergedProduct,
+      rating: 2,
+      reviews_count: 1,
+      variants: [...mergedProduct.variants, variant(435, '158236', 'oak', 'Дуб', 2)],
+      variation_attributes: [{
+        ...mergedProduct.variation_attributes[0],
+        values: [...mergedProduct.variation_attributes[0].values, { slug: 'oak', name: 'Дуб', code: null }],
+      }],
+    } });
+    reviewsGet.mockResolvedValue({ data: [] });
+    ozonGet.mockImplementation(async (id: number) => ({
+      data: [{ id, source_published_at: '2026-12-01T05:33:04Z', comment: `Синтетический отзыв ${id}`, rating: 5 }],
+      total: 1, last_page: 1,
+    }));
+    renderPage();
+    await screen.findByRole('heading', { name: mergedProduct.name });
+    expect(ozonGet).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: /Отзывы/ }));
+    expect(await screen.findByText('Синтетический отзыв 434')).toBeVisible();
+    expect(ozonGet).toHaveBeenCalledExactlyOnceWith(434, 1, { region_id: 1 });
+    expect(screen.getByRole('region', { name: 'Оценка товара' })).toHaveTextContent('2');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Вариант:' }), { target: { value: 'oak' } });
+    expect(await screen.findByText('Синтетический отзыв 435')).toBeVisible();
+    expect(screen.queryByText('Синтетический отзыв 434')).toBeNull();
+    expect(ozonGet).toHaveBeenLastCalledWith(435, 1, { region_id: 1 });
+    expect(reviewsGet).toHaveBeenCalledTimes(1);
   });
 
   it.each([500, 504])('retries only recommendations after HTTP %s, leaving the product and reviews intact', async (status) => {
