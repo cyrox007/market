@@ -21,6 +21,8 @@ class FiscalReceipt extends Model
             'next_check_at' => 'datetime',
             'amount_minor' => 'integer',
             'checks' => 'integer',
+            'metadata_checks' => 'integer',
+            'metadata_next_check_at' => 'datetime',
         ];
     }
 

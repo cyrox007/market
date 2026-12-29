@@ -79,6 +79,46 @@ Schedule::call(function (): void {
         ->each(fn ($id) => \App\Jobs\ReadSberFiscalDocuments::dispatch($id)->onConnection(config('queue_workers.connection', 'database')));
 })->name('fiscalization:sber-status')->everyMinute()->withoutOverlapping(5);
 
+// Bank-managed cash register can exist even if the local issuance mode is off.
+// Recent confirmed payments without an intent enter a bounded readback cycle.
+Schedule::call(function (): void {
+    if (! \App\Jobs\ReadSberFiscalDocuments::enabled()) {
+        return;
+    }
+    \Illuminate\Support\Facades\DB::table('payments')->join('payment_methods', 'payment_methods.id', '=', 'payments.payment_method_id')
+        ->where('payment_methods.gateway', 'sberbank_acquiring')->where('payments.payable_type', 'order')
+        ->where('payments.currency', 'RUB')->where('payments.amount_paid', '>', 0)
+        ->whereIn('payments.status', ['paid', 'partially_paid', 'refunded', 'partially_refunded'])
+        ->whereNotNull('payments.remote_id')
+        ->where(fn ($q) => $q->whereNull('payments.fiscal_provider')->orWhere('payments.fiscal_provider', 'sberbank'))
+        ->where('payments.updated_at', '<=', now()->subMinutes(6))
+        ->where(function ($q): void {
+            $q->where(fn ($due) => $due->where('payments.sber_readback_checks', '<', \App\Jobs\ReadSberFiscalDocuments::MAX_CHECKS)
+                ->where('payments.sber_readback_next_at', '<=', now()))
+                ->orWhere(fn ($recent) => $recent->where('payments.updated_at', '>=', now()->subDay())
+                    ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('fiscal_receipts')
+                        ->whereColumn('fiscal_receipts.payment_id', 'payments.id')->where('provider', 'sberbank')->where('state', 'external'))
+                    ->where(fn ($changed) => $changed->whereNull('payments.sber_readback_basis_at')
+                        ->orWhereColumn('payments.updated_at', '>', 'payments.sber_readback_basis_at')));
+        })->orderBy('payments.sber_readback_next_at')->orderBy('payments.id')->limit(10)->pluck('payments.id')
+        ->each(fn ($id) => \App\Jobs\ReadSberFiscalDocuments::dispatch(0, $id)->onConnection(config('queue_workers.connection', 'database')));
+})->name('fiscalization:sber-payments-status')->everyMinute()->withoutOverlapping(5);
+
+Schedule::call(function (): void {
+    if (! \App\Jobs\ReadFermaFiscalMetadata::enabled()) {
+        return;
+    }
+    \App\Models\Payment\FiscalReceipt::query()->where('provider', 'ferma')->where('state', 'issued')
+        ->where('metadata_checks', '<', \App\Jobs\ReadFermaFiscalMetadata::MAX_CHECKS)
+        ->where(fn ($q) => $q->whereNull('metadata_next_check_at')->orWhere('metadata_next_check_at', '<=', now()))
+        ->where(function ($q): void {
+            foreach (\App\Jobs\ReadFermaFiscalMetadata::FIELDS as $field) {
+                $q->orWhereNull($field);
+            }
+        })->orderBy('metadata_next_check_at')->orderBy('id')->limit(10)->pluck('id')
+        ->each(fn ($id) => \App\Jobs\ReadFermaFiscalMetadata::dispatch($id)->onConnection(config('queue_workers.connection', 'database')));
+})->name('fiscalization:ferma-issued-status')->everyMinute()->withoutOverlapping(5);
+
 Schedule::call(fn () => app(\App\Services\SupportChat\ModerationRouting::class)->escalateOverdue())
     ->name('support-chat:review-sla')->everyMinute()->withoutOverlapping(10);
 
@@ -182,7 +222,55 @@ Schedule::command('queue:work', array_merge(
         $this->error('Укажите ID платежа и проверьте разрешённую настройку чтения статусов Сбера.');
         return 1;
     }
+    $queued = \Illuminate\Support\Facades\DB::transaction(function () use ($paymentId): bool {
+        $payment = \Vanilo\Payment\Models\PaymentProxy::query()->with('method')->whereKey($paymentId)->lockForUpdate()->first();
+        if (! $payment || $payment->payable_type !== 'order' || $payment->method?->gateway !== 'sberbank_acquiring'
+            || $payment->fiscal_provider === 'ferma' || $payment->currency !== 'RUB' || (float) $payment->amount_paid <= 0
+            || ! in_array($payment->getRawOriginal('status'), ['paid', 'partially_paid', 'refunded', 'partially_refunded'], true)
+            || ! \Illuminate\Support\Str::isUuid((string) $payment->remote_id)
+            || \App\Services\Payment\LocalSberSimulator::isSimulatedId((string) $payment->remote_id)
+            || ! $payment->updated_at || $payment->updated_at->gt(now()->subMinutes(6))) {
+            return false;
+        }
+        if (! $payment->sber_readback_next_at || (int) $payment->sber_readback_checks >= \App\Jobs\ReadSberFiscalDocuments::MAX_CHECKS) {
+            \Illuminate\Support\Facades\DB::table('payments')->where('id', $payment->id)->update([
+                'sber_readback_checks' => 0, 'sber_readback_next_at' => now(), 'sber_readback_basis_at' => $payment->updated_at,
+            ]);
+        }
+        return true;
+    });
+    if (! $queued) {
+        $this->error('Нет подходящего подтверждённого платежа Сбера для чтения.');
+        return 1;
+    }
     \App\Jobs\ReadSberFiscalDocuments::dispatch(0, $paymentId)->onConnection(config('queue_workers.connection', 'database'));
     $this->info('Проверка одного платежа поставлена в очередь. Это не подтверждение наличия чека.');
     return 0;
 })->purpose('Прочитать статусы чеков одного известного платежа Сбера без их формирования');
+
+
+\Illuminate\Support\Facades\Artisan::command('fiscalization:read-ferma-status {receipt_id}', function (): int {
+    $id = filter_var($this->argument('receipt_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if (! $id || ! \App\Jobs\ReadFermaFiscalMetadata::enabled()) {
+        return 1;
+    }
+    $queued = \Illuminate\Support\Facades\DB::transaction(function () use ($id): bool {
+        $record = \App\Models\Payment\FiscalReceipt::query()->whereKey($id)->lockForUpdate()->first();
+        if (! $record || $record->provider !== 'ferma' || $record->state !== 'issued') {
+            return false;
+        }
+        if ($record->metadata_checks >= \App\Jobs\ReadFermaFiscalMetadata::MAX_CHECKS) {
+            \Illuminate\Support\Facades\DB::table('fiscal_receipts')->where('id', $record->id)->update([
+                'metadata_checks' => 0, 'metadata_next_check_at' => now(),
+            ]);
+        }
+        return true;
+    });
+    if (! $queued) {
+        $this->error('Нет сформированного чека Ferma.');
+        return 1;
+    }
+    \App\Jobs\ReadFermaFiscalMetadata::dispatch($id)->onConnection(config('queue_workers.connection', 'database'));
+    $this->info('Поставлено чтение уже сформированного чека. Новый чек не формируется.');
+    return 0;
+})->purpose('Уточнить недостающие реквизиты одного сформированного чека Ferma');

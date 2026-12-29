@@ -30,4 +30,27 @@ final class PaymentExportFacts
     {
         return self::bankPaidAt($payment) ?? self::confirmedAt($payment);
     }
+
+    /** Existing Sber status, never unverified callback data or registration time. */
+    public static function validatedSberDate(array $bank, Model $payment): ?string
+    {
+        $deposited = filter_var($bank['depositedDate'] ?? null, FILTER_VALIDATE_INT);
+        if (! is_int($deposited) || $deposited <= 0
+            || $deposited > now()->addMinutes(5)->getTimestamp() * 1000
+            || ! $payment->created_at || $deposited < $payment->created_at->copy()->subMinutes(5)->getTimestamp() * 1000
+            || (isset($bank['orderId']) && $bank['orderId'] !== $payment->remote_id)) {
+            return null;
+        }
+        $attributes = $bank['attributes'] ?? [];
+        if (! is_array($attributes)) {
+            return null;
+        }
+        foreach ($attributes as $attribute) {
+            if (is_array($attribute) && ($attribute['name'] ?? null) === 'mdOrder' && ($attribute['value'] ?? null) !== $payment->remote_id) {
+                return null;
+            }
+        }
+
+        return Carbon::createFromTimestampMsUTC($deposited)->format('Y-m-d H:i:s');
+    }
 }

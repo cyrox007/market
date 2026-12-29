@@ -221,14 +221,7 @@ class ProcessSberbankCallbackJob implements ShouldQueue
         $failed = in_array($bankOrderStatus, [3, 6], true);
         // Sber's depositedDate is Unix milliseconds. Capture it only from
         // the already verified successful bank status, never from callback.
-        $bankPaidAt = null;
-        $deposited = filter_var($bank['depositedDate'] ?? null, FILTER_VALIDATE_INT);
-        if ($paid && is_int($deposited) && $deposited > 0
-            && $deposited <= now()->addMinutes(5)->getTimestamp() * 1000
-            && $payment->created_at && $deposited >= $payment->created_at->copy()->subMinutes(5)->getTimestamp() * 1000
-            && (! isset($bank['orderId']) || $bank['orderId'] === $boundRemoteId)) {
-            $bankPaidAt = \Illuminate\Support\Carbon::createFromTimestampMsUTC($deposited)->format('Y-m-d H:i:s');
-        }
+        $bankPaidAt = $paid ? \App\Services\Order\PaymentExportFacts::validatedSberDate($bank, $payment) : null;
         $trustedPayload = [
             'operation' => $paid ? 'deposited' : ($failed ? 'declined' : 'pending'),
             'status' => $paid ? 1 : ($failed ? 0 : 'PENDING'),

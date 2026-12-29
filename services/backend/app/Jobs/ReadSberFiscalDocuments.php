@@ -7,6 +7,8 @@ use App\Models\Payment\SberFiscalDocument;
 use App\Services\Fiscalization\FiscalIdentifiers;
 use App\Services\Payment\LocalSberSimulator;
 use App\Services\Payment\SberbankConnectionSettings;
+use App\Services\Payment\SberbankAcquiringClient;
+use App\Services\Order\PaymentExportFacts;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -50,11 +52,24 @@ final class ReadSberFiscalDocuments implements ShouldQueue, ShouldBeUnique
 
         $claim = DB::transaction(function (): ?array {
             if ($this->historicalPaymentId !== null) {
-                $payment = PaymentProxy::query()->with('method')->find($this->historicalPaymentId);
-                if (! $payment || ! $payment->updated_at || $payment->updated_at->gt(now()->subMinutes(6))) {
+                $payment = PaymentProxy::query()->with('method')->whereKey($this->historicalPaymentId)->lockForUpdate()->first();
+                if (! $payment || ! $payment->updated_at || $payment->updated_at->gt(now()->subMinutes(6))
+                    || ! ($binding = $this->boundPayment($payment, (int) $payment->payable_id))) {
                     return null;
                 }
-                return $this->boundPayment($payment, (int) $payment->payable_id);
+                $changed = ! $payment->sber_readback_basis_at || $payment->updated_at->gt($payment->sber_readback_basis_at);
+                $recent = $changed && $payment->updated_at->gte(now()->subDay());
+                $due = $payment->sber_readback_next_at && now()->gte($payment->sber_readback_next_at);
+                $checks = $recent ? 0 : (int) $payment->sber_readback_checks;
+                if ((! $recent && ! $due) || $checks >= self::MAX_CHECKS) {
+                    return null;
+                }
+                DB::table('payments')->where('id', $payment->id)->update([
+                    'sber_readback_checks' => $checks + 1, 'sber_readback_next_at' => now()->addMinutes(30),
+                    'sber_readback_basis_at' => $payment->updated_at,
+                ]);
+
+                return $binding;
             }
             $intent = FiscalReceipt::query()->whereKey($this->receiptId)->lockForUpdate()->first();
             if (! $intent || $intent->provider !== 'sberbank' || $intent->state !== 'external'
@@ -73,6 +88,7 @@ final class ReadSberFiscalDocuments implements ShouldQueue, ShouldBeUnique
             return;
         }
         [$orderId, $paymentId, $remoteId] = $claim;
+        $this->readMissingBankDate($orderId, $paymentId, $remoteId);
 
         try {
             // Official acquiring service, merchant login/password documented for
@@ -118,18 +134,53 @@ final class ReadSberFiscalDocuments implements ShouldQueue, ShouldBeUnique
                     $document = SberFiscalDocument::query()->firstOrCreate($identity, $attributes + [
                         'order_id' => $orderId, 'payment_id' => $paymentId, 'bank_order_id' => $remoteId,
                     ]);
+                    $document = SberFiscalDocument::query()->whereKey($document->id)->lockForUpdate()->firstOrFail();
                     if ((int) $document->order_id !== $orderId || (int) $document->payment_id !== $paymentId
-                        || $document->bank_order_id !== $remoteId) {
-                        Log::warning('Sber fiscal readback identity conflict');
+                        || $document->bank_order_id !== $remoteId || ! FiscalIdentifiers::fillMissing($document, $attributes)) {
+                        Log::warning('Sber fiscal readback identity or metadata conflict');
                     }
-                    // Already confirmed documents remain byte-for-byte unchanged,
-                    // including conflicting later data for the same receiptId.
+                    // Only previously missing fields may now be populated,
+                    // and only if every repeated known field matches.
                 }
             });
         } catch (Throwable) {
             // Exceptions may contain merchant credentials or raw document data.
             // A later bounded read will reconcile; never retry issue/payment.
             Log::warning('Sber fiscal status read failed');
+        }
+    }
+
+    private function readMissingBankDate(int $orderId, int $paymentId, string $remoteId): void
+    {
+        $payment = PaymentProxy::query()->find($paymentId);
+        if (! $payment || $payment->bank_paid_at !== null) {
+            return;
+        }
+        // Precisely the existing acquiring status, with raw body logging disabled.
+        // No callback, payment transition, notifications or reconciliation ACK.
+        try {
+            $bank = app(SberbankAcquiringClient::class)->getOrderStatusExtended($remoteId, '', false);
+            DB::transaction(function () use ($bank, $orderId, $paymentId, $remoteId): void {
+                $payment = PaymentProxy::query()->with('method')->whereKey($paymentId)->lockForUpdate()->first();
+                if ($this->boundPayment($payment, $orderId) !== [$orderId, $paymentId, $remoteId]
+                    || $payment->bank_paid_at !== null) {
+                    return;
+                }
+                $expected = (int) round((float) $payment->amount * 100);
+                $paid = (int) round((float) $payment->amount_paid * 100);
+                $amount = filter_var($bank['amount'] ?? null, FILTER_VALIDATE_INT);
+                $deposited = filter_var(data_get($bank, 'paymentAmountInfo.depositedAmount', $amount), FILTER_VALIDATE_INT);
+                if (filter_var($bank['errorCode'] ?? null, FILTER_VALIDATE_INT) !== 0
+                    || ! in_array(filter_var($bank['orderStatus'] ?? null, FILTER_VALIDATE_INT), [2, 4], true)
+                    || $amount !== $expected || $deposited !== $paid
+                    || (isset($bank['currency']) && (string) $bank['currency'] !== '643')
+                    || ! ($date = PaymentExportFacts::validatedSberDate($bank, $payment))) {
+                    return;
+                }
+                DB::table('payments')->where('id', $paymentId)->whereNull('bank_paid_at')->update(['bank_paid_at' => $date]);
+            });
+        } catch (Throwable) {
+            Log::warning('Sber confirmed payment date read failed');
         }
     }
 

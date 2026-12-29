@@ -8,8 +8,17 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('payments', fn (Blueprint $table) => $table->timestamp('bank_paid_at')->nullable());
+        Schema::table('payments', function (Blueprint $table): void {
+            $table->timestamp('bank_paid_at')->nullable();
+            $table->unsignedSmallInteger('sber_readback_checks')->default(0);
+            $table->timestamp('sber_readback_next_at')->nullable();
+            $table->timestamp('sber_readback_basis_at')->nullable();
+            $table->index(['sber_readback_next_at', 'sber_readback_checks'], 'payment_sber_readback_due');
+        });
         Schema::table('fiscal_receipts', function (Blueprint $table): void {
+            $table->unsignedSmallInteger('metadata_checks')->default(0);
+            $table->timestamp('metadata_next_check_at')->nullable();
+            $table->index(['provider', 'state', 'metadata_next_check_at'], 'receipt_metadata_due');
             foreach (['receipt_number_in_shift', 'shift_number', 'cash_register_number', 'fiscal_storage_number', 'fiscal_document_number', 'fiscal_sign'] as $field) {
                 $table->string($field, 32)->nullable();
             }
@@ -38,9 +47,15 @@ return new class extends Migration
     public function down(): void
     {
         Schema::dropIfExists('sber_fiscal_documents');
-        Schema::table('payments', fn (Blueprint $table) => $table->dropColumn('bank_paid_at'));
-        Schema::table('fiscal_receipts', fn (Blueprint $table) => $table->dropColumn([
+        Schema::table('payments', function (Blueprint $table): void {
+            $table->dropIndex('payment_sber_readback_due');
+            $table->dropColumn(['bank_paid_at', 'sber_readback_checks', 'sber_readback_next_at', 'sber_readback_basis_at']);
+        });
+        Schema::table('fiscal_receipts', function (Blueprint $table): void {
+            $table->dropIndex('receipt_metadata_due');
+            $table->dropColumn(['metadata_checks', 'metadata_next_check_at',
             'receipt_number_in_shift', 'shift_number', 'cash_register_number', 'fiscal_storage_number', 'fiscal_document_number', 'fiscal_sign',
-        ]));
+            ]);
+        });
     }
 };
