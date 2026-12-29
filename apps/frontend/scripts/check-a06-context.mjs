@@ -29,7 +29,8 @@ const products = Array.from({length:60},(_,i)=>({id:100+i,on_sale:i%2===1, name:
 const galleryContract=process.env.PRODUCT_GALLERY_CONTRACT==='1';
 const galleryBaseline=process.env.PRODUCT_GALLERY_BASELINE==='1';
 const descriptionContract=process.env.DESCRIPTION_CONTRACT==='1';
-const productContract=galleryContract||descriptionContract||process.env.PRODUCT_CONTRACT==='1';
+const ozonContract=process.env.OZON_SELECTION_CONTRACT==='1';
+const productContract=galleryContract||descriptionContract||ozonContract||process.env.PRODUCT_CONTRACT==='1';
 const customer={id:73,name:'Тестовый покупатель',email:'synthetic@example.test'};
 const customerB={id:74,name:'Второй покупатель',email:'buyer-b@example.test'};
 const currentBuyer=()=>buyer===2 ? customerB : buyer ? customer : null;
@@ -155,13 +156,23 @@ const api = createServer((req,res)=>{
       const price=local?1476543:1234567;
       body={product:{...products[1],id:100+n,slug:'fixture-'+kind,sku:'TEST-'+n,
         name:kind==='regular'?'Обычный товар с длинным названием — стул из массива дуба':kind==='bundle'?'Продаваемый комплект — стол и стулья':'Вариативный товар — стол из массива',
-        price,stock:local?3:8,stock_scope:local?'destination':'global',old_price:1987654,reviews_count:1,
+        price,stock:local?3:8,stock_scope:local?'destination':'global',old_price:1987654,reviews_count:ozonContract?0:1,
         ...(descriptionContract?{description:'<p>Описание <strong>товара</strong>.</p><p>Вторая строка.</p>'}:{}),
         ...(kind==='regular'?{images:galleryContract?Array.from({length:8},(_,i)=>resource(i===6?'broken-img':'gallery',i,'desktop')):[resource('broken-img',0,'desktop'),products[1].image]}:{}),
         ...(kind==='variable'?{is_variable:true,variants:variants.map(v=>({...v,price:v.price+(local?1000:0),stock:local?3:8})),variation_attributes:[{attribute_slug:'variant',attribute_name:'Цвет',type:'string',values:[{slug:'pine',name:'Сосна'},{slug:'oak',name:'Дуб'}]}]}:{}),
         ...(kind==='bundle'?{is_sellable_bundle:true,is_bundle_configured:true,sellable_bundle_components:[{id:3001,product_id:100,sku:'CHAIR',name:'Состав: тестовый стул',quantity:2,unit_price:2000,total:4000}]}:{}),
       }};
     }
+  }
+  if(ozonContract && path.endsWith('/ozon-selected-reviews')){
+    const id=Number(path.split('/').at(-2));
+    const total=id===100?21:id===900?1:id===901?2:0;
+    const textCount=id===100?7:id===900?1:0;
+    const ratingOnly=parsed.searchParams.get('kind')==='rating_only';
+    const amount=ratingOnly?total-textCount:textCount;
+    body={total,text_count:textCount,rating_only_count:total-textCount,last_page:1,
+      data:Array.from({length:amount},(_,i)=>({id:id*100+i,rating:5,source_published_at:'2026-12-01T05:33:04Z',
+        comment:ratingOnly?'':'Синтетический отзыв '+id+' / '+(i+1)}))};
   }
   if(productContract && /\/products\/10[0-2]\/reviews$/.test(path))body={data:[{id:1,name:'Тестовый автор',rating:5,comment:'Поздний тестовый отзыв',created_at:'2026-01-01T10:00:00Z',is_approved:true}]};
   if (path.endsWith('/tree')) body={tree:[]};
@@ -231,7 +242,7 @@ try {
     cartCount=0;
     items=[];
     listFailure=0;
-    const galleryWidth=galleryContract?Number(id):1440;
+    const galleryWidth=(galleryContract||ozonContract)?Number(id):1440;
     const c=await browser.newContext({viewport:{width:galleryWidth,height:900},reducedMotion:'reduce',...(galleryContract&&galleryWidth<768?{hasTouch:true,isMobile:true}: {})});
     await c.route(/^https?:\/\/(?!127\.0\.0\.1(?::|\/))/,r=>r.abort());
     await c.route(/^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/api\/v1(?:\/|$)/,async r=>{
@@ -342,6 +353,38 @@ try {
         assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
         changes.push({width:galleryWidth,arrows:true,keyboard:true,wrap:true,images:imageEvents.filter(e=>e.path.includes('/gallery-')||e.path.includes('/broken-img-')).map(e=>e.path)});
         }
+      }else if(ozonContract){
+        const regular=await p.goto(origin+'/product/fixture-regular',{waitUntil:'domcontentloaded'});
+        assert.equal(regular.status(),200);
+        await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+        const tab=p.getByRole('tab',{name:/Отзывы/});
+        assert.equal(apiRequests.slice(start).filter(r=>r.path.endsWith('/ozon-selected-reviews')).length,0);
+        await tab.click();
+        await p.getByText('21 выбранная оценка с Ozon, из них 7 с текстом.',{exact:false}).waitFor();
+        const section=p.getByRole('region',{name:'Отзывы с Ozon'});
+        assert.equal(await section.locator('article').count(),7);
+        assert.equal(await p.getByText('Отзывов пока нет',{exact:true}).count(),0);
+        assert.equal(await p.getByRole('button',{name:'Написать отзыв',exact:true}).count(),1);
+        assert.equal(apiRequests.slice(start).filter(r=>r.path.endsWith('/ozon-selected-reviews')&&r.query.includes('rating_only')).length,0);
+        if(process.env.SHOTS==='1')await p.screenshot({path:join(output,tag+'-'+id+'-compact.png')});
+        await section.getByText('Оценки без текста (14)',{exact:true}).click();
+        await section.locator('li').first().waitFor();
+        assert.equal(await section.locator('li').count(),14);
+        assert.equal(await section.locator('article').count(),7);
+        await p.goto(origin+'/product/fixture-variable',{waitUntil:'domcontentloaded'});
+        await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+        const option=p.getByRole('combobox',{name:'Цвет:'});
+        await option.selectOption('pine');
+        await p.getByRole('tab',{name:/Отзывы/}).click();
+        await p.getByText('Синтетический отзыв 900 / 1',{exact:true}).waitFor();
+        await option.selectOption('oak');
+        await p.getByText('2 выбранные оценки с Ozon, из них 0 с текстом.',{exact:false}).waitFor();
+        assert.equal(await p.getByText('Синтетический отзыв 900 / 1',{exact:true}).count(),0);
+        assert.equal(await p.getByText('Отзывов пока нет',{exact:true}).count(),0);
+        assert.equal(await p.getByRole('region',{name:'Отзывы с Ozon'}).locator('article').count(),0);
+        assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+        assert.equal(await p.getByRole('region',{name:'Оценка товара'}).count(),0);
+        changes.push({width:galleryWidth,regularText:7,ratingOnlyCollapsed:14,variantFirst:900,variantSecond:901,secondText:0,nativeRatingSummaryAbsent:true});
       }else if(descriptionContract){
         const categoryResponse=await p.goto(origin+'/catalog/chairs',{waitUntil:'domcontentloaded'});
         assert.equal(categoryResponse.status(),200);
