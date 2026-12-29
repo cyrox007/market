@@ -48,6 +48,8 @@ class OneCOrdersAccessPage extends Page
         OneCOrdersAccessTokens::READ_ABILITY => 'Чтение заказов',
         OneCOrdersAccessTokens::READ_PRODUCTS_ABILITY => 'Чтение товаров',
         OneCOrdersAccessTokens::WRITE_STATUS_ABILITY => 'Подтверждение выгрузки заказов',
+        OneCOrdersAccessTokens::TEST_READ_ABILITY => 'ТЕСТ: чтение двух синтетических заказов',
+        OneCOrdersAccessTokens::TEST_WRITE_ABILITY => 'ТЕСТ: подтверждение двух синтетических заказов',
     ];
 
     /** Visible only until this page is refreshed or explicitly dismissed. */
