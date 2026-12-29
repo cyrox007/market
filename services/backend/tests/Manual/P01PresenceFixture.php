@@ -55,7 +55,7 @@ if (($argv[1] ?? '') === 'checkout-result') {
     $event=\App\Models\StaffNotificationEvent::where('event_key','order.created:'.$order->id)->sole();
     $a=User::where('email','p01-a@example.test')->sole();
     $b=User::where('email','p01-b@example.test')->sole();
-    if (!$order->guest_checkout || $order->contact_name !== 'P01 покупатель' || $event->payload !== ['order_id'=>$order->id] || !$event->processed_at || $order->items()->count()!==1 || $a->notifications()->where('staff_event_id',$event->id)->count()!==1 || $b->notifications()->where('staff_event_id',$event->id)->count()!==1) {
+    if (!$order->guest_checkout || $order->contact_name !== 'Тестовый покупатель' || $event->payload !== ['order_id'=>$order->id] || !$event->processed_at || $order->items()->count()!==1 || $a->notifications()->where('staff_event_id',$event->id)->count()!==1 || $b->notifications()->where('staff_event_id',$event->id)->count()!==1) {
         throw new RuntimeException('Реальный checkout не создал заказ и по одному N03 уведомлению двум операторам.');
     }
     echo json_encode(['order'=>$order->id,'number'=>$order->number,'journal'=>ActivityAuditResource::getUrl('index',['filters'=>['order'=>['id'=>$order->id]]],panel:'admin_sv')],JSON_THROW_ON_ERROR);
@@ -128,5 +128,5 @@ $sku = Product::factory()->create(['name'=>'P01 checkout SKU','price'=>1000,'sto
 $warehouse = \App\Models\Inventory\Warehouse::create(['address_snapshot'=>['path'=>[['kind'=>'region','externalId'=>'region48']]],'name'=>'P01 warehouse','address'=>'Тестовый склад','latitude'=>52.6,'longitude'=>39.6,'source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true,'pickup_enabled'=>true]);
 $warehouse->productStocks()->create(['product_id'=>$sku->id,'quantity'=>5]);
 \App\Models\Payment\PaymentMethod::updateOrCreate(['code'=>'cash'],['name'=>'Наличные','gateway'=>'manual','is_active'=>true,'is_enabled'=>true]);
-$body=['contact_name'=>'P01 покупатель','contact_phone'=>'+79001234567','contact_email'=>'p01-customer@example.test','comment'=>'P01 исходный комментарий','payment_method'=>'cash','delivery_type'=>'pickup','pickup_directory_external_id'=>'p01-house','warehouse_id'=>$warehouse->id,'items'=>[['product_id'=>$sku->id,'quantity'=>1]],'accept_offer'=>true,'accept_personal_data'=>true];
+$body=['contact_name'=>'Тестовый покупатель','contact_phone'=>'+79001234567','contact_email'=>'p01-customer@example.test','comment'=>'P01 исходный комментарий','payment_method'=>'cash','delivery_type'=>'pickup','pickup_directory_external_id'=>'p01-house','warehouse_id'=>$warehouse->id,'items'=>[['product_id'=>$sku->id,'quantity'=>1]],'accept_offer'=>true,'accept_personal_data'=>true];
 echo json_encode(['product'=>$product->id,'variable'=>$variable->id,'offer'=>$offer->id,'variant_attr'=>$variantAttr->id,'kit'=>$kit->id,'kit_group'=>$kitGroup->id,'kit_sku'=>$kitSku->id,'kit_offer'=>$kitOffer->id,'actor'=>$a->id,'actor_b'=>$b->id,'checkout'=>$body],JSON_THROW_ON_ERROR);

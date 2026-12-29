@@ -1,12 +1,21 @@
 import { describe,expect,it } from 'vitest';
 import type { ContactInfo } from './api';
-import { resolvePublicContact,resolvePurposeContact,publicSocialLinks } from './public-contact';
+import { displayPublicPhone,resolvePublicContact,resolvePurposeContact,publicSocialLinks } from './public-contact';
 
 const empty: ContactInfo={company_name:null,address:null,phones:[],emails:[],social_networks:[],working_hours:[],map_embed:null};
 describe('public contact resolution',()=>{
   it('uses server selected primary and normalized callable number',()=>{
     const result=resolvePublicContact({...empty,phones:[{phone:'+7 (900) 000-00-01'},{phone:'8 (900) 000-00-02',is_primary:true}],primary_phone:'8 (900) 000-00-02',primary_email:'test@example.test',working_hours:[{day:'Пн–Пт',hours:'9–18'}]});
-    expect(result).toEqual({phone:'8 (900) 000-00-02',phoneHref:'tel:+79000000002',email:'test@example.test',hours:['Пн–Пт 9–18']});
+    expect(result).toEqual({phone:'8 900 000 00 02',phoneHref:'tel:+79000000002',email:'test@example.test',hours:['Пн–Пт 9–18']});
+  });
+  it.each([
+    ['8 (800) 222-85-86','8 800 222 85 86'],
+    ['78002228586','7 800 222 85 86'],
+    ['+78002228586','+7 800 222 85 86'],
+    ['8002228586','+7 800 222 85 86'],
+  ])('formats %s without changing callable number', (value, expected) => {
+    expect(displayPublicPhone(value)).toBe(expected);
+    expect(resolvePublicContact({...empty,primary_phone:value})).toMatchObject({phone:expected,phoneHref:'tel:+78002228586'});
   });
   it('explicit empty does not resurrect old fallbacks; legacy NULL only keeps existing static display',()=>{
     expect(resolvePublicContact({...empty,primary_phone:null,primary_email:null,phones_configured:true,emails_configured:true,working_hours_configured:true})).toEqual({phone:null,phoneHref:null,email:null,hours:[]});

@@ -55,7 +55,7 @@ export function CheckoutContacts({
       )}
       <div className="space-y-2">
         {fields.map(([key, label, autoComplete, type]) => {
-          const error = (showErrors || touched[key]) && errors[key];
+          const error = (showErrors || touched[key] || (key !== 'phone' && key !== 'email' && !!value[key])) && errors[key];
           const errorId = `${id}-${key}-error`;
           return (
             <div key={key}>
