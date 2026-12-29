@@ -92,6 +92,16 @@ try {
       if(mode==='checkout-pending') {
         await page.goto(origin+'/checkout',{waitUntil:'domcontentloaded'});
         await page.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+        const lowerSubmit=page.getByRole('button',{name:'Оформить заказ в блоке оплаты',exact:true});
+        const summarySubmit=page.getByRole('button',{name:'Оформить заказ',exact:true});
+        await lowerSubmit.waitFor({state:'visible'});
+        assert.equal(await lowerSubmit.evaluate(button=>button.form?.contains(document.getElementById('checkout-payment')) && button.type==='submit'),true);
+        assert.equal(await summarySubmit.evaluate(button=>button.form?.contains(document.getElementById('checkout-payment'))),true);
+        assert.equal(await lowerSubmit.isDisabled(),await summarySubmit.isDisabled());
+        const payment=await page.getByRole('heading',{name:'Оплата',exact:true}).boundingBox();
+        const lower=await lowerSubmit.boundingBox();
+        assert.ok(payment && lower && lower.y>payment.y,'lower checkout action follows payment');
+        console.log('CHECKOUT_LOWER_SUBMIT_BROWSER_PASS');
         assert.equal(await page.evaluate(()=>window.fixturePermissionCalls),0);
         assert.equal(await page.evaluate(()=>localStorage.getItem('customer_locality')),null);
         assert.equal(await page.evaluate(()=>localStorage.getItem('customer_locality_initial_attempt')),'pending');

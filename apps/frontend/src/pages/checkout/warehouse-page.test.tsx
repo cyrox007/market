@@ -1018,3 +1018,22 @@ it('allows explicit removal of unavailable weighted lift and shows the reason af
   await waitFor(() => expect(api.shipping.quote).toHaveBeenLastCalledWith(expect.objectContaining({delivery_handling_type_id: null})));
   expect(api.orders.create).not.toHaveBeenCalled();
 });
+
+
+it('submits from the lower payment section through the same guarded checkout form', async () => {
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  const lower = screen.getByRole('button', {name: 'Оформить заказ в блоке оплаты'});
+  const summary = screen.getByRole('button', {name: 'Оформить заказ'});
+  expect(lower.closest('form')).toBe(summary.closest('form'));
+  expect(lower).toBeDisabled();
+  fireEvent.click(lower);
+  expect(api.orders.create).not.toHaveBeenCalled();
+  await contacts();
+  fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(() => expect(lower).toBeEnabled());
+  // JSDOM's numeric input constraint validation depends on an incompatible
+  // Decimal constructor; dispatch the native submit event through this button's
+  // form. The real Chromium fixture verifies the actual submitter and placement.
+  fireEvent.submit(lower.closest('form')!, {submitter: lower});
+  await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(1));
+});

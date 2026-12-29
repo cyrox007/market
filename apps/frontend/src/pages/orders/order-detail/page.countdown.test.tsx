@@ -19,7 +19,7 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-it.each([0, 2 * 60 * 60 * 1000, null])('keeps counting down across repeated polls (client clock skew: %s)', async (skew) => {
+it.each([0, 2 * 60 * 60 * 1000, null])('keeps manager-processing refresh without exposing the internal countdown (client clock skew: %s)', async (skew) => {
   vi.useFakeTimers();
   const created = Date.parse('2026-11-19T10:00:00Z');
   vi.setSystemTime(created + (skew ?? 0));
@@ -40,13 +40,14 @@ it.each([0, 2 * 60 * 60 * 1000, null])('keeps counting down across repeated poll
       <Routes><Route path="/orders/:id" element={<OrderDetail />} /></Routes>
     </MemoryRouter>);
   });
-  expect(screen.getByText(/Период охлаждения:/)).toHaveTextContent('60:00');
+  expect(screen.getByText('Заказ в обработке у менеджера.')).toBeInTheDocument();
+  expect(screen.queryByText(/Период охлаждения|60:00/)).not.toBeInTheDocument();
 
   await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
   expect(api.orders.get).toHaveBeenCalledTimes(2);
-  expect(screen.getByText(/Период охлаждения:/)).toHaveTextContent('59:29');
+  expect(screen.queryByText(/Период охлаждения|59:29/)).not.toBeInTheDocument();
 
   await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
   expect(api.orders.get).toHaveBeenCalledTimes(3);
-  expect(screen.getByText(/Период охлаждения:/)).toHaveTextContent('58:58');
+  expect(screen.queryByText(/Период охлаждения|58:58/)).not.toBeInTheDocument();
 });
