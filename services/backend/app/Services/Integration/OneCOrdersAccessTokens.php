@@ -21,9 +21,15 @@ class OneCOrdersAccessTokens
 
     public const WRITE_STATUS_ABILITY = 'orders:status:write';
 
+    public const TEST_READ_ABILITY = 'test:orders:read';
+
+    public const TEST_WRITE_ABILITY = 'test:orders:status:write';
+
+    public const TEST_ABILITIES = [self::TEST_READ_ABILITY, self::TEST_WRITE_ABILITY];
+
     public const ABILITY_VERSION = 2;
 
-    public const ABILITIES = [self::READ_ABILITY, self::READ_PRODUCTS_ABILITY, self::WRITE_STATUS_ABILITY];
+    public const ABILITIES = [self::READ_ABILITY, self::READ_PRODUCTS_ABILITY, self::WRITE_STATUS_ABILITY, ...self::TEST_ABILITIES];
 
     public const REVOKED_RETENTION_DAYS = 90;
 
@@ -143,6 +149,11 @@ class OneCOrdersAccessTokens
             }
             $seen[$ability] = true;
         }
+        // Test credentials are never also credentials for working orders/products.
+        if (array_intersect($abilities, self::TEST_ABILITIES) !== [] && array_diff($abilities, self::TEST_ABILITIES) !== []) {
+            throw ValidationException::withMessages(['abilities' => 'Тестовые и рабочие права нельзя объединять в одном токене.']);
+        }
+
     }
 
     public function revoke(int $id, int $actorId, ?string $actorIp = null): bool
