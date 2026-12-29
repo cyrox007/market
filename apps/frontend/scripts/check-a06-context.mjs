@@ -27,6 +27,7 @@ const port = Number(process.env.A06_API_PORT || 19255);
 const resource = (role, ix, size) => 'http://127.0.0.1:' + port + '/img/' + role + '-' + ix + '-' + size + '.jpg';
 const products = Array.from({length:60},(_,i)=>({id:100+i,on_sale:i%2===1, name:i%2?'Удлинённое название товара — обеденный стул для гостиной из массива дуба №'+i:'Тестовый товар '+i,slug:'fixture-chair-'+i,sku:'TEST-'+i, price:i%2?1234567+i:8500+i,old_price:i%2?1987654:null, stock:8,in_stock:true,stock_known:true,rating:4.5,reviews_count:0,images:[resource('product',i,'desktop')],image:resource('product',i,'desktop'),variants:[],colors:[],specifications:[]}));
 const galleryContract=process.env.PRODUCT_GALLERY_CONTRACT==='1';
+const galleryBaseline=process.env.PRODUCT_GALLERY_BASELINE==='1';
 const productContract=galleryContract||process.env.PRODUCT_CONTRACT==='1';
 const customer={id:73,name:'Тестовый покупатель',email:'synthetic@example.test'};
 const customerB={id:74,name:'Второй покупатель',email:'buyer-b@example.test'};
@@ -266,6 +267,16 @@ try {
         await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
         const next=p.getByRole('button',{name:'Следующее фото',exact:true}).filter({visible:true});
         const prev=p.getByRole('button',{name:'Предыдущее фото',exact:true}).filter({visible:true});
+        const gallery=galleryWidth>=768?p.getByRole('button',{name:'Открыть фото 1 на весь экран'}).filter({visible:true}):p.getByTestId('gallery-strip');
+        await gallery.waitFor();
+        await gallery.scrollIntoViewIfNeeded();
+        await p.waitForFunction(()=>[...document.querySelectorAll('button[aria-label="Открыть фото 1 на весь экран"] img')].some(img=>img.getClientRects().length&&img.complete&&img.naturalWidth>0));
+        if(process.env.SHOTS==='1')await p.screenshot({path:join(output,tag+'-'+id+'-initial.png')});
+        if(galleryBaseline){
+          assert.equal(await next.count(),0);
+          const animation=await gallery.locator('img').first().evaluate(img=>getComputedStyle(img).animationName);
+          changes.push({width:galleryWidth,baseline:true,arrows:false,animation});
+        }else{
         await next.waitFor();
         const active=async n=>{
           if(galleryWidth>=768) await p.getByRole('button',{name:'Фото '+n+' из 8',exact:true}).filter({visible:true}).waitFor();
@@ -319,7 +330,7 @@ try {
           await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
           for(let i=1;i<=8;i++) {
             await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-box.width*.65*i/8,y}]});
-            await p.waitForTimeout(20);
+            await p.waitForTimeout(60);
           }
           await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
           await active(2);
@@ -327,6 +338,7 @@ try {
         }
         assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
         changes.push({width:galleryWidth,arrows:true,keyboard:true,wrap:true,images:imageEvents.filter(e=>e.path.includes('/gallery-')||e.path.includes('/broken-img-')).map(e=>e.path)});
+        }
       }else if(id==='r06-offer'){
         buyer=1;
         await c.addCookies([{name:'laravel-session',value:'fixture-a06-auth',url:origin}]);
