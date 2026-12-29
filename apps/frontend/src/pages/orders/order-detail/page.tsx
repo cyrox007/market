@@ -452,9 +452,9 @@ export default function OrderDetail() {
       <div className="space-y-6 empty:hidden">
         {order.cooling_until && order.status === 'manager_processing' && (
           <div className="mb-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900">
-            <p>В обработке у менеджера. Период охлаждения: {formatCountdown(secondsLeft)}.</p>
-            <p>До {new Date(order.cooling_until).toLocaleTimeString('ru-RU')} заказ можно отменить самостоятельно. Затем — через обращение в поддержку.</p>
-            {order.payment_status === 'paid' ? <p>Оплата получена.</p> : isPaymentChecking ? <p role="status">Проверяем оплату в банке…</p> : order.can_pay ? <p>Оплатите заказ до окончания этого срока, иначе он будет отменён.</p> : null}
+            <p>Заказ в обработке у менеджера.</p>
+            {order.can_be_cancelled ? <p>Заказ пока можно отменить самостоятельно.</p> : order.can_request_cancellation ? <p>Для отмены обратитесь в поддержку.</p> : null}
+            {order.payment_status === 'paid' ? <p>Оплата получена.</p> : isPaymentChecking ? <p role="status">Проверяем оплату в банке…</p> : order.can_pay ? <p>Оплатите заказ, чтобы избежать автоматической отмены.</p> : null}
           </div>
         )}
         {order.cancellation_request && <p role="status" className="mb-4">{order.cancellation_request.status === 'resolved'
