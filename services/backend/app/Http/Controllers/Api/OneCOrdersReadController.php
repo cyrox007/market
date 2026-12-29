@@ -24,6 +24,7 @@ class OneCOrdersReadController extends Controller
             'order_id' => 'sometimes|integer|min:1',
             'number' => 'sometimes|string|max:100',
             'exported_to_1c' => 'sometimes|in:true,false,1,0',
+            'payment_exported_to_1c' => 'sometimes|in:true,false,1,0,unknown',
             'status' => 'sometimes|string|max:255',
             'created_from' => 'sometimes|date_format:Y-m-d',
             'created_to' => 'sometimes|date_format:Y-m-d',
@@ -62,6 +63,14 @@ class OneCOrdersReadController extends Controller
         $query = Order::query()->eligibleForOneCExport();
         if (isset($filters['exported_to_1c'])) {
             $query->where('exported_to_1c', $request->boolean('exported_to_1c'));
+        }
+
+        if (isset($filters['payment_exported_to_1c'])) {
+            if ($filters['payment_exported_to_1c'] === 'unknown') {
+                $query->whereNull('payment_exported_to_1c');
+            } else {
+                $query->where('payment_exported_to_1c', $request->boolean('payment_exported_to_1c'));
+            }
         }
 
         if (isset($filters['order_id'])) {

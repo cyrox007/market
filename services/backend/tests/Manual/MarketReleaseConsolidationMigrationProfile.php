@@ -79,6 +79,8 @@ $fence = DB::table('onec_order_stock_fences')->insertGetId(['order_id'=>900001,'
 $template = MailEvent::query()->where('code','support.reply')->firstOrFail()->templates()->firstOrFail();
 $template->update(['subject'=>'SYNTHETIC-EXISTING-SUPPORT-TEMPLATE']);
 $user = User::withoutEvents(fn () => User::factory()->create());
+$oldOrder = DB::table('orders')->insertGetId(['user_id'=>$user->id,'number'=>'ORD20260304000001','status'=>'assembling','contact_name'=>'Synthetic','contact_phone'=>'+79000000000','contact_email'=>'synthetic@example.test','exported_to_1c'=>true,'cooling_until'=>$stamp,'created_at'=>$stamp,'updated_at'=>$stamp]);
+$pendingOrder = DB::table('orders')->insertGetId(['user_id'=>$user->id,'number'=>'ORD20260304000002','status'=>'assembling','contact_name'=>'Synthetic','contact_phone'=>'+79000000000','contact_email'=>'synthetic@example.test','exported_to_1c'=>false,'cooling_until'=>$stamp,'created_at'=>$stamp,'updated_at'=>$stamp]);
 $staffEvent = DB::table('staff_notification_events')->insertGetId(['event_key'=>'synthetic:consolidation','type'=>'order.created','payload'=>'{}','available_at'=>$stamp]);
 $notification = (string) Str::uuid();
 DB::table('notifications')->insert(['id'=>$notification,'staff_event_id'=>$staffEvent,'type'=>'order.created','notifiable_type'=>$user->getMorphClass(),'notifiable_id'=>$user->id,'data'=>'{}']);
@@ -92,6 +94,7 @@ $snapshot = static fn () => [
     'template'=>(array) DB::table($template->getTable())->where('id',$template->id)->first(),
     'staff_event'=>(array) DB::table('staff_notification_events')->where('id',$staffEvent)->first(['event_key','type','payload','available_at']),
     'staff_delivery'=>(array) DB::table('staff_notification_deliveries')->where('id',$delivery)->first(['notification_id','channel','available_at','attempts','sent_at','failed_at','skipped_at']),
+    'orders'=>DB::table('orders')->whereIn('id',[$oldOrder,$pendingOrder])->orderBy('id')->get(['number','status','exported_to_1c','updated_at','cooling_until'])->map(fn($r)=>(array)$r)->all(),
 ];
 $before = $snapshot();
 $oldLedger = DB::table('migrations')->orderBy('id')->get()->map(static fn ($row) => (array)$row)->all();
@@ -102,6 +105,7 @@ requireIntegration(array_column(array_slice($actual, count($oldLedger)), 'migrat
 requireIntegration(Schema::hasTable('staff_push_subscriptions') && (int) DB::table('users')->where('id',$user->id)->value('staff_push_consent_revision')===0, 'Staff Push upgrade absent');
 requireIntegration(DB::table('staff_notification_deliveries')->where('id',$delivery)->value('recipient_key')==='legacy', 'Legacy mail recipient was not preserved');
 requireIntegration($snapshot() === $before, 'Existing stock/price lock/fence/template/staff rows changed');
+requireIntegration(Schema::hasColumn('orders','payment_exported_to_1c') && DB::table('orders')->where('id',$oldOrder)->value('payment_exported_to_1c')===null && (int) DB::table('orders')->where('id',$pendingOrder)->value('payment_exported_to_1c')===0, 'Historical 1C acknowledgement reconciliation failed');
 $migrator->run(array_values($all));
 requireIntegration(DB::table('migrations')->count() === count($all) && $snapshot() === $before, 'Repeated migrate changed release data');
 echo 'MARKET_RELEASE_CONSOLIDATION_UPGRADE_PASS'.PHP_EOL;

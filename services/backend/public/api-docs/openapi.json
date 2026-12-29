@@ -4078,10 +4078,17 @@
               }
             },
             "description": "История статусов, включая прошлые допуском ранее события"
+          },
+          "payment_exported_to_1c": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Подтверждён приём оплаты в 1С; null — историческая неопределённость. Не является оплатой на сайте.",
+            "example": false
           }
         },
         "required": [
-          "exported_to_1c"
+          "exported_to_1c",
+          "payment_exported_to_1c"
         ]
       },
       "OneCProductWarehouseStock": {
@@ -12474,7 +12481,7 @@
           "Integration 1C"
         ],
         "summary": "Защищённое прямое чтение заказов после периода охлаждения",
-        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Для этого маршрута нужно право orders:read. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включает только чтение заказов и товаров. GET не меняет данные. Для обычной выгрузки используйте exported_to_1c=false, сохраните заказы в 1С по number и подтвердите успешное сохранение отдельным POST. false означает отсутствие подтверждения, а не доказательство отсутствия заказа в 1С.\n\n### Пример пагинации\n\nПервая страница: `?status=accepted,assembling&limit=2`. Если пришли `snapshot_max_id=120`, `next_after_id=102` и `has_more=true`, следующий запрос: `?status=accepted,assembling&limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `has_more=false`.",
+        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Для этого маршрута нужно право orders:read. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включает только чтение заказов и товаров. GET не меняет данные. Для двухэтапного обмена используйте payment_exported_to_1c=false; после первого POST заказ остаётся в списке, после второго исчезает. Старый фильтр exported_to_1c=false остаётся фильтром первого этапа. unknown — исторические принятые заказы без доказанного подтверждения оплаты, не переотправляются автоматически. Оба флага не меняют оплату сайта.\n\n### Пример пагинации\n\nПервая страница: `?status=accepted,assembling&limit=2`. Если пришли `snapshot_max_id=120`, `next_after_id=102` и `has_more=true`, следующий запрос: `?status=accepted,assembling&limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `has_more=false`.",
         "security": [
           {
             "oneCOrdersToken": []
@@ -12518,6 +12525,22 @@
                 "summary": "Подтверждённые",
                 "value": true
               }
+            }
+          },
+          {
+            "name": "payment_exported_to_1c",
+            "in": "query",
+            "required": false,
+            "description": "Второй этап: false/0 — незавершённый обмен, true/1 — подтверждённый приём оплаты 1С, unknown — историческая сверка. Не меняет допуск к выгрузке.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false",
+                "1",
+                "0",
+                "unknown"
+              ]
             }
           },
           {
@@ -12679,8 +12702,8 @@
         "tags": [
           "Integration 1C"
         ],
-        "summary": "Подтвердить выгрузку массива заказов в 1С",
-        "description": "Входящая запись выключена по умолчанию; сохраняется существующее право orders:status:write и HTTPS на production. Принимает 1–100 уникальных публичных номеров ORD. После успешного сохранения заказов в 1С передайте номера; все впервые подтверждаемые записи должны быть допущены к GET. Атомарно и идемпотентно выставляет exported_to_1c=true, не меняет бизнес-статус, оплату, резервы, updated_at, историю или исходящую синхронизацию. Прежний маршрут с ID и поля статуса удалены. Документация: market-docs/onec-order-status-update-api.md.",
+        "summary": "Подтвердить приём заказов или оплаты в 1С",
+        "description": "Входящая запись выключена по умолчанию; существующее право orders:status:write и HTTPS на production. Пакет 1–100 публичных номеров ORD. acknowledgement=order (или отсутствует) отмечает exported_to_1c, acknowledgement=payment отмечает payment_exported_to_1c только после первого. Для новых отметок действует прежний допуск. Атомарно, повтор идемпотентен, без изменения бизнес-статуса, оплаты, резервов, updated_at, истории и исходящей синхронизации. Отсутствующий acknowledgement сохраняет прежнюю форму ответа. Документация: market-docs/onec-order-status-update-api.md.",
         "security": [
           {
             "oneCOrdersToken": []
@@ -12708,6 +12731,15 @@
                       "maxLength": 100,
                       "pattern": "^ORD[0-9]{14,}$"
                     }
+                  },
+                  "acknowledgement": {
+                    "type": "string",
+                    "enum": [
+                      "order",
+                      "payment"
+                    ],
+                    "default": "order",
+                    "description": "Первый этап — order; второй — payment, требует подтверждённый первый."
                   }
                 }
               },
@@ -12715,7 +12747,8 @@
                 "order_numbers": [
                   "ORD20261224000002",
                   "ORD20261224000003"
-                ]
+                ],
+                "acknowledgement": "order"
               }
             }
           }
@@ -12756,6 +12789,11 @@
                                 "enum": [
                                   true
                                 ]
+                              },
+                              "payment_exported_to_1c": {
+                                "type": "boolean",
+                                "nullable": true,
+                                "description": "Возвращается при явном acknowledgement. null — историческая неопределённость."
                               }
                             }
                           }
@@ -12763,12 +12801,12 @@
                         "marked_count": {
                           "type": "integer",
                           "minimum": 0,
-                          "description": "Новые подтверждения"
+                          "description": "Новые подтверждения выбранного этапа"
                         },
                         "already_exported_count": {
                           "type": "integer",
                           "minimum": 0,
-                          "description": "Уже подтверждённые"
+                          "description": "Уже подтверждённые записи выбранного этапа"
                         }
                       }
                     }
@@ -12779,11 +12817,13 @@
                     "orders": [
                       {
                         "number": "ORD20261224000002",
-                        "exported_to_1c": true
+                        "exported_to_1c": true,
+                        "payment_exported_to_1c": false
                       },
                       {
                         "number": "ORD20261224000003",
-                        "exported_to_1c": true
+                        "exported_to_1c": true,
+                        "payment_exported_to_1c": false
                       }
                     ],
                     "marked_count": 1,
@@ -12803,7 +12843,7 @@
             "description": "Хотя бы один номер не найден; весь пакет отклонён"
           },
           "409": {
-            "description": "Хотя бы один впервые подтверждаемый заказ не допущен к выгрузке; весь пакет отклонён"
+            "description": "Хотя бы один новый заказ не допущен или второй этап без первого; весь пакет отклонён"
           },
           "422": {
             "description": "Неверное тело, номера, дубли или размер пакета",

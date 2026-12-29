@@ -11,6 +11,26 @@ use Tests\TestCase;
 
 class OneCOrderStatusMigrationTest extends TestCase
 {
+    public function test_second_flag_migration_preserves_first_and_quarantines_legacy_ack(): void
+    {
+        $accepted = Order::factory()->create(['status' => 'assembling']);
+        $pending = Order::factory()->create(['status' => 'assembling']);
+        DB::table('orders')->where('id', $accepted->id)->update(['exported_to_1c' => true]);
+        $before = DB::table('orders')->whereIn('id', [$accepted->id, $pending->id])->orderBy('id')->get()->map(fn ($row) => (array) $row)->all();
+        $migration = require database_path('migrations/2026_12_29_180000_add_payment_exported_to_1c_to_orders.php');
+        $migration->down();
+        $migration->up();
+        $this->assertTrue($accepted->fresh()->exported_to_1c);
+        $this->assertNull($accepted->fresh()->payment_exported_to_1c);
+        $this->assertFalse($pending->fresh()->payment_exported_to_1c);
+        $after = DB::table('orders')->whereIn('id', [$accepted->id, $pending->id])->orderBy('id')->get()->map(fn ($row) => (array) $row)->all();
+        foreach ($before as $i => $row) {
+            unset($row['payment_exported_to_1c'], $after[$i]['payment_exported_to_1c']);
+            $this->assertSame($row, $after[$i]);
+        }
+        $this->assertFalse(Order::factory()->create()->fresh()->payment_exported_to_1c);
+    }
+
     public function test_export_flag_migration_preserves_historical_order_and_defaults_to_false(): void
     {
         $order = Order::factory()->create(['status' => 'assembling', 'integration_sent_at' => now()->subHour()]);

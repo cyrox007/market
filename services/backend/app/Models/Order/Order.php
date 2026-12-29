@@ -22,7 +22,7 @@ use Vanilo\Shipment\Models\ShippingMethod;
 
 class Order extends Model implements Payable
 {
-    protected $hidden = ['guest_token_hash', 'exported_to_1c'];
+    protected $hidden = ['guest_token_hash', 'exported_to_1c', 'payment_exported_to_1c'];
     use HasFactory;
     use \App\Models\Traits\TransactionalActivityAudit;
 
@@ -36,7 +36,7 @@ class Order extends Model implements Payable
     }
 
     // Подтверждение выгрузки записывает только пакетный API 1С, не mass assignment.
-    protected $attributes = ['exported_to_1c' => false, 'source' => 'web'];
+    protected $attributes = ['exported_to_1c' => false, 'payment_exported_to_1c' => false, 'source' => 'web'];
 
     protected $fillable = [
         'user_id',
@@ -103,6 +103,7 @@ class Order extends Model implements Payable
             'bundle_snapshot' => 'array',
             'guest_checkout' => 'boolean',
             'exported_to_1c' => 'boolean',
+            'payment_exported_to_1c' => 'boolean',
             'cooling_until' => 'datetime', 'integration_sent_at' => 'datetime',
             'fulfillment_snapshot' => 'array',
             'total' => 'decimal:2',

@@ -52,12 +52,15 @@ class OrderOperatorWorkspaceTest extends TestCase
         $this->operator();
         $order = Order::factory()->create(['status' => 'assembling', 'integration_state' => 'sent', 'integration_sent_at' => now()]);
         Livewire::test(EditOrder::class, ['record' => $order->id])->assertSuccessful()
-            ->assertSee($order->number)->assertSee('Выгрузка не подтверждена')
+            ->assertSee($order->number)->assertSee('Выгрузка не подтверждена')->assertSee('Не подтверждено 1С')
             ->assertFormFieldDoesNotExist('exported_to_1c');
         \Illuminate\Support\Facades\DB::table('orders')->where('id', $order->id)->update(['exported_to_1c' => true]);
         Livewire::test(EditOrder::class, ['record' => $order->id])->assertSuccessful()
             ->assertSee('Выгружен в 1С')->assertSee($order->number)
-            ->assertDontSee('Выгрузка не подтверждена')->assertFormFieldDoesNotExist('exported_to_1c');
+            ->assertDontSee('Выгрузка не подтверждена')->assertFormFieldDoesNotExist('exported_to_1c')->assertFormFieldDoesNotExist('payment_exported_to_1c');
+        \Illuminate\Support\Facades\DB::table('orders')->where('id', $order->id)->update(['payment_exported_to_1c' => true]);
+        Livewire::test(EditOrder::class, ['record' => $order->id])->assertSuccessful()
+            ->assertSee('Подтверждено 1С')->assertFormFieldDoesNotExist('payment_exported_to_1c');
         $this->assertSame('assembling', $order->fresh()->status);
     }
 
