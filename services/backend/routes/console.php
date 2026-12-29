@@ -274,3 +274,20 @@ Schedule::command('queue:work', array_merge(
     $this->info('Поставлено чтение уже сформированного чека. Новый чек не формируется.');
     return 0;
 })->purpose('Уточнить недостающие реквизиты одного сформированного чека Ferma');
+
+
+// An explicit, date-only acquiring lookup, including locally Ferma-fiscalized
+// Sber payments. No cash-register request or queued fiscal readback.
+Artisan::command('fiscalization:read-sber-payment-date {order_id} {payment_id}', function (): int {
+    $options = ['options' => ['min_range' => 1]];
+    $orderId = filter_var($this->argument('order_id'), FILTER_VALIDATE_INT, $options);
+    $paymentId = filter_var($this->argument('payment_id'), FILTER_VALIDATE_INT, $options);
+    if (! $orderId || ! $paymentId) {
+        $this->error('Укажите точные ID заказа и платежа.');
+        return 1;
+    }
+    $status = app(\App\Services\Payment\SberPaymentDateReadback::class)->read($orderId, $paymentId);
+    $this->line(json_encode(['order_id' => $orderId, 'payment_id' => $paymentId, 'result' => $status], JSON_THROW_ON_ERROR));
+
+    return in_array($status, ['stored', 'already_known'], true) ? 0 : 1;
+})->purpose('Прочитать только банковскую дату одного подтверждённого платежа Сбера без фискальных запросов');
