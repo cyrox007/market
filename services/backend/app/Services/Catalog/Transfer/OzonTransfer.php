@@ -229,7 +229,25 @@ final class OzonTransfer
         }
     }
 
-    private function request(string $path, array $data, bool $optional = false): ?array
+    /** Read-only seller-owned catalogue endpoints for the empty-description preview. */
+    public function descriptionCatalogPage(string $cursor): array
+    {
+        return $this->request('/v3/product/list', [
+            'filter' => ['visibility' => 'ALL'], 'last_id' => $cursor, 'limit' => 1000,
+        ], maxBytes: 5_000_000);
+    }
+
+    public function descriptionProductInfo(array $ids): array
+    {
+        return $this->request('/v3/product/info/list', ['product_id' => $ids], maxBytes: 5_000_000);
+    }
+
+    public function descriptionByProductId(string $id): array
+    {
+        return $this->request('/v1/product/info/description', ['product_id' => (int) $id], maxBytes: 512_000);
+    }
+
+    private function request(string $path, array $data, bool $optional = false, ?int $maxBytes = null): ?array
     {
         ['client_id' => $client, 'api_key' => $key] = app(TransferApiSettings::class)->ozon();
         if ($client === '' || $key === '') {
@@ -237,7 +255,22 @@ final class OzonTransfer
         }
         try {
             $response = Http::acceptJson()->withHeaders(['Client-Id' => $client, 'Api-Key' => $key])
-                ->withoutRedirecting()->connectTimeout(5)->timeout(20)->post('https://api-seller.ozon.ru'.$path, $data);
+                ->withoutRedirecting()->connectTimeout(5)->timeout(20)
+                ->when($maxBytes !== null, fn ($request) => $request->withOptions([
+                    'on_headers' => static function ($response) use ($maxBytes): void {
+                        if ((int) $response->getHeaderLine('Content-Length') > $maxBytes) {
+                            throw new \RuntimeException('Ответ Ozon превышает допустимый объём.');
+                        }
+                    },
+                    'progress' => static function ($total, $downloaded) use ($maxBytes): void {
+                        if ($total > $maxBytes || $downloaded > $maxBytes) {
+                            throw new \RuntimeException('Ответ Ozon превышает допустимый объём.');
+                        }
+                    },
+                ]))->post('https://api-seller.ozon.ru'.$path, $data);
+            if ($maxBytes !== null && strlen($response->body()) > $maxBytes) {
+                throw new \RuntimeException('Ответ Ozon превышает допустимый объём.');
+            }
         } catch (ConnectionException) {
             throw new TransferRetry(15);
         }
