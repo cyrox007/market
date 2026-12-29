@@ -17,6 +17,7 @@ function validId(id:string){if(!/^[1-9][0-9]{0,19}$/.test(id))throw new ApiFailu
 export interface PilotApi {
   login(email:string,password:string):Promise<Session>;
   logout(token:string):Promise<void>;
+  me(token:string):Promise<{user:User}>;
   orders(token:string,page:number):Promise<{data:Order[];meta:{current_page:number;last_page:number}}>;
   order(token:string,id:string):Promise<{order:Order}>;
   notifications(token:string,cursor?:string):Promise<{data:Notification[];meta:{next_cursor:string|null;has_more:boolean}}>;
@@ -26,6 +27,7 @@ export interface PilotApi {
   updateSettings(token:string,value:boolean):Promise<{settings:{email_order_notifications:boolean}}>;
 }
 function requireShape(ok:unknown):asserts ok {if(!ok)throw new ApiFailure(503);}
+function validUser(user:User){return user&&Number.isSafeInteger(user.id)&&user.id>0&&typeof user.name==='string'&&typeof user.email==='string';}
 function validOrder(order:Order){return order&&Number.isSafeInteger(order.id)&&typeof order.number==='string'&&Number.isFinite(order.total)&&Array.isArray(order.items)&&order.items.every(i=>i&&typeof i.name==='string'&&Number.isFinite(i.quantity)&&Number.isFinite(i.price)&&Number.isFinite(i.total))&&typeof order.presentation?.status?.label==='string'&&typeof order.presentation?.payment?.label==='string'&&Array.isArray(order.presentation?.progress)&&order.presentation.progress.every(p=>p&&typeof p.label==='string'&&typeof p.code==='string');}
 function validNotification(n:Notification){return n&&typeof n.id==='string'&&typeof n.title==='string'&&typeof n.body==='string'&&(n.read_at===null||typeof n.read_at==='string')&&(n.target===null||(typeof n.target?.type==='string'&&typeof n.target?.id==='string'));}
 export class HttpPilotApi implements PilotApi {
@@ -42,8 +44,9 @@ export class HttpPilotApi implements PilotApi {
     } catch(error){if(error instanceof ApiFailure)throw error;throw new ApiFailure(503);}
     finally{clearTimeout(timeout);}
   }
-  async login(email:string,password:string){const s=await this.call<Session>('/login','POST',undefined,{email,password});if(typeof s.token!=='string'||!s.token||!Number.isFinite(Date.parse(s.expires_at))||!s.user||typeof s.user.id!=='number'||typeof s.user.name!=='string')throw new ApiFailure(503);return s;}
+  async login(email:string,password:string){const s=await this.call<Session>('/login','POST',undefined,{email,password});if(typeof s.token!=='string'||!s.token||!Number.isFinite(Date.parse(s.expires_at))||!validUser(s.user))throw new ApiFailure(503);return s;}
   async logout(token:string){await this.call('/logout','POST',token);}
+  async me(token:string){const r=await this.call<{user:User}>('/me','GET',token);requireShape(validUser(r?.user));return r;}
   async orders(token:string,page:number){const r=await this.call<{data:Order[];meta:{current_page:number;last_page:number}}>('/orders?page='+Math.max(1,Math.trunc(page))+'&per_page=10','GET',token);requireShape(Array.isArray(r?.data)&&r.data.every(validOrder)&&Number.isInteger(r.meta?.current_page)&&Number.isInteger(r.meta?.last_page));return r;}
   async order(token:string,id:string){const r=await this.call<{order:Order}>('/orders/'+validId(id),'GET',token);requireShape(validOrder(r?.order)&&String(r.order.id)===id);return r;}
   async notifications(token:string,cursor?:string){const r=await this.call<{data:Notification[];meta:{next_cursor:string|null;has_more:boolean}}>('/notifications?limit=20'+(cursor?'&cursor='+encodeURIComponent(cursor):''),'GET',token);requireShape(Array.isArray(r?.data)&&r.data.every(validNotification)&&typeof r.meta?.has_more==='boolean'&&(r.meta.next_cursor===null||typeof r.meta.next_cursor==='string'));return r;}
