@@ -1108,9 +1108,9 @@ class ProductController extends Controller
     /** A deliberately selected external subset; never included in the native review resource. */
     public function ozonSelectedReviews(Request $request, int $id): JsonResponse
     {
-        $product = Product::catalogItems()->findOrFail($id);
+        $product = Product::catalogItems()->soldSeparately()->findOrFail($id);
         $parent = $product->isVariant() ? $product->parentProduct : $product;
-        abort_unless($parent && Product::soldSeparately()->whereKey($parent->id)->exists(), 404);
+        abort_unless($parent, 404);
         $region = $this->getRegionFromRequest($request);
         if ($region) {
             $this->regionRuleService->preloadRulesForLocation($region);

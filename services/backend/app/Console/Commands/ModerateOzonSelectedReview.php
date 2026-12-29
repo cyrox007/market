@@ -48,7 +48,7 @@ final class ModerateOzonSelectedReview extends Command
             }
             if (! $product || (int) $product->id !== (int) $record->product_id
                 || ! OzonSelectedReviewImport::matchesExactly($product, $record->article)
-                || ! Product::catalogItems()->whereKey($product->id)->exists()) {
+                || ! Product::catalogItems()->soldSeparately()->whereKey($product->id)->exists()) {
                 $this->error('Точное действующее соответствие товару не подтверждено.');
 
                 return self::FAILURE;

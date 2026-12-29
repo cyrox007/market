@@ -91,7 +91,10 @@ final class OzonSelectedReviewsTest extends TestCase
         $this->getJson("/api/v1/products/{$a->id}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', 1);
         $this->getJson("/api/v1/products/{$b->id}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', 0);
         $this->getJson("/api/v1/products/{$parent->id}/ozon-selected-reviews")->assertNotFound();
-        $a->update(['state' => 'draft']);
+        $a->update(['sold_only_in_bundle' => true]);
+        $this->getJson("/api/v1/products/{$a->id}/ozon-selected-reviews")->assertNotFound();
+        $this->artisan('catalog:moderate-ozon-selected-review', ['id' => $record->id, '--approve' => 'Synthetic permission'])->assertExitCode(1);
+        $a->update(['sold_only_in_bundle' => false, 'state' => 'draft']);
         $this->getJson("/api/v1/products/{$a->id}/ozon-selected-reviews")->assertNotFound();
     }
 }
