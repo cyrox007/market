@@ -81,6 +81,8 @@ final class EmptyDescriptionFillTest extends TestCase
         $wrong = $this->product('WRONG-1');
         $this->history($wrong, 'Не та карточка', 'OTHER-1');
         $duplicate = $this->product('DUP-1');
+        $collision = $this->product('LOCAL-DUP', ['sku' => 'LOCAL-DUP-SKU']);
+        $this->product('OTHER-CODE', ['sku' => 'LOCAL-DUP', 'description' => 'Другой товар']);
         $hidden = $this->product('HIDDEN-1', ['sold_only_in_bundle' => true]);
         $inactive = $this->product('INACTIVE-1', ['state' => 'inactive']);
 
@@ -96,18 +98,21 @@ final class EmptyDescriptionFillTest extends TestCase
                     ['offer_id' => 'HIDDEN-1', 'product_id' => 106],
                     ['offer_id' => 'INACTIVE-1', 'product_id' => 107],
                     ['offer_id' => 'NO-MARKET', 'product_id' => 108],
+                    ['offer_id' => 'LOCAL-DUP', 'product_id' => 109],
                 ], 'last_id' => '',
             ]]),
             'https://api-seller.ozon.ru/v3/product/info/list' => Http::response(['items' => [['id' => 100, 'offer_id' => 'O-1']]]),
             'https://api-seller.ozon.ru/v1/product/info/description' => Http::response(['result' => ['description' => '<p>Точное описание продавца</p><script>alert(1)</script>']]),
         ]);
-        $before = $ozon->getRawOriginal();
+        $before = $ozon->fresh()->getRawOriginal();
+        $this->getJson('/api/v1/products/'.$ozon->slug)->assertOk()->assertJsonPath('product.description', null);
         $name = $this->newPlan();
         $this->artisan('catalog:fill-empty-descriptions', ['--plan' => $name])->assertSuccessful();
         $plan = json_decode(file_get_contents($this->path($name)), true, 32, JSON_THROW_ON_ERROR);
         $this->assertSame([$history->id, $ozon->id], array_column($plan['rows'], 'id'));
         $this->assertSame(['history', 'ozon'], array_column($plan['rows'], 'source'));
         $this->assertSame(1, $plan['stats']['ozon_ambiguous']);
+        $this->assertSame(1, $plan['stats']['code_conflict']);
         $this->assertNull($ozon->fresh()->description);
         $this->assertNull($history->fresh()->description);
         $this->assertSame(0, fileperms($this->path($name)) & 0077);
@@ -123,10 +128,12 @@ final class EmptyDescriptionFillTest extends TestCase
             '--plan' => $name, '--apply' => hash_file('sha256', $this->path($name)),
         ])->assertSuccessful();
         $this->assertStringContainsString('Точное описание продавца', $ozon->fresh()->description);
+        $this->getJson('/api/v1/products/'.$ozon->slug)->assertOk()
+            ->assertJsonPath('product.description', $ozon->fresh()->description);
         $this->assertStringContainsString('Описание из своей таблицы', $history->fresh()->description);
         $this->assertSame('Существующий текст', $existing->fresh()->description);
         $this->assertSame('Общее описание', $inherited->fresh()->getEffectiveDescription());
-        foreach ([$owned, $ambiguous, $wrong, $duplicate, $hidden, $inactive] as $untouched) {
+        foreach ([$owned, $ambiguous, $wrong, $duplicate, $collision, $hidden, $inactive] as $untouched) {
             $this->assertNull($untouched->fresh()->description);
         }
         $otherFields = fn (array $row) => array_diff_key($row, array_flip(['description', 'updated_at']));
