@@ -31,7 +31,7 @@ class ProductFilterDropdownTest extends TestCase
         $this->assertTrue($parent->delete());
     }
 
-    public function test_search_shows_matching_offers_including_offers_without_a_parent(): void
+    public function test_search_shows_one_parent_with_matching_offer_and_preserves_orphans(): void
     {
         Role::findOrCreate('super_admin', 'web');
         $user = User::factory()->create();
@@ -48,7 +48,8 @@ class ProductFilterDropdownTest extends TestCase
         Livewire::test(ListProducts::class)
             ->assertCanSeeTableRecords([$parent])
             ->assertCanNotSeeTableRecords([$offer, $orphan])
-            ->searchTable('364082')->assertCanSeeTableRecords([$parent, $offer])
+            ->searchTable('364082')->assertCanSeeTableRecords([$parent])->assertCanNotSeeTableRecords([$offer])
+            ->assertSee('Найдено ТП: '.$offer->name)->assertSee('364082')
             ->searchTable('TEST-ORPHAN-364083')->assertCanSeeTableRecords([$orphan])
             ->assertSee('Торговое предложение без родительской карточки');
     }

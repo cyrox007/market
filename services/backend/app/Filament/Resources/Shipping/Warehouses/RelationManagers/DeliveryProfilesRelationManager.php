@@ -124,12 +124,19 @@ class DeliveryProfilesRelationManager extends RelationManager
                     \Filament\Forms\Components\Repeater::make('service_tariffs.handling')->label('Тарифы подъёма')->defaultItems(0)
                         ->helperText('Необязательно. Без записей подъём недоступен. Каждый тип добавляйте один раз.')->schema([
                             Select::make('id')->label('Тип обработки')->options(fn () => \App\Models\Shipping\DeliveryHandlingType::where('is_active', true)->pluck('name', 'id'))
-                                ->required()->searchable()->disableOptionsWhenSelectedInSiblingRepeaterItems()
+                                ->required()->live()->searchable()->disableOptionsWhenSelectedInSiblingRepeaterItems()
                                 ->helperText('Обязательно для записи. Определяет способ подъёма и ограничения по этажу.'),
                             TextInput::make('base_price')->label('Базовая стоимость')->numeric()->minValue(0)->prefix('₽')
                                 ->helperText('Необязательно, если заданы специальные цены. Полная цена подъёма за заказ при отсутствии тарифа для выбранного этажа; не цена за этаж.'),
                             TextInput::make('elevator_price')->label('Фиксированная стоимость для типа «Лифт»')->numeric()->minValue(0)->prefix('₽')
                                 ->helperText('Необязательно. Применяется только к типу с кодом elevator и имеет приоритет над базовой ценой и таблицей этажей.'),
+                            TextInput::make('first_floor_price')->visible(fn ($get) => self::manualFormulaType($get('id')))->label('Вручную: первый этаж')->numeric()->minValue(0)->prefix('₽')
+                                ->helperText('Для ручного подъёма по формуле. Оставьте базовую цену и таблицу этажей пустыми.'),
+                            TextInput::make('next_floor_price')->visible(fn ($get) => self::manualFormulaType($get('id')))->label('Вручную: каждый следующий этаж')->numeric()->minValue(0)->prefix('₽'),
+                            TextInput::make('weight_limit_kg')->visible(fn ($get) => self::elevatorFormulaType($get('id')))->label('Лифт: порог веса включительно')->numeric()->minValue(0.0001)->step(0.0001)->suffix('кг')
+                                ->helperText('Для расчёта по весу оставьте фиксированные цены и таблицу этажей пустыми. Если вес товара неизвестен, услуга недоступна.'),
+                            TextInput::make('weight_up_to_price')->visible(fn ($get) => self::elevatorFormulaType($get('id')))->label('Лифт: стоимость до порога включительно')->numeric()->minValue(0)->prefix('₽'),
+                            TextInput::make('weight_over_price')->visible(fn ($get) => self::elevatorFormulaType($get('id')))->label('Лифт: стоимость свыше порога')->numeric()->minValue(0)->prefix('₽'),
                             \Filament\Forms\Components\Repeater::make('floor_prices')->label('Полная стоимость для конкретного этажа')->defaultItems(0)->schema([
                                 TextInput::make('floor')->label('Этаж')->integer()->minValue(0)->maxValue(300)->required()
                                     ->helperText('Обязательно для строки. Этаж покупателя; один этаж нельзя указать дважды.'),
@@ -175,8 +182,23 @@ class DeliveryProfilesRelationManager extends RelationManager
             ])->defaultSort('priority');
     }
 
+    private static function manualFormulaType(mixed $id): bool
+    {
+        $type = is_numeric($id) ? \App\Models\Shipping\DeliveryHandlingType::find($id) : null;
+        return $type && $type->requires_floor && ! $type->requires_elevator;
+    }
+
+    private static function elevatorFormulaType(mixed $id): bool
+    {
+        $type = is_numeric($id) ? \App\Models\Shipping\DeliveryHandlingType::find($id) : null;
+        return (bool) $type?->requires_elevator;
+    }
+
     public function tariffData(array $data): array
     {
+        if (isset($this->ownerRecord) && $this->getOwnerRecord()->fresh()?->addressPending()) {
+            throw ValidationException::withMessages(['name' => 'Сначала заполните проверенный адрес склада.']);
+        }
         unset($data['use_profile_tariffs']);
         $selected = array_flip(array_map('intval', $data['map_selected'] ?? []));
         $data['map_zones'] = ($data['coverage_type'] ?? null) === 'zone'

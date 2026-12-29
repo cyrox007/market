@@ -67,6 +67,44 @@ final class WarehousePickupRaceMysqlTest extends TestCase
             DB::purge('pickup_race_writer');
         }
     }
+    public function test_stale_stock_payload_cannot_overwrite_committed_order_movement(): void
+    {
+        $reader = DB::connection();
+        if (getenv('CI') !== 'true' || ! app()->environment('testing') || $reader->getDriverName() !== 'mysql'
+            || $reader->getDatabaseName() !== 'activity_audit_ci' || (string) $reader->getConfig('host') !== '127.0.0.1'
+            || $reader->transactionLevel() !== 0 || ! empty($reader->getConfig('url'))) {
+            throw new \RuntimeException('Expected isolated MySQL CI warehouse race profile.');
+        }
+        Http::preventStrayRequests();
+        $sku = \App\Models\Product\Product::factory()->create(['external_id'=>'SYNTH-FENCE-SKU','stock'=>1]);
+        $source = Warehouse::create(['name'=>'Synthetic fence source','external_id'=>'SYNTH-FENCE-WH','source_type'=>'physical','stock_mode'=>'quantity']);
+        $stock = $source->productStocks()->create(['product_id'=>$sku->id,'quantity'=>1]);
+        $order = \App\Models\Order\Order::factory()->create();
+        config(['database.connections.fence_race_writer'=>config('database.connections.mysql')]);
+        $writer = DB::connection('fence_race_writer');
+        $this->assertNotSame($reader->getPdo(),$writer->getPdo());
+        try {
+            $reader->transaction(function () use ($reader,$writer,$order,$stock,$source,$sku): void {
+                // Initial consistent snapshot, as though API returned before the sale.
+                $this->assertSame(1.0,(float)$reader->table('product_warehouse_stocks')->where('id',$stock->id)->value('quantity'));
+                $this->assertFalse($reader->table('onec_order_stock_fences')->where('order_id',$order->id)->exists());
+                $writer->transaction(function () use ($writer,$order,$stock,$source,$sku): void {
+                    $writer->table('product_warehouse_stocks')->where('id',$stock->id)->lockForUpdate()->first();
+                    $writer->table('product_warehouse_stocks')->where('id',$stock->id)->update(['quantity'=>0]);
+                    $writer->table('onec_order_stock_fences')->insert(['order_id'=>$order->id,'warehouse_id'=>$source->id,
+                        'product_id'=>$sku->id,'warehouse_external_id'=>'SYNTH-FENCE-WH','product_external_id'=>'SYNTH-FENCE-SKU',
+                        'movement_state'=>'consumed','recorded_at'=>now()]);
+                });
+                $result=app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class)
+                    ->execute($sku,[['stockId'=>'SYNTH-FENCE-WH','count'=>1]],'SYNTH-FENCE-SKU');
+                $this->assertSame(1,$result['blocked_stock_rows']);
+            });
+            $this->assertSame(0.0,(float)$stock->fresh()->quantity);
+        } finally {
+            DB::purge('fence_race_writer');
+        }
+    }
+
     public function test_cross_source_reserve_uses_current_mysql_stock_after_another_buyer_commits(): void
     {
         $reader = DB::connection();

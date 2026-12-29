@@ -130,7 +130,7 @@ final class OzonTransfer
             }
             $product->external_id = $row->code;
             $product->name = $name;
-            if ($hasPrice || $created) {
+            if (($hasPrice || $created) && ! \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($product)) {
                 $product->price = $hasPrice ? $price : 0;
             }
             if (is_string($description['description'] ?? null) && trim($description['description']) !== '') {

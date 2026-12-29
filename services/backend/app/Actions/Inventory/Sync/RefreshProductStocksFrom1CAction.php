@@ -27,6 +27,7 @@ class RefreshProductStocksFrom1CAction
      *   skipped:int,
      *   errors:int,
      *   warehouse_rows:int,
+     *   blocked_stock_rows:int,
      *   error_messages:list<string>
      * }
      */
@@ -64,6 +65,7 @@ class RefreshProductStocksFrom1CAction
      *   skipped:int,
      *   errors:int,
      *   warehouse_rows:int,
+     *   blocked_stock_rows:int,
      *   error_messages:list<string>
      * }
      */
@@ -118,8 +120,8 @@ class RefreshProductStocksFrom1CAction
         }
         try {
             $rows = $this->client->fetchProductStocks($externalId, strict: true);
-            $this->applySnapshot->execute($product, $rows, $externalId);
-            return 'success';
+            $result = $this->applySnapshot->execute($product, $rows, $externalId);
+            return $result['blocked_stock_rows'] ? 'pending_order_movement' : ($result['missing_stock_rows'] ? 'partial_snapshot' : 'success');
         } catch (\UnexpectedValueException) {
             return 'invalid_snapshot';
         } catch (\Throwable $e) {
@@ -134,6 +136,53 @@ class RefreshProductStocksFrom1CAction
         }
     }
 
+    /** The caller owns the same per-SKU cache lock from before the bulk HTTP request. */
+    public function applyAutomaticSnapshot(int $productId, string $externalId, array $entry, bool $syncPrice, bool $dryRun, bool $retryDerived = false): array
+    {
+        if (($entry['status'] ?? null) !== 'found') {
+            return ['result' => $entry['status'] ?? 'invalid_snapshot'];
+        }
+        try {
+            $product = Product::find($productId);
+            if (! $product || (string) $product->external_id !== $externalId
+                || Product::where('external_id', $externalId)->whereKeyNot($productId)->exists()) {
+                return ['result' => 'identity_changed'];
+            }
+            $applied = $this->applySnapshot->execute($product, $entry['stocks'], $externalId, $entry['price'], $syncPrice, $dryRun, $retryDerived);
+            return ['result' => $applied['blocked_stock_rows'] ? 'pending_order_movement' : ($applied['missing_stock_rows'] ? 'partial_snapshot' : 'success'), ...$applied];
+        } catch (\Throwable $e) {
+            if ($e->getMessage() === 'derived_pending') {
+                return ['result' => 'derived_pending', 'price_result' => 'derived_pending'];
+            }
+            return ['result' => match ($e->getMessage()) {
+                'identity_changed' => 'identity_changed',
+                'unknown_warehouse' => 'unknown_warehouse',
+                'invalid_snapshot' => 'invalid_snapshot',
+                default => 'failed',
+            }];
+        }
+    }
+
+    public function fetchAutomaticStock(string $id): array
+    {
+        return $this->client->fetchProductStocks($id, strict:true);
+    }
+
+    public function fetchAutomaticPrice(string $id): ?string
+    {
+        return $this->client->fetchProductBasePrice($id);
+    }
+
+    public function fetchChangedProductIds(string $changedAfter): array
+    {
+        return $this->client->fetchChangedProductIds($changedAfter);
+    }
+
+    public function fetchAutomaticSnapshots(array $externalIds): array
+    {
+        return $this->client->fetchProductSnapshots($externalIds);
+    }
+
     /**
      * @param array{
      *   targets:int,
@@ -141,6 +190,7 @@ class RefreshProductStocksFrom1CAction
      *   skipped:int,
      *   errors:int,
      *   warehouse_rows:int,
+     *   blocked_stock_rows:int,
      *   error_messages:list<string>
      * } $result
      */
@@ -153,16 +203,23 @@ class RefreshProductStocksFrom1CAction
             if (! $locked) {
                 throw new \RuntimeException('Обновление остатков этой позиции уже выполняется.');
             }
-            $rows = $this->client->fetchProductStocks($externalId);
-            $applied = $this->applySnapshot->execute($product, $rows);
+            $strict = RunAutomaticOneCStockRefresh::bulkEnabled() || RunAutomaticOneCStockRefresh::priceEnabled();
+            $rows = $this->client->fetchProductStocks($externalId, strict:$strict);
+            $applied = $this->applySnapshot->execute($product, $rows, $strict ? $externalId : null);
 
             $result['synced']++;
             $result['warehouse_rows'] += $applied['warehouse_rows'];
+            $result['blocked_stock_rows'] += $applied['blocked_stock_rows'] ?? 0;
+            if (($applied['blocked_stock_rows'] ?? 0) > 0) {
+                $result['errors']++;
+                $result['error_messages'][] = 'Часть остатков требует сверки движений заказов с 1С.';
+            }
 
             Log::info('1C stock refresh: product updated', [
                 'product_id' => $product->id,
                 'external_id' => $externalId,
                 'warehouse_rows' => $applied['warehouse_rows'],
+                'blocked_stock_rows' => $applied['blocked_stock_rows'] ?? 0,
                 'total_stock' => $applied['total_stock'],
             ]);
         } catch (\Throwable $e) {
@@ -188,6 +245,7 @@ class RefreshProductStocksFrom1CAction
      *   skipped:int,
      *   errors:int,
      *   warehouse_rows:int,
+     *   blocked_stock_rows:int,
      *   error_messages:list<string>
      * }
      */
@@ -199,6 +257,7 @@ class RefreshProductStocksFrom1CAction
             'skipped' => 0,
             'errors' => 0,
             'warehouse_rows' => 0,
+            'blocked_stock_rows' => 0,
             'error_messages' => [],
         ];
     }

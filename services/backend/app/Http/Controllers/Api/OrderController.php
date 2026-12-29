@@ -255,6 +255,11 @@ class OrderController extends Controller
     private function storeOrder(Request $request, ?\Vanilo\Cart\Contracts\Cart $telegramCart = null, ?array $telegramConsents = null, ?string $telegramFulfillmentSignature = null, ?\App\Models\TelegramDialogue $telegramDialogue = null): JsonResponse
     {
         $telegram = $telegramCart !== null;
+        $previousStockPrecheck = $request->attributes->get('checkout_stock_precheck');
+        $hadStockPrecheck = $request->attributes->has('checkout_stock_precheck');
+        // Preflight quotes must not lock stock before the authoritative SKU locks.
+        // The final reservation checks current quantity under lock before payment.
+        $request->attributes->set('checkout_stock_precheck', true);
         try {
             if ($telegram) {
                 $request->validate([
@@ -543,36 +548,33 @@ class OrderController extends Controller
             }
 
             $crossSourcePickup = $warehousePickup && ! empty($warehouseQuote['selected']['requires_source_confirmation']);
-            if ($crossSourcePickup && ($paymentMethodModel->gateway !== 'manual'
-                || ! $paymentMethodModel->isGloballyActive()
+            if ($crossSourcePickup && (! $paymentMethodModel->isGloballyActive()
                 || ! $this->paymentMethodAvailability->getAvailablePaymentMethods($region)->contains('id', $paymentMethodModel->id))) {
-                return response()->json(['message' => 'Самовывоз после перемещения: доступна только оплата при получении.'], 422);
+                return response()->json(['message' => 'Выбранный метод оплаты недоступен.'], 422);
             }
-            // Онлайн-оплата → ожидание оплаты; самовывоз/другие способы → сразу принят
-            $isOnlinePayment = in_array((string) $paymentMethodModel->gateway, ['raiffeisen_acquiring', 'raiffeisen_ecom', 'sberbank_acquiring'], true);
+            // Оплата и исполнение заказа проходят по общему штатному циклу.
             $initialStatus = OrderStatus::MANAGER_PROCESSING;
 
             $gatewayClientConfig = null;
             $guestToken = $telegram ? null : bin2hex(random_bytes(32));
 
+            $request->attributes->remove('checkout_stock_precheck');
             DB::beginTransaction();
             try {
-                if ($crossSourcePickup) {
-                    $paymentMethodModel = PaymentMethod::whereKey($paymentMethodModel->id)->lockForUpdate()->first();
-                    if (! $paymentMethodModel || $paymentMethodModel->gateway !== 'manual' || ! $paymentMethodModel->isGloballyActive()
-                        || ! $this->paymentMethodAvailability->getAvailablePaymentMethods($region, true)->contains('id', $paymentMethodModel->id)) {
+                if ($crossSourcePickup || $telegram) {
+                    // Lock the regional availability set in the existing service's order
+                    // before choosing any single method. Different payment choices must
+                    // not lock different methods first and then wait on one another.
+                    $paymentMethodModel = $this->paymentMethodAvailability->getAvailablePaymentMethods($region, true)
+                        ->firstWhere('id', $paymentMethodModel->id);
+                    if (! $paymentMethodModel || $paymentMethodModel->code !== $validated['payment_method']
+                        || ! $paymentMethodModel->isGloballyActive()
+                        || ($telegram && ($paymentMethodModel->code !== 'cash' || $paymentMethodModel->gateway !== 'manual'))) {
                         DB::rollBack();
-                        return response()->json(['message' => 'Оплата при получении недоступна.'], 409);
+                        return response()->json(['message' => $telegram ? 'Оплата при получении недоступна.' : 'Выбранный метод оплаты больше недоступен.'], 409);
                     }
                 }
-                if ($telegram) {
-                    $paymentMethodModel = PaymentMethod::where('code', 'cash')->lockForUpdate()->first();
-                    if (! $paymentMethodModel || $paymentMethodModel->gateway !== 'manual' || ! $paymentMethodModel->isGloballyActive()
-                        || ! $this->paymentMethodAvailability->getAvailablePaymentMethods($region, true)->contains('id', $paymentMethodModel->id)) {
-                        DB::rollBack();
-                        return response()->json(['message' => 'Оплата при получении недоступна.'], 409);
-                    }
-                }
+                $isOnlinePayment = in_array((string) $paymentMethodModel->gateway, ['raiffeisen_acquiring', 'raiffeisen_ecom', 'sberbank_acquiring'], true);
                 // Match address-book lock ordering before creating an order/address
                 // with a user FK, so parallel checkout and profile writes serialize.
                 if ($directoryDelivery && ! $savedDestination && $user) {
@@ -882,6 +884,9 @@ class OrderController extends Controller
                 'message' => 'Ошибка при создании заказа',
                 'error' => config('app.debug') ? $e->getMessage() : 'Внутренняя ошибка сервера',
             ], 500);
+        } finally {
+            if ($hadStockPrecheck) { $request->attributes->set('checkout_stock_precheck', $previousStockPrecheck); }
+            else { $request->attributes->remove('checkout_stock_precheck'); }
         }
     }
 

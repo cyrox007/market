@@ -14,6 +14,7 @@ use App\Models\Product\Product;
 use App\Models\Settings\ProductStockSettings;
 use App\Services\Inventory\WarehouseStockResolver;
 use App\Services\Product\BulkRelatedProducts;
+use App\Services\Product\AdminBundleStockDisplay;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
@@ -31,6 +32,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Filament\Tables\Contracts\HasTable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\HtmlString;
@@ -50,7 +52,10 @@ class ProductsTable
                     ->where(function ($records) use ($search): void {
                         $records->whereNull('parent_product_id');
                         if ($search !== '') {
+                            // Orphaned offers remain discoverable for repair, but normal
+                            // offers are represented by their one parent row.
                             $records->orWhere(fn ($codes) => $codes->whereNotNull('parent_product_id')
+                                ->whereDoesntHave('parentProduct')
                                 ->where(fn ($code) => $code->where('sku', 'like', '%'.$search.'%')
                                     ->orWhere('external_id', 'like', '%'.$search.'%')));
                         }
@@ -94,9 +99,14 @@ class ProductsTable
 
                 TextColumn::make('name')
                     ->label(__('filament/admin_sv/product_resource.name'))
-                    ->description(fn (Product $record): ?string => $record->parent_product_id
-                        ? ($record->parentProduct ? 'ТП товара «'.$record->parentProduct->name.'»' : 'Торговое предложение без родительской карточки')
-                        : null)
+                    ->description(function (Product $record, HasTable $livewire): ?string {
+                        $row = self::stockProjection($record, $livewire);
+                        if ($row['matched']) {
+                            $p = $row['product'];
+                            return 'Найдено ТП: '.$p->name.' (код '.($p->external_id ?: $p->sku).')';
+                        }
+                        return $record->parent_product_id ? 'Торговое предложение без родительской карточки' : null;
+                    })
                     ->searchable()
                     ->sortable()
                     ->weight('bold')
@@ -106,6 +116,7 @@ class ProductsTable
                     ->tooltip(fn (Product $record): string => $record->name),
 
                 TextColumn::make('sku')
+                    ->state(fn (Product $record, HasTable $livewire) => self::stockProjection($record, $livewire)['product']->sku)
                     ->label(__('filament/admin_sv/product_resource.sku'))
                     ->searchable(query: fn ($query, string $search) => $query->where(fn ($codes) => $codes
                         ->where('sku', 'like', '%' . $search . '%')
@@ -137,6 +148,7 @@ class ProductsTable
                     ->toggleable(),
 
                 TextColumn::make('price')
+                    ->state(fn (Product $record, HasTable $livewire) => self::stockProjection($record, $livewire)['product']->price)
                     ->label(__('filament/admin_sv/product_resource.price'))
                     ->money('RUB')
                     ->sortable(),
@@ -166,38 +178,42 @@ class ProductsTable
 
                 TextColumn::make('stock_display')
                     ->label(__('filament/admin_sv/product_resource.stock'))
-                    ->state(fn(Product $record): int => self::resolveListStock($record))
+                    ->state(function (Product $record, HasTable $livewire): int {
+                        $row = self::stockProjection($record, $livewire);
+                        return $row['bundle']['total'] ?? self::resolveListStock($row['product']);
+                    })
+                    ->description(fn (Product $record, HasTable $livewire): ?string => (self::stockProjection($record, $livewire)['bundle']['parent'] ?? false) ? 'макс. по ТП' : null)
                     ->numeric()
                     ->alignEnd()
-                    ->tooltip(fn(Product $record): ?string => ProductStockSettings::getInstance()->warehouse_accounting_enabled
-                        ? ($record->isVariable()
-                            ? 'Сумма остатков активных вариаций по складам'
-                            : 'Сумма остатков действующих складов')
-                        : ($record->isVariable()
-                            ? 'Сумма остатков активных вариаций'
-                            : null)),
+                    ->tooltip(function (Product $record, HasTable $livewire): ?string {
+                        $row = self::stockProjection($record, $livewire);
+                        if ($row['bundle']) {
+                            return $row['bundle']['parent']
+                                ? 'Максимальный остаток одного ТП; общие составляющие не суммируются'
+                                : 'Свободные комплекты из физических составляющих с учётом резервов';
+                        }
+                        return ProductStockSettings::getInstance()->warehouse_accounting_enabled
+                            ? ($row['product']->isVariable() ? 'Сумма остатков активных вариаций по складам' : 'Сумма остатков действующих складов')
+                            : ($row['product']->isVariable() ? 'Сумма остатков активных вариаций' : null);
+                    }),
                 TextColumn::make('warehouse_stocks_display')
                     ->label('Остатки по складам')
                     ->html()
-                    ->formatStateUsing(function (Product $record): string {
-                        if (!$record->relationLoaded('warehouseStocks')) {
-                            $record->load('warehouseStocks.warehouse');
-                        }
-
-                        if ($record->isVariable() && $record->warehouseStocks->isEmpty()) {
+                    ->state(function (Product $record, HasTable $livewire): string {
+                        $row = self::stockProjection($record, $livewire);
+                        if ($row['bundle']) { return app(AdminBundleStockDisplay::class)->warehouseHtml($row['bundle']); }
+                        $p = $row['product'];
+                        if (! $p->relationLoaded('warehouseStocks')) { $p->load('warehouseStocks.warehouse'); }
+                        if ($p->isVariable() && $p->warehouseStocks->isEmpty()) {
                             return '<span class="text-gray-400 text-xs">см. вариации</span>';
                         }
-
-                        if ($record->warehouseStocks->isEmpty()) {
-                            return '—';
-                        }
-
-                        return $record->warehouseStocks->map(function ($stock) {
-                            $name = $stock->warehouse->name ?? 'Склад #' . $stock->warehouse_id;
-                            return e($name) . ': ' . (int) $stock->quantity;
+                        if ($p->warehouseStocks->isEmpty()) { return '—'; }
+                        return $p->warehouseStocks->map(function ($stock) {
+                            $name = $stock->warehouse->name ?? 'Склад #'.$stock->warehouse_id;
+                            return e($name).': '.(int) $stock->quantity;
                         })->implode('<br>');
                     })
-                    ->tooltip('Остатки по каждому складу (для простых товаров)')
+                    ->tooltip('Для комплектов — свободные комплекты на каждом складе; для родителя максимум одного ТП')
                     ->toggleable()
                     ->sortable(false),
 
@@ -613,6 +629,13 @@ class ProductsTable
     /**
      * Остаток для списка товаров: вариативный — сумма по вариациям; простой — со склада или из поля stock.
      */
+    private static function stockProjection(Product $record, HasTable $livewire): array
+    {
+        $records = $livewire->getTableRecords();
+        $page = method_exists($records, 'getCollection') ? $records->getCollection() : $records;
+        return app(AdminBundleStockDisplay::class)->forRecord($record, $page, $livewire->getTableSearch());
+    }
+
     protected static function resolveListStock(Product $record): int
     {
         return (int) round(app(WarehouseStockResolver::class)->resolveForProduct($record, null) ?? 0);

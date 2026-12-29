@@ -26,6 +26,14 @@ class OneCStockRefreshWidget extends Widget
 
     public function refreshAllStocks(): void
     {
+        abort_unless(self::canView(), 403);
+        if (\App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::bulkEnabled() || \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::priceEnabled()) {
+            app(\App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::class)->requestReconciliation();
+            Notification::make()->title('Проверка всех связанных товаров запланирована')
+                ->body('Обычный пакетный цикл обновит данные без создания массовой очереди; повтор ошибок сохраняет свой интервал.')
+                ->success()->send();
+            return;
+        }
         DispatchAllProductStockRefreshFrom1CJob::dispatch();
 
         Notification::make()

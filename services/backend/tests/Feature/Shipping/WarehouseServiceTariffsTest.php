@@ -71,6 +71,27 @@ class WarehouseServiceTariffsTest extends TestCase
         $this->profile(['handling' => [['id' => $type->id, 'floor_prices' => [['floor' => 2, 'price' => 10], ['floor' => 2, 'price' => 20]]]]]);
     }
 
+    public function test_partial_or_mixed_handling_formulas_are_rejected(): void
+    {
+        $manual = DeliveryHandlingType::factory()->create(['requires_floor' => true, 'requires_elevator' => false]);
+        $lift = DeliveryHandlingType::factory()->create(['requires_floor' => false, 'requires_elevator' => true]);
+        foreach ([
+            ['id' => $manual->id, 'first_floor_price' => 300],
+            ['id' => $manual->id, 'first_floor_price' => 300, 'next_floor_price' => 200, 'base_price' => 100],
+            ['id' => $lift->id, 'first_floor_price' => 300, 'next_floor_price' => 200],
+            ['id' => $lift->id, 'weight_limit_kg' => 50, 'weight_up_to_price' => 300],
+            ['id' => $lift->id, 'weight_limit_kg' => 0, 'weight_up_to_price' => 300, 'weight_over_price' => 500],
+            ['id' => $manual->id, 'weight_limit_kg' => 50, 'weight_up_to_price' => 300, 'weight_over_price' => 500],
+        ] as $rate) {
+            try {
+                $this->profile(['handling' => [$rate]]);
+                $this->fail('Invalid tariff accepted');
+            } catch (ValidationException $error) {
+                $this->assertNotEmpty($error->errors());
+            }
+        }
+    }
+
     public function test_disabled_service_is_rejected_even_with_profile_price(): void
     {
         $service = AdditionalService::create(['name' => 'Packing', 'slug' => 'packing', 'code' => 'packing', 'price_type' => 'fixed', 'is_active' => false]);

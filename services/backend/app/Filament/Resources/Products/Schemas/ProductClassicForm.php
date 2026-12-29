@@ -131,7 +131,7 @@ class ProductClassicForm extends ProductForm
                     ->prefix('₽')
                     // У вариативного цена «от» считается по вариантам
                     ->required(fn ($get): bool => ! $get('is_variable'))
-                    ->helperText('Цена продажи. Показывается на карточке товара и в заказе.'),
+                    ->helperText('Цена продажи. Ручное изменение цены товара с кодом 1С сохраняется до возврата к автоматической цене.'),
 
                 DecimalProductInput::make('original_price')
                     ->label(__('filament/admin_sv/product_resource.original_price'))

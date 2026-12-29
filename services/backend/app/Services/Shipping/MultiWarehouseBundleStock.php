@@ -99,6 +99,9 @@ class MultiWarehouseBundleStock
         $backordered = [];
         $lockedProducts = Product::whereIn('id', array_column($lines, 'product_id'))
             ->lockForUpdate()->get()->keyBy('id');
+        foreach ($allocations as $source) {
+            app(WarehouseServices::class)->assertShipmentWeight($source, $lockedProducts);
+        }
         foreach ($lines as $line) {
             $sku = $lockedProducts->get($line['product_id']);
             if (! $sku || $sku->getRawOriginal('state') !== Product::ACTIVE) {

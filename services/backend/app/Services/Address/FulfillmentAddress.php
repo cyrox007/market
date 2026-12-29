@@ -24,17 +24,19 @@ final class FulfillmentAddress
     /** Server-resolved immutable data; callers never pass client-supplied codes here. */
     public function snapshot(?array $hierarchy, array $details = []): ?array
     {
-        if (empty($hierarchy['target']['externalId'])) {
+        $manual = ($hierarchy['source'] ?? null) === 'manual_building'
+            && ($hierarchy['target']['source'] ?? null) === 'manual_building';
+        if (! $manual && empty($hierarchy['target']['externalId'])) {
             return null;
         }
         $target = $hierarchy['target'];
 
         return [
             'version' => 1,
-            'external_id' => $target['externalId'],
+            'external_id' => $manual ? null : $target['externalId'],
             'gar_guid' => ($target['source'] ?? null) === 'gar' ? $target['externalId'] : null,
             'object_id' => isset($target['objectId']) ? (string) $target['objectId'] : null,
-            'kladr_code' => $target['kladrCode'] ?? (($target['source'] ?? null) === 'kladr' ? $target['externalId'] : null),
+            'kladr_code' => $manual ? null : ($target['kladrCode'] ?? (($target['source'] ?? null) === 'kladr' ? $target['externalId'] : null)),
             'source' => $target['source'] ?? null,
             'label' => $hierarchy['label'] ?? $target['label'] ?? null,
             'path' => array_values($hierarchy['path'] ?? []),

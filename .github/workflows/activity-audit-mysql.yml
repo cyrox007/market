@@ -69,9 +69,15 @@ jobs:
       - run: cp .env.example .env && php artisan key:generate
       - name: Verify isolated database
         run: php -r '$pdo=new PDO("mysql:host=127.0.0.1;dbname=activity_audit_ci","audit_test","audit_test"); echo $pdo->query("SELECT VERSION()")->fetchColumn(), PHP_EOL;'
+      - name: Rehearse exact deployed #389 migration ledger plus integrated staff Push
+        run: |
+          set -o pipefail
+          php tests/Manual/MarketReleaseConsolidationMigrationProfile.php | tee /tmp/release-consolidation.log
+          grep -Fxq MARKET_RELEASE_CONSOLIDATION_UPGRADE_PASS /tmp/release-consolidation.log
+          php artisan migrate:fresh --force
       - name: Bounded stock refresh on isolated MySQL
         run: |
-          vendor/bin/phpunit tests/Feature/Actions/Inventory/AutomaticOneCStockRefreshTest.php tests/Feature/Actions/Inventory/OneCStockRefreshTest.php
+          vendor/bin/phpunit tests/Feature/Actions/Inventory/AutomaticOneCStockRefreshTest.php tests/Feature/Actions/Inventory/OneCStockRefreshTest.php tests/Feature/Actions/Inventory/OneCOrderStockFenceTest.php
           php artisan migrate:fresh --force
       - name: Telegram adapter on isolated MySQL
         run: |
@@ -84,7 +90,8 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/TelegramCatalogReadTest.php tests/Feature/TelegramCatalogDialogueTest.php
           php artisan migrate:fresh --force
-          php artisan migrate:rollback --step=7 --force
+          # Three release migrations extend the original seven-migration rehearsal.
+          php artisan migrate:rollback --step=10 --force
           php artisan migrate --force
           set -o pipefail
           php tests/Manual/TelegramCatalogMysqlRace.php | tee /tmp/telegram-catalog-mysql.log
@@ -98,7 +105,8 @@ jobs:
             echo "Combined #312 lifecycle producers not present on this branch; integration run required after combining."
           fi
           php artisan migrate:fresh --force
-          php artisan migrate:rollback --step=7 --force
+          # Three release migrations extend the original seven-migration rehearsal.
+          php artisan migrate:rollback --step=10 --force
           php artisan migrate --force
           set -o pipefail
           php tests/Manual/TelegramCheckoutMysqlRace.php | tee /tmp/telegram-checkout-mysql.log
@@ -125,7 +133,7 @@ jobs:
           set -o pipefail
           php tests/Manual/ProductAggregateMysqlRace.php | tee /tmp/product-aggregate-mysql.log
           grep -Fxq P257_MYSQL_RACE_PASS /tmp/product-aggregate-mysql.log
-          vendor/bin/phpunit tests/Feature/Admin/ProductVariantGroupAdminActionsTest.php
+          vendor/bin/phpunit tests/Feature/Admin/ProductVariantGroupAdminActionsTest.php tests/Feature/Admin/ProductExternalIdEditingTest.php tests/Feature/Admin/AdminBundleStockDisplayTest.php
           vendor/bin/phpunit tests/Feature/Admin/BundleCompositionFormTest.php
           vendor/bin/phpunit tests/Feature/Shipping/SellableBundleCheckoutTest.php
           vendor/bin/phpunit tests/Feature/Shipping/BundlePricingTest.php
@@ -133,6 +141,8 @@ jobs:
           vendor/bin/phpunit tests/Feature/Pricing/PrivateOfferBundleFulfillmentTest.php
           vendor/bin/phpunit tests/Feature/Pricing/PrivateOfferPriorityTest.php
           vendor/bin/phpunit tests/Feature/Pricing/CheckoutPriceConfirmationTest.php
+          vendor/bin/phpunit tests/Feature/Actions/Inventory/BulkOneCReconciliationTest.php
+          vendor/bin/phpunit tests/Feature/Admin/CatalogTransferApplyTest.php
           php artisan migrate:fresh --force
           vendor/bin/phpunit tests/Manual/CheckoutPriceRaceMysqlTest.php
           php artisan migrate:fresh --force
@@ -151,7 +161,9 @@ jobs:
           vendor/bin/phpunit tests/Feature/Api/OneCTokenAbilityMigrationTest.php
           vendor/bin/phpunit tests/Feature/Api/OneCOrderStatusUpdateTest.php
           vendor/bin/phpunit tests/Feature/Api/OneCOrdersReadTest.php
-          vendor/bin/phpunit tests/Feature/Shipping/WarehouseOnlyFulfillmentTest.php --filter test_cross_
+          vendor/bin/phpunit tests/Feature/Shipping/WarehouseOnlyFulfillmentTest.php --filter 'test_cross_|test_online_pickup'
+          vendor/bin/phpunit tests/Feature/Api/FulfillmentFrontContractTest.php --filter 'weighted_lift|unknown_weight|weight_change_after_quote'
+          vendor/bin/phpunit tests/Feature/Shipping/MultiWarehouseBundleDeliveryTest.php --filter weighted_handling
 
   audit-mysql-customer:
     runs-on: ubuntu-latest
@@ -242,6 +254,7 @@ jobs:
           vendor/bin/phpunit tests/Feature/Api/CustomerNotificationTest.php
           vendor/bin/phpunit tests/Feature/Api/SupportChatTest.php
           vendor/bin/phpunit tests/Feature/Admin/SupportConversationTest.php
+          vendor/bin/phpunit tests/Feature/Services/SupportReplyMailTest.php
           vendor/bin/phpunit tests/Feature/Services/SupportModerationRoutingTest.php
           vendor/bin/phpunit tests/Feature/Services/SupportBehaviorObservationTest.php
           vendor/bin/phpunit tests/Feature/Services/SupportTrainingDatasetTest.php

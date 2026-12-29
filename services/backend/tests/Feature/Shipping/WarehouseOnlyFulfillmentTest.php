@@ -53,6 +53,60 @@ class WarehouseOnlyFulfillmentTest extends TestCase
             'delivery_type' => 'pickup', 'pickup_directory_external_id' => 'house', 'warehouse_id' => $this->warehouse->id, 'items' => $this->items(), 'accept_offer' => true, 'accept_personal_data' => true];
     }
 
+    public function test_order_stock_fence_prevents_stale_snapshot_before_and_after_consumption(): void
+    {
+        $this->warehouse->update(['external_id' => 'WH-FENCE']);
+        $this->sku->update(['external_id' => 'SKU-FENCE']);
+        $service = app(WarehouseOrderStock::class);
+        $sync = app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class);
+        $stock = fn () => $this->warehouse->productStocks()->where('product_id', $this->sku->id)->firstOrFail();
+        $quote = app(\App\Services\Shipping\WarehousePickup::class)->select($this->warehouse->id, null, $this->items(5), ['latitude' => 52.6, 'longitude' => 39.6]);
+        $order = Order::factory()->create(['fulfillment_snapshot' => $quote, 'cooling_until' => now()->addHour(), 'status' => 'manager_processing']);
+        \Illuminate\Support\Facades\DB::transaction(fn () => $service->reserve($order));
+        $this->assertEquals(5, $stock()->quantity);
+        $this->assertEquals(5, $stock()->reserved_quantity);
+        $this->assertSame(1, $sync->execute($this->sku, [['stockId'=>'WH-FENCE','count'=>0]], 'SKU-FENCE')['blocked_stock_rows']);
+        $this->assertEquals(5, $stock()->quantity);
+        $order->update(['exported_to_1c' => true, 'integration_sent_at' => now()]);
+        $service->consume($order);
+        $this->assertEquals(0, $stock()->quantity);
+        $this->assertEquals(0, $stock()->reserved_quantity);
+        $this->assertSame(1, $sync->execute($this->sku, [['stockId'=>'WH-FENCE','count'=>5]], 'SKU-FENCE')['blocked_stock_rows']);
+        $this->assertSame(1, $sync->execute($this->sku, [['stockId'=>'WH-FENCE','count'=>5]])['blocked_stock_rows']);
+        $this->assertEquals(0, $stock()->quantity);
+        $this->assertDatabaseHas('onec_order_stock_fences', ['order_id'=>$order->id,'warehouse_id'=>$this->warehouse->id,'product_id'=>$this->sku->id,'movement_state'=>'consumed','confirmed_at'=>null]);
+    }
+
+    public function test_direct_decrement_and_cancellation_remain_fenced_but_other_source_refreshes(): void
+    {
+        $this->warehouse->update(['external_id' => 'WH-FENCE']);
+        $this->sku->update(['external_id' => 'SKU-FENCE']);
+        $other = Warehouse::create(['external_id'=>'WH-OTHER','name'=>'Other','source_type'=>'physical','stock_mode'=>'quantity']);
+        $other->productStocks()->create(['product_id'=>$this->sku->id,'quantity'=>2]);
+        $quote = app(\App\Services\Shipping\WarehousePickup::class)->select($this->warehouse->id, null, $this->items(5), ['latitude'=>52.6,'longitude'=>39.6]);
+        $order = Order::factory()->create(['fulfillment_snapshot'=>$quote, 'cooling_until'=>null]);
+        $service = app(WarehouseOrderStock::class);
+        \Illuminate\Support\Facades\DB::transaction(fn () => $service->reserve($order));
+        $stock = fn () => $this->warehouse->productStocks()->where('product_id',$this->sku->id)->firstOrFail();
+        $this->assertEquals(0, $stock()->quantity);
+        $this->assertEquals(0, $stock()->reserved_quantity);
+        $sync = app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class);
+        $this->assertSame(1,$sync->execute($this->sku,[['stockId'=>'WH-FENCE','count'=>5],['stockId'=>'WH-OTHER','count'=>7]],'SKU-FENCE')['blocked_stock_rows']);
+        $this->assertEquals(0,$stock()->quantity);
+        $this->assertEquals(7,$other->productStocks()->first()->quantity);
+        $service->release($order);
+        $this->assertEquals(5,$stock()->quantity);
+        $sync->execute($this->sku,[['stockId'=>'WH-OTHER','count'=>7]]);
+        $this->assertEquals(5,$stock()->quantity);
+        $this->assertDatabaseHas('onec_order_stock_fences',['order_id'=>$order->id,'movement_state'=>'released','confirmed_at'=>null]);
+        config(['catalog_import.config.svetofor_1c.stock_auto_enabled'=>false,'catalog_import.config.svetofor_1c.legacy_catalog_sync_enabled'=>false]);
+        $order->update(['status'=>'cancelled']);
+        $this->artisan('inventory:confirm-1c-order-stock',['warehouse'=>$this->warehouse->id,'product'=>$this->sku->id,'--quantity'=>'5','--reference'=>'synthetic reconciliation'])
+            ->expectsConfirmation('Confirm all local terminal movements for this exact source and SKU are included in the observed 1C stock, and all prior stock requests are drained?', 'yes')->assertSuccessful();
+        $this->assertSame(0,$sync->execute($this->sku,[['stockId'=>'WH-FENCE','count'=>8]],'SKU-FENCE')['blocked_stock_rows']);
+        $this->assertEquals(8,$stock()->quantity);
+    }
+
     public function test_all_legacy_shipping_routes_are_absent(): void
     {
         $uris = collect(Route::getRoutes())->map->uri();
@@ -171,12 +225,12 @@ class WarehouseOnlyFulfillmentTest extends TestCase
         $this->postJson('/api/v1/shipping/pickup-options',['directory_external_id'=>'near','items'=>$this->items()])->assertOk()->assertJsonCount(0,'pickup');
     }
 
-    public function test_cross_source_cannot_pay_online_or_advance_without_operator_confirmation(): void
+    public function test_cross_source_pay_on_receipt_cannot_advance_without_operator_confirmation(): void
     {
         Http::preventStrayRequests();
         $destination = Warehouse::create(['name'=>'Тула','address'=>'Тула, склад','latitude'=>54.9,'longitude'=>39.6,
             'source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true,'pickup_enabled'=>true]);
-        PaymentMethod::create(['name'=>'Card','code'=>'card','gateway'=>'sberbank_acquiring','is_active'=>true,'is_enabled'=>true]);
+        PaymentMethod::create(['name'=>'Card','code'=>'card','gateway'=>'sberbank_acquiring','is_active'=>false,'is_enabled'=>false]);
         $quote = $this->postJson('/api/v1/shipping/pickup-options',['directory_external_id'=>'near','items'=>$this->items()])->assertOk()->json('pickup.0');
         $data = [...$this->orderData(),'pickup_directory_external_id'=>'near','warehouse_id'=>$destination->id,
             'expected_pickup_signature'=>$quote['pickup_signature']];
@@ -213,6 +267,104 @@ class WarehouseOnlyFulfillmentTest extends TestCase
         } catch (\Illuminate\Validation\ValidationException $expected) {}
         $this->assertSame('reserved',$order->fresh()->fulfillment_snapshot['stock_state']);
         $this->assertSame(0.0,(float) $this->warehouse->productStocks()->first()->quantity);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('onlinePickupCases')]
+    public function test_online_pickup_uses_normal_payment_and_stock_lifecycle(bool $crossSource, string $bankOutcome): void
+    {
+        Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Queue::fake();
+        config(['local_sber.enabled'=>false, 'services.integration_1c.enabled'=>false]);
+        $this->warehouse->update(['external_id'=>'SYNTH-ONLINE-WH']);
+        $this->sku->update(['external_id'=>'SYNTH-ONLINE-SKU']);
+        $destination = $crossSource ? Warehouse::create(['name'=>'Тула','address'=>'Тула, склад','latitude'=>54.9,'longitude'=>39.6,
+            'source_type'=>'physical','stock_mode'=>'quantity','is_active'=>true,'pickup_enabled'=>true]) : $this->warehouse;
+        $method = PaymentMethod::create(['name'=>'Card','code'=>'card','gateway'=>'sberbank_acquiring','is_active'=>true,'is_enabled'=>true]);
+        $region = ShippingLocation::factory()->create(['type'=>'region','is_active'=>true]);
+        $region->paymentMethods()->attach($method->id, ['is_active'=>true]);
+        $directory = $crossSource ? 'near' : 'house';
+        $quote = $this->postJson('/api/v1/shipping/pickup-options',['directory_external_id'=>$directory,'items'=>$this->items()])->assertOk()->json('pickup.0');
+        $data = [...$this->orderData(),'pickup_directory_external_id'=>$directory,'warehouse_id'=>$destination->id,
+            'expected_pickup_signature'=>$quote['pickup_signature'], 'region_id'=>$region->id, 'payment_method'=>'card'];
+
+        // An active, but unavailable-in-region method must not bypass checkout.
+        if ($crossSource) {
+            $this->postJson('/api/v1/orders',[...$data,'payment_method'=>'cash'])->assertUnprocessable();
+            $this->assertSame(0,Order::count());
+            $this->assertSame(0.0,(float)$this->warehouse->productStocks()->first()->reserved_quantity);
+        }
+
+        $bankId='585606d5-9154-4b2b-a68c-42d7d24376f9';
+        $client=\Mockery::mock(\App\Services\Payment\SberbankAcquiringClient::class);
+        $client->shouldReceive('registerOrder')->once()->andReturn(['ok'=>true,'remote_id'=>$bankId,'form_url'=>'https://bank.test/pay']);
+        $client->shouldReceive('getOrderStatusExtended')->once()->andReturnUsing(function () use ($bankOutcome): array {
+            return match ($bankOutcome) {
+                'paid'=>['errorCode'=>0,'orderStatus'=>2,'amount'=>200000],
+                'declined'=>['errorCode'=>0,'orderStatus'=>6,'amount'=>200000],
+                default=>[],
+            };
+        });
+        $this->app->instance(\App\Services\Payment\SberbankAcquiringClient::class,$client);
+        $headers=['Idempotency-Key'=>'synthetic-cross-online-pickup'];
+        $orderId=$this->postJson('/api/v1/orders',$data,$headers)->assertCreated()
+            ->assertJsonPath('gateway_client_config.payformUrl','https://bank.test/pay')->json('order.id');
+        $this->postJson('/api/v1/orders',$data,$headers)->assertCreated()->assertJsonPath('order.id',$orderId);
+        $order=Order::findOrFail($orderId);
+        $this->assertSame(1,Order::count());
+        $this->assertCount(1,$order->payments()->get());
+        $this->assertSame('manager_processing',$order->status);
+        $this->assertSame($this->warehouse->id,$order->fulfillment_snapshot['warehouse_id']);
+        if ($crossSource) {
+            $this->assertSame($destination->id,$order->fulfillment_snapshot['pickup_destination']['warehouse_id']);
+            $this->assertSame(0,$destination->productStocks()->count());
+        }
+        $this->assertSame(2.0,(float)$this->warehouse->productStocks()->first()->reserved_quantity);
+        $this->assertSame(5.0,(float)$this->warehouse->productStocks()->first()->quantity);
+        $this->assertDatabaseHas('onec_order_stock_fences',['order_id'=>$order->id,
+            'warehouse_id'=>$this->warehouse->id,'product_id'=>$this->sku->id,'movement_state'=>'reserved','confirmed_at'=>null]);
+        $sync=app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class);
+        $this->assertSame(1,$sync->execute($this->sku,[['stockId'=>'SYNTH-ONLINE-WH','count'=>0]],'SYNTH-ONLINE-SKU')['blocked_stock_rows']);
+        $this->assertSame(5.0,(float)$this->warehouse->productStocks()->first()->quantity);
+        if ($bankOutcome==='paid') {
+            // Real verified callback handler; only its external client is mocked.
+            $job = new \App\Jobs\ProcessSberbankCallbackJob(['mdOrder'=>$bankId,'orderNumber'=>$order->number]);
+            $this->assertTrue($job->reconcile(app(\App\Contracts\Gateway\GatewayLoggerInterface::class)));
+            $this->assertTrue(app(\App\Services\Order\OrderCooling::class)->isPaid($order->fresh()));
+            $this->assertSame('manager_processing',$order->fresh()->status);
+            $this->assertSame(2.0,(float)$this->warehouse->productStocks()->first()->reserved_quantity);
+        }
+        $this->travel(61)->minutes();
+        app(\App\Services\Order\OrderCooling::class)->advance($order->id);
+        $order=$order->fresh();
+        $expected=match ($bankOutcome) {'declined'=>'cancelled','unknown'=>'manager_processing',default=>$crossSource?'manager_processing':'assembling'};
+        $this->assertSame($expected,$order->status);
+        $this->assertSame($bankOutcome==='paid',app(\App\Services\Order\OrderCooling::class)->isPaid($order));
+        $this->assertSame($bankOutcome==='declined'?0.0:2.0,(float)$this->warehouse->productStocks()->first()->reserved_quantity);
+        $this->assertDatabaseHas('onec_order_stock_fences',['order_id'=>$order->id,'warehouse_id'=>$this->warehouse->id,
+            'product_id'=>$this->sku->id,'movement_state'=>$bankOutcome==='declined'?'released':'reserved','confirmed_at'=>null]);
+        $this->assertSame(1,$sync->execute($this->sku,[['stockId'=>'SYNTH-ONLINE-WH','count'=>9]],'SYNTH-ONLINE-SKU')['blocked_stock_rows']);
+        $this->assertSame(5.0,(float)$this->warehouse->productStocks()->first()->quantity);
+        if ($crossSource && $bankOutcome==='paid') {
+            $this->assertEmpty($order->fulfillment_snapshot['pickup_source_confirmed'] ?? null);
+            $manager=\App\Models\User::factory()->create();
+            $manager->assignRole(\Spatie\Permission\Models\Role::findOrCreate('super_admin','web'));
+            $this->actingAs($manager);
+            app(\App\Services\Order\OperatorOrder::class)->advance($order->id,'assembling',$manager->id);
+            $this->assertSame('assembling',$order->fresh()->status);
+            $this->assertTrue($order->fresh()->fulfillment_snapshot['pickup_source_confirmed']);
+            $this->assertSame(2.0,(float)$this->warehouse->productStocks()->first()->reserved_quantity);
+        }
+    }
+
+    public static function onlinePickupCases(): array
+    {
+        return [
+            'ordinary paid'=>[false,'paid'],
+            'ordinary declined'=>[false,'declined'],
+            'cross-source paid'=>[true,'paid'],
+            'cross-source declined'=>[true,'declined'],
+            'cross-source uncertain'=>[true,'unknown'],
+        ];
     }
 
     public function test_cross_source_competing_orders_cannot_overreserve_and_cancel_releases(): void

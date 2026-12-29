@@ -220,6 +220,28 @@ class ProductVariantGroupAdminActionsTest extends TestCase
         $this->assertEquals(700, $parent->fresh()->price);
     }
 
+    public function test_linked_offer_price_edit_preserves_stale_background_price_and_auto_locks_new_value(): void
+    {
+        [$parent,$offer]=$this->mergedGroup();
+        $offer->update(['external_id'=>'sku-linked','price'=>1200]);
+        $options=['ownerRecord'=>$parent->fresh(),'pageClass'=>EditProduct::class];
+        $page=Livewire::test(ProductVariantsRelationManager::class,$options)->mountTableAction('edit',$offer->fresh());
+        $offer->updateQuietly(['price'=>1300]);
+        $page->set('mountedActions.0.data.name','Other field')->callMountedAction()->assertHasNoActionErrors();
+        $this->assertEquals(1300,$offer->fresh()->price);
+        $this->assertFalse((bool)$offer->fresh()->onec_price_locked);
+        $first=Livewire::test(ProductVariantsRelationManager::class,$options)->mountTableAction('edit',$offer->fresh());
+        $second=Livewire::test(ProductVariantsRelationManager::class,$options)->mountTableAction('edit',$offer->fresh());
+        $first->set('mountedActions.0.data.price',1400)->callMountedAction()->assertHasNoActionErrors();
+        $second->set('mountedActions.0.data.price',1500)->callMountedAction()->assertHasActionErrors(['price']);
+        $this->assertEquals(1400,$offer->fresh()->price);
+        $this->assertTrue((bool)$offer->fresh()->onec_price_locked);
+        Livewire::test(ProductVariantsRelationManager::class,$options)
+            ->callTableAction('useOneCPrice',$offer->fresh())->assertHasNoTableActionErrors();
+        $this->assertFalse((bool)$offer->fresh()->onec_price_locked);
+        $this->assertEquals(1400,$offer->fresh()->price);
+    }
+
     public function test_offer_modal_rejects_parent_and_own_attribute_changes(): void
     {
         [$parent, $offer] = $this->mergedGroup();
