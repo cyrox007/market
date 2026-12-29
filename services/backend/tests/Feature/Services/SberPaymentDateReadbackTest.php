@@ -25,9 +25,9 @@ final class SberPaymentDateReadbackTest extends TestCase
             'payment.sberbank_acquiring.verify_ssl' => true]);
     }
 
-    private function payment(string $status = 'paid', ?string $remoteId = null): array
+    private function payment(string $status = 'paid', ?string $remoteId = null, string $methodCode = 'sber-date-test'): array
     {
-        $method = PaymentMethod::firstOrCreate(['code' => 'sber-date-test'], ['name' => 'Сбер', 'gateway' => 'sberbank_acquiring']);
+        $method = PaymentMethod::firstOrCreate(['code' => $methodCode], ['name' => 'Сбер', 'gateway' => 'sberbank_acquiring']);
         $order = Order::factory()->create(['total' => 130, 'status' => 'assembling', 'cooling_until' => now()->subHours(2)]);
         $payment = $order->payments()->create(['payment_method_id' => $method->id, 'currency' => 'RUB',
             'amount' => 130, 'amount_paid' => 130, 'status' => $status, 'remote_id' => $remoteId ?? (string) Str::uuid()]);
@@ -138,7 +138,9 @@ final class SberPaymentDateReadbackTest extends TestCase
         config(['fiscalization.sber_readback_enabled' => false]);
         $this->assertSame('disabled', $service->read($order->id, $payment->id));
         config(['fiscalization.sber_readback_enabled' => true]);
-        $this->payment('paid', $payment->remote_id);
+        // The database prevents duplicate IDs within a payment method;
+        // two distinct Sber methods can still have an ambiguous remote ID.
+        $this->payment('paid', $payment->remote_id, 'sber-date-test-second');
         $this->assertSame('unbound', $service->read($order->id, $payment->id));
         Http::assertNothingSent();
     }
