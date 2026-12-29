@@ -6,6 +6,7 @@ use App\Models\Payment\FiscalReceipt;
 use App\Services\Fiscalization\Ferma;
 use App\Services\Fiscalization\FermaValidationRejection;
 use App\Services\Fiscalization\Fiscalization;
+use App\Services\Fiscalization\FiscalIdentifiers;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -106,7 +107,7 @@ final class ProcessFiscalReceipt implements ShouldQueue, ShouldBeUnique
             $url = is_string($host) && str_ends_with(strtolower($host), '.ofd.ru')
                 && parse_url($url, PHP_URL_SCHEME) === 'https' && filter_var($url, FILTER_VALIDATE_URL) ? $url : null;
 
-            return $result + [
+            return $result + FiscalIdentifiers::fromFerma($status) + [
                 'state' => 'issued',
                 'receipt_url' => $url,
                 'issued_at' => ! empty($status['ReceiptDateUtc'])

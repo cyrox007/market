@@ -67,6 +67,18 @@ Schedule::call(function (): void {
         ->each(fn ($id) => \App\Jobs\ProcessFiscalReceipt::dispatch($id)->onConnection(config('queue_workers.connection', 'database')));
 })->name('fiscalization:dispatch')->everyMinute()->withoutOverlapping(5);
 
+Schedule::call(function (): void {
+    if (! \App\Jobs\ReadSberFiscalDocuments::enabled()) {
+        return;
+    }
+    \App\Models\Payment\FiscalReceipt::query()->where('provider', 'sberbank')->where('state', 'external')
+        ->where('checks', '<', \App\Jobs\ReadSberFiscalDocuments::MAX_CHECKS)
+        ->where('created_at', '<=', now()->subMinutes(6))
+        ->where(fn ($query) => $query->whereNull('next_check_at')->orWhere('next_check_at', '<=', now()))
+        ->orderBy('next_check_at')->orderBy('id')->limit(10)->pluck('id')
+        ->each(fn ($id) => \App\Jobs\ReadSberFiscalDocuments::dispatch($id)->onConnection(config('queue_workers.connection', 'database')));
+})->name('fiscalization:sber-status')->everyMinute()->withoutOverlapping(5);
+
 Schedule::call(fn () => app(\App\Services\SupportChat\ModerationRouting::class)->escalateOverdue())
     ->name('support-chat:review-sla')->everyMinute()->withoutOverlapping(10);
 
@@ -160,3 +172,17 @@ Schedule::command('queue:work', array_merge(
     ->withoutOverlapping((int) config('queue_workers.max_time', 55))
     ->runInBackground()
     ->appendOutputTo(storage_path('logs/queue-worker.log'));
+
+
+// A controlled one-payment readback for legacy orders without a fiscal intent.
+// Does not create a receipt or a payment, and never scans old orders.
+\Illuminate\Support\Facades\Artisan::command('fiscalization:read-sber-status {payment_id}', function (): int {
+    $paymentId = filter_var($this->argument('payment_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if (! $paymentId || ! \App\Jobs\ReadSberFiscalDocuments::enabled()) {
+        $this->error('Укажите ID платежа и проверьте разрешённую настройку чтения статусов Сбера.');
+        return 1;
+    }
+    \App\Jobs\ReadSberFiscalDocuments::dispatch(0, $paymentId)->onConnection(config('queue_workers.connection', 'database'));
+    $this->info('Проверка одного платежа поставлена в очередь. Это не подтверждение наличия чека.');
+    return 0;
+})->purpose('Прочитать статусы чеков одного известного платежа Сбера без их формирования');

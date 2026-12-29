@@ -3870,7 +3870,7 @@
           },
           "payment": {
             "type": "object",
-            "description": "Признак полной оплаты, не учёт банковских транзакций",
+            "description": "Способ и прежний признак полной оплаты, фактические сохранённые операции и возвраты",
             "properties": {
               "method_code": {
                 "type": "string",
@@ -3885,6 +3885,88 @@
               "is_paid": {
                 "type": "boolean",
                 "description": "Есть полностью оплаченный и подтверждённый платёж; частичные оплаты = false"
+              },
+              "transactions": {
+                "type": "array",
+                "description": "Все связанные записи платежей; не суммировать сумму заказа повторно",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "description": "ID платежа"
+                    },
+                    "method_code": {
+                      "type": "string",
+                      "description": "Код метода",
+                      "nullable": true
+                    },
+                    "gateway": {
+                      "type": "string",
+                      "description": "Шлюз",
+                      "nullable": true
+                    },
+                    "remote_id": {
+                      "type": "string",
+                      "description": "Идентификатор заказа в шлюзе",
+                      "nullable": true
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "Статус платежа"
+                    },
+                    "currency": {
+                      "type": "string",
+                      "description": "Валюта"
+                    },
+                    "amount": {
+                      "type": "string",
+                      "description": "Запрошенная сумма платежа",
+                      "pattern": "^[0-9]+\\.[0-9]{2}$"
+                    },
+                    "amount_paid": {
+                      "type": "string",
+                      "description": "Фактически подтверждённая накопленная сумма платежа, не сумма заказа",
+                      "pattern": "^[0-9]+\\.[0-9]{2}$"
+                    },
+                    "paid_at": {
+                      "type": "string",
+                      "description": "Первое сохранённое подтверждение полной или частичной оплаты; UTC, не обязательно точное время банка",
+                      "nullable": true,
+                      "format": "date-time"
+                    }
+                  }
+                }
+              },
+              "refunds": {
+                "type": "array",
+                "description": "Возвраты; незавершённая запись не означает возвращённые деньги",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "description": "ID возврата"
+                    },
+                    "payment_id": {
+                      "type": "integer",
+                      "description": "ID платежа"
+                    },
+                    "amount": {
+                      "type": "string",
+                      "description": "Сумма возврата",
+                      "pattern": "^[0-9]+\\.[0-9]{2}$"
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "Состояние возврата"
+                    },
+                    "is_confirmed": {
+                      "type": "boolean",
+                      "description": "Есть независимое подтверждение возврата"
+                    }
+                  }
+                }
               }
             }
           },
@@ -4084,6 +4166,120 @@
             "nullable": true,
             "description": "Подтверждён приём оплаты в 1С; null — историческая неопределённость. Не является оплатой на сайте.",
             "example": false
+          },
+          "fiscal_receipts": {
+            "type": "array",
+            "description": "Фискальные намерения и подтверждённые документы. Не складывать суммы разных чеков: аванс, расчёт и возврат имеют разные назначения.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "description": "Локальный ID; уникален вместе с record_type"
+                },
+                "record_type": {
+                  "type": "string",
+                  "description": "market_intent — запись штатной фискализации; bank_document — подтверждённый отдельный чек Сбера",
+                  "enum": [
+                    "market_intent",
+                    "bank_document"
+                  ]
+                },
+                "payment_id": {
+                  "type": "integer",
+                  "description": "ID связанного платежа"
+                },
+                "provider": {
+                  "type": "string",
+                  "description": "Поставщик"
+                },
+                "provider_receipt_id": {
+                  "type": "string",
+                  "description": "Подтверждённый ID чека",
+                  "nullable": true
+                },
+                "operation_id": {
+                  "type": "string",
+                  "description": "Операция поставщика или локального намерения",
+                  "nullable": true
+                },
+                "operation_type": {
+                  "type": "string",
+                  "description": "Код операции банка",
+                  "nullable": true
+                },
+                "receipt_type": {
+                  "type": "string",
+                  "description": "Вид документа банка",
+                  "nullable": true
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "prepayment, settlement, refund; null у банковского документа, если связь с намерением не доказана",
+                  "nullable": true
+                },
+                "state": {
+                  "type": "string",
+                  "description": "Только issued подтверждает формирование; external — зона ответственности банка, не чек"
+                },
+                "amount_minor": {
+                  "type": "integer",
+                  "description": "Копейки: сумма чека или плановая сумма намерения, если не issued",
+                  "nullable": true
+                },
+                "issued_at": {
+                  "type": "string",
+                  "description": "Дата формирования UTC у Ferma",
+                  "nullable": true,
+                  "format": "date-time"
+                },
+                "issued_at_local": {
+                  "type": "string",
+                  "description": "Локальная дата кассы Сбера, YYYY-MM-DDTHH:mm:ss; часовой пояс не заявлен",
+                  "nullable": true
+                },
+                "receipt_number_in_shift": {
+                  "type": "string",
+                  "description": "Номер чека в смене",
+                  "nullable": true
+                },
+                "shift_number": {
+                  "type": "string",
+                  "description": "Номер смены",
+                  "nullable": true
+                },
+                "cash_register_number": {
+                  "type": "string",
+                  "description": "Рег. номер ККТ",
+                  "nullable": true
+                },
+                "fiscal_storage_number": {
+                  "type": "string",
+                  "description": "ФН",
+                  "nullable": true
+                },
+                "fiscal_document_number": {
+                  "type": "string",
+                  "description": "ФД",
+                  "nullable": true
+                },
+                "fiscal_sign": {
+                  "type": "string",
+                  "description": "ФПД",
+                  "nullable": true
+                },
+                "ofd_inn": {
+                  "type": "string",
+                  "description": "ИНН ОФД",
+                  "nullable": true
+                },
+                "receipt_url": {
+                  "type": "string",
+                  "description": "Проверенная ссылка на электронный чек",
+                  "nullable": true
+                }
+              }
+            }
           }
         },
         "required": [

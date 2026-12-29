@@ -48,7 +48,9 @@ class FiscalizationTest extends TestCase
                 'InvoiceId' => $operation,
                 'StatusName' => 'CONFIRMED',
                 'ReceiptDateUtc' => '2026-05-01T17:00:00',
-                'Device' => ['OfdReceiptUrl' => 'https://check.ofd.ru/rec/123'],
+                'Device' => ['OfdReceiptUrl' => 'https://check.ofd.ru/rec/123',
+                    'RNM' => '0000000005035122', 'FN' => '9999078902013948', 'FDN' => 783,
+                    'FPD' => '1837776948', 'ShiftNumber' => 188, 'ReceiptNumInShift' => 10],
             ]]),
         ]);
 
@@ -59,6 +61,12 @@ class FiscalizationTest extends TestCase
         $this->app->call([new ProcessFiscalReceipt($prepayment->id), 'handle']);
         $this->assertSame('issued', $prepayment->fresh()->state);
         $this->assertNull($prepayment->fresh()->provider_id);
+        $this->assertSame('0000000005035122', $prepayment->fresh()->cash_register_number);
+        $this->assertSame('188', $prepayment->fresh()->shift_number);
+        $this->assertSame('10', $prepayment->fresh()->receipt_number_in_shift);
+        $this->assertSame('9999078902013948', $prepayment->fresh()->fiscal_storage_number);
+        $this->assertSame('783', $prepayment->fresh()->fiscal_document_number);
+        $this->assertSame('1837776948', $prepayment->fresh()->fiscal_sign);
         Http::assertSentCount(4);
         Http::assertSent(fn (Request $request) => str_contains($request->url(), '/cloud/status?')
             && $request['Request'] === ['InvoiceId' => $operation]);

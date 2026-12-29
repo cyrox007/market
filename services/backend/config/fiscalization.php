@@ -3,6 +3,8 @@
 return [
     'mode' => env('FISCAL_MODE', 'off'),
     'live' => env('FISCAL_LIVE', false),
+    // Read-only OFD status; enable only after the merchant confirms access.
+    'sber_readback_enabled' => env('FISCAL_SBER_READBACK_ENABLED', false),
     'cutover_at' => env('FISCAL_CUTOVER_AT'),
     'inn' => env('FERMA_INN', '4823025960'),
     'device_id' => env('FERMA_DEVICE_ID'),

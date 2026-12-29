@@ -62,6 +62,46 @@ class OneCOrdersReadTest extends TestCase
         return $order;
     }
 
+    public function test_actual_payment_and_late_fiscal_documents_are_exported_without_changing_acknowledgements(): void
+    {
+        $order = $this->createReleased(['total' => 3500, 'payment_method' => 'test-fiscal']);
+        $method = \App\Models\Payment\PaymentMethod::create(['name' => 'Тест', 'code' => 'test-fiscal', 'gateway' => 'sberbank_acquiring']);
+        $payment = $order->payments()->create(['payment_method_id' => $method->id, 'currency' => 'RUB',
+            'amount' => 3500, 'amount_paid' => 1200, 'status' => 'partially_paid', 'data' => ['secret' => 'never-export-raw-bank']]);
+        $payment->history()->create(['old_status' => 'pending', 'new_status' => 'paid']);
+        DB::table('payment_history')->where('payment_id', $payment->id)->update(['created_at' => '2026-12-01 12:00:00']);
+        $receipt = \App\Models\Payment\FiscalReceipt::create([
+            'order_id' => $order->id, 'payment_id' => $payment->id, 'operation' => 'test-1c-actual', 'provider' => 'ferma',
+            'kind' => 'prepayment', 'state' => 'checking', 'amount_minor' => 120000, 'payload' => ['secret' => 'never-export-raw-receipt'],
+        ]);
+        $result = $this->requestList(['order_id' => $order->id])->assertOk()
+            ->assertJsonPath('data.0.payment.is_paid', false)
+            ->assertJsonPath('data.0.payment.transactions.0.amount_paid', '1200.00')
+            ->assertJsonPath('data.0.payment.transactions.0.paid_at', '2026-12-01T12:00:00.000000Z')
+            ->assertJsonPath('data.0.fiscal_receipts.0.state', 'checking')
+            ->assertJsonPath('data.0.fiscal_receipts.0.shift_number', null);
+        $this->assertStringNotContainsString('never-export-raw', $result->getContent());
+        DB::table('orders')->where('id', $order->id)->update(['exported_to_1c' => true, 'payment_exported_to_1c' => true]);
+        $receipt->update(['state' => 'issued', 'provider_id' => 'ferma-receipt', 'shift_number' => '007',
+            'receipt_number_in_shift' => '001', 'issued_at' => '2026-12-01 12:05:00']);
+        \App\Models\Payment\SberFiscalDocument::create([
+            'order_id' => $order->id, 'payment_id' => $payment->id, 'bank_order_id' => 'a67b0ced-c9a4-4cfb-bce3-b9595afaafc1',
+            'provider_receipt_id' => '822c6862-634c-11ee-8c99-0242ac120002', 'receipt_type' => 'sell_refund',
+            'amount_minor' => 25000, 'issued_at_local' => '2026-12-02T10:00:00', 'shift_number' => '008',
+            'receipt_number_in_shift' => '002',
+        ]);
+        $this->requestList()->assertOk()->assertJsonCount(0, 'data');
+        $this->requestList(['order_id' => $order->id])->assertOk()->assertJsonCount(2, 'data.0.fiscal_receipts')
+            ->assertJsonPath('data.0.exported_to_1c', true)
+            ->assertJsonPath('data.0.payment_exported_to_1c', true)
+            ->assertJsonPath('data.0.fiscal_receipts.0.shift_number', '007')
+            ->assertJsonPath('data.0.fiscal_receipts.0.receipt_number_in_shift', '001')
+            ->assertJsonPath('data.0.fiscal_receipts.1.record_type', 'bank_document')
+            ->assertJsonPath('data.0.fiscal_receipts.1.amount_minor', 25000)
+            ->assertJsonPath('data.0.fiscal_receipts.1.issued_at_local', '2026-12-02T10:00:00')
+            ->assertJsonPath('data.0.fiscal_receipts.1.issued_at', null);
+    }
+
     public function test_token_is_required_and_feature_is_disabled_by_default(): void
     {
         $this->getJson('/api/v1/integration/1c/orders')->assertUnauthorized();
