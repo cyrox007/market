@@ -135,6 +135,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/collections/{slug}', [ProductController::class, 'collection']);
         Route::get('/{id}/bundle', [ProductController::class, 'bundle']);
         Route::get('/{id}/related', [ProductController::class, 'related']);
+        Route::get('/{id}/ozon-selected-reviews', [ProductController::class, 'ozonSelectedReviews']);
         Route::get('/{productId}/reviews', [ReviewController::class, 'index']);
         Route::post('/{productId}/reviews', [ReviewController::class, 'store'])->middleware('throttle:writes');
         Route::get('/{slug}', [ProductController::class, 'show']);

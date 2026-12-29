@@ -655,6 +655,10 @@ export const api = {
   counters: {
     all: () => fetchAPI<{ cart: number; wishlist: number; compare: number }>('/counters'),
   },
+  ozonSelectedReviews: (productId: number, page: number, params: LocationParams) =>
+    fetchAPI<{ data: OzonSelectedReview[]; total: number; last_page: number }>(
+      `/products/${productId}/ozon-selected-reviews${locationSearch(params, new URLSearchParams({ page: String(page) }))}`,
+    ),
   reviews: {
     list: (productId: number) => fetchAPI<{ data: Review[] }>(`/products/${productId}/reviews`),
     create: (
@@ -1303,6 +1307,13 @@ export interface WishlistItem {
   product_id: number;
   product: Product;
   created_at: string;
+}
+
+export interface OzonSelectedReview {
+  id: number;
+  source_published_at: string;
+  rating: 5;
+  comment: string;
 }
 
 export interface Review {

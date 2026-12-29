@@ -1105,6 +1105,36 @@ class ProductController extends Controller
         return $variantParentId !== null ? (int) $variantParentId : null;
     }
 
+    /** A deliberately selected external subset; never included in the native review resource. */
+    public function ozonSelectedReviews(Request $request, int $id): JsonResponse
+    {
+        $product = Product::catalogItems()->findOrFail($id);
+        $parent = $product->isVariant() ? $product->parentProduct : $product;
+        abort_unless($parent && Product::soldSeparately()->whereKey($parent->id)->exists(), 404);
+        $region = $this->getRegionFromRequest($request);
+        if ($region) {
+            $this->regionRuleService->preloadRulesForLocation($region);
+            abort_unless($this->regionRuleService->isVisibleInRegion($parent, $region, $product->isVariant() ? $product : null), 404);
+        }
+
+        $article = (string) ($product->external_id ?: $product->sku);
+        try {
+            $matched = app(\App\Services\Catalog\Transfer\OzonTransfer::class)->match($article);
+        } catch (\DomainException) {
+            $matched = null;
+        }
+        if (! $matched || (int) $matched->id !== $id || ! \App\Services\Catalog\Transfer\OzonSelectedReviewImport::matchesExactly($matched, $article)) {
+            return response()->json(['data' => [], 'total' => 0, 'last_page' => 1])->header('Cache-Control', 'private, no-store');
+        }
+        $rows = \App\Models\Product\OzonSelectedReview::where('product_id', $id)
+            ->where('article_key', hash('sha256', $article))->whereNotNull('approved_at')->whereNotNull('rights_reference')
+            ->where('rating', 5)->orderByDesc('source_published_at')->orderByDesc('id')
+            ->paginate(20, ['id', 'source_published_at', 'rating', 'comment']);
+
+        return response()->json(['data' => $rows->items(), 'total' => $rows->total(), 'last_page' => $rows->lastPage()])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     /**
      * Загрузить карточку: родитель по slug, вариация по attributes или прямой URL вариации (/product/{variant-slug}).
      */
