@@ -105,6 +105,20 @@ jobs:
           A08_VIDEO: '1'
           A08_SHOTS: '1'
         run: node apps/frontend/scripts/check-a08-browser.mjs
+      - name: Verify normalized category and product descriptions on SSR routes
+        env:
+          DESCRIPTION_CONTRACT: '1'
+          SCENARIOS: 'description-contract'
+          A06_OUTPUT: ${{ runner.temp }}/market-description-evidence
+          A06_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SHOTS: '1'
+        run: node apps/frontend/scripts/check-a06-context.mjs description-contract
+      - name: Upload description evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-description-browser
+          path: ${{ runner.temp }}/market-description-evidence
       - name: Upload screenshots and videos
         uses: actions/upload-artifact@v4
         with:

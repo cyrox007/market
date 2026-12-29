@@ -9,6 +9,7 @@ use App\Models\Shipping\ShippingLocation;
 use App\Services\Inventory\WarehousePriorityResolver;
 use App\Services\Inventory\WarehouseStockResolver;
 use App\Services\Product\ProductColors;
+use App\Services\Product\ProductDescriptionHtml;
 use App\Services\Product\ProductRegionRuleService;
 use App\Services\Seo\SeoApiTransformer;
 use Illuminate\Http\Request;
@@ -254,7 +255,7 @@ class ProductDetailResource extends JsonResource
                         ? ($kitQuote !== null && app(\App\Services\Product\SellableBundle::class)->canOrder($kitQuote['items'])) : $warehouseStockResolver->availableToOrder($variant, $region),
                     'variation_attributes' => $variant->getVariationAttributesForApi(),
                     'images' => $variant->images_urls ?: $sourceProduct->images_urls,
-                    'description' => $variant->getEffectiveDescription(),
+                    'description' => app(ProductDescriptionHtml::class)->forStorefront($variant->getEffectiveDescription()),
                     //'excerpt' => $variant->excerpt,
                     'specifications' => $variantSpecs !== [] ? $this->orderSpecifications($variantSpecs) : null,
                     'colors' => $productColors->rows($variant),
@@ -501,7 +502,7 @@ class ProductDetailResource extends JsonResource
             'backorder' => (bool) $this->backorder,
             'rating' => $this->rating ?? 4.8,
             'reviews_count' => $this->reviews_count ?? 0,
-            'description' => $this->resource->getEffectiveDescription(),
+            'description' => app(ProductDescriptionHtml::class)->forStorefront($this->resource->getEffectiveDescription()),
             //'excerpt' => $this->excerpt,
             'is_variable' => $isVariable,
             'is_variant' => $isVariant,

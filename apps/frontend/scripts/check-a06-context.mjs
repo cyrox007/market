@@ -26,7 +26,8 @@ const imageEvents = [];
 const port = Number(process.env.A06_API_PORT || 19255);
 const resource = (role, ix, size) => 'http://127.0.0.1:' + port + '/img/' + role + '-' + ix + '-' + size + '.jpg';
 const products = Array.from({length:60},(_,i)=>({id:100+i,on_sale:i%2===1, name:i%2?'Удлинённое название товара — обеденный стул для гостиной из массива дуба №'+i:'Тестовый товар '+i,slug:'fixture-chair-'+i,sku:'TEST-'+i, price:i%2?1234567+i:8500+i,old_price:i%2?1987654:null, stock:8,in_stock:true,stock_known:true,rating:4.5,reviews_count:0,images:[resource('product',i,'desktop')],image:resource('product',i,'desktop'),variants:[],colors:[],specifications:[]}));
-const productContract=process.env.PRODUCT_CONTRACT==='1';
+const descriptionContract=process.env.DESCRIPTION_CONTRACT==='1';
+const productContract=descriptionContract||process.env.PRODUCT_CONTRACT==='1';
 const customer={id:73,name:'Тестовый покупатель',email:'synthetic@example.test'};
 const customerB={id:74,name:'Второй покупатель',email:'buyer-b@example.test'};
 const currentBuyer=()=>buyer===2 ? customerB : buyer ? customer : null;
@@ -46,7 +47,8 @@ const variants=[['pine','Сосна',8500],['oak','Дуб',9800]].map(([key,name
  variation_attributes:[{attribute_slug:'variant',value_slug:key,value_name:name}],
  images:[0,1].map(n=>resource('variant-'+key,n,'desktop')),
 }));
-const category={id:99, name:'Стулья', slug:'chairs', children:[],products_count:products.length};
+const category={id:99, name:'Стулья', slug:'chairs', children:[],products_count:products.length,
+  ...(descriptionContract?{description:'&lt;p&gt;Описание категории.&lt;/p&gt;&lt;p&gt;Вторая строка.&lt;/p&gt;',description_text:'Описание категории.\nВторая строка.'}:{})};
 const delayApi=Number(process.env.API_DELAY??0);
 const failFeatured=process.env.FEATURED_PARTIAL==='1';
 const delayImage=Number(process.env.IMAGE_DELAY??0);
@@ -152,6 +154,7 @@ const api = createServer((req,res)=>{
       body={product:{...products[1],id:100+n,slug:'fixture-'+kind,sku:'TEST-'+n,
         name:kind==='regular'?'Обычный товар с длинным названием — стул из массива дуба':kind==='bundle'?'Продаваемый комплект — стол и стулья':'Вариативный товар — стол из массива',
         price,stock:local?3:8,stock_scope:local?'destination':'global',old_price:1987654,reviews_count:1,
+        ...(descriptionContract?{description:'<p>Описание <strong>товара</strong>.</p><p>Вторая строка.</p>'}:{}),
         ...(kind==='regular'?{images:[resource('broken-img',0,'desktop'),products[1].image]}:{}),
         ...(kind==='variable'?{is_variable:true,variants:variants.map(v=>({...v,price:v.price+(local?1000:0),stock:local?3:8})),variation_attributes:[{attribute_slug:'variant',attribute_name:'Цвет',type:'string',values:[{slug:'pine',name:'Сосна'},{slug:'oak',name:'Дуб'}]}]}:{}),
         ...(kind==='bundle'?{is_sellable_bundle:true,is_bundle_configured:true,sellable_bundle_components:[{id:3001,product_id:100,sku:'CHAIR',name:'Состав: тестовый стул',quantity:2,unit_price:2000,total:4000}]}:{}),
@@ -258,7 +261,27 @@ try {
       await p.getByRole('button',{name:'Кабинет',exact:true}).filter({visible:true}).first().waitFor();
     };
     try{
-      if(id==='r06-offer'){
+      if(descriptionContract){
+        const categoryResponse=await p.goto(origin+'/catalog/chairs',{waitUntil:'domcontentloaded'});
+        assert.equal(categoryResponse.status(),200);
+        const section=p.locator('section').filter({has:p.getByRole('heading',{name:'Стулья',exact:true})}).filter({hasText:'Описание категории.'});
+        await section.waitFor();
+        assert.match(await section.innerText(),/Описание категории\./);
+        assert.doesNotMatch(await section.innerText(),/<p>|&lt;p&gt;/);
+        await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+        assert.doesNotMatch(await section.innerText(),/<p>|&lt;p&gt;/);
+        const productResponse=await p.goto(origin+'/product/fixture-regular',{waitUntil:'domcontentloaded'});
+        assert.equal(productResponse.status(),200);
+        const panel=p.locator('#product-panel-description');
+        await panel.locator('p').first().waitFor({state:'attached'});
+        assert.match(await panel.textContent(),/Описание товара\./);
+        assert.equal(await panel.locator('strong').textContent(),'товара');
+        assert.equal(await panel.locator('p').count(),2);
+        assert.doesNotMatch(await panel.textContent(),/<p>|&lt;p&gt;/);
+        await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+        assert.equal(await panel.locator('p').count(),2);
+        changes.push({categoryBeforeAfterHydration:true,productParagraphs:2,productStrong:true});
+      }else if(id==='r06-offer'){
         buyer=1;
         await c.addCookies([{name:'laravel-session',value:'fixture-a06-auth',url:origin}]);
         const catalog=await p.goto(origin+'/catalog/chairs?offer=42',{waitUntil:'domcontentloaded'});
