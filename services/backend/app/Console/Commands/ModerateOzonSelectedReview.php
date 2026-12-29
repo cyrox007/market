@@ -3,11 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Models\Product\OzonSelectedReview;
-use App\Models\Product\Product;
-use App\Services\Catalog\Transfer\OzonSelectedReviewImport;
-use App\Services\Catalog\Transfer\OzonTransfer;
+use App\Services\Catalog\Transfer\OzonSelectedReviewModeration;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 
 final class ModerateOzonSelectedReview extends Command
 {
@@ -15,7 +12,7 @@ final class ModerateOzonSelectedReview extends Command
 
     protected $description = 'Inspect pending reviews privately; publish only individual reviewed and rights-cleared records';
 
-    public function handle(OzonTransfer $catalog): int
+    public function handle(OzonSelectedReviewModeration $moderation): int
     {
         $id = $this->argument('id');
         $reference = trim((string) $this->option('approve'));
@@ -29,33 +26,21 @@ final class ModerateOzonSelectedReview extends Command
             return self::FAILURE;
         }
 
-        return DB::transaction(function () use ($catalog, $id, $reference, $withdraw): int {
-            $record = OzonSelectedReview::lockForUpdate()->findOrFail($id);
+        try {
             if ($withdraw) {
-                $record->forceFill(['approved_at' => null, 'rights_reference' => null])->save();
-
-                return self::SUCCESS;
-            }
-            if ($reference === '') {
+                $moderation->withdraw((int) $id);
+            } elseif ($reference !== '') {
+                $moderation->approve([(int) $id], $reference);
+            } else {
+                $record = OzonSelectedReview::findOrFail($id);
                 $this->line(json_encode($record->only(['id', 'article', 'ozon_sku', 'source_published_at', 'rating', 'comment', 'approved_at']), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
-
-                return self::SUCCESS;
             }
-            try {
-                $product = $catalog->match($record->article, lock: true);
-            } catch (\DomainException) {
-                $product = null;
-            }
-            if (! $product || (int) $product->id !== (int) $record->product_id
-                || ! OzonSelectedReviewImport::matchesExactly($product, $record->article)
-                || ! Product::catalogItems()->soldSeparately()->whereKey($product->id)->exists()) {
-                $this->error('Точное действующее соответствие товару не подтверждено.');
-
-                return self::FAILURE;
-            }
-            $record->forceFill(['approved_at' => now(), 'rights_reference' => $reference])->save();
 
             return self::SUCCESS;
-        }, 3);
+        } catch (\DomainException $error) {
+            $this->error($error->getMessage());
+
+            return self::FAILURE;
+        }
     }
 }

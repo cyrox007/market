@@ -97,4 +97,47 @@ final class OzonSelectedReviewsTest extends TestCase
         $a->update(['sold_only_in_bundle' => false, 'state' => 'draft']);
         $this->getJson("/api/v1/products/{$a->id}/ozon-selected-reviews")->assertNotFound();
     }
+
+    public function test_line_ending_changes_are_idempotent_but_original_text_is_unchanged(): void
+    {
+        $this->product('NEWLINES');
+        $base = ['NEWLINES', '111', 'Получен', "Строка 1\r\nСтрока 2\rСтрока 3", '2026-12-01T05:33:04Z', 'Новый', '5'];
+        $first = $this->csv(OzonSelectedReviewImport::MINIMIZED_HEADER, [$base]);
+        $this->artisan('catalog:import-ozon-selected-reviews', ['csv' => $first, '--commit' => hash_file('sha256', $first)])->assertExitCode(0);
+        $next = $base;
+        $next[3] = "Строка 1\nСтрока 2\nСтрока 3";
+        $second = $this->csv(OzonSelectedReviewImport::MINIMIZED_HEADER, [$next]);
+        $this->artisan('catalog:import-ozon-selected-reviews', ['csv' => $second, '--commit' => hash_file('sha256', $second)])->assertExitCode(0);
+        $this->assertSame($base[3], OzonSelectedReview::sole()->comment);
+        $next[3] .= ' ';
+        $third = $this->csv(OzonSelectedReviewImport::MINIMIZED_HEADER, [$next]);
+        $this->artisan('catalog:import-ozon-selected-reviews', ['csv' => $third, '--commit' => hash_file('sha256', $third)])->assertExitCode(0);
+        $this->assertDatabaseCount('ozon_selected_reviews', 2);
+    }
+
+    public function test_selection_counts_and_pagination_include_only_approved_exact_product_and_text_first(): void
+    {
+        $product = $this->product('COUNTED');
+        $blank = $this->product('BLANK');
+        $rows = [];
+        for ($i = 0; $i < 33; $i++) {
+            $rows[] = ['COUNTED', '111', 'Получен', $i < 25 ? 'Синтетический текст '.$i : '', sprintf('2026-12-01T05:33:%02dZ', $i), 'Новый', '5'];
+        }
+        $rows[] = ['BLANK', '222', 'Получен', ' ', '2026-12-01T05:33:00Z', 'Новый', '5'];
+        $path = $this->csv(OzonSelectedReviewImport::MINIMIZED_HEADER, $rows);
+        $this->artisan('catalog:import-ozon-selected-reviews', ['csv' => $path, '--commit' => hash_file('sha256', $path)])->assertExitCode(0);
+        $approved = OzonSelectedReview::where('product_id', $product->id)->orderBy('id')->limit(32)->pluck('id')->all();
+        app(\App\Services\Catalog\Transfer\OzonSelectedReviewModeration::class)->approve($approved, 'Synthetic shared permission');
+        app(\App\Services\Catalog\Transfer\OzonSelectedReviewModeration::class)->approve([OzonSelectedReview::where('product_id', $blank->id)->value('id')], 'Synthetic permission');
+        $route = "/api/v1/products/{$product->id}/ozon-selected-reviews";
+        $this->getJson($route)->assertOk()->assertJsonPath('total', 32)->assertJsonPath('text_count', 25)
+            ->assertJsonPath('rating_only_count', 7)->assertJsonPath('last_page', 2)->assertJsonCount(20, 'data')
+            ->assertJsonPath('data.0.comment', 'Синтетический текст 24');
+        $this->getJson($route.'?page=2')->assertOk()->assertJsonPath('total', 32)->assertJsonPath('text_count', 25)
+            ->assertJsonPath('rating_only_count', 7)->assertJsonCount(5, 'data');
+        $this->getJson($route.'?kind=rating_only')->assertOk()->assertJsonPath('total', 32)->assertJsonCount(7, 'data')
+            ->assertJsonPath('data.0.comment', '');
+        $this->getJson("/api/v1/products/{$blank->id}/ozon-selected-reviews")->assertOk()
+            ->assertJsonPath('total', 1)->assertJsonPath('text_count', 0)->assertJsonPath('rating_only_count', 1)->assertJsonCount(0, 'data');
+    }
 }

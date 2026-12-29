@@ -1108,6 +1108,7 @@ class ProductController extends Controller
     /** A deliberately selected external subset; never included in the native review resource. */
     public function ozonSelectedReviews(Request $request, int $id): JsonResponse
     {
+        $kind = $request->validate(['kind' => 'sometimes|in:text,rating_only'])['kind'] ?? 'text';
         $product = Product::catalogItems()->soldSeparately()->findOrFail($id);
         $parent = $product->isVariant() ? $product->parentProduct : $product;
         abort_unless($parent, 404);
@@ -1124,14 +1125,19 @@ class ProductController extends Controller
             $matched = null;
         }
         if (! $matched || (int) $matched->id !== $id || ! \App\Services\Catalog\Transfer\OzonSelectedReviewImport::matchesExactly($matched, $article)) {
-            return response()->json(['data' => [], 'total' => 0, 'last_page' => 1])->header('Cache-Control', 'private, no-store');
+            return response()->json(['data' => [], 'total' => 0, 'text_count' => 0, 'rating_only_count' => 0, 'last_page' => 1])->header('Cache-Control', 'private, no-store');
         }
-        $rows = \App\Models\Product\OzonSelectedReview::where('product_id', $id)
+        $selection = \App\Models\Product\OzonSelectedReview::where('product_id', $id)
             ->where('article_key', hash('sha256', $article))->whereNotNull('approved_at')->whereNotNull('rights_reference')
-            ->where('rating', 5)->orderByDesc('source_published_at')->orderByDesc('id')
+            ->where('rating', 5);
+        $counts = (clone $selection)->selectRaw('COUNT(*) AS total, SUM(CASE WHEN has_text = 1 THEN 1 ELSE 0 END) AS text_count')->first();
+        $total = (int) $counts->total;
+        $textCount = (int) $counts->text_count;
+        $rows = $selection->where('has_text', $kind === 'text')->orderByDesc('source_published_at')->orderByDesc('id')
             ->paginate(20, ['id', 'source_published_at', 'rating', 'comment']);
 
-        return response()->json(['data' => $rows->items(), 'total' => $rows->total(), 'last_page' => $rows->lastPage()])
+        return response()->json(['data' => $rows->items(), 'total' => $total, 'text_count' => $textCount,
+            'rating_only_count' => $total - $textCount, 'last_page' => $rows->lastPage()])
             ->header('Cache-Control', 'private, no-store');
     }
 

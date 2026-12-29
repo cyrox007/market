@@ -154,11 +154,16 @@ export default function ProductContent({ product, isRefreshing }: Props) {
                   onWriteReview={writeReview}
                   onRetry={reviews.retry}
                 />
-              ) : (
+              ) : (tab !== 'reviews' || oneClickSku === null) ? (
                 <ReviewsEmpty onWriteReview={writeReview} />
-              )}
+              ) : null}
               {tab === 'reviews' && oneClickSku !== null && (
-                <OzonSelectedReviews key={oneClickSku} productId={oneClickSku} />
+                <OzonSelectedReviews
+                  key={oneClickSku}
+                  productId={oneClickSku}
+                  nativeEmpty={reviewsCount === 0 ? <ReviewsEmpty onWriteReview={writeReview} /> : undefined}
+                  onWriteNative={reviewsCount === 0 ? writeReview : undefined}
+                />
               )}
             </>
           }

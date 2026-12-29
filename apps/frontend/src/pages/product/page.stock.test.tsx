@@ -170,7 +170,7 @@ describe('Product page — плашка наличия вариативной к
     vi.clearAllMocks();
     relatedGet.mockReset().mockResolvedValue({ data: [] });
     reviewsGet.mockReset().mockResolvedValue({ data: [] });
-    ozonGet.mockReset().mockResolvedValue({ data: [], total: 0, last_page: 1 });
+    ozonGet.mockReset().mockResolvedValue({ data: [], total: 0, text_count: 0, rating_only_count: 0, last_page: 1 });
     // jsdom без matchMedia, а окно «1 клик» по нему выбирает вид (Modal → Sheet)
     window.matchMedia = ((query: string) => ({
       matches: false,
@@ -244,20 +244,34 @@ describe('Product page — плашка наличия вариативной к
     reviewsGet.mockResolvedValue({ data: [] });
     ozonGet.mockImplementation(async (id: number) => ({
       data: [{ id, source_published_at: '2026-12-01T05:33:04Z', comment: `Синтетический отзыв ${id}`, rating: 5 }],
-      total: 1, last_page: 1,
+      total: 1, text_count: 1, rating_only_count: 0, last_page: 1,
     }));
     renderPage();
     await screen.findByRole('heading', { name: mergedProduct.name });
     expect(ozonGet).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('tab', { name: /Отзывы/ }));
     expect(await screen.findByText('Синтетический отзыв 434')).toBeVisible();
-    expect(ozonGet).toHaveBeenCalledExactlyOnceWith(434, 1, { region_id: 1 });
+    expect(ozonGet).toHaveBeenCalledExactlyOnceWith(434, 1, { region_id: 1 }, 'text');
     expect(screen.getByRole('region', { name: 'Оценка товара' })).toHaveTextContent('2');
     fireEvent.change(screen.getByRole('combobox', { name: 'Вариант:' }), { target: { value: 'oak' } });
     expect(await screen.findByText('Синтетический отзыв 435')).toBeVisible();
     expect(screen.queryByText('Синтетический отзыв 434')).toBeNull();
-    expect(ozonGet).toHaveBeenLastCalledWith(435, 1, { region_id: 1 });
+    expect(ozonGet).toHaveBeenLastCalledWith(435, 1, { region_id: 1 }, 'text');
     expect(reviewsGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('не показывает ложное пустое состояние на карточке с выбранными отзывами Ozon и нулём локальных отзывов', async () => {
+    productsGet.mockResolvedValue({ product: { ...mergedProduct, reviews_count: 0 } });
+    ozonGet.mockResolvedValue({
+      total: 21, text_count: 0, rating_only_count: 21, last_page: 1, data: [],
+    });
+    renderPage();
+    await screen.findByRole('heading', { name: mergedProduct.name });
+    fireEvent.click(screen.getByRole('tab', { name: /Отзывы/ }));
+    expect(await screen.findByText(/21 выбранная оценка с Ozon, из них 0 с текстом/)).toBeVisible();
+    expect(screen.queryByText('Отзывов пока нет')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Написать отзыв' })).toBeVisible();
+    expect(reviewsGet).not.toHaveBeenCalled();
   });
 
   it.each([500, 504])('retries only recommendations after HTTP %s, leaving the product and reviews intact', async (status) => {

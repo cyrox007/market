@@ -71,8 +71,8 @@ final class OzonSelectedReviewImport
                 $skuByArticle[$article][$sku] = true;
                 $rows[] = [
                     'article' => $article, 'article_key' => hash('sha256', $article), 'ozon_sku' => $sku, 'source_published_at' => $date,
-                    'rating' => 5, 'comment' => $comment,
-                    'fingerprint' => hash('sha256', json_encode([$article, $sku, $date, $comment, 5], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
+                    'rating' => 5, 'comment' => $comment, 'has_text' => preg_match('/[^\p{Z}\s]/u', $comment) === 1,
+                    'fingerprint' => hash('sha256', json_encode([$article, $sku, $date, str_replace(["\r\n", "\r"], "\n", $comment), 5], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
                 ];
             }
         } finally {
@@ -118,7 +118,7 @@ final class OzonSelectedReviewImport
                     OzonSelectedReview::create(['product_id' => $product->id, ...$row]);
                 }
                 $stats['ready']++;
-                if (trim($row['comment']) === '') {
+                if (! $row['has_text']) {
                     $stats['rating_only']++;
                 }
             }

@@ -18,11 +18,12 @@ return new class extends Migration
             $table->string('source_published_at', 20);
             $table->unsignedTinyInteger('rating');
             $table->text('comment');
+            $table->boolean('has_text');
             $table->string('fingerprint', 64)->unique();
             $table->text('rights_reference')->nullable();
             $table->timestamp('approved_at')->nullable();
             $table->timestamps();
-            $table->index(['product_id', 'approved_at']);
+            $table->index(['product_id', 'approved_at', 'has_text']);
         });
     }
 

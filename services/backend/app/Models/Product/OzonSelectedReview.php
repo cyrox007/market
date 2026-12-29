@@ -9,8 +9,13 @@ final class OzonSelectedReview extends Model
 {
     protected $fillable = [
         'product_id', 'article', 'article_key', 'ozon_sku', 'source_published_at',
-        'rating', 'comment', 'fingerprint',
+        'rating', 'comment', 'has_text', 'fingerprint',
     ];
 
-    protected $casts = ['rating' => 'integer', 'approved_at' => 'datetime'];
+    public function product(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(Product::class);
+    }
+
+    protected $casts = ['rating' => 'integer', 'has_text' => 'boolean', 'approved_at' => 'datetime'];
 }

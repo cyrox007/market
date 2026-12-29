@@ -166,6 +166,7 @@ class AppServiceProvider extends ServiceProvider
         }
         Gate::policy(\App\Models\SupportConversation::class, \App\Policies\SupportConversationPolicy::class);
         Gate::policy(Order::class, \App\Policies\OrderPolicy::class);
+        Gate::policy(\App\Models\Product\OzonSelectedReview::class, \App\Policies\OzonSelectedReviewPolicy::class);
         Gate::policy(\App\Models\Order\OneClickLead::class, \App\Policies\OneClickLeadPolicy::class);
         foreach ([BaseColor::class, ColorSolution::class, ColorElement::class] as $colorModel) {
             Gate::policy($colorModel, ColorDictionaryPolicy::class);
