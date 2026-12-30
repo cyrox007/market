@@ -360,8 +360,8 @@ try {
         const tab=p.getByRole('tab',{name:/Отзывы/});
         assert.equal(apiRequests.slice(start).filter(r=>r.path.endsWith('/ozon-selected-reviews')).length,0);
         await tab.click();
-        await p.getByText('21 выбранная оценка с Ozon, из них 7 с текстом.',{exact:false}).waitFor();
-        const section=p.getByRole('region',{name:'Отзывы с Ozon'});
+        await p.getByText('21 выбранная оценка с маркетплейса, из них 7 с текстом.',{exact:false}).waitFor();
+        const section=p.getByRole('region',{name:'Отзывы покупателей с маркетплейса'});
         assert.equal(await section.locator('article').count(),7);
         assert.equal(await p.getByText('Отзывов пока нет',{exact:true}).count(),0);
         assert.equal(await p.getByRole('button',{name:'Написать отзыв',exact:true}).count(),1);
@@ -378,10 +378,10 @@ try {
         await p.getByRole('tab',{name:/Отзывы/}).click();
         await p.getByText('Синтетический отзыв 900 / 1',{exact:true}).waitFor();
         await option.selectOption('oak');
-        await p.getByText('2 выбранные оценки с Ozon, из них 0 с текстом.',{exact:false}).waitFor();
+        await p.getByText('2 выбранные оценки с маркетплейса, из них 0 с текстом.',{exact:false}).waitFor();
         assert.equal(await p.getByText('Синтетический отзыв 900 / 1',{exact:true}).count(),0);
         assert.equal(await p.getByText('Отзывов пока нет',{exact:true}).count(),0);
-        assert.equal(await p.getByRole('region',{name:'Отзывы с Ozon'}).locator('article').count(),0);
+        assert.equal(await p.getByRole('region',{name:'Отзывы покупателей с маркетплейса'}).locator('article').count(),0);
         assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
         assert.equal(await p.getByRole('region',{name:'Оценка товара'}).count(),0);
         changes.push({width:galleryWidth,regularText:7,ratingOnlyCollapsed:14,variantFirst:900,variantSecond:901,secondText:0,nativeRatingSummaryAbsent:true});
