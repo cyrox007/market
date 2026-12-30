@@ -20,6 +20,87 @@ const product = {
 } as unknown as Product;
 
 describe('ProductCard', () => {
+  it('shows only a valid average and updates it when reviews change', () => {
+    const card = (rating: number, reviews_count: number) => <MemoryRouter>
+      <ProductCard product={{ ...product, rating, reviews_count }} />
+    </MemoryRouter>;
+    const { rerender } = render(card(4.5, 0));
+    expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
+    rerender(card(4.5, 3));
+    expect(screen.getByRole('img', { name: 'Средняя оценка 4,5 из 5' })).toBeVisible();
+    rerender(card(3.2, 4));
+    expect(screen.getByRole('img', { name: 'Средняя оценка 3,2 из 5' })).toBeVisible();
+    rerender(card(0, 4));
+    expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
+  });
+  it('never shows a count or invents a site mean from a selected subset', () => {
+    const card = (overrides: Partial<Product>, availabilityUnconfirmed = false) => <MemoryRouter>
+      <ProductCard product={{ ...product, rating: 4.5, reviews_count: 0, selected_reviews_count: 3, ...overrides }}
+        availabilityUnconfirmed={availabilityUnconfirmed} />
+    </MemoryRouter>;
+    const { rerender, container } = render(card({}));
+    expect(screen.queryByText('3 оценки')).toBeNull();
+    expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
+
+    // Selected counts do not produce a label; genuine average still updates.
+    rerender(card({ selected_reviews_count: 7 }));
+    expect(screen.queryByText('7 оценок')).toBeNull();
+    rerender(card({ selected_reviews_count: 3, reviews_count: 2, rating: 2.4 }));
+    expect(screen.queryByText('5 оценок')).toBeNull();
+    expect(screen.getByRole('img', { name: 'Средняя оценка 2,4 из 5' })).toBeVisible();
+    expect(screen.queryByText('5,0')).toBeNull();
+
+    for (const selected_reviews_count of [0, null, undefined, -1, 1.5, NaN]) {
+      rerender(card({ selected_reviews_count, reviews_count: 2, rating: 2.4 }));
+      expect(container.querySelector('[data-product-review-count]')).toBeNull();
+      expect(screen.getByRole('img', { name: 'Средняя оценка 2,4 из 5' })).toBeVisible();
+    }
+    rerender(card({ reviews_count: undefined }));
+    expect(container.querySelector('[data-product-review-count]')).toBeNull();
+    rerender(card({ is_variable: true, is_variant: false }));
+    expect(container.querySelector('[data-product-review-count]')).toBeNull();
+    rerender(card({}, true));
+    expect(container.querySelector('[data-product-review-count]')).toBeNull();
+  });
+
+  it('shows only the weighted storefront average, never any count', () => {
+    const card = (review_summary: Product['review_summary']) => <MemoryRouter>
+      <ProductCard product={{ ...product, rating: 2, reviews_count: 1, selected_reviews_count: 2, review_summary }} />
+    </MemoryRouter>;
+    const { rerender } = render(card({ rating: 3.6, count: 5, source_count: 4, period_start: '2026-01-01', period_end: '2026-12-29' }));
+    expect(screen.getByRole('img', { name: 'Средняя оценка 3,6 из 5' })).toBeVisible();
+    expect(screen.queryByText('5 оценок')).toBeNull();
+    expect(screen.queryByText('3 оценки')).toBeNull();
+    rerender(card({ rating: 4, count: 6, source_count: 5, period_start: '2026-01-01', period_end: '2026-12-29' }));
+    expect(screen.getByRole('img', { name: 'Средняя оценка 4,0 из 5' })).toBeVisible();
+    expect(screen.queryByText('6 оценок')).toBeNull();
+    rerender(card(null));
+    expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
+    expect(screen.queryByText('3 доступные оценки')).toBeNull();
+    rerender(card({ rating: null, count: null, published_count: 7, source_count: null, period_start: null, period_end: null }));
+    expect(screen.queryByText('7 доступных оценок')).toBeNull();
+    expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
+  });
+
+  it('renders the same average without any count on SSR and hydration for an exact offer', async () => {
+    const offer = { ...product, is_variant: true, reviews_count: 0, rating: 5, selected_reviews_count: 11, review_summary: { rating: 4.7, count: 13, source_count: 13, period_start: '2026-01-01', period_end: '2026-12-29' } };
+    const html = renderToString(<StaticRouter location="/catalog"><ProductCard product={offer} /></StaticRouter>);
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    expect(host.querySelector('[data-product-review-count]')).toBeNull();
+    const label = host.querySelector('[data-product-rating]');
+    expect(label).toHaveTextContent('4,7');
+    const recoverable = vi.fn();
+    const root = hydrateRoot(host, <MemoryRouter initialEntries={['/catalog']}><ProductCard product={offer} /></MemoryRouter>,
+      { onRecoverableError: recoverable });
+    try {
+      await act(async () => {});
+      expect(host.querySelector('[data-product-review-count]')).toBeNull();
+      expect(host.querySelector('[data-product-rating]')).toBe(label);
+      expect(recoverable).not.toHaveBeenCalled();
+    } finally { act(() => root.unmount()); }
+  });
+
   it('shows sibling material palette rather than only the selected SKU color', () => {
     const solution = (id: number) => ({
       id,

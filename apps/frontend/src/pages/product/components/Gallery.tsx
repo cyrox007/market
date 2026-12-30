@@ -1,8 +1,7 @@
 import { PRODUCT_GALLERY_TRACKS, PRODUCT_MAIN_PHOTO } from '../../../lib/layout';
 import { useEffect, useRef, useState } from 'react';
-import { ImageIcon } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ImageIcon } from 'lucide-react';
 import { cn } from '../../../lib/cn';
-import { prefersReducedMotion } from '../../../lib/motion';
 import { MoreThumbsButton, ThumbImage } from './Thumbs';
 
 interface Props {
@@ -31,7 +30,9 @@ export default function Gallery({
 }: Props) {
   if (images.length === 0) {
     return (
-      <div className={`${PRODUCT_MAIN_PHOTO} flex w-full flex-col items-center justify-center gap-2 rounded-btn bg-surface-grey text-14 text-ink-secondary`}>
+      <div
+        className={`${PRODUCT_MAIN_PHOTO} flex w-full flex-col items-center justify-center gap-2 rounded-btn bg-surface-grey text-14 text-ink-secondary`}
+      >
         <ImageIcon aria-hidden="true" className="size-8" />
         Фото скоро появится
       </div>
@@ -57,6 +58,33 @@ export default function Gallery({
   );
 }
 
+function PhotoArrows({ images, selectedIndex, onSelectIndex }: Props) {
+  if (images.length < 2) return null;
+  return (
+    <>
+      {([-1, 1] as const).map((direction) => {
+        const Icon = direction < 0 ? ChevronLeft : ChevronRight;
+        return (
+          <button
+            key={direction}
+            type="button"
+            aria-label={direction < 0 ? 'Предыдущее фото' : 'Следующее фото'}
+            onClick={() =>
+              onSelectIndex((selectedIndex + direction + images.length) % images.length)
+            }
+            className={cn(
+              'absolute top-1/2 z-10 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-ink shadow-sm hover:bg-white focus-visible:ring-2 focus-visible:ring-brand-green',
+              direction < 0 ? 'left-2' : 'right-2',
+            )}
+          >
+            <Icon aria-hidden="true" className="size-6" />
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
 function DesktopGallery({ images, productName, selectedIndex, onSelectIndex, onOpen }: Props) {
   const hasThumbs = images.length > 1;
   const canScroll = images.length > WINDOW;
@@ -74,20 +102,64 @@ function DesktopGallery({ images, productName, selectedIndex, onSelectIndex, onO
   const shown = Math.min(offset, lastOffset);
 
   const current = images[selectedIndex] ?? images[0];
+  const thumbsRef = useRef<HTMLDivElement>(null);
+  const currentRef = useRef<HTMLImageElement>(null);
+  const [loaded, setLoaded] = useState('');
+  const [failed, setFailed] = useState('');
+  useEffect(() => {
+    const element = thumbsRef.current;
+    if (!element || !canScroll) return;
+    let delta = 0;
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      delta += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 120 : 1);
+      if (Math.abs(delta) < 40) return;
+      const direction = Math.sign(delta);
+      delta = 0;
+      setOffset((value) => Math.max(0, Math.min(lastOffset, value + direction)));
+    };
+    element.addEventListener('wheel', wheel, { passive: false });
+    return () => element.removeEventListener('wheel', wheel);
+  }, [canScroll, lastOffset]);
+
+  // The SSR main image remains critical. Warm only the two adjacent URLs after
+  // the visible image is ready, letting native browser caching deduplicate thumbs.
+  useEffect(() => {
+    const image = currentRef.current;
+    if (image?.complete && image.naturalWidth > 0) setLoaded(current);
+  }, [current]);
+  const previousSrc = images[(selectedIndex - 1 + images.length) % images.length];
+  const nextSrc = images[(selectedIndex + 1) % images.length];
+  useEffect(() => {
+    if (loaded !== current || images.length < 2 || !currentRef.current?.getClientRects().length)
+      return;
+    const adjacent = new Set([previousSrc, nextSrc]);
+    adjacent.delete(current);
+    const warm = [...adjacent].map((src) => {
+      const image = new Image();
+      image.fetchPriority = 'low';
+      image.src = src;
+      return image;
+    });
+    // Retain these references only while the current selection owns the warm-up.
+    return () => {
+      warm.length = 0;
+    };
+  }, [loaded, current, images.length, previousSrc, nextSrc]);
 
   return (
-    <div
-      className={cn(
-        'hidden gap-3 md:grid',
-        hasThumbs ? PRODUCT_GALLERY_TRACKS : 'grid-cols-1',
-      )}
-    >
+    <div className={cn('hidden gap-3 md:grid', hasThumbs ? PRODUCT_GALLERY_TRACKS : 'grid-cols-1')}>
       {hasThumbs && (
         // Высота столбика — высота главного фото; превью квадратные, шаг — ширина столбика
-        <div className="relative overflow-hidden [container-type:inline-size]">
+        <div
+          ref={thumbsRef}
+          data-testid="gallery-thumbnails"
+          className="relative overflow-hidden [container-type:inline-size]"
+        >
           <ul
             aria-label="Фото товара"
-            className="absolute inset-x-0 top-0 flex flex-col gap-3 transition-transform duration-slow ease-out motion-reduce:transition-none"
+            className="absolute inset-x-0 top-0 flex flex-col gap-3 transition-transform duration-150 ease-out motion-reduce:transition-none"
             style={{ transform: `translateY(calc(${-shown} * (100cqw + ${STRIP_GAP}px)))` }}
           >
             {images.map((src, i) => {
@@ -127,20 +199,49 @@ function DesktopGallery({ images, productName, selectedIndex, onSelectIndex, onO
         </div>
       )}
 
-      <button
-        type="button"
-        aria-label={`Открыть фото ${selectedIndex + 1} на весь экран`}
-        onClick={() => onOpen(selectedIndex)}
-        className={`${PRODUCT_MAIN_PHOTO} relative w-full cursor-zoom-in overflow-hidden rounded-btn bg-surface-grey outline-none focus-visible:ring-2 focus-visible:ring-brand-green focus-visible:ring-offset-2`}
+      <div
+        className={`${PRODUCT_MAIN_PHOTO} relative w-full`}
+        onKeyDown={(e) => {
+          if (images.length < 2 || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+          e.preventDefault();
+          onSelectIndex(
+            (selectedIndex + (e.key === 'ArrowLeft' ? -1 : 1) + images.length) % images.length,
+          );
+        }}
       >
-        <img
-          key={current}
-          src={current}
-          alt={photoAlt(productName, selectedIndex)}
-          fetchPriority="high"
-          className="absolute inset-0 size-full animate-photoIn object-contain motion-reduce:animate-none"
+        <button
+          type="button"
+          aria-label={`Открыть фото ${selectedIndex + 1} на весь экран`}
+          onClick={() => onOpen(selectedIndex)}
+          className="absolute inset-0 size-full cursor-zoom-in overflow-hidden rounded-btn bg-surface-grey outline-none focus-visible:ring-2 focus-visible:ring-brand-green focus-visible:ring-offset-2"
+        >
+          <img
+            ref={currentRef}
+            key={current}
+            src={current}
+            onLoad={() => {
+              setLoaded(current);
+              setFailed('');
+            }}
+            onError={() => setFailed(current)}
+            alt={photoAlt(productName, selectedIndex)}
+            fetchPriority={selectedIndex === 0 ? 'high' : 'auto'}
+            className="absolute inset-0 size-full object-contain"
+          />
+          {failed === current && (
+            <span className="absolute inset-0 flex items-center justify-center bg-surface-grey text-ink-secondary">
+              Фото не загрузилось
+            </span>
+          )}
+        </button>
+        <PhotoArrows
+          images={images}
+          productName={productName}
+          selectedIndex={selectedIndex}
+          onSelectIndex={onSelectIndex}
+          onOpen={onOpen}
         />
-      </button>
+      </div>
     </div>
   );
 }
@@ -148,7 +249,7 @@ function DesktopGallery({ images, productName, selectedIndex, onSelectIndex, onO
 function PhotoStrip({ images, productName, selectedIndex, onSelectIndex, onOpen }: Props) {
   const stripRef = useRef<HTMLDivElement>(null);
   // Последнее, что выбрала сама прокрутка: его не прокручиваем обратно
-  const fromScroll = useRef(selectedIndex);
+  const fromScroll = useRef(0);
 
   const step = () => {
     const slide = stripRef.current?.children[0] as HTMLElement | undefined;
@@ -159,7 +260,13 @@ function PhotoStrip({ images, productName, selectedIndex, onSelectIndex, onOpen 
     const strip = stripRef.current;
     const width = step();
     if (!strip || !width) return;
-    const index = Math.min(images.length - 1, Math.max(0, Math.round(strip.scrollLeft / width)));
+    const atEnd =
+      strip.clientWidth > 0 &&
+      strip.scrollWidth > strip.clientWidth &&
+      strip.scrollLeft >= strip.scrollWidth - strip.clientWidth - 1;
+    const index = atEnd
+      ? images.length - 1
+      : Math.min(images.length - 1, Math.max(0, Math.round(strip.scrollLeft / width)));
     if (index === fromScroll.current) return;
     fromScroll.current = index;
     onSelectIndex(index);
@@ -172,39 +279,63 @@ function PhotoStrip({ images, productName, selectedIndex, onSelectIndex, onOpen 
     fromScroll.current = selectedIndex;
     strip.scrollTo?.({
       left: selectedIndex * step(),
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      behavior: 'auto',
     });
   }, [selectedIndex]);
 
   return (
     <div className="flex flex-col gap-2.5 md:hidden">
       <div
-        ref={stripRef}
-        data-testid="gallery-strip"
-        onScroll={handleScroll}
-        className="flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="relative"
+        onKeyDown={(e) => {
+          if (images.length < 2 || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+          e.preventDefault();
+          onSelectIndex(
+            (selectedIndex + (e.key === 'ArrowLeft' ? -1 : 1) + images.length) % images.length,
+          );
+        }}
       >
-        {images.map((src, i) => (
-          <button
-            key={`${src}-${i}`}
-            type="button"
-            aria-label={`Открыть фото ${i + 1} на весь экран`}
-            onClick={() => onOpen(i)}
-            // Одно фото — во всю ширину; несколько — виден край следующего (Figma 595:39583)
-            className={cn(
-              'relative aspect-square shrink-0 snap-start overflow-hidden rounded-[8px] bg-surface-grey',
-              images.length > 1 ? 'w-[min(392px,82%)]' : 'w-full',
-            )}
-          >
-            <img
-              src={src}
-              alt={photoAlt(productName, i)}
-              loading={i < 2 ? 'eager' : 'lazy'}
-              decoding="async"
-              className="absolute inset-0 size-full object-cover"
+        <div
+          ref={stripRef}
+          data-testid="gallery-strip"
+          onScroll={handleScroll}
+          className="flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {images.map((src, i) => (
+            <button
+              key={`${src}-${i}`}
+              type="button"
+              aria-label={`Открыть фото ${i + 1} на весь экран`}
+              onClick={() => onOpen(i)}
+              // Одно фото — во всю ширину; несколько — виден край следующего (Figma 595:39583)
+              className={cn(
+                'relative aspect-square shrink-0 snap-start overflow-hidden rounded-[8px] bg-surface-grey',
+                images.length > 1 ? 'w-[min(392px,82%)]' : 'w-full',
+              )}
+            >
+              <img
+                src={src}
+                alt={photoAlt(productName, i)}
+                loading={i < 2 ? 'eager' : 'lazy'}
+                decoding="async"
+                className="absolute inset-0 size-full object-cover"
+              />
+            </button>
+          ))}
+          {images.length > 1 && (
+            <span
+              aria-hidden="true"
+              className="shrink-0 [width:max(0px,calc(100%_-_min(392px,82%)_-_12px))]"
             />
-          </button>
-        ))}
+          )}
+        </div>
+        <PhotoArrows
+          images={images}
+          productName={productName}
+          selectedIndex={selectedIndex}
+          onSelectIndex={onSelectIndex}
+          onOpen={onOpen}
+        />
       </div>
       {images.length > 1 && (
         <div

@@ -38,6 +38,10 @@ interface Props {
   city: string | null;
   cart: BuyBlockCart;
   onGoToReviews: () => void;
+  nativeReviewsCount?: number | null;
+  visibleReviewsCount?: number | null;
+  incompleteReviewsCount?: boolean;
+  visibleRating?: number | null;
   onOneClick: () => void;
   /** «Сравнить» и «Избранное» справа от названия */
   titleActions?: ReactNode;
@@ -63,6 +67,10 @@ export default function BuyBlock({
   city,
   cart,
   onGoToReviews,
+  nativeReviewsCount,
+  visibleReviewsCount,
+  incompleteReviewsCount = false,
+  visibleRating,
   onOneClick,
   titleActions,
   delivery,
@@ -73,7 +81,11 @@ export default function BuyBlock({
   const price = item.price ?? 0;
   const oldPrice = item.old_price && item.old_price > price ? item.old_price : null;
   const discount = oldPrice ? Math.round((1 - price / oldPrice) * 100) : 0;
-  const reviews = product.reviews_count ?? 0;
+  const nativeReviews = nativeReviewsCount === undefined ? product.reviews_count ?? 0 : nativeReviewsCount;
+  // The total is the same as the tab; native rating provenance is explicit.
+  const reviews = visibleReviewsCount === undefined ? nativeReviews : visibleReviewsCount;
+  const unified = visibleRating !== undefined;
+  const displayRating = unified ? visibleRating : (nativeReviews !== null && nativeReviews > 0 ? product.rating : null);
   const notForSale = productOfferNeedsPriceConfirmation(product, selectedVariant);
   const parts = notForSale ? [] : bundleParts(product, selectedVariant);
 
@@ -91,13 +103,14 @@ export default function BuyBlock({
             onClick={onGoToReviews}
             className="flex items-center gap-2 text-14 transition-opacity hover:opacity-70"
           >
-            <span className="flex items-center gap-1 font-semibold text-ink">
+            {displayRating !== null && <span className="flex items-center gap-1 font-semibold text-ink">
               <Star aria-hidden="true" className="size-4 fill-brand-yellow text-brand-yellow" />
-              {reviews > 0 && formatRating(product.rating ?? 0)}
-            </span>
+              {formatRating(displayRating ?? 0)}
+              {!unified && <span className="font-normal text-ink-secondary">на сайте</span>}
+            </span>}
             <span className="font-medium text-ink-secondary">
-              {reviews > 0
-                ? `${reviews} ${plural(reviews, ['отзыв', 'отзыва', 'отзывов'])}`
+              {reviews === null ? 'Отзывы' : reviews > 0
+                ? `${reviews} ${plural(reviews, incompleteReviewsCount ? ['доступная оценка', 'доступные оценки', 'доступных оценок'] : unified ? ['оценка', 'оценки', 'оценок'] : ['отзыв', 'отзыва', 'отзывов'])}`
                 : 'Нет отзывов'}
             </span>
           </button>

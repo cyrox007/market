@@ -120,11 +120,6 @@ export function useWarehouseCheckout() {
   const pickupFailed = pickupResult?.data === null;
   const [point, setPoint] = useState('');
   const pickupPoint = pickup.find((p) => `${p.warehouse_id}:${p.store_id || ''}` === point);
-  const crossSourcePickup = mode === 'pickup' && !!pickupPoint?.requires_source_confirmation;
-  const availableMethods = crossSourcePickup ? methods.filter(method => method.code === 'cash') : methods;
-  useEffect(() => {
-    if (crossSourcePickup && payment !== 'cash') setPayment(availableMethods.find(selectable)?.code || '');
-  }, [crossSourcePickup, payment, methods]);
   const [warehouse, setWarehouse] = useState<number | null>(null);
   const [assembly, setAssembly] = useState(false);
   const [handling, setHandling] = useState<number | null>(null);
@@ -446,7 +441,7 @@ export function useWarehouseCheckout() {
     !calculating &&
     !!items.length &&
     !hasUnavailable &&
-    selectable(availableMethods.find((method) => method.code === payment)) &&
+    selectable(methods.find((method) => method.code === payment)) &&
     (mode === 'delivery' ? !!selected && !!(building || addressId) : !!pickupPoint);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -555,7 +550,7 @@ export function useWarehouseCheckout() {
     prepared,
     directProduct,
     items,
-    methods: availableMethods,
+    methods,
     payment,
     setPayment,
     mode,

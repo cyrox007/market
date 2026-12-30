@@ -83,6 +83,33 @@ class ReviewControllerTest extends TestCase
         $this->assertEquals($oldReview->id, $data[1]['id']);
     }
 
+    public function test_withdrawn_review_disappears_from_native_list_and_product_summary(): void
+    {
+        $parent = Product::factory()->create(['is_variable' => true]);
+        $variant = Product::factory()->create(['parent_product_id' => $parent->id]);
+        $retained = Review::factory()->create(['product_id' => $parent->id, 'is_approved' => true, 'rating' => 3]);
+        $withdrawn = Review::factory()->create(['product_id' => $parent->id, 'is_approved' => true, 'rating' => 5]);
+        $detail = "/api/v1/products/{$parent->slug}?include_related=0&include_bundle=0";
+        $parentReviews = "/api/v1/products/{$parent->id}/reviews";
+        $variantReviews = "/api/v1/products/{$variant->id}/reviews";
+        $this->getJson($detail)->assertOk()->assertJsonPath('product.reviews_count', 2);
+        $this->getJson($parentReviews)->assertOk()->assertJsonCount(2, 'data');
+        $this->getJson($variantReviews)->assertOk()->assertJsonCount(2, 'data');
+        foreach ([$parentReviews, $variantReviews] as $route) {
+            $this->getJson($route.'?view=storefront')->assertOk()->assertJsonCount(2, 'data')
+                ->assertJsonPath('review_summary.count', 2)->assertJsonPath('published_count', 2);
+        }
+        $withdrawn->update(['is_approved' => false]);
+        $this->getJson($detail)->assertOk()->assertJsonPath('product.reviews_count', 1);
+        foreach ([$parentReviews, $variantReviews] as $route) {
+            $this->getJson($route)->assertOk()->assertJsonCount(1, 'data')
+                ->assertJsonPath('data.0.id', $retained->id);
+            $this->getJson($route.'?view=storefront')->assertOk()->assertJsonCount(1, 'data')
+                ->assertJsonPath('data.0.id', $retained->id)->assertJsonPath('review_summary.count', 1)
+                ->assertJsonPath('published_count', 1);
+        }
+    }
+
     public function test_returns_empty_array_when_no_reviews(): void
     {
         $product = Product::factory()->create([

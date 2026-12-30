@@ -34,7 +34,7 @@ class CreateProduct extends CreateRecord
             $data['sku'] = '';
         }
 
-        return $data;
+        return \App\Services\Product\ManualBasePrice::createData($data);
     }
 
     protected function handleRecordCreation(array $data): Product

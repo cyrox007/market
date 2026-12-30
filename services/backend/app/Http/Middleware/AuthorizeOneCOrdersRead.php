@@ -31,11 +31,26 @@ class AuthorizeOneCOrdersRead
         // Existing environment-managed token continues to work when explicitly
         // enabled; new admin-issued credentials are independent of that switch.
         $expected = (string) config('onec_orders_read.token', '');
-        $legacy = (bool) config('onec_orders_read.enabled', false)
+        // Preserve the existing live-route compatibility, but the reserved
+        // read secret alone must never acknowledge synthetic orders.
+        $legacy = $ability !== OneCOrdersAccessTokens::TEST_WRITE_ABILITY
+            && (bool) config('onec_orders_read.enabled', false)
             && strlen($expected) >= 32
             && hash_equals(hash('sha256', $expected), hash('sha256', $supplied));
 
-        $record = $legacy ? null : app(OneCOrdersAccessTokens::class)->authenticate($supplied, $request->ip(), $ability);
+        // The isolated, feature-flagged test routes accept the corresponding
+        // live permission as well. Dedicated test credentials remain test-only:
+        // never map a live route back to a test permission.
+        $fallbackAbility = match ($ability) {
+            OneCOrdersAccessTokens::TEST_READ_ABILITY => OneCOrdersAccessTokens::READ_ABILITY,
+            OneCOrdersAccessTokens::TEST_WRITE_ABILITY => OneCOrdersAccessTokens::WRITE_STATUS_ABILITY,
+            default => null,
+        };
+        $tokens = app(OneCOrdersAccessTokens::class);
+        $record = $legacy ? null : $tokens->authenticate($supplied, $request->ip(), $ability);
+        if (! $legacy && $record === null && $fallbackAbility !== null) {
+            $record = $tokens->authenticate($supplied, $request->ip(), $fallbackAbility);
+        }
         if (! $legacy && $record === null) {
             return response()->json(['message' => 'Unauthorized'], 401)
                 ->header('Cache-Control', 'private, no-store');

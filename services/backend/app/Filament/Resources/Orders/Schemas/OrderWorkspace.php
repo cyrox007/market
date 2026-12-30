@@ -201,6 +201,13 @@ class OrderWorkspace
             TextEntry::make('onec_export_confirmation')->label('Выгрузка в 1С')->badge()
                 ->state(fn (Order $record) => $record->exported_to_1c ? 'Выгружен в 1С' : 'Выгрузка не подтверждена')
                 ->color(fn (string $state) => $state === 'Выгружен в 1С' ? 'success' : 'gray'),
+            TextEntry::make('onec_payment_confirmation')->label('Подтверждение оплаты в 1С')->badge()
+                ->state(fn (Order $record) => match ($record->payment_exported_to_1c) {
+                    true => 'Подтверждено 1С',
+                    false => 'Не подтверждено 1С',
+                    null => 'Исторический заказ — требуется сверка',
+                })
+                ->color(fn (string $state) => $state === 'Подтверждено 1С' ? 'success' : 'gray'),
             TextEntry::make('integration_summary')->label('Исходящая синхронизация')->state(fn (Order $record) => $operator->integrationLabel($record)),
             TextEntry::make('integration_sent_at')->label('Исходящая отправка')->dateTime('d.m.Y H:i')->placeholder('Ещё не передавался'),
         ])->inlineLabel();

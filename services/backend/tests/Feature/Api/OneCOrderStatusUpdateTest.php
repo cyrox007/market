@@ -175,6 +175,115 @@ class OneCOrderStatusUpdateTest extends TestCase
             ->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('data.0.exported_to_1c', true);
     }
 
+    public function test_two_stages_pending_feed_and_idempotent_payment_ack_without_business_changes(): void
+    {
+        $first = $this->order(['payment_method' => 'cash']);
+        $second = $this->order(['payment_method' => 'card_sberbank', 'delivery_type' => 'pickup']);
+        $method = \App\Models\Payment\PaymentMethod::firstOrCreate(['code' => 'card_sberbank'], ['name' => 'Синтетическая карта', 'gateway' => 'sberbank_acquiring', 'is_active' => true, 'is_enabled' => true]);
+        $paid = \Illuminate\Database\Eloquent\Model::withoutEvents(fn () => $second->payments()->create(['payment_method_id' => $method->id, 'currency' => 'RUB', 'amount' => $second->total, 'amount_paid' => $second->total, 'status' => 'paid']));
+        $paidBefore = (array) DB::table('payments')->where('id', $paid->id)->first();
+        $hidden = $this->order(['status' => 'manager_processing']);
+        $before = (array) DB::table('orders')->where('id', $first->id)->first();
+        $history = DB::table('order_status_history')->count();
+        $payments = DB::table('payments')->count();
+        $fences = DB::table('onec_order_stock_fences')->count();
+        Queue::fake(); Event::fake([OrderStatusChanged::class]);
+        $read = fn (string $query) => $this->withHeader('X-1C-Orders-Token', $this->readToken)
+            ->getJson('/api/v1/integration/1c/orders?'.$query);
+        $read('payment_exported_to_1c=false')->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.exported_to_1c', false)->assertJsonPath('data.0.payment_exported_to_1c', false);
+        $read('')->assertOk()->assertJsonCount(2, 'data');
+        $read('payment_exported_to_1c=invalid')->assertUnprocessable()->assertJsonValidationErrors('payment_exported_to_1c');
+        $this->send([$first->number], ['acknowledgement' => 'payment'])->assertConflict();
+        $this->assertFalse($first->fresh()->exported_to_1c);
+        $this->assertFalse($first->fresh()->payment_exported_to_1c);
+        $this->send([$first->number], ['acknowledgement' => 'order'])->assertOk()
+            ->assertJsonPath('data.orders.0.exported_to_1c', true)
+            ->assertJsonPath('data.orders.0.payment_exported_to_1c', false);
+        $read('payment_exported_to_1c=false')->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.exported_to_1c', true)->assertJsonPath('data.0.payment.is_paid', false);
+        $read('')->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('data.0.number', $first->number);
+        $read('exported_to_1c=false')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.number', $second->number);
+        $this->send([$first->number, $second->number], ['acknowledgement' => 'payment'])->assertConflict();
+        $this->assertFalse($first->fresh()->payment_exported_to_1c);
+        $this->send([$first->number], ['acknowledgement' => 'payment'])->assertOk()
+            ->assertJsonPath('data.marked_count', 1)->assertJsonPath('data.orders.0.exported_to_1c', true)
+            ->assertJsonPath('data.orders.0.payment_exported_to_1c', true);
+        $this->send([$first->number], ['acknowledgement' => 'payment'])->assertOk()
+            ->assertJsonPath('data.marked_count', 0)->assertJsonPath('data.already_exported_count', 1);
+        $this->send([$first->number], ['acknowledgement' => 'order'])->assertOk()
+            ->assertJsonPath('data.orders.0.payment_exported_to_1c', true)->assertJsonPath('data.marked_count', 0);
+        $read('payment_exported_to_1c=false')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.number', $second->number);
+        $read('payment_exported_to_1c=true')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.number', $first->number)->assertJsonPath('data.0.payment.is_paid', false);
+        $read('exported_to_1c=true&payment_exported_to_1c=false')->assertOk()->assertJsonCount(0, 'data');
+        $this->send([$hidden->number], ['acknowledgement' => 'order'])->assertConflict();
+        $this->send([$second->number], ['acknowledgement' => 'order'])->assertOk();
+        $this->send([$second->number], ['acknowledgement' => 'payment'])->assertOk();
+        $read('payment_exported_to_1c=false')->assertOk()->assertJsonCount(0, 'data');
+        $read('')->assertOk()->assertJsonCount(0, 'data');
+        $read('payment_exported_to_1c=true&order_id='.$second->id)->assertOk()->assertJsonPath('data.0.payment.is_paid', true);
+        $this->assertSame($paidBefore, (array) DB::table('payments')->where('id', $paid->id)->first());
+        $after = (array) DB::table('orders')->where('id', $first->id)->first();
+        unset($before['exported_to_1c'], $before['payment_exported_to_1c'], $after['exported_to_1c'], $after['payment_exported_to_1c']);
+        $this->assertSame($before, $after);
+        $this->assertSame($history, DB::table('order_status_history')->count());
+        $this->assertSame($payments, DB::table('payments')->count());
+        $this->assertSame($fences, DB::table('onec_order_stock_fences')->count());
+        Queue::assertNotPushed(SyncOrderTo1CJob::class);
+        Event::assertNotDispatched(OrderStatusChanged::class);
+        Mail::assertNothingSent();
+        // Once complete, replay stays idempotent even if later state is not eligible.
+        DB::table('orders')->where('id', $first->id)->update(['status' => 'cancelled']);
+        $this->send([$first->number], ['acknowledgement' => 'payment'])->assertOk()->assertJsonPath('data.marked_count', 0);
+    }
+
+    public function test_second_stage_uses_same_acl_validation_and_eligibility_and_rolls_back_batch(): void
+    {
+        $first = $this->order(); $second = $this->order();
+        $this->send([$first->number, $second->number])->assertOk();
+        $this->send([$first->number], ['acknowledgement' => 'payment'], $this->readToken)->assertUnauthorized();
+        config(['onec_order_status_write.enabled' => false]);
+        $this->send([$first->number], ['acknowledgement' => 'payment'])->assertForbidden();
+        config(['onec_order_status_write.enabled' => true]);
+        foreach (['reset', '', null, true, ['payment']] as $value) {
+            $this->send([$first->number], ['acknowledgement' => $value])->assertUnprocessable();
+        }
+        $this->send([$first->number], ['payment_exported_to_1c' => true])->assertUnprocessable();
+        $this->send([$first->number, 'ORD19000101000001'], ['acknowledgement' => 'payment'])->assertNotFound();
+        DB::table('orders')->where('id', $second->id)->update(['status' => 'manager_processing']);
+        $this->send([$first->number, $second->number], ['acknowledgement' => 'payment'])->assertConflict();
+        $this->assertFalse($first->fresh()->payment_exported_to_1c);
+        $this->assertFalse($second->fresh()->payment_exported_to_1c);
+        DB::table('orders')->where('id', $second->id)->update(['status' => 'assembling']);
+        DB::listen(static function ($query): void {
+            if (preg_match('/^update\s+[`"]?orders/i', $query->sql) && str_contains($query->sql, 'payment_exported_to_1c')) {
+                throw new \RuntimeException('Injected second phase write failure');
+            }
+        });
+        $this->send([$first->number, $second->number], ['acknowledgement' => 'payment'])->assertStatus(500);
+        $this->assertFalse($first->fresh()->payment_exported_to_1c);
+        $this->assertFalse($second->fresh()->payment_exported_to_1c);
+        $this->assertTrue($first->fresh()->exported_to_1c);
+    }
+
+    public function test_legacy_unknown_payment_ack_is_not_replayed_without_explicit_reconciliation(): void
+    {
+        $historical = $this->order();
+        DB::table('orders')->where('id', $historical->id)->update(['exported_to_1c' => true, 'payment_exported_to_1c' => null]);
+        $this->withHeader('X-1C-Orders-Token', $this->readToken)
+            ->getJson('/api/v1/integration/1c/orders?payment_exported_to_1c=false')->assertOk()->assertJsonCount(0, 'data');
+        $this->withHeader('X-1C-Orders-Token', $this->readToken)
+            ->getJson('/api/v1/integration/1c/orders?payment_exported_to_1c=unknown')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.number', $historical->number)->assertJsonPath('data.0.payment_exported_to_1c', null);
+        $this->send([$historical->number])->assertOk()->assertJsonPath('data.marked_count', 0);
+        $this->assertNull($historical->fresh()->payment_exported_to_1c);
+        $this->send([$historical->number], ['acknowledgement' => 'payment'])->assertOk()
+            ->assertJsonPath('data.orders.0.payment_exported_to_1c', true);
+    }
+
     public function test_invalid_missing_or_ineligible_number_rejects_the_whole_batch(): void
     {
         $released = $this->order();

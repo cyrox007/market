@@ -22,6 +22,9 @@ trait GuardsProductAggregate
     #[Locked]
     public array $openedAggregateRecordIds = [];
 
+    #[Locked]
+    public array $openedAggregatePrices = [];
+
     /** Только состояние текущего запроса; не передаётся браузеру. */
     protected array $aggregateBefore = [];
 
@@ -65,6 +68,7 @@ trait GuardsProductAggregate
             return DB::transaction(function () use ($root, $offer, $name, $arguments, $context): mixed {
                 $this->openedAggregateVersions[$name] = app(ProductAggregateVersion::class)->capture($root, $offer, $this->aggregateScope($name, $root, $offer));
                 $this->openedAggregateRecordIds[$name] = (int) $offer->getKey();
+                $this->openedAggregatePrices[$name] = \App\Services\Product\ManualBasePrice::snapshot($offer);
                 $this->aggregateMount = ['action' => $name, 'id' => (int) $offer->getKey()];
                 try {
                     return parent::mountAction($name, $arguments, $context);
@@ -82,6 +86,7 @@ trait GuardsProductAggregate
     {
         return match ($action) {
             'editKitComposition', 'bundlePrice', 'toggleBundle', 'attachSku', 'editQuantity', 'removeSku', 'addGroup', 'removeGroup' => 'kit',
+            'edit' => $root->is($offer) ? 'root' : 'offer-edit',
             default => $root->is($offer) ? 'root' : 'offer',
         };
     }
@@ -102,6 +107,7 @@ trait GuardsProductAggregate
         try {
             $this->openedAggregateVersions[$action] = app(ProductAggregateVersion::class)->capture($root, $offer, $this->aggregateScope($action, $root, $offer));
             $this->openedAggregateRecordIds[$action] = (int) $offer->getKey();
+            $this->openedAggregatePrices[$action] = \App\Services\Product\ManualBasePrice::snapshot($offer);
         } catch (StaleProductAggregate $error) {
             Notification::make()->title('Карточка изменилась после открытия')->warning()->send();
             $this->getMountedAction()?->cancel();

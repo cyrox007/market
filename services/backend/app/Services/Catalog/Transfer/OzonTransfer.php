@@ -4,7 +4,9 @@ namespace App\Services\Catalog\Transfer;
 
 use App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction;
 use App\Models\Product\Product;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -130,7 +132,7 @@ final class OzonTransfer
             }
             $product->external_id = $row->code;
             $product->name = $name;
-            if ($hasPrice || $created) {
+            if (($hasPrice || $created) && ! \App\Actions\Inventory\Sync\RunAutomaticOneCStockRefresh::preservesBasePriceFromImport($product)) {
                 $product->price = $hasPrice ? $price : 0;
             }
             if (is_string($description['description'] ?? null) && trim($description['description']) !== '') {
@@ -193,10 +195,60 @@ final class OzonTransfer
         return $attributes;
     }
 
-    private function match(string $code, bool $lock = false): ?Product
+    /** Local seller article lookup only; no request to Ozon. */
+    public function match(string $code, bool $lock = false): ?Product
     {
-        $query = Product::where(fn ($query) => $query->where('external_id', $code)->orWhere('sku', $code))->orderBy('id');
-        $matches = ($lock ? $query->lockForUpdate() : $query)->get();
+        $query = $this->articleQuery($code)->orderBy('id');
+
+        return $this->resolveArticle($code, ($lock ? $query->lockForUpdate() : $query)->get());
+    }
+
+    /**
+     * Read-only bulk lookup. Keep the database's exact equality/collation rules
+     * per column: PHP grouping of a WHERE IN result would miss aliases which
+     * compare equal in MySQL but differ in spelling (case, accents, padding).
+     * Each indexed lookup contributes only its identity fields and request
+     * index to one bounded SQL round-trip. No state/visibility filter here:
+     * even a hidden product can make an otherwise public article ambiguous.
+     *
+     * @param  list<string>  $codes
+     * @return array<string|int, Product|null> Missing and ambiguous codes map to null.
+     */
+    public function matchManyForRead(array $codes): array
+    {
+        $result = [];
+        foreach (array_chunk(array_values(array_unique($codes)), 100) as $chunk) {
+            $union = null;
+            foreach ($chunk as $index => $code) {
+                $branch = $this->articleQuery($code)->select(['id', 'external_id', 'sku'])
+                    ->selectRaw('? AS requested_article_index', [$index]);
+                if ($union === null) {
+                    $union = $branch;
+                } else {
+                    $union->unionAll($branch);
+                }
+            }
+
+            $matches = $union->get()->groupBy('requested_article_index');
+            foreach ($chunk as $index => $code) {
+                try {
+                    $result[$code] = $this->resolveArticle($code, $matches->get($index, collect()));
+                } catch (\DomainException) {
+                    $result[$code] = null;
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    private function articleQuery(string $code): Builder
+    {
+        return Product::where(fn ($query) => $query->where('external_id', $code)->orWhere('sku', $code));
+    }
+
+    private function resolveArticle(string $code, Collection $matches): ?Product
+    {
         $product = $matches->first();
         if ($matches->count() > 1 || ($product && filled($product->external_id) && (string) $product->external_id !== $code)) {
             throw new \DomainException('Артикул неоднозначен или у товара указан другой код 1С.');
@@ -229,7 +281,25 @@ final class OzonTransfer
         }
     }
 
-    private function request(string $path, array $data, bool $optional = false): ?array
+    /** Read-only seller-owned catalogue endpoints for the empty-description preview. */
+    public function descriptionCatalogPage(string $cursor): array
+    {
+        return $this->request('/v3/product/list', [
+            'filter' => ['visibility' => 'ALL'], 'last_id' => $cursor, 'limit' => 1000,
+        ], maxBytes: 5_000_000);
+    }
+
+    public function descriptionProductInfo(array $ids): array
+    {
+        return $this->request('/v3/product/info/list', ['product_id' => $ids], maxBytes: 5_000_000);
+    }
+
+    public function descriptionByProductId(string $id): array
+    {
+        return $this->request('/v1/product/info/description', ['product_id' => (int) $id], maxBytes: 512_000);
+    }
+
+    private function request(string $path, array $data, bool $optional = false, ?int $maxBytes = null): ?array
     {
         ['client_id' => $client, 'api_key' => $key] = app(TransferApiSettings::class)->ozon();
         if ($client === '' || $key === '') {
@@ -237,7 +307,22 @@ final class OzonTransfer
         }
         try {
             $response = Http::acceptJson()->withHeaders(['Client-Id' => $client, 'Api-Key' => $key])
-                ->withoutRedirecting()->connectTimeout(5)->timeout(20)->post('https://api-seller.ozon.ru'.$path, $data);
+                ->withoutRedirecting()->connectTimeout(5)->timeout(20)
+                ->when($maxBytes !== null, fn ($request) => $request->withOptions([
+                    'on_headers' => static function ($response) use ($maxBytes): void {
+                        if ((int) $response->getHeaderLine('Content-Length') > $maxBytes) {
+                            throw new \RuntimeException('Ответ Ozon превышает допустимый объём.');
+                        }
+                    },
+                    'progress' => static function ($total, $downloaded) use ($maxBytes): void {
+                        if ($total > $maxBytes || $downloaded > $maxBytes) {
+                            throw new \RuntimeException('Ответ Ozon превышает допустимый объём.');
+                        }
+                    },
+                ]))->post('https://api-seller.ozon.ru'.$path, $data);
+            if ($maxBytes !== null && strlen($response->body()) > $maxBytes) {
+                throw new \RuntimeException('Ответ Ozon превышает допустимый объём.');
+            }
         } catch (ConnectionException) {
             throw new TransferRetry(15);
         }

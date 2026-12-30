@@ -62,6 +62,62 @@ class OneCOrdersReadTest extends TestCase
         return $order;
     }
 
+    public function test_actual_payment_and_late_fiscal_documents_are_exported_without_changing_acknowledgements(): void
+    {
+        $order = $this->createReleased(['total' => 3500, 'payment_method' => 'test-fiscal']);
+        $method = \App\Models\Payment\PaymentMethod::create(['name' => 'Тест', 'code' => 'test-fiscal', 'gateway' => 'sberbank_acquiring']);
+        $payment = $order->payments()->create(['payment_method_id' => $method->id, 'currency' => 'RUB',
+            'amount' => 3500, 'amount_paid' => 1200, 'status' => 'partially_paid', 'data' => ['secret' => 'never-export-raw-bank']]);
+        $payment->history()->create(['old_status' => 'pending', 'new_status' => 'paid']);
+        DB::table('payment_history')->where('payment_id', $payment->id)->update(['created_at' => '2026-12-01 12:00:00']);
+        $receipt = \App\Models\Payment\FiscalReceipt::create([
+            'order_id' => $order->id, 'payment_id' => $payment->id, 'operation' => 'test-1c-actual', 'provider' => 'ferma',
+            'kind' => 'prepayment', 'state' => 'checking', 'amount_minor' => 120000, 'payload' => ['secret' => 'never-export-raw-receipt'],
+        ]);
+        \App\Models\Payment\PaymentRefund::withoutEvents(function () use ($payment): void {
+            \App\Models\Payment\PaymentRefund::create(['payment_id' => $payment->id, 'refund_id' => 'verified-refund', 'amount' => 250,
+                'gateway' => 'sberbank_acquiring', 'status' => 'completed', 'meta' => ['verified_at' => '2026-12-02', 'secret' => 'never-export-raw-refund']]);
+            \App\Models\Payment\PaymentRefund::create(['payment_id' => $payment->id, 'refund_id' => 'pending-refund', 'amount' => 100,
+                'gateway' => 'sberbank_acquiring', 'status' => 'pending', 'meta' => []]);
+        });
+        $result = $this->requestList(['order_id' => $order->id])->assertOk()
+            ->assertJsonPath('data.0.payment.is_paid', false)
+            ->assertJsonPath('data.0.payment.transactions.0.amount_paid', '1200.00')
+            ->assertJsonPath('data.0.payment.transactions.0.paid_at', '2026-12-01T12:00:00.000000Z')
+            ->assertJsonPath('data.0.payment.transactions.0.paid_at_source', 'local_confirmation')
+            ->assertJsonPath('data.0.payment.transactions.0.bank_paid_at', null)
+            ->assertJsonPath('data.0.payment.refunds.0.amount', '250.00')
+            ->assertJsonPath('data.0.payment.refunds.0.is_confirmed', true)
+            ->assertJsonPath('data.0.payment.refunds.1.amount', '100.00')
+            ->assertJsonPath('data.0.payment.refunds.1.is_confirmed', false)
+            ->assertJsonPath('data.0.fiscal_receipts.0.state', 'checking')
+            ->assertJsonPath('data.0.fiscal_receipts.0.shift_number', null);
+        $this->assertStringNotContainsString('never-export-raw', $result->getContent());
+        DB::table('orders')->where('id', $order->id)->update(['exported_to_1c' => true, 'payment_exported_to_1c' => true]);
+        $receipt->update(['state' => 'issued', 'provider_id' => 'ferma-receipt', 'shift_number' => '007',
+            'receipt_number_in_shift' => '001', 'issued_at' => '2026-12-01 12:05:00']);
+        \App\Models\Payment\SberFiscalDocument::create([
+            'order_id' => $order->id, 'payment_id' => $payment->id, 'bank_order_id' => 'a67b0ced-c9a4-4cfb-bce3-b9595afaafc1',
+            'provider_receipt_id' => '822c6862-634c-11ee-8c99-0242ac120002', 'receipt_type' => 'sell_refund',
+            'amount_minor' => 25000, 'issued_at_local' => '2026-12-02T10:00:00', 'shift_number' => '008',
+            'receipt_number_in_shift' => '002',
+        ]);
+        DB::table('payments')->where('id', $payment->id)->update(['bank_paid_at' => '2026-12-01 11:59:00']);
+        $this->requestList()->assertOk()->assertJsonCount(0, 'data');
+        $this->requestList(['order_id' => $order->id])->assertOk()->assertJsonCount(2, 'data.0.fiscal_receipts')
+            ->assertJsonPath('data.0.payment.transactions.0.paid_at_source', 'bank_deposited_date')
+            ->assertJsonPath('data.0.payment.transactions.0.paid_at', '2026-12-01T11:59:00.000000Z')
+            ->assertJsonPath('data.0.payment.transactions.0.confirmed_at', '2026-12-01T12:00:00.000000Z')
+            ->assertJsonPath('data.0.exported_to_1c', true)
+            ->assertJsonPath('data.0.payment_exported_to_1c', true)
+            ->assertJsonPath('data.0.fiscal_receipts.0.shift_number', '007')
+            ->assertJsonPath('data.0.fiscal_receipts.0.receipt_number_in_shift', '001')
+            ->assertJsonPath('data.0.fiscal_receipts.1.record_type', 'bank_document')
+            ->assertJsonPath('data.0.fiscal_receipts.1.amount_minor', 25000)
+            ->assertJsonPath('data.0.fiscal_receipts.1.issued_at_local', '2026-12-02T10:00:00')
+            ->assertJsonPath('data.0.fiscal_receipts.1.issued_at', null);
+    }
+
     public function test_token_is_required_and_feature_is_disabled_by_default(): void
     {
         $this->getJson('/api/v1/integration/1c/orders')->assertUnauthorized();
@@ -197,6 +253,37 @@ class OneCOrdersReadTest extends TestCase
         $this->requestList(['exported_to_1c' => 'true', 'order_id' => $hidden->id])->assertOk()->assertJsonCount(0, 'data');
         $this->requestList(['exported_to_1c' => 'invalid'])->assertUnprocessable()->assertJsonValidationErrors('exported_to_1c');
         $this->requestList(['exported_to_1c' => ['true']])->assertUnprocessable()->assertJsonValidationErrors('exported_to_1c');
+    }
+
+    public function test_default_polling_excludes_completed_and_historical_but_explicit_reconciliation_remains(): void
+    {
+        $new = $this->createReleased();
+        $accepted = $this->createReleased();
+        $completed = $this->createReleased();
+        $historical = $this->createReleased();
+        $hidden = $this->createReleased(['status' => 'manager_processing']);
+        DB::table('orders')->where('id', $accepted->id)->update(['exported_to_1c' => true]);
+        DB::table('orders')->whereIn('id', [$completed->id, $hidden->id])->update(['exported_to_1c' => true, 'payment_exported_to_1c' => true]);
+        DB::table('orders')->where('id', $historical->id)->update(['exported_to_1c' => true, 'payment_exported_to_1c' => null]);
+        $this->requestList()->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.id', $new->id)->assertJsonPath('data.1.id', $accepted->id)
+            ->assertJsonPath('data.1.exported_to_1c', true)->assertJsonPath('data.1.payment_exported_to_1c', false);
+        $this->requestList(['status' => 'assembling'])->assertOk()->assertJsonCount(2, 'data');
+        $page = $this->requestList(['limit' => 1])->assertOk()
+            ->assertJsonPath('data.0.id', $new->id)->assertJsonPath('meta.has_more', true)
+            ->assertJsonPath('meta.snapshot_max_id', $accepted->id);
+        $this->requestList(['limit' => 1, 'after_id' => $page->json('meta.next_after_id'), 'snapshot_max_id' => $page->json('meta.snapshot_max_id')])
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $accepted->id)->assertJsonPath('meta.has_more', false);
+        $this->requestList(['exported_to_1c' => 'false'])->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $new->id);
+        $this->requestList(['exported_to_1c' => 'true'])->assertOk()->assertJsonCount(3, 'data');
+        $this->requestList(['payment_exported_to_1c' => 'false'])->assertOk()->assertJsonCount(2, 'data');
+        $this->requestList(['payment_exported_to_1c' => 'true'])->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $completed->id);
+        $this->requestList(['payment_exported_to_1c' => 'unknown'])->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $historical->id);
+        $this->requestList(['order_id' => $completed->id])->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.payment_exported_to_1c', true);
+        $this->requestList(['number' => $historical->number])->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.payment_exported_to_1c', null);
+        $this->requestList(['order_id' => $completed->id, 'payment_exported_to_1c' => 'false'])->assertOk()->assertJsonCount(0, 'data');
+        $this->requestList(['order_id' => $hidden->id])->assertOk()->assertJsonCount(0, 'data');
+        $this->requestList(['number' => $hidden->number, 'payment_exported_to_1c' => 'true'])->assertOk()->assertJsonCount(0, 'data');
     }
 
     public function test_rejects_invalid_status_dates_and_page_bounds(): void

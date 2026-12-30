@@ -7,6 +7,7 @@ use App\Http\Resources\OneCOrderReadResource;
 use App\Models\Order\Order;
 use App\Models\Order\OrderStatus;
 use App\Models\Payment\PaymentMethod;
+use App\Models\Payment\PaymentRefund;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -24,6 +25,7 @@ class OneCOrdersReadController extends Controller
             'order_id' => 'sometimes|integer|min:1',
             'number' => 'sometimes|string|max:100',
             'exported_to_1c' => 'sometimes|in:true,false,1,0',
+            'payment_exported_to_1c' => 'sometimes|in:true,false,1,0,unknown',
             'status' => 'sometimes|string|max:255',
             'created_from' => 'sometimes|date_format:Y-m-d',
             'created_to' => 'sometimes|date_format:Y-m-d',
@@ -60,8 +62,23 @@ class OneCOrdersReadController extends Controller
 
         // Допуск одинаков для чтения и подтверждения выгрузки.
         $query = Order::query()->eligibleForOneCExport();
+        // Ordinary polling (including pagination and business filters) is the
+        // unfinished two-stage feed. Explicit ACK filters or an exact order
+        // lookup remain available for reconciliation, under the same eligibility.
+        if (!isset($filters['exported_to_1c']) && !isset($filters['payment_exported_to_1c'])
+            && !isset($filters['order_id']) && !isset($filters['number'])) {
+            $query->where('payment_exported_to_1c', false);
+        }
         if (isset($filters['exported_to_1c'])) {
             $query->where('exported_to_1c', $request->boolean('exported_to_1c'));
+        }
+
+        if (isset($filters['payment_exported_to_1c'])) {
+            if ($filters['payment_exported_to_1c'] === 'unknown') {
+                $query->whereNull('payment_exported_to_1c');
+            } else {
+                $query->where('payment_exported_to_1c', $request->boolean('payment_exported_to_1c'));
+            }
         }
 
         if (isset($filters['order_id'])) {
@@ -104,7 +121,9 @@ class OneCOrdersReadController extends Controller
         $orders = $query->where('id', '>', $afterId)
             ->where('id', '<=', $snapshotMaxId)
             ->with([
-                'items', 'items.product:id,external_id', 'payments', 'additionalServices', 'statusHistory',
+                'items', 'items.product:id,external_id', 'payments', 'payments.method:id,code,gateway',
+                'payments.history' => fn ($q) => $q->whereIn('new_status', ['paid', 'partially_paid'])->select(['id', 'payment_id', 'new_status', 'created_at']),
+                'fiscalReceipts', 'sberFiscalDocuments', 'additionalServices', 'statusHistory',
                 'deliveryHandlingType',
             ])
             ->orderBy('id')
@@ -113,6 +132,11 @@ class OneCOrdersReadController extends Controller
 
         $hasMore = $orders->count() > $limit;
         $page = $orders->take($limit)->values();
+        $refunds = PaymentRefund::query()->whereIn('payment_id', $page->flatMap(fn (Order $order) => $order->payments->pluck('id')))
+            ->orderBy('id')->get()->groupBy('payment_id');
+        foreach ($page as $order) {
+            $order->setRelation('onecRefunds', $order->payments->flatMap(fn ($payment) => $refunds->get($payment->id, collect())));
+        }
         $codes = $page->pluck('payment_method')->filter()->unique()->all();
         $labels = $codes === [] ? [] : PaymentMethod::query()
             ->whereIn('code', $codes)->pluck('name', 'code')->all();

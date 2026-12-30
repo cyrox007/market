@@ -34,7 +34,7 @@ describe('контакты карточки товара', () => {
       ],
     };
     const c = buildProductContacts(contact, [], null);
-    expect(c.phone).toBe('8 (800) 111-11-11');
+    expect(c.phone).toBe('8 800 111 11 11');
     expect(c.phoneHours).toBe('Пн–Пт 9:00–20:00   Сб–Вс 10:00–18:00');
     expect(c.social).toEqual([
       { kind: 'vk', url: 'https://vk.com/svetofor' },

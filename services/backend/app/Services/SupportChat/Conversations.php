@@ -86,7 +86,7 @@ final class Conversations
             }
             $message = $conversation->messages()->create(['author' => 'manager', 'sender_id' => $manager->id, 'body' => $body, 'nonce' => $nonce]);
             $conversation->update(['last_manager_id' => $message->id, 'last_message_at' => now(), 'assigned_to' => $manager->id, 'state' => 'in_progress']);
-            if ($conversation->owner_id !== null) {
+            if ($conversation->owner_id !== null || (config('customer_notifications.mail.support_reply') && filled($conversation->guest_contact['email'] ?? null))) {
                 $now = now();
                 CustomerNotificationEvent::query()->upsert([[
                     'event_key' => 'support.reply:'.$message->id, 'type' => 'support.reply', 'schema_version' => 1,
@@ -94,6 +94,10 @@ final class Conversations
                     'title' => 'Менеджер ответил на обращение', 'body' => 'В переписке с магазином есть новый ответ.',
                     'occurred_at' => $now, 'created_at' => $now, 'updated_at' => $now,
                 ]], ['event_key'], ['event_key']);
+                if (config('customer_notifications.mail.support_reply')) {
+                    $event = CustomerNotificationEvent::query()->where('event_key', 'support.reply:'.$message->id)->firstOrFail();
+                    app(\App\Services\CustomerNotifications\Deliveries::class)->registerSupportMail($event);
+                }
             }
             return $message;
         });

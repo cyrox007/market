@@ -694,8 +694,14 @@ export const api = {
   counters: {
     all: () => fetchAPI<{ cart: number; wishlist: number; compare: number }>('/counters'),
   },
+  ozonSelectedReviews: (productId: number, page: number, params: LocationParams, kind: 'text' | 'rating_only' = 'text') =>
+    fetchAPI<OzonSelectedReviewPage>(
+      `/products/${productId}/ozon-selected-reviews${locationSearch(params, new URLSearchParams({ page: String(page), kind }))}`,
+    ),
   reviews: {
-    list: (productId: number) => fetchAPI<{ data: Review[] }>(`/products/${productId}/reviews`),
+    list: (productId: number, params?: LocationParams) => fetchAPI<{ data: Review[]; review_summary?: StorefrontReviewSummary | null; published_count?: number }>(
+      `/products/${productId}/reviews${params ? locationSearch(params, new URLSearchParams({ view: 'storefront' })) : ''}`,
+    ),
     create: (
       productId: number,
       data: { name: string; email?: string; rating: number; comment: string },
@@ -917,6 +923,9 @@ export interface Product extends WarehouseStockInfo {
   is_bundle_configured?: boolean | null;
   rating: number;
   reviews_count: number;
+  /** Published selected external ratings of this exact SKU; null/absent = unknown. */
+  selected_reviews_count?: number | null;
+  review_summary?: StorefrontReviewSummary | null;
   is_variable?: boolean;
   is_variant?: boolean;
   is_sellable_bundle?: boolean;
@@ -967,6 +976,9 @@ export interface SelectedVariationItem {
 
 export interface ProductVariant extends WarehouseStockInfo {
   id: number;
+  /** Published external selection for this exact offer; null/absent = unknown. */
+  selected_reviews_count?: number | null;
+  review_summary?: StorefrontReviewSummary | null;
   name?: string | null;
   sku: string;
   external_id?: string | null;
@@ -1345,9 +1357,33 @@ export interface WishlistItem {
   created_at: string;
 }
 
+export interface OzonSelectedReviewPage {
+  data: OzonSelectedReview[];
+  total: number;
+  text_count: number;
+  rating_only_count: number;
+  last_page: number;
+}
+
+export interface OzonSelectedReview {
+  id: number;
+  source_published_at: string;
+  rating: 5;
+  comment: string;
+}
+
+export interface StorefrontReviewSummary {
+  rating: number | null;
+  count: number | null;
+  published_count?: number | null;
+  source_count: number | null;
+  period_start: string | null;
+  period_end: string | null;
+}
+
 export interface Review {
   id: number;
-  name: string;
+  name?: string;
   email?: string | null;
   rating: number;
   comment: string;
@@ -1640,6 +1676,7 @@ export interface WarehouseOption {
   warehouse_id: number; warehouse_name: string; delivery_cost: number; assembly_cost: number;
   total_fulfillment_cost: number; service_options: {
     assembly: { available: boolean; required: boolean; price: number | null };
+    handling_weight_unavailable?: boolean;
     handling: Array<{ id: number; name: string; requires_floor: boolean; max_floor?: number }>;
     additional: Array<{ id: number; name: string; price: number }>;
   };

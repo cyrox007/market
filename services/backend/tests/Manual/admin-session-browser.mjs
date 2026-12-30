@@ -4,6 +4,10 @@ import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
 import { checkPrivatePriceClipboard, checkPrivatePriceComposition } from './private-price-copy-browser.mjs';
 import { checkWeeklySchedule } from './weekly-schedule-browser.mjs';
+import { checkPendingWarehouse } from './pending-warehouse-browser.mjs';
+
+import { checkManualWarehouse } from './manual-warehouse-browser.mjs';
+import { checkKitStock } from './admin-kit-stock-browser.mjs';
 
 const origin = 'http://127.0.0.1:19845';
 if (process.env.ADMIN_SESSION_BROWSER_SMOKE !== '1') throw new Error('Требуется изолированный стенд.');
@@ -111,6 +115,10 @@ try {
   await salesGroup.screenshot({path:'/tmp/staff-notifications-browser/sales-navigation-icons.png',animations:'disabled'});
   console.log('PASS: real order and sales menu SVG icons, original sidebar groups, no placeholder dots.');
   await checkWeeklySchedule(page, warehouse_edit, store_edit, fixture);
+  await checkPendingWarehouse(page, warehouse_edit, fixture);
+
+  await checkManualWarehouse(page, warehouse_edit, fixture);
+  await checkKitStock(page, fixture);
 } finally {
   if (holder) holder.stdin.end('release\n');
   await browser.close();

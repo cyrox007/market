@@ -78,7 +78,7 @@ try {
   assert.equal(await page.evaluate(async()=>{try{await fetch('/api/v1/storefront/bootstrap');return true;}catch{return false;}}),false);
   await page.locator('[data-market-offline=true]').waitFor({state:'visible'});assert.doesNotMatch(await page.locator('body').innerText(),/Тестовый покупатель|synthetic@example\.test/);
   await snapshot(page,'offline-open-account-1440');
-  for(const path of ['/checkout','/account','/search?q=synthetic-secret','/offer/'+'a'.repeat(64),'/product/fixture-regular?offer=777','/orders/123']){
+  for(const path of ['/pickup','/payment','/guarantee','/suppliers','/requisites','/checkout','/account','/search?q=synthetic-secret','/offer/'+'a'.repeat(64),'/product/fixture-regular?offer=777','/orders/123']){
     const response=await page.goto(origin+path,{waitUntil:'domcontentloaded'});assert.equal(response.status(),503,`offline ${path.split('?')[0]} via worker=${response.fromServiceWorker()}`);
     const text=await page.locator('body').innerText();assert.match(text,/Нет подключения к интернету/);assert.doesNotMatch(text,/synthetic@example\.test|Тестовый покупатель|synthetic-secret|a{64}|offer=777|1234567/);
     assertOnlyOffline(await cacheEvidence(page),version);
@@ -86,6 +86,7 @@ try {
   assert.equal(orderPosts,0);await page.setViewportSize({width:390,height:844});await snapshot(page,'offline-private-390');
   assert.equal(await page.evaluate(async()=>{try{await fetch('/api/v1/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});return true;}catch{return false;}}),false);assert.equal(orderPosts,0);
   pass('offline generic account/checkout/search/private/order routes, zero order POST and no private cache');
+  pass('offline public information route fallback: pickup/payment/guarantee/suppliers/requisites');
   networkDown=false;if(engine==='chromium')await context.setOffline(false);await page.getByRole('button',{name:'Повторить подключение'}).click();await page.waitForLoadState('domcontentloaded');
   await page.goto(origin+'/checkout',{waitUntil:'domcontentloaded'});await page.getByText('Оформление заказа',{exact:false}).first().waitFor({state:'attached'});
   assert.equal(await page.locator('[data-market-offline=true]').count(),0);assertOnlyOffline(await cacheEvidence(page),version);

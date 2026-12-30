@@ -7,6 +7,9 @@ namespace App\Support;
  */
 final class UserName
 {
+    /** A newly entered full name may be one word, without numbers or markup. */
+    public const ENTRY_PATTERN = "/\\A *\\p{L}[\\p{L}\\p{M}]*(?:(?: +|[-'’])\\p{L}[\\p{L}\\p{M}]*)* *\\z/u";
+
     public static function normalize(?string $value): ?string
     {
         if ($value === null) {

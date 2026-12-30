@@ -9,6 +9,7 @@ use App\Models\Shipping\ShippingLocation;
 use App\Services\Inventory\WarehousePriorityResolver;
 use App\Services\Inventory\WarehouseStockResolver;
 use App\Services\Product\ProductColors;
+use App\Services\Product\ProductDescriptionHtml;
 use App\Services\Product\ProductRegionRuleService;
 use App\Services\Seo\SeoApiTransformer;
 use Illuminate\Http\Request;
@@ -254,7 +255,7 @@ class ProductDetailResource extends JsonResource
                         ? ($kitQuote !== null && app(\App\Services\Product\SellableBundle::class)->canOrder($kitQuote['items'])) : $warehouseStockResolver->availableToOrder($variant, $region),
                     'variation_attributes' => $variant->getVariationAttributesForApi(),
                     'images' => $variant->images_urls ?: $sourceProduct->images_urls,
-                    'description' => $variant->getEffectiveDescription(),
+                    'description' => app(ProductDescriptionHtml::class)->forStorefront($variant->getEffectiveDescription()),
                     //'excerpt' => $variant->excerpt,
                     'specifications' => $variantSpecs !== [] ? $this->orderSpecifications($variantSpecs) : null,
                     'colors' => $productColors->rows($variant),
@@ -459,6 +460,28 @@ class ProductDetailResource extends JsonResource
             ? null : (isset($cheapest) ? ($cheapest['old_price'] ?? null) : app(\App\Services\Pricing\PricingEngine::class)->oldPrice($this->resource, $region, $productPrice));
         $displayCategories = $this->taxons->isNotEmpty() ? $this->taxons : $sourceProduct->taxons;
 
+        // Aggregate only the currently visible offers, outside the cached product model.
+        $reviewOfferIds = array_values(array_unique([$this->id, ...array_column($variants, 'id')]));
+        try {
+            $externalReviewCounts = app(\App\Services\Catalog\Transfer\OzonSelectedReviewRead::class)
+                ->countsForOffers($reviewOfferIds);
+        } catch (\Illuminate\Database\QueryException $error) {
+            report($error);
+            // An unavailable aggregate is unknown, not zero; do not take down the product page.
+            $externalReviewCounts = [];
+        }
+        try {
+            $unifiedRatings = app(\App\Services\Catalog\Transfer\UnifiedRatingSummary::class)->forOffers($reviewOfferIds, $externalReviewCounts);
+        } catch (\Illuminate\Database\QueryException $error) {
+            report($error);
+            $unifiedRatings = [];
+        }
+        foreach ($variants as &$variant) {
+            $variant['review_summary'] = $unifiedRatings[$variant['id']] ?? null;
+            $variant['selected_reviews_count'] = $externalReviewCounts[$variant['id']] ?? null;
+        }
+        unset($variant);
+
         return [
             'id' => $this->id,
             'name' => $this->name,
@@ -501,7 +524,9 @@ class ProductDetailResource extends JsonResource
             'backorder' => (bool) $this->backorder,
             'rating' => $this->rating ?? 4.8,
             'reviews_count' => $this->reviews_count ?? 0,
-            'description' => $this->resource->getEffectiveDescription(),
+            'selected_reviews_count' => $externalReviewCounts[$this->id] ?? null,
+            'review_summary' => $unifiedRatings[$this->id] ?? null,
+            'description' => app(ProductDescriptionHtml::class)->forStorefront($this->resource->getEffectiveDescription()),
             //'excerpt' => $this->excerpt,
             'is_variable' => $isVariable,
             'is_variant' => $isVariant,

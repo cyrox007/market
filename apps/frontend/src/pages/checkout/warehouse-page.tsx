@@ -6,7 +6,7 @@ import { useWarehouseCheckout } from './hooks/useWarehouseCheckout';
 import { CheckoutContacts } from './components/CheckoutContacts';
 import CheckoutDelivery from './components/CheckoutDelivery';
 import CheckoutPayment from './components/CheckoutPayment';
-import CheckoutSummary from './components/CheckoutSummary';
+import CheckoutSummary, { CheckoutSubmitButton } from './components/CheckoutSummary';
 
 export default function WarehouseCheckout() {
   const checkout = useWarehouseCheckout();
@@ -35,6 +35,9 @@ export default function WarehouseCheckout() {
         <p role="alert" className="mb-6 rounded-btn bg-brand-red/10 p-4 text-14 text-brand-red">
           {checkout.error}
           {checkout.quoteFailed && <button type="button" className="ml-2 underline" onClick={checkout.retryQuote}>Повторить расчёт</button>}
+          {checkout.quoteFailed && checkout.handling !== null && !checkout.services && (
+            <button type="button" className="ml-2 underline" onClick={() => checkout.setHandling(null)}>Снять подъём и пересчитать</button>
+          )}
         </p>
       )}
       {!checkout.items.length && (
@@ -79,6 +82,7 @@ export default function WarehouseCheckout() {
             />
           </section>
           <CheckoutPayment checkout={checkout} />
+          <CheckoutSubmitButton checkout={checkout} belowPayment />
         </div>
         <CheckoutSummary checkout={checkout} />
       </form>

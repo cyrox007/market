@@ -187,7 +187,7 @@ class SberbankAcquiringClient
      * @return array<string, mixed> Ответ банка: orderStatus (0..6), amount (копейки),
      *                              actionCode, errorCode и др. Пустой массив — запрос не удался.
      */
-    public function getOrderStatusExtended(string $orderId = '', string $orderNumber = ''): array
+    public function getOrderStatusExtended(string $orderId = '', string $orderNumber = '', bool $logPayload = true): array
     {
         if (config('local_sber.enabled')) {
             return app(LocalSberSimulator::class)->status($orderId, $orderNumber);
@@ -221,8 +221,10 @@ class SberbankAcquiringClient
                 ->timeout(15)
                 ->withOptions($this->httpVerifyOptions($verifySsl))
                 ->post($endpoint, $payload);
-            Log::channel('payments')->info('Ответ Сбера на запрос статуса', ['remote_id' => $orderId, 'order_number' => $orderNumber,
-                'http_status' => $response->status(), 'response' => $response->json() ?? $response->body()]);
+            if ($logPayload) {
+                Log::channel('payments')->info('Ответ Сбера на запрос статуса', ['remote_id' => $orderId, 'order_number' => $orderNumber,
+                    'http_status' => $response->status(), 'response' => $response->json() ?? $response->body()]);
+            }
 
             if (! $response->successful()) {
                 Log::channel('payments')->warning('Сбер вернул ошибку HTTP на запрос статуса', [
@@ -235,7 +237,7 @@ class SberbankAcquiringClient
             $data = $response->json();
             return is_array($data) ? $data : [];
         } catch (\Throwable $e) {
-            Log::channel('payments')->warning('Ошибка запроса статуса в Сбере: ' . $e->getMessage(), [
+            Log::channel('payments')->warning('Ошибка запроса статуса в Сбере' . ($logPayload ? ': '.$e->getMessage() : ''), [
                 'order_id' => $orderId,
                 'order_number' => $orderNumber,
             ]);

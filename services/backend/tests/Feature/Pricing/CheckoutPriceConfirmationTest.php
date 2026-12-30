@@ -125,6 +125,25 @@ final class CheckoutPriceConfirmationTest extends TestCase
         $this->assertNotSame($original, $identity->signature([[...$one, 'cart_item_id' => 13], $two]));
     }
 
+    public function test_1c_base_price_refresh_reconfirms_ordinary_checkout_and_not_private_offer(): void
+    {
+        [$product, $warehouse, $stock, , $body] = $this->scenario();
+        $product->update(['external_id'=>'synthetic-1c-checkout','original_price'=>1650]);
+        $warehouse->update(['external_id'=>'synthetic-warehouse']);
+        $before = $this->postJson('/api/v1/shipping/quote', $body)->assertOk()->assertJsonPath('subtotal',1500);
+        $applied = app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class)->execute(
+            $product,[['stockId'=>'synthetic-warehouse','count'=>10]],'synthetic-1c-checkout','1800.00',true
+        );
+        $this->assertSame('changed',$applied['price_result']);
+        $this->assertEquals(1650,$product->fresh()->original_price);
+        $this->postJson('/api/v1/orders', $body + ['expected_subtotal'=>1500,'expected_pricing_signature'=>$before->json('pricing_signature')])
+            ->assertConflict()->assertJsonPath('code','price_changed')->assertJsonPath('subtotal',1800);
+        $this->assertOrderNotCreated($stock);
+        $offer=$this->activate($product);
+        $this->postJson('/api/v1/shipping/quote',$body)->assertOk()->assertJsonPath('subtotal',1000);
+        $this->assertEquals(1000,$offer->fresh()->price);
+    }
+
     public function test_expired_offer_between_precheck_and_order_savepoint_is_409_for_direct_single_sku(): void
     {
         [$product, , $stock, , $body] = $this->scenario();

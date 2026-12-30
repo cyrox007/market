@@ -263,15 +263,33 @@ it('shows the upcoming digital ruble but cannot select it or submit an order', a
   expect(api.orders.create).not.toHaveBeenCalled();
 });
 
-async function contacts() {
+async function contacts(paymentLabel = 'Наличными при получении') {
   fireEvent.change(screen.getByLabelText('Фамилия'), { target: { value: 'Иванов' } });
   fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Покупатель' } });
   fireEvent.change(screen.getByLabelText('Телефон'), { target: { value: '+79001234567' } });
   fireEvent.change(screen.getByLabelText('Почта'), { target: { value: 'buyer@example.test' } });
   await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Наличными при получении' })).toBeChecked(),
+    expect(screen.getByRole('radio', { name: paymentLabel })).toBeChecked(),
   );
 }
+it('rejects pasted junk in every checkout name field before sending an order, then accepts legitimate names', async () => {
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  await contacts();
+  fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(() => expect(screen.getByLabelText('Итоговая стоимость')).toHaveTextContent(/1\s500/));
+  const fields = ['Фамилия', 'Имя', 'Отчество'];
+  for (const label of fields) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value: 'Иван/12😀' } });
+    expect(screen.getByLabelText(label)).toHaveAttribute('aria-invalid', 'true');
+  }
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  expect(api.orders.create).not.toHaveBeenCalled();
+  for (const [index, value] of ['Дюпон-Смирнова', 'Anne-Marie', "O’Connor"].entries()) {
+    fireEvent.change(screen.getByLabelText(fields[index]), { target: { value } });
+  }
+  fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
+  await waitFor(() => expect(api.orders.create).toHaveBeenCalledWith(expect.objectContaining({contact_name:'Дюпон-Смирнова Anne-Marie O’Connor'})));
+});
 it('joins the three contact fields into the server contact_name without extra spaces', async () => {
   render(
     <MemoryRouter>
@@ -445,10 +463,9 @@ it('does not present normal weekly hours where pickup readiness is unknown', asy
   expect(notice).not.toHaveTextContent('09:00–18:00');
 });
 
-it('allows cross-source pickup only with pay on receipt and truthful confirmation notice', async () => {
+it('allows cross-source pickup online even with cash unavailable and keeps truthful confirmation notice', async () => {
   vi.mocked(api.paymentMethods.list).mockResolvedValue({ data: [
     { id: 1, code: 'card_sberbank', name: 'Сбербанк', is_active: true, sort_order: 0 },
-    { id: 2, code: 'cash', name: 'Наличные', is_active: true, sort_order: 1 },
   ] });
   const signature = 'c'.repeat(64);
   vi.mocked(api.shipping.pickupOptions).mockResolvedValue({ pickup: [{
@@ -460,14 +477,15 @@ it('allows cross-source pickup only with pay on receipt and truthful confirmatio
   fireEvent.click(screen.getByRole('radio', { name: /Самовывоз/ }));
   fireEvent.click(await screen.findByRole('combobox', { name: 'Точка самовывоза' }));
   fireEvent.click(await screen.findByRole('option', { name: 'Тула — Адрес склада' }));
-  await waitFor(() => expect(screen.getByRole('radio', { name: 'Наличными при получении' })).toBeChecked());
-  expect(screen.getByRole('radio', { name: 'Онлайн' })).toBeDisabled();
-  await contacts();
-  expect(screen.getByRole('status', { name: 'Готовность самовывоза' })).toHaveTextContent('Товар поступит с другого склада. Срок подтвердит менеджер; оплата при получении.');
+  await waitFor(() => expect(screen.getByRole('radio', { name: 'Онлайн' })).toBeChecked());
+  expect(screen.getByRole('radio', { name: 'Онлайн' })).toBeEnabled();
+  expect(screen.getByRole('radio', { name: 'Наличными при получении' })).toBeDisabled();
+  await contacts('Онлайн');
+  expect(screen.getByRole('status', { name: 'Готовность самовывоза' })).toHaveTextContent('Товар поступит с другого склада. Срок подтвердит менеджер.');
   fireEvent.submit(screen.getByRole('button', { name: 'Оформить заказ' }).closest('form')!);
   await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(1));
   expect(vi.mocked(api.orders.create).mock.calls[0][0]).toMatchObject({
-    payment_method: 'cash', delivery_type: 'pickup', warehouse_id: 4, expected_pickup_signature: signature,
+    payment_method: 'card_sberbank', delivery_type: 'pickup', warehouse_id: 4, expected_pickup_signature: signature,
   });
 });
 
@@ -994,4 +1012,46 @@ it('never falls back to the ordinary cart when an invalid or revoked prepared of
   expect(screen.queryByText('Стол',{exact:true})).not.toBeInTheDocument();
   expect(screen.getByRole('button',{name:'Оформить заказ'})).toBeDisabled();
   expect(api.orders.create).not.toHaveBeenCalled();
+});
+
+it('allows explicit removal of unavailable weighted lift and shows the reason after recalculation', async () => {
+  const available = { warehouse_id: 4, warehouse_name: 'Центральный', delivery_cost: 500, assembly_cost: 0,
+    total_fulfillment_cost: 500, service_options: {
+      assembly: { available: false, required: false, price: null },
+      handling: [{ id: 8, name: 'Лифт', requires_floor: false }], additional: [],
+    },
+  };
+  vi.mocked(api.shipping.quote)
+    .mockResolvedValueOnce({available: true, subtotal: 1000, options: [available], selected: available})
+    .mockRejectedValueOnce({status: 422, data: {message: 'Подъём на лифте недоступен: не указан вес одного или нескольких товаров.'}})
+    .mockResolvedValue({available: true, subtotal: 1000, options: [], selected: {...available,
+      service_options: {...available.service_options, handling: [], handling_weight_unavailable: true}}});
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  fireEvent.click(screen.getByText('Выбрать дом'));
+  fireEvent.click(await screen.findByRole('checkbox', {name: 'Подъём / занос'}));
+  const clear = await screen.findByRole('button', {name: 'Снять подъём и пересчитать'});
+  expect(screen.getByRole('button', {name: 'Оформить заказ'})).toBeDisabled();
+  fireEvent.click(clear);
+  expect(await screen.findByText(/Стоимость можно уточнить у менеджера/)).toBeInTheDocument();
+  await waitFor(() => expect(api.shipping.quote).toHaveBeenLastCalledWith(expect.objectContaining({delivery_handling_type_id: null})));
+  expect(api.orders.create).not.toHaveBeenCalled();
+});
+
+
+it('submits from the lower payment section through the same guarded checkout form', async () => {
+  render(<MemoryRouter><Checkout /></MemoryRouter>);
+  const lower = screen.getByRole('button', {name: 'Оформить заказ в блоке оплаты'});
+  const summary = screen.getByRole('button', {name: 'Оформить заказ'});
+  expect(lower.closest('form')).toBe(summary.closest('form'));
+  expect(lower).toBeDisabled();
+  fireEvent.click(lower);
+  expect(api.orders.create).not.toHaveBeenCalled();
+  await contacts();
+  fireEvent.click(screen.getByText('Выбрать дом'));
+  await waitFor(() => expect(lower).toBeEnabled());
+  // JSDOM's numeric input constraint validation depends on an incompatible
+  // Decimal constructor; dispatch the native submit event through this button's
+  // form. The real Chromium fixture verifies the actual submitter and placement.
+  fireEvent.submit(lower.closest('form')!, {submitter: lower});
+  await waitFor(() => expect(api.orders.create).toHaveBeenCalledTimes(1));
 });

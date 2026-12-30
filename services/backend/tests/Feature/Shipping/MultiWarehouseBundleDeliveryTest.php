@@ -401,6 +401,27 @@ class MultiWarehouseBundleDeliveryTest extends TestCase
         $this->assertSame([], $quote['selected']['service_options']['additional']);
     }
 
+    public function test_weighted_handling_is_priced_per_actual_shipment_instead_of_entire_order(): void
+    {
+        [$root, $offer, $sku, $top] = $this->kit();
+        $sku->update(['weight' => 30]);
+        $top->update(['weight' => 30]);
+        $lift = \App\Models\Shipping\DeliveryHandlingType::factory()->create(['requires_floor' => false, 'requires_elevator' => true]);
+        $tariffs = ['handling' => [['id' => $lift->id, 'weight_limit_kg' => 50, 'weight_up_to_price' => 300, 'weight_over_price' => 500]]];
+        $a = $this->warehouse($sku, 2, 100, 'A');
+        $b = $this->warehouse($top, 2, 200, 'B');
+        $a->deliveryProfiles()->first()->update(['service_tariffs' => $tariffs]);
+        $b->deliveryProfiles()->first()->update(['service_tariffs' => $tariffs]);
+        $lines = [['product_id' => $sku->id, 'quantity' => 1], ['product_id' => $top->id, 'quantity' => 1]];
+        $quote = app(WarehouseDeliveryQuote::class)->calculate('house', $lines, null, [
+            'allow_multi_warehouse' => true, 'delivery_handling_type_id' => $lift->id,
+        ]);
+        $this->assertCount(2, $quote['selected']['warehouse_allocations']);
+        $this->assertEquals(600, $quote['selected']['handling_cost']);
+        $this->assertEquals(900, $quote['selected']['total_fulfillment_cost']);
+        $this->assertEquals(600, $quote['selected']['service_options']['handling'][0]['elevator_price']);
+    }
+
     private function warehouse(Product $sku, int $quantity, int $deliveryCost, string $name): Warehouse
     {
         $warehouse = Warehouse::create([
@@ -568,6 +589,13 @@ class MultiWarehouseBundleDeliveryTest extends TestCase
         app(WarehouseOrderStock::class)->consume($order);
 
         $this->assertSame('consumed', $order->fresh()->fulfillment_snapshot['stock_state']);
+        $this->assertDatabaseHas('onec_order_stock_fences', ['order_id'=>$order->id, 'warehouse_id'=>$first->id, 'product_id'=>$wardrobe->id, 'movement_state'=>'consumed', 'confirmed_at'=>null]);
+        $this->assertDatabaseHas('onec_order_stock_fences', ['order_id'=>$order->id, 'warehouse_id'=>$second->id, 'product_id'=>$top->id, 'movement_state'=>'consumed', 'confirmed_at'=>null]);
+        $first->update(['external_id'=>'FIRST-FENCE']);
+        $second->update(['external_id'=>'SECOND-FENCE']);
+        $sync = app(\App\Actions\Inventory\Sync\ApplyOneCStockSnapshotAction::class);
+        $this->assertSame(1,$sync->execute($wardrobe,[['stockId'=>'FIRST-FENCE','count'=>2]])['blocked_stock_rows']);
+        $this->assertSame(1,$sync->execute($top,[['stockId'=>'SECOND-FENCE','count'=>2]])['blocked_stock_rows']);
         $this->assertEquals(1, $first->productStocks()->first()->quantity);
         $this->assertEquals(1, $second->productStocks()->first()->quantity);
         $this->assertEquals(0, $first->productStocks()->first()->reserved_quantity);

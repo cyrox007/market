@@ -1,7 +1,7 @@
 <?php
 
 return [
-    // Owner-approved technical pilot only; no provider is implemented or configured.
+    // Technical preparation pilot; optional provider experiment remains unconfigured and disabled by default.
     'enabled' => env('INTERIOR_VISUALIZATION_PREPARATION_ENABLED', false),
     'consent_version' => 'room-preparation-pilot-v1',
     'generation' => [

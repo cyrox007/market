@@ -36,7 +36,7 @@ it('shows actual global and purpose contacts without inventing claim addresses',
       <Contacts />
     </MemoryRouter>,
   );
-  expect(screen.getByRole('link', { name: '8 (999) 123-45-67' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: '8 999 123 45 67' })).toHaveAttribute(
     'href',
     'tel:+79991234567',
   );

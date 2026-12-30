@@ -30,6 +30,68 @@ class WarehouseAddressResolverTest extends TestCase
         ])]);
     }
 
+    public function test_manual_building_requires_warehouse_permission_verified_hierarchy_point_and_confirmation(): void
+    {
+        $region = ['kind' => 'region', 'source' => 'gar', 'externalId' => 'r', 'kladrCode' => '9900000000000'];
+        $city = ['kind' => 'locality', 'source' => 'gar', 'externalId' => 'c', 'kladrCode' => '9900100000000'];
+        $street = ['kind' => 'street', 'source' => 'gar', 'externalId' => 's', 'kladrCode' => '99001000000000100'];
+        Http::fake(['*/hierarchy/s' => Http::response(['target' => $street, 'path' => [$region, $city, $street], 'label' => 'Synthetic region, city, street']),
+            '*/hierarchy/c' => Http::response(['target' => $city, 'path' => [$region, $city], 'label' => 'Synthetic region, city'])]);
+        $resolver = app(WarehouseAddressResolver::class);
+        $data = ['name' => 'Synthetic warehouse',
+            'directory_region' => 'r', 'directory_locality' => 'c', 'directory_street' => 's',
+            'manual_address' => ['number' => '11Б', 'latitude' => 51.1234567, 'longitude' => 39.7654321, 'confirmed' => true],
+            'gar_guid' => 'forged', 'kladr_code' => 'forged', 'address' => 'forged'];
+        foreach ([
+            ['manual_address' => ['confirmed' => false]], ['directory_region' => 'wrong'], ['directory_locality' => 'wrong'],
+            ['directory_street' => null], ['manual_address' => ['latitude' => null]], ['manual_address' => ['longitude' => 181]], ['source_type' => 'supplier'],
+            ['stock_mode' => 'availability'], ['manual_address' => ['number' => '']],
+        ] as $invalid) {
+            try {
+                $resolver->prepare(array_replace_recursive($data, $invalid), allowManualBuilding: true);
+                $this->fail('Invalid manual address was accepted.');
+            } catch (ValidationException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+        try {
+            $resolver->prepare($data);
+            $this->fail('Non-warehouse callers cannot enable manual addresses.');
+        } catch (ValidationException) {
+            $this->addToAssertionCount(1);
+        }
+        $resolved = $resolver->prepare($data, allowManualBuilding: true);
+        $this->assertSame('Synthetic region, city, street, д. 11Б', $resolved['address']);
+        $this->assertNull($resolved['gar_guid']);
+        $this->assertNull($resolved['kladr_code']);
+        $warehouse = Warehouse::create($resolved);
+        $snapshot = $warehouse->address_snapshot;
+        $snapshot['manualSelection'] = array_reverse($snapshot['manualSelection'], true);
+        $warehouse->update(['address_snapshot' => $snapshot]);
+        $warehouse->refresh();
+        Cache::flush();
+        Http::fake(['*' => Http::response([], 503)]);
+        $saved = $resolver->prepare(array_replace_recursive($data, ['manual_address' => ['confirmed' => false]]), $warehouse, allowManualBuilding: true);
+        $this->assertSame($warehouse->address_snapshot, $saved['address_snapshot']);
+        foreach ([
+            ['manual_address' => ['number' => '12Б']],
+            ['manual_address' => ['latitude' => 51.1234568]],
+            ['directory_street' => 'other'],
+        ] as $changed) {
+            try {
+                $resolver->prepare(array_replace_recursive($data, $changed, ['manual_address' => ['confirmed' => false]]), $warehouse, allowManualBuilding: true);
+                $this->fail('A changed address must require confirmation.');
+            } catch (ValidationException $error) {
+                $this->assertStringContainsString('Подтвердите', $error->getMessage());
+            }
+        }
+        Http::fake(['*/hierarchy/c' => Http::response(['target' => $city, 'path' => [$region, $city], 'label' => 'Synthetic region, city'])]);
+        $locality = $resolver->prepare(array_replace_recursive($data, ['directory_street' => null, 'manual_address' => ['no_street' => true]]), allowManualBuilding: true);
+        $fulfillment = app(\App\Services\Address\FulfillmentAddress::class);
+        $this->assertSame(['addressGarGuid' => null, 'addressBuildingKladrCode' => null, 'addressKladrCode' => $city['kladrCode'],
+            'addressKladrLevel' => 'locality'], $fulfillment->integrationCodes($fulfillment->snapshot($locality['address_snapshot'])));
+    }
+
     public function test_persists_canonical_ids_and_snapshot_but_never_city_centre_as_warehouse_point(): void
     {
         $this->api(['kladrCode' => '4800000100003740001']);

@@ -380,7 +380,7 @@ class ProductController extends Controller
         $revisionCategoryIds = array_values(array_unique(array_map('intval', $revisionCategoryIds)));
         sort($revisionCategoryIds);
         $catalogRevision = $this->catalogRevisionForScope($revisionCategoryIds, filled($search), $roomRevisionId);
-        $ratingRevision = $sortBy === 'rating' && $revisionCategoryIds === []
+        $ratingRevision = $sortBy === 'rating'
             ? Cache::get('catalog_rating_revision:all', '0')
             : 'not-applicable';
         $cacheKey = 'idx:v3:' . md5($cacheKeyPayload . '|rating_revision:'.$ratingRevision.'|room:' . ($roomSlug ?: 'null')
@@ -398,7 +398,7 @@ class ProductController extends Controller
             ? app(RegionalAvailability::class)->warehouses($destination)->modelKeys()
             : [];
         $fulfillmentRevision = $this->fulfillmentRevisionForWarehouses($regionalWarehouseIds);
-        $cacheKey = 'idx:sku-page-v3:'.sha1($cacheKey.json_encode($destination).$fulfillmentRevision.app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
+        $cacheKey = ($sortBy === 'rating' ? 'idx:sku-rating-page-v5:' : 'idx:sku-page-v4:').sha1($cacheKey.json_encode($destination).$fulfillmentRevision.app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
         if ($location) {
             $request->merge(['_region_id' => $location->id, '_region' => $location]);
             if (! $countOnly) {
@@ -515,7 +515,7 @@ class ProductController extends Controller
                 ->selectRaw('products.id AS root_id, catalog_prices.effective_price AS effective_price');
             $query->leftJoinSub($prices, 'root_prices', 'root_prices.root_id', '=', 'products.id')
                 ->select('products.*')->orderByRaw('root_prices.effective_price IS NULL')->orderBy('root_prices.effective_price', $sortOrder)->orderBy('products.id');
-        } else {
+        } elseif ($sortBy !== 'rating') {
             $this->applyCatalogSort($query, $sortBy, $sortOrder);
         }
 
@@ -552,13 +552,28 @@ class ProductController extends Controller
             : ['product_index_cache'];
         // Keep the contextual ordering, membership and SQL-derived values separate
         // from the region-independent product models and their relations.
-        $pageData = $this->catalogCacheFill(function () use ($tags, $cacheKey, $query, $perPage, $page, &$pageCacheMiss, $indexTtl, $countCacheKey) {
+        $pageData = $this->catalogCacheFill(function () use ($tags, $cacheKey, $query, $perPage, $page, &$pageCacheMiss, $indexTtl, $countCacheKey, $sortBy, $sortOrder) {
             return Product::cachedWithTags(
                 $tags,
                 $cacheKey,
-                function () use ($query, $perPage, $page, &$pageCacheMiss, $countCacheKey) {
+                function () use ($query, $perPage, $page, &$pageCacheMiss, $countCacheKey, $sortBy, $sortOrder) {
                     $pageCacheMiss = true;
-                    return $this->fetchProductsForCache($query, $perPage, $page, $countCacheKey);
+                    // Build exact rating order only on cache miss.
+                    $total = null;
+                    if ($sortBy === 'rating') {
+                        // Membership/count never depends on rating. Do not
+                        // execute the joins or regional sorting for COUNT(*).
+                        $total = Cache::remember($countCacheKey, 60, fn () => (clone $query)->reorder()->count('products.id'));
+                        if ($total === 0 || ($page - 1) * $perPage >= $total) {
+                            return ['total' => $total, 'rows' => []];
+                        }
+                        $query = clone $query;
+                        $this->applyCatalogSort($query, $sortBy, $sortOrder);
+                        // Only the ordered IDs are cached. Sorting full product
+                        // descriptions/BLOBs forces needless disk filesorts.
+                        $query->select('products.id');
+                    }
+                    return $this->fetchProductsForCache($query, $perPage, $page, $countCacheKey, $total);
                 },
                 $indexTtl,
                 singleFlight: true
@@ -611,6 +626,7 @@ class ProductController extends Controller
         $stageStarted = $this->catalogTiming($request, 'catalog_availability_pricing', $stageStarted);
         $request->attributes->set('catalog_serialization_start_ns', $stageStarted);
         $request->attributes->set('include_catalog_card_gallery', true);
+        $this->preloadCatalogReviewCounts($request, $products->getCollection());
 
         return ProductResource::collection($products)->additional([
             'meta' => [
@@ -818,11 +834,13 @@ class ProductController extends Controller
     private function applyCatalogSort(\Illuminate\Database\Eloquent\Builder $query, string $sortBy, string $sortOrder): void
     {
         if ($sortBy === 'rating') {
-            $query->addSelect('products.*')->selectSub(
-                DB::table('reviews')->selectRaw('COALESCE(ROUND(AVG(rating), 1), 0)')
-                    ->whereColumn('reviews.product_id', 'products.id')->where('is_approved', true),
-                'rating',
-            )->orderBy('rating', $sortOrder);
+            try {
+                app(\App\Services\Catalog\Transfer\UnifiedRatingSummary::class)->sort($query, $sortOrder);
+            } catch (\Illuminate\Database\QueryException $error) {
+                // No comparable full rating when the snapshot cannot be read.
+                // Keep the existing regional priority and deterministic ID order.
+                report($error);
+            }
         } else {
             $query->orderBy($sortBy, $sortOrder);
         }
@@ -830,9 +848,9 @@ class ProductController extends Controller
     }
 
     /** Cache only the ordered SKU IDs, pagination total and query-specific projections. */
-    protected function fetchProductsForCache(\Illuminate\Database\Eloquent\Builder $query, int $perPage, int $page, string $countCacheKey): array
+    protected function fetchProductsForCache(\Illuminate\Database\Eloquent\Builder $query, int $perPage, int $page, string $countCacheKey, ?int $total = null): array
     {
-        $total = Cache::remember($countCacheKey, 60, fn () => (clone $query)->reorder()->count('products.id'));
+        $total ??= Cache::remember($countCacheKey, 60, fn () => (clone $query)->reorder()->count('products.id'));
         $rows = (clone $query)->setEagerLoads([])->forPage($page, $perPage)->get();
 
         return [
@@ -1109,6 +1127,31 @@ class ProductController extends Controller
             ->value('parent_product_id');
 
         return $variantParentId !== null ? (int) $variantParentId : null;
+    }
+
+    /** A deliberately selected external subset; never included in the native review resource. */
+    public function ozonSelectedReviews(Request $request, int $id): JsonResponse
+    {
+        $kind = $request->validate(['kind' => 'sometimes|in:text,rating_only'])['kind'] ?? 'text';
+        $product = Product::catalogItems()->soldSeparately()->findOrFail($id);
+        $parent = $product->isVariant() ? $product->parentProduct : $product;
+        abort_unless($parent, 404);
+        $region = $this->getRegionFromRequest($request);
+        if ($region) {
+            $this->regionRuleService->preloadRulesForLocation($region);
+            abort_unless($this->regionRuleService->isVisibleInRegion($parent, $region, $product->isVariant() ? $product : null), 404);
+        }
+
+        $selection = app(\App\Services\Catalog\Transfer\OzonSelectedReviewRead::class)->forOffer($product);
+        $counts = (clone $selection)->selectRaw('COUNT(*) AS total, SUM(CASE WHEN has_text = 1 THEN 1 ELSE 0 END) AS text_count')->first();
+        $total = (int) $counts->total;
+        $textCount = (int) $counts->text_count;
+        $rows = $selection->where('has_text', $kind === 'text')->orderByDesc('source_published_at')->orderByDesc('id')
+            ->paginate(20, ['id', 'source_published_at', 'rating', 'comment']);
+
+        return response()->json(['data' => $rows->items(), 'total' => $total, 'text_count' => $textCount,
+            'rating_only_count' => $total - $textCount, 'last_page' => $rows->lastPage()])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     /**
@@ -1478,7 +1521,36 @@ class ProductController extends Controller
             $products->loadMissing('parentProduct.media');
         }
 
-        return ProductResource::collection($this->rankByRegion($request, $products));
+        $ranked = $this->rankByRegion($request, $products);
+        $this->preloadCatalogReviewCounts($request, $ranked);
+
+        return ProductResource::collection($ranked);
+    }
+
+    /** Only the exact cards in this response; no facet/count/global work, no
+     * cached product mutation, and no per-card review lookup. Collections
+     * can be configured larger than one catalogue page, so bound each batch.
+     * A failed batch is unknown, never a false zero. */
+    private function preloadCatalogReviewCounts(Request $request, Collection $products): void
+    {
+        $counts = [];
+        $ids = $products->filter(fn (Product $product): bool => ! $product->isVariable() || $product->isVariant())
+            ->pluck('id')->map(fn ($id): int => (int) $id)->unique()->values()->all();
+        foreach (array_chunk($ids, 100) as $batch) {
+            try {
+                $counts = array_replace($counts, app(\App\Services\Catalog\Transfer\OzonSelectedReviewRead::class)
+                    ->countsForOffers($batch));
+            } catch (\Illuminate\Database\QueryException $error) {
+                report($error);
+            }
+        }
+        $request->attributes->set('catalog_selected_review_counts', $counts);
+        try {
+            $request->attributes->set('catalog_unified_ratings', app(\App\Services\Catalog\Transfer\UnifiedRatingSummary::class)->forOffers($ids, $counts));
+        } catch (\Illuminate\Database\QueryException $error) {
+            report($error);
+            $request->attributes->set('catalog_unified_ratings', []);
+        }
     }
 
     private function rankByRegion(Request $request, Collection $products): Collection

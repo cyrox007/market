@@ -435,6 +435,12 @@
           "reviews_count": {
             "type": "integer"
           },
+          "selected_reviews_count": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true,
+            "description": "На главной, в каталоге и поиске: число одобренных выбранных внешних оценок именно этого SKU. null — неизвестно; вне этих списков поле может отсутствовать. Не входит в собственный reviews_count, рейтинг, сортировку и SEO."
+          },
           "is_visible_in_region": {
             "type": "boolean",
             "nullable": true
@@ -560,6 +566,9 @@
               "main": "belyi",
               "fasad": "dub-votan-belyi"
             }
+          },
+          "review_summary": {
+            "$ref": "#/components/schemas/StorefrontReviewSummary"
           }
         },
         "description": "Облегчённая позиция каталога: самостоятельный SKU или активное предложение. Изображение и цена относятся к этому SKU; цвета передаются по новой модели element → solution."
@@ -569,6 +578,12 @@
         "properties": {
           "id": {
             "type": "integer"
+          },
+          "selected_reviews_count": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true,
+            "description": "Количество одобренных выбранных внешних оценок именно этого предложения; null — неизвестно. Не включается в reviews_count или rating."
           },
           "sku": {
             "type": "string"
@@ -642,6 +657,9 @@
             "items": {
               "$ref": "#/components/schemas/ProductColorRow"
             }
+          },
+          "review_summary": {
+            "$ref": "#/components/schemas/StorefrontReviewSummary"
           }
         }
       },
@@ -739,6 +757,12 @@
           },
           "reviews_count": {
             "type": "integer"
+          },
+          "selected_reviews_count": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true,
+            "description": "Количество одобренных выбранных внешних оценок именно этого предложения; null — неизвестно. Не включается в reviews_count или rating."
           },
           "description": {
             "type": "string",
@@ -903,6 +927,9 @@
               "main": "belyi",
               "fasad": "dub-votan-belyi"
             }
+          },
+          "review_summary": {
+            "$ref": "#/components/schemas/StorefrontReviewSummary"
           }
         },
         "description": "Детальная карточка (GET /products/{slug}). Отличия от списка: main_image вместо image, заполнены sku/images, есть variants, nearest_stock."
@@ -1170,7 +1197,8 @@
             "type": "integer"
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "Имя отсутствует, если исходное имя не опубликовано."
           },
           "rating": {
             "type": "integer"
@@ -1180,7 +1208,7 @@
           },
           "created_at": {
             "type": "string",
-            "description": "Формат \"d F Y\" (напр. \"05 August 2026\")"
+            "description": "Дата ISO 8601."
           }
         },
         "description": "ReviewResource (main). email в ответе НЕ возвращается."
@@ -3870,7 +3898,7 @@
           },
           "payment": {
             "type": "object",
-            "description": "Признак полной оплаты, не учёт банковских транзакций",
+            "description": "Способ и прежний признак полной оплаты, фактические сохранённые операции и возвраты",
             "properties": {
               "method_code": {
                 "type": "string",
@@ -3885,6 +3913,109 @@
               "is_paid": {
                 "type": "boolean",
                 "description": "Есть полностью оплаченный и подтверждённый платёж; частичные оплаты = false"
+              },
+              "transactions": {
+                "type": "array",
+                "description": "Все связанные записи платежей; не суммировать сумму заказа повторно",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "description": "ID платежа"
+                    },
+                    "method_code": {
+                      "type": "string",
+                      "description": "Код метода",
+                      "nullable": true
+                    },
+                    "gateway": {
+                      "type": "string",
+                      "description": "Шлюз",
+                      "nullable": true
+                    },
+                    "remote_id": {
+                      "type": "string",
+                      "description": "Идентификатор заказа в шлюзе",
+                      "nullable": true
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "Статус платежа"
+                    },
+                    "currency": {
+                      "type": "string",
+                      "description": "Валюта"
+                    },
+                    "amount": {
+                      "type": "string",
+                      "description": "Запрошенная сумма платежа",
+                      "pattern": "^[0-9]+\\.[0-9]{2}$"
+                    },
+                    "amount_paid": {
+                      "type": "string",
+                      "description": "Фактически подтверждённая накопленная сумма платежа, не сумма заказа",
+                      "pattern": "^[0-9]+\\.[0-9]{2}$"
+                    },
+                    "paid_at": {
+                      "type": "string",
+                      "description": "Время подтверждённого банковского списания, если известно; иначе первое локальное подтверждение. UTC; см. paid_at_source.",
+                      "nullable": true,
+                      "format": "date-time"
+                    },
+                    "bank_paid_at": {
+                      "type": "string",
+                      "description": "Сбер depositedDate из проверенного статуса",
+                      "nullable": true,
+                      "format": "date-time"
+                    },
+                    "confirmed_at": {
+                      "type": "string",
+                      "description": "Локальное время первого подтверждения",
+                      "nullable": true,
+                      "format": "date-time"
+                    },
+                    "paid_at_source": {
+                      "type": "string",
+                      "description": "Источник paid_at",
+                      "nullable": true,
+                      "enum": [
+                        "bank_deposited_date",
+                        "local_confirmation"
+                      ]
+                    }
+                  }
+                }
+              },
+              "refunds": {
+                "type": "array",
+                "description": "Возвраты; незавершённая запись не означает возвращённые деньги",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "description": "ID возврата"
+                    },
+                    "payment_id": {
+                      "type": "integer",
+                      "description": "ID платежа"
+                    },
+                    "amount": {
+                      "type": "string",
+                      "description": "Сумма возврата",
+                      "pattern": "^[0-9]+\\.[0-9]{2}$"
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "Состояние возврата"
+                    },
+                    "is_confirmed": {
+                      "type": "boolean",
+                      "description": "Есть независимое подтверждение возврата"
+                    }
+                  }
+                }
               }
             }
           },
@@ -4078,10 +4209,131 @@
               }
             },
             "description": "История статусов, включая прошлые допуском ранее события"
+          },
+          "payment_exported_to_1c": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Подтверждён приём оплаты в 1С; null — историческая неопределённость. Не является оплатой на сайте.",
+            "example": false
+          },
+          "fiscal_receipts": {
+            "type": "array",
+            "description": "Фискальные намерения и подтверждённые документы. Не складывать суммы разных чеков: аванс, расчёт и возврат имеют разные назначения.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "description": "Локальный ID; уникален вместе с record_type"
+                },
+                "record_type": {
+                  "type": "string",
+                  "description": "market_intent — запись штатной фискализации; bank_document — подтверждённый отдельный чек Сбера",
+                  "enum": [
+                    "market_intent",
+                    "bank_document"
+                  ]
+                },
+                "payment_id": {
+                  "type": "integer",
+                  "description": "ID связанного платежа"
+                },
+                "provider": {
+                  "type": "string",
+                  "description": "Поставщик"
+                },
+                "provider_receipt_id": {
+                  "type": "string",
+                  "description": "Подтверждённый ID чека",
+                  "nullable": true
+                },
+                "operation_id": {
+                  "type": "string",
+                  "description": "Операция поставщика или локального намерения",
+                  "nullable": true
+                },
+                "operation_type": {
+                  "type": "string",
+                  "description": "Код операции банка",
+                  "nullable": true
+                },
+                "receipt_type": {
+                  "type": "string",
+                  "description": "Вид документа банка",
+                  "nullable": true
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "prepayment, settlement, refund; null у банковского документа, если связь с намерением не доказана",
+                  "nullable": true
+                },
+                "state": {
+                  "type": "string",
+                  "description": "Только issued подтверждает формирование; external — зона ответственности банка, не чек"
+                },
+                "amount_minor": {
+                  "type": "integer",
+                  "description": "Копейки: сумма чека или плановая сумма намерения, если не issued",
+                  "nullable": true
+                },
+                "issued_at": {
+                  "type": "string",
+                  "description": "Дата формирования UTC у Ferma",
+                  "nullable": true,
+                  "format": "date-time"
+                },
+                "issued_at_local": {
+                  "type": "string",
+                  "description": "Локальная дата кассы Сбера, YYYY-MM-DDTHH:mm:ss; часовой пояс не заявлен",
+                  "nullable": true
+                },
+                "receipt_number_in_shift": {
+                  "type": "string",
+                  "description": "Номер чека в смене",
+                  "nullable": true
+                },
+                "shift_number": {
+                  "type": "string",
+                  "description": "Номер смены",
+                  "nullable": true
+                },
+                "cash_register_number": {
+                  "type": "string",
+                  "description": "Рег. номер ККТ",
+                  "nullable": true
+                },
+                "fiscal_storage_number": {
+                  "type": "string",
+                  "description": "ФН",
+                  "nullable": true
+                },
+                "fiscal_document_number": {
+                  "type": "string",
+                  "description": "ФД",
+                  "nullable": true
+                },
+                "fiscal_sign": {
+                  "type": "string",
+                  "description": "ФПД",
+                  "nullable": true
+                },
+                "ofd_inn": {
+                  "type": "string",
+                  "description": "ИНН ОФД",
+                  "nullable": true
+                },
+                "receipt_url": {
+                  "type": "string",
+                  "description": "Проверенная ссылка на электронный чек",
+                  "nullable": true
+                }
+              }
+            }
           }
         },
         "required": [
-          "exported_to_1c"
+          "exported_to_1c",
+          "payment_exported_to_1c"
         ]
       },
       "OneCProductWarehouseStock": {
@@ -4694,6 +4946,44 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "StorefrontReviewSummary": {
+        "type": "object",
+        "nullable": true,
+        "description": "Единая витринная оценка. count/rating null, если общий итог неизвестен; published_count — подтверждённое число доступных оценок. Не заменяет собственные rating/reviews_count для SEO.",
+        "properties": {
+          "rating": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 5
+          },
+          "count": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0
+          },
+          "published_count": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0
+          },
+          "source_count": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
           }
         }
       }
@@ -9872,6 +10162,112 @@
         }
       }
     },
+    "/api/v1/products/{id}/ozon-selected-reviews": {
+      "get": {
+        "operationId": "getOzonSelectedReviews",
+        "summary": "Отдельная подборка одобренных оценок Ozon (5 из 5)",
+        "description": "Только подтверждённое конкретное предложение или простой товар. Не учитывается в рейтинге и счётчике отзывов магазина. Импортированные непроверенные записи отсутствуют. По умолчанию выдаются отзывы с текстом; kind=rating_only — оценки без текста. Общие счётчики не зависят от вида и страницы.",
+        "tags": [
+          "Reviews"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "region_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "directory_external_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "text",
+                "rating_only"
+              ],
+              "default": "text"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Страница выбранных оценок",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer"
+                          },
+                          "source_published_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "rating": {
+                            "type": "integer",
+                            "enum": [
+                              5
+                            ]
+                          },
+                          "comment": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "last_page": {
+                      "type": "integer"
+                    },
+                    "text_count": {
+                      "type": "integer"
+                    },
+                    "rating_only_count": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Товар или предложение недоступны"
+          }
+        }
+      }
+    },
     "/api/v1/products/{productId}/reviews": {
       "get": {
         "operationId": "getProductReviews",
@@ -9886,6 +10282,33 @@
             "required": true,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "storefront"
+              ]
+            }
+          },
+          {
+            "name": "region_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "directory_external_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -9902,13 +10325,22 @@
                       "items": {
                         "$ref": "#/components/schemas/Review"
                       }
+                    },
+                    "review_summary": {
+                      "$ref": "#/components/schemas/StorefrontReviewSummary"
+                    },
+                    "published_count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Подтверждённое число доступных оценок в режиме storefront."
                     }
                   }
                 }
               }
             }
           }
-        }
+        },
+        "description": "По умолчанию собственные одобренные отзывы (совместимость); view=storefront возвращает единый хронологический список опубликованных комментариев выбранного SKU. Общее число оценок не равно числу текстов."
       },
       "post": {
         "operationId": "createProductReview",
@@ -13289,14 +13721,14 @@
         }
       }
     },
-    "/api/v1/integration/1c/orders": {
+    "/api/v1/integration/1c/test/orders": {
       "get": {
-        "operationId": "readOrdersForOneC",
+        "operationId": "readSyntheticOrdersForOneC",
         "tags": [
           "Integration 1C"
         ],
-        "summary": "Защищённое прямое чтение заказов после периода охлаждения",
-        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Для этого маршрута нужно право orders:read. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включает только чтение заказов и товаров. GET не меняет данные. Для обычной выгрузки используйте exported_to_1c=false, сохраните заказы в 1С по number и подтвердите успешное сохранение отдельным POST. false означает отсутствие подтверждения, а не доказательство отсутствия заказа в 1С.\n\n### Пример пагинации\n\nПервая страница: `?status=accepted,assembling&limit=2`. Если пришли `snapshot_max_id=120`, `next_after_id=102` и `has_more=true`, следующий запрос: `?status=accepted,assembling&limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `has_more=false`.",
+        "summary": "ТЕСТ: два синтетических заказа 1С",
+        "description": "Отдельный временный тестовый контур, выключен по умолчанию. Действующий X-1C-Orders-Token с orders:read либо отдельным test:orders:read (также включённый резервный токен). Два фиксированных синтетических заказа TEST-1C-20261229-001 и -002; те же фильтры и список. is_test=true, meta.test_mode=true, X-1C-Test-Mode: 1. Не использовать в рабочей базе 1С. Никаких реальных заказов или банковских данных.",
         "security": [
           {
             "oneCOrdersToken": []
@@ -13327,7 +13759,7 @@
             "name": "exported_to_1c",
             "in": "query",
             "required": false,
-            "description": "Подтверждённая выгрузка в 1С: true/1 — подтверждена, false/0 — не подтверждена. Без параметра оба состояния; допуск после охлаждения и бизнес-статусы неизменны.",
+            "description": "Подтверждённая выгрузка в 1С: true/1 — подтверждена, false/0 — не подтверждена. Без этого параметра возможны оба значения первого флага; обычный список всё равно отбирает незавершённый обмен. Допуск после охлаждения и бизнес-статусы неизменны.",
             "schema": {
               "type": "boolean"
             },
@@ -13340,6 +13772,412 @@
                 "summary": "Подтверждённые",
                 "value": true
               }
+            }
+          },
+          {
+            "name": "payment_exported_to_1c",
+            "in": "query",
+            "required": false,
+            "description": "Второй этап: false/0 — незавершённый обмен, true/1 — подтверждённый приём оплаты 1С, unknown — историческая сверка. Не меняет допуск к выгрузке.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false",
+                "1",
+                "0",
+                "unknown"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Один или несколько кодов через запятую. Совпадение с любым из них. Фильтр применяется только к допущенным заказам. Неизвестный код возвращает 422.\n\n| Код | Значение | Выдаётся после охлаждения |\n| --- | --- | --- |\n| `new` | Новый заказ | Нет |\n| `manager_processing` | В обработке у менеджера | Нет |\n| `awaiting_payment` | Ожидает оплаты | Нет |\n| `accepted` | Принят к исполнению | Да |\n| `assembling` | Собирается | Да |\n| `assembled` | Собран | Да |\n| `shipped` | Отправлен | Да |\n| `in_transit` | В пути | Да |\n| `delivered` | Доставлен | Да |\n| `cancelled` | Отменён | Только если ранее прошёл допуск |",
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "examples": {
+              "accepted": {
+                "summary": "Принятые",
+                "value": "accepted"
+              },
+              "inProgress": {
+                "summary": "Принятые или в сборке",
+                "value": "accepted,assembling"
+              },
+              "cancelled": {
+                "summary": "Допущенные ранее отменённые заказы",
+                "value": "cancelled"
+              }
+            }
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": false,
+            "description": "Создан с даты UTC включительно",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": false,
+            "description": "Создан по дату UTC включительно",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "cooling_from",
+            "in": "query",
+            "required": false,
+            "description": "Дата начала выборки по времени окончания охлаждения (UTC, YYYY-MM-DD, включительно). Например, чтобы найти уже допущенные к выгрузке заказы, у которых час ожидания закончился 17 декабря, задайте обе границы 2026-12-17. Это дата окончания окна отмены, а не дата создания, оплаты или доставки. Заказы с действующим охлаждением по-прежнему скрыты.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "cooling_to",
+            "in": "query",
+            "required": false,
+            "description": "Последняя дата окончания охлаждения (UTC, YYYY-MM-DD, включительно до конца дня). Оставьте оба поля пустыми для обычной выгрузки. Эти поля полезны для сверки по дате окончания охлаждения.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "delivery_type",
+            "in": "query",
+            "required": false,
+            "description": "Способ получения. delivery — доставка по адресу покупателя. pickup — самовывоз из выбранной точки. Без параметра возвращаются оба способа.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "delivery",
+                "pickup"
+              ]
+            }
+          },
+          {
+            "name": "payment_method",
+            "in": "query",
+            "required": false,
+            "description": "Код способа оплаты",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "after_id",
+            "in": "query",
+            "required": false,
+            "description": "Последний обработанный ID предыдущей страницы",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "snapshot_max_id",
+            "in": "query",
+            "required": false,
+            "description": "Значение из meta первой страницы",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Размер страницы",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Отфильтрованные доступные заказы",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OneCOrdersReadResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Выключенный endpoint или отсутствующий/недействительный отдельный токен 1С"
+          },
+          "403": {
+            "description": "HTTPS обязателен на production"
+          },
+          "422": {
+            "description": "Неверные параметры или дата/курсор",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Ошибка сервера"
+          },
+          "404": {
+            "description": "Тестовый режим отключён"
+          }
+        }
+      }
+    },
+    "/api/v1/integration/1c/test/orders/status": {
+      "post": {
+        "operationId": "acknowledgeSyntheticOrdersForOneC",
+        "tags": [
+          "Integration 1C"
+        ],
+        "summary": "ТЕСТ: подтвердить два синтетических заказа",
+        "description": "Действующий X-1C-Orders-Token с orders:status:write либо отдельным test:orders:status:write. Резервный токен чтения не принимается (HTTP 401). Идемпотентные 2 ACK, не изменяют реальные заказы. Платёжный ACK требует первого ACK. Номера строго тестового набора.",
+        "security": [
+          {
+            "oneCOrdersToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "order_numbers"
+                ],
+                "properties": {
+                  "order_numbers": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "uniqueItems": true,
+                    "description": "Публичные номера из GET data[].number",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 100,
+                      "pattern": "^TEST-1C-20261229-[0-9]{3}$"
+                    }
+                  },
+                  "acknowledgement": {
+                    "type": "string",
+                    "enum": [
+                      "order",
+                      "payment"
+                    ],
+                    "default": "order",
+                    "description": "Первый этап — order; второй — payment, требует подтверждённый первый."
+                  }
+                }
+              },
+              "example": {
+                "order_numbers": [
+                  "TEST-1C-20261229-001",
+                  "TEST-1C-20261229-002"
+                ],
+                "acknowledgement": "order"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Все указанные заказы подтверждены (повтор безопасен)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "orders",
+                        "marked_count",
+                        "already_exported_count"
+                      ],
+                      "properties": {
+                        "orders": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "number",
+                              "exported_to_1c"
+                            ],
+                            "properties": {
+                              "number": {
+                                "type": "string"
+                              },
+                              "exported_to_1c": {
+                                "type": "boolean",
+                                "enum": [
+                                  true
+                                ]
+                              },
+                              "payment_exported_to_1c": {
+                                "type": "boolean",
+                                "nullable": true,
+                                "description": "Возвращается при явном acknowledgement. null — историческая неопределённость."
+                              }
+                            }
+                          }
+                        },
+                        "marked_count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Новые подтверждения выбранного этапа"
+                        },
+                        "already_exported_count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Уже подтверждённые записи выбранного этапа"
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "data": {
+                    "orders": [
+                      {
+                        "number": "TEST-1C-20261229-001",
+                        "exported_to_1c": true,
+                        "payment_exported_to_1c": false
+                      },
+                      {
+                        "number": "TEST-1C-20261229-002",
+                        "exported_to_1c": true,
+                        "payment_exported_to_1c": false
+                      }
+                    ],
+                    "marked_count": 1,
+                    "already_exported_count": 1
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Недействительный токен или отсутствие orders:status:write"
+          },
+          "403": {
+            "description": "Интеграция выключена либо требуется HTTPS"
+          },
+          "404": {
+            "description": "Тестовый режим отключён либо тестовый заказ не найден"
+          },
+          "409": {
+            "description": "Хотя бы один новый заказ не допущен или второй этап без первого; весь пакет отклонён"
+          },
+          "422": {
+            "description": "Неверное тело, номера, дубли или размер пакета",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Техническая ошибка; транзакция откатывается"
+          }
+        }
+      }
+    },
+    "/api/v1/integration/1c/orders": {
+      "get": {
+        "operationId": "readOrdersForOneC",
+        "tags": [
+          "Integration 1C"
+        ],
+        "summary": "Защищённое прямое чтение заказов после периода охлаждения",
+        "description": "READ-only из первичной Laravel БД. Серверный допуск: cooling_until <= now и разрешённый статус; отмена только ранее допущенной записи. Старые заказы без срока охлаждения исключены. Пагинация id+snapshot_max_id — НЕ журнал изменений, изменившиеся записи могут не попасть в повторный обход. Полный словарь полей и статусов: market-docs/onec-direct-orders-read-api.md. По умолчанию выключено. Токен создаётся через /office/onec-orders-access (только super_admin), отзывается там же. Для этого маршрута нужно право orders:read. Токены Filament работают независимо от ONEC_ORDERS_READ_ENABLED; статический .env токен включает только чтение заказов и товаров. GET не меняет данные. Обычный список по умолчанию (включая пагинацию и бизнес-фильтры без ACK-фильтров или точного номера/ID) эквивалентен payment_exported_to_1c=false: после первого POST заказ остаётся, после второго исчезает; исторический null исключён. Явные фильтры подтверждений или точный номер/ID сохраняют доступ к соответствующим допущенным завершённым и историческим записям для сверки. Старый фильтр exported_to_1c=false остаётся фильтром первого этапа. unknown — исторические принятые заказы без доказанного подтверждения оплаты, не переотправляются автоматически. Оба флага не меняют оплату сайта.\n\n### Пример пагинации\n\nПервая страница: `?status=accepted,assembling&limit=2`. Если пришли `snapshot_max_id=120`, `next_after_id=102` и `has_more=true`, следующий запрос: `?status=accepted,assembling&limit=2&snapshot_max_id=120&after_id=102`. Остановитесь при `has_more=false`.",
+        "security": [
+          {
+            "oneCOrdersToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "query",
+            "required": false,
+            "description": "Точный ID заказа сайта",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "number",
+            "in": "query",
+            "required": false,
+            "description": "Точный номер заказа",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "exported_to_1c",
+            "in": "query",
+            "required": false,
+            "description": "Подтверждённая выгрузка в 1С: true/1 — подтверждена, false/0 — не подтверждена. Без этого параметра возможны оба значения первого флага; обычный список всё равно отбирает незавершённый обмен. Допуск после охлаждения и бизнес-статусы неизменны.",
+            "schema": {
+              "type": "boolean"
+            },
+            "examples": {
+              "pending": {
+                "summary": "Ещё не подтверждённые",
+                "value": false
+              },
+              "confirmed": {
+                "summary": "Подтверждённые",
+                "value": true
+              }
+            }
+          },
+          {
+            "name": "payment_exported_to_1c",
+            "in": "query",
+            "required": false,
+            "description": "Второй этап: false/0 — незавершённый обмен, true/1 — подтверждённый приём оплаты 1С, unknown — историческая сверка. Не меняет допуск к выгрузке.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false",
+                "1",
+                "0",
+                "unknown"
+              ]
             }
           },
           {
@@ -13501,8 +14339,8 @@
         "tags": [
           "Integration 1C"
         ],
-        "summary": "Подтвердить выгрузку массива заказов в 1С",
-        "description": "Входящая запись выключена по умолчанию; сохраняется существующее право orders:status:write и HTTPS на production. Принимает 1–100 уникальных публичных номеров ORD. После успешного сохранения заказов в 1С передайте номера; все впервые подтверждаемые записи должны быть допущены к GET. Атомарно и идемпотентно выставляет exported_to_1c=true, не меняет бизнес-статус, оплату, резервы, updated_at, историю или исходящую синхронизацию. Прежний маршрут с ID и поля статуса удалены. Документация: market-docs/onec-order-status-update-api.md.",
+        "summary": "Подтвердить приём заказов или оплаты в 1С",
+        "description": "Входящая запись выключена по умолчанию; существующее право orders:status:write и HTTPS на production. Пакет 1–100 публичных номеров ORD. acknowledgement=order (или отсутствует) отмечает exported_to_1c, acknowledgement=payment отмечает payment_exported_to_1c только после первого. Для новых отметок действует прежний допуск. Атомарно, повтор идемпотентен, без изменения бизнес-статуса, оплаты, резервов, updated_at, истории и исходящей синхронизации. Отсутствующий acknowledgement сохраняет прежнюю форму ответа. Документация: market-docs/onec-order-status-update-api.md.",
         "security": [
           {
             "oneCOrdersToken": []
@@ -13530,6 +14368,15 @@
                       "maxLength": 100,
                       "pattern": "^ORD[0-9]{14,}$"
                     }
+                  },
+                  "acknowledgement": {
+                    "type": "string",
+                    "enum": [
+                      "order",
+                      "payment"
+                    ],
+                    "default": "order",
+                    "description": "Первый этап — order; второй — payment, требует подтверждённый первый."
                   }
                 }
               },
@@ -13537,7 +14384,8 @@
                 "order_numbers": [
                   "ORD20261224000002",
                   "ORD20261224000003"
-                ]
+                ],
+                "acknowledgement": "order"
               }
             }
           }
@@ -13578,6 +14426,11 @@
                                 "enum": [
                                   true
                                 ]
+                              },
+                              "payment_exported_to_1c": {
+                                "type": "boolean",
+                                "nullable": true,
+                                "description": "Возвращается при явном acknowledgement. null — историческая неопределённость."
                               }
                             }
                           }
@@ -13585,12 +14438,12 @@
                         "marked_count": {
                           "type": "integer",
                           "minimum": 0,
-                          "description": "Новые подтверждения"
+                          "description": "Новые подтверждения выбранного этапа"
                         },
                         "already_exported_count": {
                           "type": "integer",
                           "minimum": 0,
-                          "description": "Уже подтверждённые"
+                          "description": "Уже подтверждённые записи выбранного этапа"
                         }
                       }
                     }
@@ -13601,11 +14454,13 @@
                     "orders": [
                       {
                         "number": "ORD20261224000002",
-                        "exported_to_1c": true
+                        "exported_to_1c": true,
+                        "payment_exported_to_1c": false
                       },
                       {
                         "number": "ORD20261224000003",
-                        "exported_to_1c": true
+                        "exported_to_1c": true,
+                        "payment_exported_to_1c": false
                       }
                     ],
                     "marked_count": 1,
@@ -13625,7 +14480,7 @@
             "description": "Хотя бы один номер не найден; весь пакет отклонён"
           },
           "409": {
-            "description": "Хотя бы один впервые подтверждаемый заказ не допущен к выгрузке; весь пакет отклонён"
+            "description": "Хотя бы один новый заказ не допущен или второй этап без первого; весь пакет отклонён"
           },
           "422": {
             "description": "Неверное тело, номера, дубли или размер пакета",

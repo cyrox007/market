@@ -6,10 +6,10 @@ use App\Models\Payment\FiscalReceipt;
 use App\Services\Fiscalization\Ferma;
 use App\Services\Fiscalization\FermaValidationRejection;
 use App\Services\Fiscalization\Fiscalization;
+use App\Services\Fiscalization\FiscalIdentifiers;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -101,17 +101,7 @@ final class ProcessFiscalReceipt implements ShouldQueue, ShouldBeUnique
 
         $result = ['provider_id' => $status['ReceiptId'] ?? $receipt->provider_id, 'reason' => null];
         if (($status['StatusName'] ?? null) === 'CONFIRMED') {
-            $url = data_get($status, 'Device.OfdReceiptUrl');
-            $host = is_string($url) ? parse_url($url, PHP_URL_HOST) : null;
-            $url = is_string($host) && str_ends_with(strtolower($host), '.ofd.ru')
-                && parse_url($url, PHP_URL_SCHEME) === 'https' && filter_var($url, FILTER_VALIDATE_URL) ? $url : null;
-
-            return $result + [
-                'state' => 'issued',
-                'receipt_url' => $url,
-                'issued_at' => ! empty($status['ReceiptDateUtc'])
-                    ? Carbon::parse($status['ReceiptDateUtc'], 'Europe/Moscow')->utc() : null,
-            ];
+            return $result + FiscalIdentifiers::fermaFacts($status) + ['state' => 'issued'];
         }
         if (($status['StatusName'] ?? null) === 'KKT_ERROR' || (int) ($status['StatusCode'] ?? 0) === 3) {
             $result['state'] = 'review';

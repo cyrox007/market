@@ -73,4 +73,27 @@ class ProductDescriptionEditorTest extends TestCase
         $editor = \App\Filament\Forms\ProductDescriptionEditor::make('description')->fileAttachments(false);
         $this->assertFalse($editor->hasFileAttachments());
     }
+
+    public function test_storefront_normalizes_only_known_wrappers_and_sanitizes_output(): void
+    {
+        $service = app(ProductDescriptionHtml::class);
+        $raw = '<p>Текст <strong>жирный</strong></p><p>Второй абзац</p>';
+        foreach ([$raw, e($raw), e(e($raw))] as $source) {
+            $this->assertSame($raw, $service->forStorefront($source));
+        }
+        $literal = 'Размер &lt; 100, обозначение &lt;code&gt;';
+        $this->assertSame($literal, $service->normalizeLegacyMarkup($literal));
+        $this->assertNull($service->categoryDisplayText($literal));
+        $unsafe = '<p onclick="alert(1)">Текст<script>alert(1)</script><a href="javascript:alert(1)">Ссылка</a></p>';
+        foreach ([$unsafe, e($unsafe), e(e($unsafe))] as $source) {
+            $html = $service->forStorefront($source);
+            $this->assertStringContainsString('Текст', $html);
+            foreach (['onclick', '<script', 'javascript:'] as $part) {
+                $this->assertStringNotContainsString($part, $html);
+            }
+            $text = $service->categoryDisplayText($source);
+            $this->assertStringContainsString('Текст', $text);
+            $this->assertStringNotContainsString('<p>', $text);
+        }
+    }
 }

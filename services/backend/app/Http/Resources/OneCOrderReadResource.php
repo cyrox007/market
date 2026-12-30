@@ -5,6 +5,7 @@ namespace App\Http\Resources;
 use App\Models\Order\OrderStatus;
 use App\Services\Address\FulfillmentAddress;
 use App\Services\Order\OrderItemDisplay;
+use App\Services\Order\PaymentExportFacts;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Vanilo\Payment\Models\PaymentStatusProxy;
@@ -59,6 +60,7 @@ class OneCOrderReadResource extends JsonResource
             'id' => (int) $order->id,
             'number' => (string) $order->number,
             'exported_to_1c' => (bool) $order->exported_to_1c,
+            'payment_exported_to_1c' => $order->payment_exported_to_1c,
             'status' => (string) $order->status,
             'status_label' => OrderStatus::tryFrom((string) $order->status)?->label() ?? (string) $order->status,
             'created_at' => $order->created_at?->toISOString(),
@@ -74,7 +76,30 @@ class OneCOrderReadResource extends JsonResource
                 'method_code' => $methodCode,
                 'method_name' => $methodCode === null ? null : ($paymentMethodLabels[$methodCode] ?? $methodCode),
                 'is_paid' => $isPaid,
+                'transactions' => $payments->sortBy('id')->map(fn ($payment): array => [
+                    'id' => (int) $payment->id,
+                    'method_code' => $payment->method?->code,
+                    'gateway' => $payment->method?->gateway,
+                    'remote_id' => $payment->remote_id,
+                    'status' => $payment->getRawOriginal('status'),
+                    'currency' => $payment->currency,
+                    'amount' => $this->money($payment->amount),
+                    'amount_paid' => $this->money($payment->amount_paid),
+                    'paid_at' => PaymentExportFacts::paidAt($payment)?->toISOString(),
+                    'bank_paid_at' => PaymentExportFacts::bankPaidAt($payment)?->toISOString(),
+                    'confirmed_at' => PaymentExportFacts::confirmedAt($payment)?->toISOString(),
+                    'paid_at_source' => PaymentExportFacts::bankPaidAt($payment) ? 'bank_deposited_date'
+                        : (PaymentExportFacts::confirmedAt($payment) ? 'local_confirmation' : null),
+                ])->values()->all(),
+                'refunds' => ($order->relationLoaded('onecRefunds') ? $order->getRelation('onecRefunds') : collect())->map(fn ($refund): array => [
+                    'id' => (int) $refund->id,
+                    'payment_id' => (int) $refund->payment_id,
+                    'amount' => $this->money($refund->amount),
+                    'status' => $refund->status,
+                    'is_confirmed' => $refund->isConfirmedForCustomer(),
+                ])->values()->all(),
             ],
+            'fiscal_receipts' => $this->fiscalReceipts($order),
             'amounts' => [
                 'currency' => 'RUB',
                 'subtotal' => $this->money($order->subtotal),
@@ -167,6 +192,60 @@ class OneCOrderReadResource extends JsonResource
         ];
     }
 
+    private function fiscalReceipts($order): array
+    {
+        $paymentIds = ($order->relationLoaded('payments') ? $order->payments : collect())->pluck('id');
+        $local = ($order->relationLoaded('fiscalReceipts') ? $order->fiscalReceipts : collect())->whereIn('payment_id', $paymentIds)->sortBy('id')->map(fn ($receipt): array => [
+            'id' => (int) $receipt->id,
+            'record_type' => 'market_intent',
+            'payment_id' => (int) $receipt->payment_id,
+            'provider' => $receipt->provider,
+            'provider_receipt_id' => $receipt->state === 'issued' ? $receipt->provider_id : null,
+            'operation_id' => $receipt->operation,
+            'operation_type' => null,
+            'receipt_type' => null,
+            'kind' => $receipt->kind,
+            'state' => $receipt->state,
+            'amount_minor' => $receipt->amount_minor,
+            'issued_at' => $receipt->state === 'issued' ? $receipt->issued_at?->toISOString() : null,
+            'issued_at_local' => null,
+            ...$this->fiscalIdentifiers($receipt, $receipt->state === 'issued'),
+            'ofd_inn' => null,
+            'receipt_url' => $receipt->state === 'issued' ? $receipt->receipt_url : null,
+        ])->values()->all();
+
+        $bank = ($order->relationLoaded('sberFiscalDocuments') ? $order->sberFiscalDocuments : collect())->whereIn('payment_id', $paymentIds)->sortBy('id')->map(fn ($receipt): array => [
+            'id' => (int) $receipt->id,
+            'record_type' => 'bank_document',
+            'payment_id' => (int) $receipt->payment_id,
+            'provider' => 'sberbank',
+            'provider_receipt_id' => $receipt->provider_receipt_id,
+            'operation_id' => $receipt->operation_id,
+            'operation_type' => $receipt->operation_type,
+            'receipt_type' => $receipt->receipt_type,
+            'kind' => null, // Bank does not identify the Market fiscal intent.
+            'state' => 'issued',
+            'amount_minor' => $receipt->amount_minor,
+            'issued_at' => null, // Bank wall-clock time has no offset.
+            'issued_at_local' => $receipt->issued_at_local,
+            ...$this->fiscalIdentifiers($receipt, true),
+            'ofd_inn' => $receipt->ofd_inn,
+            'receipt_url' => $receipt->receipt_url,
+        ])->values()->all();
+
+        return array_merge($local, $bank);
+    }
+
+    private function fiscalIdentifiers($receipt, bool $issued): array
+    {
+        $fields = [];
+        foreach (['receipt_number_in_shift', 'shift_number', 'cash_register_number', 'fiscal_storage_number', 'fiscal_document_number', 'fiscal_sign'] as $field) {
+            $fields[$field] = $issued ? $receipt->{$field} : null;
+        }
+
+        return $fields;
+    }
+
     /**
      * Resolve historical delivery/pickup address, without querying the
      * current warehouse, store or customer's mutable address book.
@@ -199,6 +278,9 @@ class OneCOrderReadResource extends JsonResource
                         ? $node['kladrCode'] : $node['externalId']),
                 ])->values()->all(),
             'details' => is_array($details) && $details === [] ? null : $details,
+            ...(($snapshot['source'] ?? null) === 'manual_building' ? [
+                'source' => 'manual_building', 'latitude' => $snapshot['latitude'], 'longitude' => $snapshot['longitude'],
+            ] : []),
         ];
     }
 

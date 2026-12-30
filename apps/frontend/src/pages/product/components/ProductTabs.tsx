@@ -16,7 +16,8 @@ interface Props {
   onTabChange: (tab: ProductTabId) => void;
   description: string | null | undefined;
   specifications: ProductSpecification[];
-  reviewsCount: number;
+  reviewsCount: number | null;
+  incompleteReviewsCount?: boolean;
   reviews: ReactNode;
 }
 
@@ -29,6 +30,7 @@ export default function ProductTabs({
   description,
   specifications,
   reviewsCount,
+  incompleteReviewsCount = false,
   reviews,
 }: Props) {
   const tabRefs = useRef<Partial<Record<ProductTabId, HTMLButtonElement | null>>>({});
@@ -102,6 +104,7 @@ export default function ProductTabs({
               role="tab"
               id={`product-tab-${tab.id}`}
               aria-selected={active}
+              aria-label={tab.id === 'reviews' && reviewsCount !== null && reviewsCount > 0 ? `${tab.label} (${reviewsCount}${incompleteReviewsCount ? " доступных" : ""})` : undefined}
               aria-controls={`product-panel-${tab.id}`}
               tabIndex={active ? 0 : -1}
               onClick={() => onTabChange(tab.id)}
@@ -111,8 +114,8 @@ export default function ProductTabs({
               )}
             >
               {tab.label}
-              {tab.id === 'reviews' && reviewsCount > 0 && (
-                <span className="ml-1 font-normal text-ink-secondary">{reviewsCount}</span>
+              {tab.id === 'reviews' && reviewsCount !== null && reviewsCount > 0 && (
+                <>{' '}<span className="font-normal text-ink-secondary">({reviewsCount}{incompleteReviewsCount ? " доступных" : ""})</span></>
               )}
               <span
                 aria-hidden

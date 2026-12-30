@@ -28,6 +28,7 @@ export default function CheckoutServices(c: Props) {
     !services.assembly.available &&
     !services.assembly.required &&
     !services.handling.length &&
+    !services.handling_weight_unavailable &&
     !services.additional.length
   )
     return null;
@@ -53,6 +54,9 @@ export default function CheckoutServices(c: Props) {
                 </span>
               }
             />
+          )}
+          {services.handling_weight_unavailable && (
+            <p className="text-14 text-ink-secondary">Подъём на лифте недоступен: не указан вес одного или нескольких товаров. Стоимость можно уточнить у менеджера.</p>
           )}
           {!!services.handling.length && (
             <div className="space-y-3">

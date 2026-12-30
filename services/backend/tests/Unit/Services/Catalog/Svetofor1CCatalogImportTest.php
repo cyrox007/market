@@ -36,6 +36,36 @@ class Svetofor1CCatalogImportTest extends TestCase
         $this->assertStringEndsWith('Z', $value);
     }
 
+    public function test_other_legacy_price_writes_respect_explicit_onec_authority_and_manual_lock(): void
+    {
+        $product = Product::factory()->create(['external_id'=>'existing-1','price'=>1200,'original_price'=>1500]);
+        $parent = Product::factory()->create(['is_variable'=>true]);
+        $variant = Product::factory()->create(['external_id'=>'existing-variant','parent_product_id'=>$parent->id,'price'=>1300,'original_price'=>1600]);
+        config(['catalog_import.config.svetofor_1c.price_auto_enabled'=>true,
+            'catalog_import.config.svetofor_1c.stock_auto_enabled'=>false]);
+        $importer = new Svetofor1CCatalogImport();
+        foreach ([['applyOperationalUpdateForMinuteSync',$product,1200], ['applyProductDataFromImport',$product,1200],
+            ['applyVariantDataFromImport',$variant,1300]] as [$method,$record,$expected]) {
+            $row = ['external_id'=>$record->external_id,'price'=>999,'_payload_keys'=>['basePrice']];
+            $reflection = new \ReflectionMethod($importer,$method);
+            $reflection->setAccessible(true);
+            $reflection->invoke($importer,$record,$row,...($method==='applyOperationalUpdateForMinuteSync' ? [] : [true]));
+            $this->assertEquals($expected,$record->price);
+            $this->assertEquals($expected,$record->fresh()->price);
+        }
+        config(['catalog_import.config.svetofor_1c.price_auto_enabled'=>false]);
+        $product->updateQuietly(['onec_price_locked'=>true]);
+        $variant->updateQuietly(['onec_price_locked'=>true]);
+        foreach ([['applyOperationalUpdateForMinuteSync',$product,1200], ['applyProductDataFromImport',$product,1200],
+            ['applyVariantDataFromImport',$variant,1300]] as [$method,$record,$expected]) {
+            $row = ['external_id'=>$record->external_id,'price'=>999,'_payload_keys'=>['basePrice']];
+            $reflection = new \ReflectionMethod($importer,$method);
+            $reflection->setAccessible(true);
+            $reflection->invoke($importer,$record,$row,...($method==='applyOperationalUpdateForMinuteSync' ? [] : [true]));
+            $this->assertEquals($expected,$record->price);
+        }
+    }
+
     public function test_minute_sync_updates_only_price_for_existing_products_and_uses_full_flow_for_new(): void
     {
         $existing = Product::factory()->create([

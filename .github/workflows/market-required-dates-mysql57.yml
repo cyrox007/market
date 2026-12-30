@@ -6,6 +6,7 @@ on:
       - 'services/backend/database/migrations/**'
       - 'services/backend/tests/Feature/RequiredTimestampMigrationTest.php'
       - 'services/backend/tests/Manual/MarketRequiredDatesMigrationProfile.php'
+      - 'services/backend/tests/Manual/MarketReleaseConsolidationMigrationProfile.php'
       - '.github/workflows/market-required-dates-mysql57.yml'
   push:
     branches: [develop]
@@ -13,6 +14,7 @@ on:
       - 'services/backend/database/migrations/**'
       - 'services/backend/tests/Feature/RequiredTimestampMigrationTest.php'
       - 'services/backend/tests/Manual/MarketRequiredDatesMigrationProfile.php'
+      - 'services/backend/tests/Manual/MarketReleaseConsolidationMigrationProfile.php'
       - '.github/workflows/market-required-dates-mysql57.yml'
   workflow_dispatch:
 
@@ -84,6 +86,15 @@ jobs:
           grep -Fxq MARKET_TIMESTAMP_PENDING_UPGRADE_PASS /tmp/required-dates.log
           grep -Fxq MARKET_TIMESTAMP_UPGRADE_DATES_PASS /tmp/required-dates.log
           grep -Fxq MARKET_TIMESTAMP_FRESH_DATES_PASS /tmp/required-dates.log
+      - name: Rehearse exact deployed #389 migration ledger plus integrated staff Push
+        run: |
+          set -o pipefail
+          php tests/Manual/MarketReleaseConsolidationMigrationProfile.php | tee /tmp/release-consolidation.log
+          grep -Fxq MARKET_RELEASE_CONSOLIDATION_UPGRADE_PASS /tmp/release-consolidation.log
+      - name: Verify price and stock overlap on the same isolated MySQL 5.7 profile
+        run: |
+          php artisan migrate:fresh --force
+          vendor/bin/phpunit tests/Manual/CheckoutPriceRaceMysqlTest.php
       - name: Stop only isolated MySQL test container
         if: always()
         run: docker rm -f "$MYSQL57_CONTAINER" >/dev/null 2>&1 || true

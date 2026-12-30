@@ -28,7 +28,7 @@ export default function CheckoutPickupNotice({
           ? `Самовывоз после подтверждения готовности: ${formatReady(point.ready)}`
           : `Обратите внимание, товар можно забрать${point.ready ? ` — ${formatReady(point.ready)}` : ' после подтверждения готовности'}`}
         {point.address ? ` по адресу ${point.address}` : ''}.
-        {point.requires_source_confirmation && ' Товар поступит с другого склада. Срок подтвердит менеджер; оплата при получении.'}
+        {point.requires_source_confirmation && ' Товар поступит с другого склада. Срок подтвердит менеджер.'}
         {intervals?.length ? (
           <>
             {schedule === 'shortened' && ' Сокращённый рабочий день.'}

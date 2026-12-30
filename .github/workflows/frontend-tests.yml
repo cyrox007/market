@@ -65,12 +65,35 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/a08-browser" --no-audit --no-fund --save-exact playwright@1.58.2
           "$RUNNER_TEMP/a08-browser/node_modules/.bin/playwright" install --with-deps chromium firefox webkit
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/a08-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Check checkout names and public phone display in isolated Chromium
+        env:
+          NAME_PHONE_EVIDENCE_DIR: ${{ runner.temp }}/market-name-phone
+        run: node apps/frontend/scripts/check-checkout-name-phone.mjs
+      - name: Upload checkout name and phone evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-checkout-name-phone
+          path: ${{ runner.temp }}/market-name-phone
       - name: Build storefront and SSR
         working-directory: apps/frontend
         run: |
           npm exec -- vite build --outDir dist/client --manifest
           npm exec -- vite build --ssr src/entry-server.tsx --outDir dist/server
           npm exec -- vite build --ssr src/lib/api-ssr.ts --outDir dist/server/lib
+      - name: Check truthful selected review counts on homepage, catalog and search
+        env:
+          LISTING_REVIEW_OUTPUT: ${{ runner.temp }}/market-listing-review-evidence
+          A06_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          node apps/frontend/scripts/check-listing-reviews.mjs
+          UNIFIED_RATING_CONTRACT=1 LISTING_REVIEW_OUTPUT="$LISTING_REVIEW_OUTPUT/unified" node apps/frontend/scripts/check-listing-reviews.mjs
+      - name: Upload listing review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-listing-review-browser
+          path: ${{ runner.temp }}/market-listing-review-evidence
       - name: Check first-visit city and regional context on isolated Chromium
         env:
           CITY_API_PORT: '19450'
@@ -105,6 +128,67 @@ jobs:
           A08_VIDEO: '1'
           A08_SHOTS: '1'
         run: node apps/frontend/scripts/check-a08-browser.mjs
+      - name: Product detail gallery exact pre-change screenshots
+        env:
+          PRODUCT_GALLERY_CONTRACT: '1'
+          PRODUCT_GALLERY_BASELINE: '1'
+          SCENARIOS: '320,390,1440'
+          A06_OUTPUT: ${{ runner.temp }}/market-product-gallery/before
+          SHOTS: '1'
+        run: |
+          baseline=a130279285791e38bd059e2e9a81f31b5fd9c842
+          git fetch origin "$baseline" --depth 1
+          git worktree add --detach "$RUNNER_TEMP/product-gallery-baseline" "$baseline"
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/product-gallery-baseline/node_modules"
+          (
+            cd "$RUNNER_TEMP/product-gallery-baseline/apps/frontend"
+            "$GITHUB_WORKSPACE/node_modules/.bin/vite" build --outDir dist/client --manifest
+            "$GITHUB_WORKSPACE/node_modules/.bin/vite" build --ssr src/entry-server.tsx --outDir dist/server
+            "$GITHUB_WORKSPACE/node_modules/.bin/vite" build --ssr src/lib/api-ssr.ts --outDir dist/server/lib
+          )
+          A06_APP="$RUNNER_TEMP/product-gallery-baseline/apps/frontend" A06_SHA="$baseline" node apps/frontend/scripts/check-a06-context.mjs before
+      - name: Product detail gallery wheel, arrows and touch
+        env:
+          PRODUCT_GALLERY_CONTRACT: '1'
+          SCENARIOS: '320,390,1440'
+          A06_OUTPUT: ${{ runner.temp }}/market-product-gallery/after
+          A06_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SHOTS: '1'
+        run: node apps/frontend/scripts/check-a06-context.mjs product-gallery
+      - name: Upload product detail gallery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-product-gallery
+          path: ${{ runner.temp }}/market-product-gallery
+      - name: Verify compact selected Ozon feedback on isolated Chromium
+        env:
+          OZON_SELECTION_CONTRACT: '1'
+          SCENARIOS: '390,1440'
+          A06_OUTPUT: ${{ runner.temp }}/market-ozon-reviews-evidence
+          A06_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SHOTS: '1'
+        run: node apps/frontend/scripts/check-a06-context.mjs ozon-selected-reviews
+      - name: Upload selected Ozon feedback browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-ozon-reviews
+          path: ${{ runner.temp }}/market-ozon-reviews-evidence
+      - name: Verify normalized category and product descriptions on SSR routes
+        env:
+          DESCRIPTION_CONTRACT: '1'
+          SCENARIOS: 'description-contract'
+          A06_OUTPUT: ${{ runner.temp }}/market-description-evidence
+          A06_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SHOTS: '1'
+        run: node apps/frontend/scripts/check-a06-context.mjs description-contract
+      - name: Upload description evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-description-browser
+          path: ${{ runner.temp }}/market-description-evidence
       - name: Upload screenshots and videos
         uses: actions/upload-artifact@v4
         with:
