@@ -12,7 +12,7 @@ import { useProductPage } from './hooks/useProductPage';
 
 export default function ProductPage() {
   const { slug } = useParams<{ slug: string }>();
-  const { product, status, isRefreshing, retry, directoryUnavailable } = useProductPage(slug);
+  const { product, reviewReadOrder, status, isRefreshing, retry, directoryUnavailable } = useProductPage(slug);
   useListingScrollRestoration(status !== 'loading', 'product');
   const containerRef = useRef<HTMLDivElement>(null);
   const previousLayout = useRef<{ slug: string; width: number; height: number } | null>(null);
@@ -60,7 +60,7 @@ export default function ProductPage() {
   return (
     <div ref={containerRef}>
       {product ? (
-        <ProductContent key={product.slug} product={product} isRefreshing={isRefreshing} />
+        <ProductContent key={product.slug} product={product} reviewReadOrder={reviewReadOrder} isRefreshing={isRefreshing} />
       ) : (
         <ProductPageSkeleton />
       )}

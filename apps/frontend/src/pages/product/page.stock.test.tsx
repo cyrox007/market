@@ -1,7 +1,7 @@
 import { MemoryRouter } from 'react-router-dom';
 import { within, act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SWRConfig } from 'swr';
+import { SWRConfig, useSWRConfig } from 'swr';
 import ProductPage from './page';
 import { deferred } from '../../test/deferred';
 import { AuthProvider } from '../../contexts/AuthContext';
@@ -108,11 +108,17 @@ vi.mock('../../lib/api', () => ({
 
 // Своё хранилище SWR на каждый рендер, иначе тесты переиспользуют
 // результат друг друга: ключ запроса у них одинаковый.
+function RefreshProduct() {
+  const { mutate } = useSWRConfig();
+  return <button onClick={() => void mutate(key => typeof key === 'string' &&
+    key.startsWith('/api/products/test-product') && key.includes('|pricing:'))}>Обновить данные товара</button>;
+}
+
 const renderPage = () =>
   render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <MemoryRouter>
-        <AuthProvider authChecked><ProductPage /></AuthProvider>
+        <AuthProvider authChecked><ProductPage /><RefreshProduct /></AuthProvider>
       </MemoryRouter>
     </SWRConfig>,
   );
@@ -304,6 +310,70 @@ describe('Product page — плашка наличия вариативной к
     await screen.findByText('Не удалось загрузить оценки с маркетплейса.', {exact:false});
     expect(screen.getByRole('tab', {name:'Отзывы (25)'})).toBeVisible();
     expect(screen.getByRole('button', {name:'25 отзывов'})).toBeVisible();
+  });
+
+  it('сохраняет подтверждённый агрегат карточки при недоступности нового агрегата, без открытия вкладки', async () => {
+    const payload = (total: number | null) => ({ product: {
+      ...mergedProduct, name: total === null ? 'Обновлённая карточка' : mergedProduct.name, reviews_count: 0,
+      variants: mergedProduct.variants.map(v => ({...v, selected_reviews_count: total})),
+    } });
+    productsGet.mockResolvedValueOnce(payload(21)).mockResolvedValueOnce(payload(null));
+    renderPage();
+    expect(await screen.findByRole('tab', {name:'Отзывы (21)'})).toBeVisible();
+    fireEvent.click(screen.getByRole('button', {name:'Обновить данные товара'}));
+    await screen.findByRole('heading', {name:'Обновлённая карточка'});
+    expect(productsGet).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('tab', {name:'Отзывы (21)'})).toBeVisible();
+    expect(screen.getByRole('button', {name:'21 отзыв'})).toBeVisible();
+    expect(ozonGet).not.toHaveBeenCalled();
+  });
+
+  it('свежий ноль карточки важнее старого списка после закрытия и повторного открытия вкладки', async () => {
+    const payload = (total: number) => ({ product: {
+      ...mergedProduct, reviews_count: 0,
+      variants: mergedProduct.variants.map(v => ({...v, selected_reviews_count: total})),
+    } });
+    productsGet.mockResolvedValueOnce(payload(21)).mockResolvedValueOnce(payload(0));
+    const pending = deferred<any>();
+    ozonGet.mockResolvedValueOnce({ total: 21, text_count: 0, rating_only_count: 21, last_page: 1, data: [] })
+      .mockReturnValue(pending.promise);
+    renderPage();
+    fireEvent.click(await screen.findByRole('tab', {name:'Отзывы (21)'}));
+    await screen.findByText(/21 выбранная оценка с маркетплейса/);
+    fireEvent.click(screen.getByRole('tab', {name:'Описание'}));
+    fireEvent.click(screen.getByRole('button', {name:'Обновить данные товара'}));
+    await screen.findByRole('tab', {name:'Отзывы', exact:true});
+    expect(screen.queryByRole('tab', {name:'Отзывы (21)'})).toBeNull();
+    fireEvent.click(screen.getByRole('tab', {name:'Отзывы', exact:true}));
+    expect(screen.queryByText(/21 выбранная оценка с маркетплейса/)).toBeNull();
+    expect(screen.getByRole('tab', {name:'Отзывы', exact:true})).toBeVisible();
+    await waitFor(() => expect(ozonGet).toHaveBeenCalledTimes(2));
+    await act(async () => pending.resolve({ total: 3, text_count: 0, rating_only_count: 3, last_page: 1, data: [] }));
+    // A genuinely newer review response can confirm newly published reviews.
+    expect(await screen.findByRole('tab', {name:'Отзывы (3)'})).toBeVisible();
+    expect(screen.getByRole('button', {name:'3 отзыва'})).toBeVisible();
+  });
+
+  it('поздний ответ списка от старого запроса не заменяет свежий агрегат', async () => {
+    const payload = (total: number) => ({ product: {
+      ...mergedProduct, reviews_count: 0,
+      variants: mergedProduct.variants.map(v => ({...v, selected_reviews_count: total})),
+    } });
+    const old = deferred<any>();
+    const fresh = deferred<any>();
+    productsGet.mockResolvedValueOnce(payload(21)).mockResolvedValueOnce(payload(0));
+    ozonGet.mockReturnValueOnce(old.promise).mockReturnValue(fresh.promise);
+    renderPage();
+    fireEvent.click(await screen.findByRole('tab', {name:'Отзывы (21)'}));
+    await waitFor(() => expect(ozonGet).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', {name:'Обновить данные товара'}));
+    await screen.findByRole('tab', {name:'Отзывы', exact:true});
+    await act(async () => old.resolve({ total: 21, text_count: 0, rating_only_count: 21, last_page: 1, data: [] }));
+    expect(screen.queryByRole('tab', {name:'Отзывы (21)'})).toBeNull();
+    expect(screen.getByRole('tab', {name:'Отзывы', exact:true})).toBeVisible();
+    await waitFor(() => expect(ozonGet).toHaveBeenCalledTimes(2));
+    await act(async () => fresh.resolve({ total: 0, text_count: 0, rating_only_count: 0, last_page: 1, data: [] }));
+    expect(screen.getByText('Отзывов пока нет')).toBeVisible();
   });
 
   it('не показывает ложное пустое состояние на карточке с выбранными отзывами Ozon и нулём локальных отзывов', async () => {

@@ -60,11 +60,20 @@ final class OzonSelectedReviewRead
         }
         $offers = Product::catalogItems()->soldSeparately()->whereIn('id', $groups->keys())
             ->get(['id', 'external_id', 'sku']);
+        $candidates = [];
         foreach ($offers as $offer) {
             $article = $this->article($offer);
             $group = $groups[$offer->id]->first(fn ($row) => $row->article_key === hash('sha256', $article));
-            if ($group && $this->exact($offer, $article)) {
-                $result[$offer->id] = (int) $group->total;
+            if ($group) {
+                $candidates[] = [$offer, $article, (int) $group->total];
+            }
+        }
+        $matches = app(OzonTransfer::class)->matchManyForRead(array_column($candidates, 1));
+        foreach ($candidates as [$offer, $article, $total]) {
+            $matched = $matches[$article] ?? null;
+            if ($matched && (int) $matched->id === (int) $offer->id
+                && OzonSelectedReviewImport::matchesExactly($matched, $article)) {
+                $result[$offer->id] = $total;
             }
         }
 

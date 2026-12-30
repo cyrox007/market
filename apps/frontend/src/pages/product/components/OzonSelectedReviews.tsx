@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import useSWR from 'swr';
 import { api } from '../../../lib/api';
 import { useLocationParams } from '../../../hooks/useLocationParams';
@@ -7,14 +7,20 @@ import RatingStars from './RatingStars';
 import { formatReviewDate } from '../lib/reviewDate';
 import { plural } from '../../../lib/plural';
 import ReviewCard from './ReviewCard';
+import { nextReviewReadOrder } from '../lib/reviewReadOrder';
 
 function useSelectedPage(productId: number | null, page: number, kind: 'text' | 'rating_only', enabled = true) {
   const { params, ready } = useLocationParams();
-  return useSWR(
+  const swr = useSWR(
     enabled && ready && productId !== null ? ['ozon-selected-reviews', productId, page, kind, params] : null,
-    () => api.ozonSelectedReviews(productId!, page, params, kind),
+    async () => {
+      const readOrder = nextReviewReadOrder();
+      const response = await api.ozonSelectedReviews(productId!, page, params, kind);
+      return { response, readOrder };
+    },
     { keepPreviousData: false },
   );
+  return { ...swr, data: swr.data?.response, readOrder: swr.data?.readOrder };
 }
 
 function Pagination({ page, lastPage, onPage }: { page: number; lastPage: number; onPage: (page: number) => void }) {
@@ -46,24 +52,45 @@ function RatingOnly({ productId }: { productId: number }) {
 /** Counts come with the product. Fetch bodies only in the open reviews tab.
  * A successful page can refresh the count; preserve it when paging or retrying,
  * but never carry it across an offer/region change. */
-export function useSelectedReviews(productId: number | null, enabled = true, summary: number | null = null) {
+export function useSelectedReviews(
+  productId: number | null,
+  enabled = true,
+  summary: number | null = null,
+  summaryReadOrder = 0,
+) {
   const { params } = useLocationParams();
   const scope = JSON.stringify([productId, params.region_id ?? null, params.directory_external_id ?? null]);
-  const initial = { scope, page: 1, showRatings: false, lastTotal: null as number | null };
+  type ConfirmedCount = { total: number; readOrder: number };
+  const initial = { scope, page: 1, showRatings: false, confirmed: null as ConfirmedCount | null };
   const [state, setState] = useState(initial);
   const current = state.scope === scope ? state : initial;
   const { page, showRatings } = current;
-  const { data, error, mutate } = useSelectedPage(productId, page, 'text', enabled);
-  // Only a successful response for this key updates the remembered count.
-  const received = data?.total;
-  const total = received ?? current.lastTotal ?? summary;
-  if (state.scope !== scope || (received !== undefined && current.lastTotal !== received)) {
-    setState({ ...current, lastTotal: received ?? current.lastTotal });
+  const { data: response, readOrder, error, isValidating, mutate } = useSelectedPage(productId, page, 'text', enabled);
+  let confirmed = current.confirmed;
+  // Unknown is not a new count. Both confirmed sources (including zero)
+  // are ordered by request, not by whether the reviews tab happens to be open.
+  if (summary !== null && (!confirmed || summaryReadOrder > confirmed.readOrder)) {
+    confirmed = { total: summary, readOrder: summaryReadOrder };
   }
+  if (response && readOrder !== undefined && (!confirmed || readOrder > confirmed.readOrder)) {
+    confirmed = { total: response.total, readOrder };
+  }
+  const total = confirmed?.total ?? null;
+  if (state.scope !== scope || confirmed !== current.confirmed) {
+    setState({ ...current, confirmed });
+  }
+  // Old cached/late page responses must not contradict a newer count.
+  const stalePage = Boolean(response && total !== null && response.total !== total);
+  useEffect(() => {
+    if (enabled && stalePage && !isValidating && !error) {
+      void mutate().catch(() => {});
+    }
+  }, [enabled, stalePage, isValidating, error, mutate]);
+  const data = stalePage ? undefined : response;
   return {
     data, error, mutate, total, page, showRatings,
-    setPage: (value: number) => setState({ ...current, page: value }),
-    setShowRatings: (value: boolean) => setState({ ...current, showRatings: value }),
+    setPage: (value: number) => setState({ ...current, confirmed, page: value }),
+    setShowRatings: (value: boolean) => setState({ ...current, confirmed, showRatings: value }),
   };
 }
 

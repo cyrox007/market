@@ -6,6 +6,10 @@ use App\Models\Product\OzonSelectedReview;
 use App\Models\Product\Product;
 use App\Models\Product\Review;
 use App\Services\Catalog\Transfer\OzonSelectedReviewImport;
+use App\Services\Catalog\Transfer\OzonSelectedReviewModeration;
+use App\Services\Catalog\Transfer\OzonSelectedReviewRead;
+use App\Services\Catalog\Transfer\OzonTransfer;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -161,4 +165,117 @@ final class OzonSelectedReviewsTest extends TestCase
         $this->getJson("/api/v1/products/{$blank->id}/ozon-selected-reviews")->assertOk()
             ->assertJsonPath('total', 1)->assertJsonPath('text_count', 0)->assertJsonPath('rating_only_count', 1)->assertJsonCount(0, 'data');
     }
+
+    public function test_batched_offer_counts_use_constant_round_trips_and_preserve_exact_match_semantics(): void
+    {
+        Http::preventStrayRequests();
+        $parent = $this->product('BATCH-PARENT', ['is_variable' => true]);
+        $offers = [];
+        $approvedIds = [];
+        for ($i = 0; $i < 10; $i++) {
+            $article = 'BATCH-'.$i;
+            $offers[$i] = $this->product($article, [
+                'parent_product_id' => $parent->id,
+                // Both-column match and SKU-only match must each count once.
+                ...($i === 1 ? ['external_id' => null] : []),
+            ]);
+            $review = OzonSelectedReview::create([
+                'product_id' => $offers[$i]->id,
+                'article' => $article, 'article_key' => hash('sha256', $article),
+                'ozon_sku' => (string) (1000 + $i), 'source_published_at' => '2026-12-01T05:33:04Z',
+                'rating' => 5, 'comment' => '', 'has_text' => false,
+                'fingerprint' => hash('sha256', 'synthetic-batch-'.$i),
+            ]);
+            if ($i !== 9) {
+                $approvedIds[] = $review->id;
+            }
+        }
+        app(OzonSelectedReviewModeration::class)->approve($approvedIds, 'Synthetic batch rights');
+        $read = app(OzonSelectedReviewRead::class);
+        $ids = array_map(fn (Product $offer) => $offer->id, $offers);
+        DB::enableQueryLog();
+        try {
+            DB::flushQueryLog();
+            $single = $read->countsForOffers([$ids[0]]);
+            $singleQueries = count(DB::getQueryLog());
+            DB::flushQueryLog();
+            $many = $read->countsForOffers($ids);
+            $manyQueries = count(DB::getQueryLog());
+        } finally {
+            DB::disableQueryLog();
+        }
+        $this->assertSame([$ids[0] => 1], $single);
+        $this->assertSame(array_fill_keys(array_slice($ids, 0, 9), 1) + [$ids[9] => 0], $many);
+        $this->assertSame(3, $singleQueries);
+        $this->assertSame($singleQueries, $manyQueries, 'Offer revalidation must not add one SQL request per SKU.');
+
+        // Exact collision with a hidden, different product is still ambiguous.
+        $offers[2]->update(['sku' => 'BATCH-LOCAL-2']);
+        $this->product('BATCH-CONFLICT-2', ['sku' => 'BATCH-2', 'state' => 'draft']);
+        // MySQL's collation also detects aliases that SQLite's default does
+        // not. Compare with the original scalar matcher on the actual DB.
+        $offers[3]->update(['sku' => 'BATCH-LOCAL-3']);
+        $this->product('BATCH-CONFLICT-3', ['sku' => 'batch-3', 'state' => 'draft']);
+        $offers[4]->update(['external_id' => 'BATCH-CHANGED-4', 'sku' => 'BATCH-CHANGED-4']);
+        $offers[5]->update(['sold_only_in_bundle' => true]);
+        $offers[6]->update(['state' => 'draft']);
+        $this->product('BATCH-OTHER-EXT', ['sku' => 'BATCH-WRONG-SKU']);
+        $matcher = app(OzonTransfer::class);
+        $codes = ['BATCH-0', 'BATCH-1', 'BATCH-2', 'BATCH-3', 'BATCH-4', 'BATCH-WRONG-SKU', 'BATCH-NOT-FOUND', 'BATCH-0'];
+        $batch = $matcher->matchManyForRead($codes);
+        foreach (array_unique($codes) as $code) {
+            try {
+                $expected = $matcher->match($code);
+            } catch (\DomainException) {
+                $expected = null;
+            }
+            $this->assertSame($expected?->id, $batch[$code]?->id, $code);
+        }
+        $this->assertNull($batch['BATCH-2']);
+        $this->assertNull($batch['BATCH-WRONG-SKU']);
+        $this->assertNull($batch['BATCH-NOT-FOUND']);
+        $boundaryCodes = ['BATCH-0', ...array_map(fn (int $i): string => 'NONEXISTENT-'.$i, range(1, 99)), 'BATCH-1'];
+        DB::enableQueryLog();
+        try {
+            DB::flushQueryLog();
+            $boundary = $matcher->matchManyForRead($boundaryCodes);
+            $this->assertCount(2, DB::getQueryLog());
+        } finally {
+            DB::disableQueryLog();
+        }
+        $this->assertCount(101, $boundary);
+        $this->assertSame($ids[0], $boundary['BATCH-0']->id);
+        $this->assertSame($ids[1], $boundary['BATCH-1']->id);
+        $this->assertNull($boundary['NONEXISTENT-99']);
+        $expectedCaseCount = $batch['BATCH-3']?->id === $ids[3] ? 1 : 0;
+        $expectedCounts = [
+            $ids[0] => 1, $ids[1] => 1, $ids[2] => 0, $ids[3] => $expectedCaseCount,
+            $ids[4] => 0, $ids[5] => 0, $ids[6] => 0, $ids[7] => 1, $ids[8] => 1, $ids[9] => 0,
+        ];
+        $this->assertSame($expectedCounts, $read->countsForOffers($ids));
+
+        // Actual PDP API entry point: only visible offers, one batched
+        // matcher query, and no review body or source metadata in summary.
+        DB::enableQueryLog();
+        try {
+            DB::flushQueryLog();
+            $response = $this->getJson("/api/v1/products/{$parent->slug}?include_related=0&include_bundle=0")
+                ->assertOk()->assertJsonPath('product.selected_reviews_count', 0);
+            $queries = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
+        }
+        $variants = collect($response->json('product.variants'))->keyBy('id');
+        foreach ([0, 1, 2, 3, 4, 5, 7, 8, 9] as $i) {
+            $this->assertSame($expectedCounts[$ids[$i]], $variants[$ids[$i]]['selected_reviews_count']);
+        }
+        $this->assertFalse($variants->has($ids[6]));
+        $matchQueries = array_filter($queries, fn (array $query): bool => str_contains(strtolower($query['query']), 'requested_article_index'));
+        $this->assertCount(1, $matchQueries);
+        $this->assertStringNotContainsString('synthetic-batch-', $response->getContent());
+
+        $this->getJson("/api/v1/products/{$ids[2]}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', 0);
+        $this->getJson("/api/v1/products/{$ids[3]}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', $expectedCaseCount);
+    }
+
 }

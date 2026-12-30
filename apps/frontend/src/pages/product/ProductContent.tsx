@@ -32,10 +32,11 @@ import { getSpecificationsArray } from './lib/productText';
 interface Props {
   product: ProductDetail;
   isRefreshing: boolean;
+  reviewReadOrder: number;
 }
 
 /** Страница одного товара; на другой товар — новый экземпляр (key), состояние не переносится */
-export default function ProductContent({ product, isRefreshing }: Props) {
+export default function ProductContent({ product, isRefreshing, reviewReadOrder }: Props) {
   const selection = useVariantSelection(product);
   const { selectedVariant } = selection;
   const cart = useProductCartActions({
@@ -63,7 +64,7 @@ export default function ProductContent({ product, isRefreshing }: Props) {
   const externalSummary = oneClickSku === null ? 0
     : selectedVariant ? selectedVariant.selected_reviews_count ?? null
     : product.selected_reviews_count ?? null;
-  const selectedReviews = useSelectedReviews(oneClickSku, tab === 'reviews', externalSummary);
+  const selectedReviews = useSelectedReviews(oneClickSku, tab === 'reviews', externalSummary, reviewReadOrder);
   const visibleReviewsCount = selectedReviews.total === null ? null : reviewsCount + selectedReviews.total;
 
   // Фото варианта, если они есть; иначе — товара
