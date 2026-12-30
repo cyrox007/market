@@ -249,6 +249,7 @@ describe('Product page — плашка наличия вариативной к
     renderPage();
     await screen.findByRole('heading', { name: mergedProduct.name });
     const tab = await screen.findByRole('tab', { name: 'Отзывы (2)' });
+    expect(screen.getByRole('button', { name: /2,0\s*1 отзыв/ })).toBeVisible();
     expect(ozonGet).toHaveBeenCalledExactlyOnceWith(434, 1, { region_id: 1 }, 'text');
     fireEvent.click(tab);
     expect(await screen.findByText('Синтетический отзыв 434')).toBeVisible();

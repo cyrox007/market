@@ -76,7 +76,10 @@ export default function BuyBlock({
   const oldPrice = item.old_price && item.old_price > price ? item.old_price : null;
   const discount = oldPrice ? Math.round((1 - price / oldPrice) * 100) : 0;
   const nativeReviews = product.reviews_count ?? 0;
-  const reviews = visibleReviewsCount ?? nativeReviews;
+  // Keep the count beside the average scoped to the same ratings.
+  // The tab itself counts all displayed feedback; without a native average
+  // the header is only a shortcut to the available reviews.
+  const reviews = nativeReviews > 0 ? nativeReviews : (visibleReviewsCount ?? 0);
   const notForSale = productOfferNeedsPriceConfirmation(product, selectedVariant);
   const parts = notForSale ? [] : bundleParts(product, selectedVariant);
 

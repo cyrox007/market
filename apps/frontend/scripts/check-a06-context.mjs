@@ -175,7 +175,7 @@ const api = createServer((req,res)=>{
       data:Array.from({length:amount},(_,i)=>({id:id*100+i,rating:5,source_published_at:'2026-12-01T05:33:04Z',
         comment:ratingOnly?'':'Синтетический отзыв '+id+' / '+(i+1)}))};
   }
-  if(productContract && /\/products\/10[0-2]\/reviews$/.test(path))body={data:[{id:1,name:'Тестовый автор',rating:5,comment:'Поздний тестовый отзыв',created_at:'2026-01-01T10:00:00Z',is_approved:true}]};
+  if(productContract && /\/products\/10[0-2]\/reviews$/.test(path))body={data:[{id:1,name:'Тестовый автор',rating:ozonContract?3:5,comment:'Поздний тестовый отзыв',created_at:'2026-01-01T10:00:00Z',is_approved:true}]};
   if (path.endsWith('/tree')) body={tree:[]};
   if (path.endsWith('/contact')) body={contact:{home_meta_title:'Market fixture',social_networks:[],phones:[],working_hours:[]}};
   if (path.endsWith('/sliders/home')) body={data:{
@@ -371,6 +371,7 @@ try {
         await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
         const tab=p.getByRole('tab',{name:'Отзывы (22)'});
         await tab.waitFor();
+        await p.getByRole('button',{name:/3,0\s*1 отзыв/}).waitFor();
         assert.equal(apiRequests.slice(start).filter(r=>r.path.endsWith('/ozon-selected-reviews')&&r.query.includes('kind=text')).length,1);
         if(process.env.SHOTS==='1')await p.screenshot({path:join(output,tag+'-'+id+'-detail.png'),fullPage:true});
         await tab.click();
