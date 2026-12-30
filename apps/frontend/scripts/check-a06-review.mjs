@@ -36,6 +36,17 @@ if (listingReviewFixture) {
   delete products[4].reviews_count;
   Object.assign(products[5], {selected_reviews_count:0,rating:4,reviews_count:2});
 }
+const unifiedRatingFixture = process.env.UNIFIED_RATING_CONTRACT === '1';
+if (unifiedRatingFixture) {
+  const summary = (rating,count,source_count=0) => ({rating,count,source_count,
+    period_start:source_count?'2026-01-01':null,period_end:source_count?'2026-12-29':null});
+  products[0].review_summary=summary(4.4,9,9);
+  Object.assign(products[1], { rating:2, reviews_count:1, review_summary:{...summary(3.6,5,4),published_count:4} });
+  products[2].review_summary=summary(null,0);
+  products[3].review_summary=null;
+  products[4].review_summary={rating:null,count:null,published_count:2,source_count:null,period_start:null,period_end:null};
+  products[5].review_summary=summary(4,2);
+}
 const a07Fixture = process.env.A07_FIXTURE === '1';
 const galleryFixture = process.env.A08_FIXTURE === '1';
 const galleryCount = Number(process.env.A08_URL_COUNT ?? 5);
@@ -242,6 +253,14 @@ const api = createServer((req,res)=>{
     }
   }
   if(productContract && /\/products\/10[0-2]\/reviews$/.test(path))body={data:[{id:1,name:'Тестовый автор',rating:5,comment:'Поздний тестовый отзыв',created_at:'2026-01-01T10:00:00Z',is_approved:true}]};
+  if(unifiedRatingFixture && path.endsWith('/products/101/reviews')) {
+    const native={id:1,name:'Тестовый автор',rating:2,comment:'Синтетический комментарий покупателя',created_at:'2026-01-01T10:00:00Z'};
+    const selected={id:-1,rating:5,comment:'Синтетический опубликованный комментарий',created_at:'2026-12-29T10:00:00Z'};
+    body=parsed.searchParams.get('view')==='storefront'
+      ? {data:[selected,native],review_summary:products[1].review_summary,published_count:4}
+      : {data:[native]};
+  }
+
   if (path.endsWith('/tree')) body={tree:a07Fixture&&path.endsWith('/categories/tree') ? allCategories : []};
   if (path.endsWith('/contact')) body={contact:{home_meta_title:'Market fixture',social_networks:[],phones:[],working_hours:[]}};
   if (path.endsWith('/sliders/home')) body={data:{

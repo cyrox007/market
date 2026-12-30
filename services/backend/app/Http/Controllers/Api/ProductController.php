@@ -380,7 +380,7 @@ class ProductController extends Controller
         $revisionCategoryIds = array_values(array_unique(array_map('intval', $revisionCategoryIds)));
         sort($revisionCategoryIds);
         $catalogRevision = $this->catalogRevisionForScope($revisionCategoryIds, filled($search), $roomRevisionId);
-        $ratingRevision = $sortBy === 'rating' && $revisionCategoryIds === []
+        $ratingRevision = $sortBy === 'rating'
             ? Cache::get('catalog_rating_revision:all', '0')
             : 'not-applicable';
         $cacheKey = 'idx:v3:' . md5($cacheKeyPayload . '|rating_revision:'.$ratingRevision.'|room:' . ($roomSlug ?: 'null')
@@ -398,7 +398,7 @@ class ProductController extends Controller
             ? app(RegionalAvailability::class)->warehouses($destination)->modelKeys()
             : [];
         $fulfillmentRevision = $this->fulfillmentRevisionForWarehouses($regionalWarehouseIds);
-        $cacheKey = 'idx:sku-page-v3:'.sha1($cacheKey.json_encode($destination).$fulfillmentRevision.app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
+        $cacheKey = 'idx:sku-page-v4:'.sha1($cacheKey.json_encode($destination).$fulfillmentRevision.app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
         if ($location) {
             $request->merge(['_region_id' => $location->id, '_region' => $location]);
             if (! $countOnly) {
@@ -515,7 +515,7 @@ class ProductController extends Controller
                 ->selectRaw('products.id AS root_id, catalog_prices.effective_price AS effective_price');
             $query->leftJoinSub($prices, 'root_prices', 'root_prices.root_id', '=', 'products.id')
                 ->select('products.*')->orderByRaw('root_prices.effective_price IS NULL')->orderBy('root_prices.effective_price', $sortOrder)->orderBy('products.id');
-        } else {
+        } elseif ($sortBy !== 'rating') {
             $this->applyCatalogSort($query, $sortBy, $sortOrder);
         }
 
@@ -552,12 +552,17 @@ class ProductController extends Controller
             : ['product_index_cache'];
         // Keep the contextual ordering, membership and SQL-derived values separate
         // from the region-independent product models and their relations.
-        $pageData = $this->catalogCacheFill(function () use ($tags, $cacheKey, $query, $perPage, $page, &$pageCacheMiss, $indexTtl, $countCacheKey) {
+        $pageData = $this->catalogCacheFill(function () use ($tags, $cacheKey, $query, $perPage, $page, &$pageCacheMiss, $indexTtl, $countCacheKey, $sortBy, $sortOrder) {
             return Product::cachedWithTags(
                 $tags,
                 $cacheKey,
-                function () use ($query, $perPage, $page, &$pageCacheMiss, $countCacheKey) {
+                function () use ($query, $perPage, $page, &$pageCacheMiss, $countCacheKey, $sortBy, $sortOrder) {
                     $pageCacheMiss = true;
+                    // Revalidate the complete source snapshot only on cache miss.
+                    if ($sortBy === 'rating') {
+                        $query = clone $query;
+                        $this->applyCatalogSort($query, $sortBy, $sortOrder);
+                    }
                     return $this->fetchProductsForCache($query, $perPage, $page, $countCacheKey);
                 },
                 $indexTtl,
@@ -819,11 +824,13 @@ class ProductController extends Controller
     private function applyCatalogSort(\Illuminate\Database\Eloquent\Builder $query, string $sortBy, string $sortOrder): void
     {
         if ($sortBy === 'rating') {
-            $query->addSelect('products.*')->selectSub(
-                DB::table('reviews')->selectRaw('COALESCE(ROUND(AVG(rating), 1), 0)')
-                    ->whereColumn('reviews.product_id', 'products.id')->where('is_approved', true),
-                'rating',
-            )->orderBy('rating', $sortOrder);
+            try {
+                app(\App\Services\Catalog\Transfer\UnifiedRatingSummary::class)->sort($query, $sortOrder);
+            } catch (\Illuminate\Database\QueryException $error) {
+                // No comparable full rating when the snapshot cannot be read.
+                // Keep the existing regional priority and deterministic ID order.
+                report($error);
+            }
         } else {
             $query->orderBy($sortBy, $sortOrder);
         }
@@ -1522,6 +1529,12 @@ class ProductController extends Controller
             }
         }
         $request->attributes->set('catalog_selected_review_counts', $counts);
+        try {
+            $request->attributes->set('catalog_unified_ratings', app(\App\Services\Catalog\Transfer\UnifiedRatingSummary::class)->forOffers($ids, $counts));
+        } catch (\Illuminate\Database\QueryException $error) {
+            report($error);
+            $request->attributes->set('catalog_unified_ratings', []);
+        }
     }
 
     private function rankByRegion(Request $request, Collection $products): Collection

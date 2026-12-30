@@ -566,6 +566,9 @@
               "main": "belyi",
               "fasad": "dub-votan-belyi"
             }
+          },
+          "review_summary": {
+            "$ref": "#/components/schemas/StorefrontReviewSummary"
           }
         },
         "description": "Облегчённая позиция каталога: самостоятельный SKU или активное предложение. Изображение и цена относятся к этому SKU; цвета передаются по новой модели element → solution."
@@ -654,6 +657,9 @@
             "items": {
               "$ref": "#/components/schemas/ProductColorRow"
             }
+          },
+          "review_summary": {
+            "$ref": "#/components/schemas/StorefrontReviewSummary"
           }
         }
       },
@@ -921,6 +927,9 @@
               "main": "belyi",
               "fasad": "dub-votan-belyi"
             }
+          },
+          "review_summary": {
+            "$ref": "#/components/schemas/StorefrontReviewSummary"
           }
         },
         "description": "Детальная карточка (GET /products/{slug}). Отличия от списка: main_image вместо image, заполнены sku/images, есть variants, nearest_stock."
@@ -1188,7 +1197,8 @@
             "type": "integer"
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "Имя отсутствует, если исходное имя не опубликовано."
           },
           "rating": {
             "type": "integer"
@@ -1198,7 +1208,7 @@
           },
           "created_at": {
             "type": "string",
-            "description": "Формат \"d F Y\" (напр. \"05 August 2026\")"
+            "description": "Дата ISO 8601."
           }
         },
         "description": "ReviewResource (main). email в ответе НЕ возвращается."
@@ -4936,6 +4946,44 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "StorefrontReviewSummary": {
+        "type": "object",
+        "nullable": true,
+        "description": "Единая витринная оценка. count/rating null, если общий итог неизвестен; published_count — подтверждённое число доступных оценок. Не заменяет собственные rating/reviews_count для SEO.",
+        "properties": {
+          "rating": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 5
+          },
+          "count": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0
+          },
+          "published_count": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0
+          },
+          "source_count": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
           }
         }
       }
@@ -9413,6 +9461,33 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "storefront"
+              ]
+            }
+          },
+          {
+            "name": "region_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "directory_external_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -9428,13 +9503,22 @@
                       "items": {
                         "$ref": "#/components/schemas/Review"
                       }
+                    },
+                    "review_summary": {
+                      "$ref": "#/components/schemas/StorefrontReviewSummary"
+                    },
+                    "published_count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Подтверждённое число доступных оценок в режиме storefront."
                     }
                   }
                 }
               }
             }
           }
-        }
+        },
+        "description": "По умолчанию собственные одобренные отзывы (совместимость); view=storefront возвращает единый хронологический список опубликованных комментариев выбранного SKU. Общее число оценок не равно числу текстов."
       },
       "post": {
         "operationId": "createProductReview",

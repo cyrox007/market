@@ -90,7 +90,9 @@ final class OzonSelectedReviewImport
                     }
                     $product = $this->catalog->match($article, lock: $commit);
                     if (($product && ! self::matchesExactly($product, $article))
-                        || OzonSelectedReview::where('article_key', $row['article_key'])->where('ozon_sku', '!=', $row['ozon_sku'])->exists()) {
+                        || OzonSelectedReview::where('article_key', $row['article_key'])->where('ozon_sku', '!=', $row['ozon_sku'])->exists()
+                        || ($product && DB::table('ozon_rating_snapshots')->where('product_id', $product->id)
+                            ->where('ozon_sku', '!=', $row['ozon_sku'])->exists())) {
                         throw new \DomainException('Код не совпадает точно.');
                     }
                 } catch (\DomainException) {

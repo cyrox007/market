@@ -261,6 +261,10 @@ class ProductResource extends JsonResource
             'distance_type' => 'straight_line',
             'stocks' => $stocks,
             'rating' => $this->rating ?? 0,
+            ...($request->attributes->has('catalog_unified_ratings') ? [
+                'review_summary' => $isConcreteSku && $isVisibleInRegion
+                    ? ($request->attributes->get('catalog_unified_ratings')[$this->id] ?? null) : null,
+            ] : []),
             'reviews_count' => $this->reviews_count ?? 0,
             // Native aggregates remain untouched, and external counts belong
             // only to the exact visible SKU on this serialized listing page.

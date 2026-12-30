@@ -5,12 +5,15 @@ import { SWRConfig, useSWRConfig } from 'swr';
 import ProductPage from './page';
 import { deferred } from '../../test/deferred';
 import { AuthProvider } from '../../contexts/AuthContext';
+import { SSRContext } from '../../contexts/ssr-context';
+import type { SSRContext as SSRData } from '../../types/ssr';
+import type { Review } from '../../lib/api';
 
 // Плашка наличия у вариативной карточки: productUtils настоящий, чтобы страница отрисовалась целиком.
 const { productsGet, relatedGet, reviewsGet, ozonGet, addToCart } = vi.hoisted(() => ({
   productsGet: vi.fn(),
   relatedGet: vi.fn(async () => ({ data: [] as never[] })),
-  reviewsGet: vi.fn(async () => ({ data: [] as never[] })),
+  reviewsGet: vi.fn(async () => ({ data: [] as Review[] })),
   ozonGet: vi.fn(),
   addToCart: vi.fn(async () => ({ was_adjusted: false })),
 }));
@@ -114,11 +117,13 @@ function RefreshProduct() {
     key.startsWith('/api/products/test-product') && key.includes('|pricing:'))}>Обновить данные товара</button>;
 }
 
-const renderPage = () =>
+const renderPage = (initialSSR?: SSRData) =>
   render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <MemoryRouter>
-        <AuthProvider authChecked><ProductPage /><RefreshProduct /></AuthProvider>
+        <SSRContext.Provider value={initialSSR ? { data: initialSSR } : undefined}>
+          <AuthProvider authChecked><ProductPage /><RefreshProduct /></AuthProvider>
+        </SSRContext.Provider>
       </MemoryRouter>
     </SWRConfig>,
   );
@@ -290,6 +295,87 @@ describe('Product page — плашка наличия вариативной к
     expect(screen.queryByRole('region',{name:'Оценка товара'})).toBeNull();
     expect(screen.getByText('Оценки без текста (2)')).toBeVisible();
     expect(screen.getByRole('button',{name:'2 отзыва'})).toBeVisible();
+  });
+
+  it.each([null, { rating:null, count:null, published_count:2, source_count:null, period_start:null, period_end:null }])(
+    'missing full aggregate keeps published content visible with available count: %j', async review_summary => {
+      const text = { id: -1, rating: 5, comment: 'Сохранившийся опубликованный отзыв', created_at: '2026-11-01T05:33:04Z' };
+      productsGet.mockResolvedValue({ product: { ...mergedProduct, reviews_count: 0,
+        variants: mergedProduct.variants.map(v => ({ ...v, selected_reviews_count: 2, review_summary })) } });
+      reviewsGet.mockResolvedValue({ data: [text], review_summary, published_count: 2 });
+      renderPage();
+      const tab = await screen.findByRole('tab', { name: 'Отзывы (2 доступных)' });
+      expect(screen.getByRole('button', { name: '2 доступные оценки' })).toBeVisible();
+      fireEvent.click(tab);
+      expect(await screen.findByText(text.comment)).toBeVisible();
+      expect(screen.getByText(/Общая оценка пока не подтверждена/)).toBeVisible();
+      expect(screen.queryByText('Нет отзывов')).toBeNull();
+      expect(reviewsGet).toHaveBeenCalledTimes(1);
+      expect(ozonGet).not.toHaveBeenCalled();
+    });
+
+  it('реальный PDP после обновления SSR-сводки 2→1 скрывает отозванный текст даже при отказе API', async () => {
+    const retained = { id: 1, name: 'Покупатель', rating: 4, comment: 'Сохранившийся собственный отзыв', created_at: '2026-11-01T05:33:04Z' };
+    const withdrawn = { ...retained, id: 2, comment: 'Снятый SSR отзыв' };
+    const payload = (native: number) => ({ product: {
+      ...mergedProduct, reviews_count: native,
+      variants: mergedProduct.variants.map(v => ({ ...v, selected_reviews_count: 2 })),
+    } });
+    const slow = deferred<{ data: typeof retained[] }>();
+    productsGet.mockResolvedValue(payload(1));
+    reviewsGet.mockReturnValueOnce(slow.promise).mockResolvedValueOnce({ data: [retained] });
+    ozonGet.mockResolvedValue({ total: 2, text_count: 0, rating_only_count: 2, last_page: 1, data: [] });
+    renderPage({
+      authChecked: true, region: { id: 1 }, product: payload(2),
+      productReviews: { productId: 536, data: [withdrawn, retained] },
+    });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Отзывы (4)' }));
+    expect(await screen.findByText('Снятый SSR отзыв')).toBeVisible();
+    expect(reviewsGet).not.toHaveBeenCalled();
+    expect(productsGet).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить данные товара' }));
+    await screen.findByRole('tab', { name: 'Отзывы (3)' });
+    expect(screen.queryByText('Снятый SSR отзыв')).toBeNull();
+    expect(screen.queryByText('Сохранившийся собственный отзыв')).toBeNull();
+    expect(screen.getByLabelText('Отзывы загружаются')).toBeVisible();
+    await waitFor(() => expect(reviewsGet).toHaveBeenCalledTimes(1));
+    await act(async () => { slow.reject(new Error('synthetic unavailable')); });
+    expect(await screen.findByText('Не удалось загрузить отзывы')).toBeVisible();
+    expect(screen.queryByText('Снятый SSR отзыв')).toBeNull();
+    expect(screen.getByText('Оценки без текста (2)')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(await screen.findByText('Сохранившийся собственный отзыв')).toBeVisible();
+    expect(screen.queryByText('Снятый SSR отзыв')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Отзывы (3)' })).toBeVisible();
+    expect(reviewsGet).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([0, 2])('новый полный нативный список из %i записей согласует заголовок, вкладку и сводку', async latest => {
+    const reviews = Array.from({ length: latest }, (_, i) => ({
+      id: i + 1, name: 'Покупатель', rating: 3, comment: 'Новый собственный отзыв ' + i,
+      created_at: '2026-11-01T05:33:04Z',
+    }));
+    const first = deferred<{ data: Review[] }>();
+    productsGet.mockResolvedValue({ product: {
+      ...mergedProduct, rating: 3, reviews_count: 1,
+      variants: mergedProduct.variants.map(v => ({ ...v, selected_reviews_count: 2 })),
+    } });
+    reviewsGet.mockReturnValueOnce(first.promise);
+    ozonGet.mockResolvedValue({ total: 2, text_count: 0, rating_only_count: 2, last_page: 1, data: [] });
+    renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Отзывы (3)' }));
+    await act(async () => first.resolve({ data: reviews }));
+    await screen.findByRole('tab', { name: 'Отзывы (' + (latest + 2) + ')' });
+    expect(screen.getByRole('region', { name: 'Список отзывов' }).querySelectorAll('article')).toHaveLength(latest);
+    expect(screen.getByText('Оценки без текста (2)')).toBeVisible();
+    if (latest === 0) {
+      expect(screen.queryByRole('region', { name: 'Оценка товара' })).toBeNull();
+      expect(screen.getByRole('button', { name: '2 отзыва' })).toBeVisible();
+    } else {
+      expect(screen.getByRole('region', { name: 'Оценка товара' })).toHaveTextContent('2 отзыва на сайте');
+      expect(screen.getByRole('button', { name: /3,0\s*на сайте\s*4 отзыва/ })).toBeVisible();
+    }
+    expect(reviewsGet).toHaveBeenCalledTimes(1);
   });
 
   it('общий счётчик карточки и вкладки учитывает свежий ответ раскрытого списка оценок', async () => {

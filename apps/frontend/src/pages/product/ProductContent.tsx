@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { prefersReducedMotion } from '../../lib/motion';
 import type { ProductDetail } from '../../lib/api';
 import { useAuth } from '../../hooks/useAuth';
+import { useLocationParams } from '../../hooks/useLocationParams';
 import { useRegion } from '../../hooks/useRegion';
 import { useLocalityCommerceHold } from '../../hooks/useLocalityCommerceHold';
 import BuyBlock from './components/BuyBlock';
@@ -23,6 +24,7 @@ import { useDeliveryQuote } from './hooks/useDeliveryQuote';
 import { useProductContacts } from './hooks/useProductContacts';
 import { useProductCartActions } from './hooks/useProductCartActions';
 import { useProductReviews } from './hooks/useProductReviews';
+import { useUnifiedProductReviews } from './hooks/useUnifiedProductReviews';
 import { useWriteReview } from './hooks/useWriteReview';
 import { useVariantSelection } from './hooks/useVariantSelection';
 import { isVariableParent, productOfferImages } from './lib/variants';
@@ -47,8 +49,9 @@ export default function ProductContent({ product, isRefreshing, reviewReadOrder 
   const { locality, region } = useRegion();
   const city = locality?.name ?? region?.name ?? null;
   const delivery = useDeliveryQuote(product, selectedVariant, cart.quantity);
-  const reviewsCount = product.reviews_count ?? 0;
-  const reviews = useProductReviews(product.id, reviewsCount);
+  const nativeReviews = useProductReviews(product.id, product.reviews_count ?? null, reviewReadOrder);
+  const reviewsCount = nativeReviews.confirmedCount;
+  const { params: reviewParams } = useLocationParams();
   const contacts = useProductContacts(city);
   const auth = useAuth();
   const review = useWriteReview(auth);
@@ -64,8 +67,32 @@ export default function ProductContent({ product, isRefreshing, reviewReadOrder 
   const externalSummary = oneClickSku === null ? 0
     : selectedVariant ? selectedVariant.selected_reviews_count ?? null
     : product.selected_reviews_count ?? null;
-  const selectedReviews = useSelectedReviews(oneClickSku, tab === 'reviews', externalSummary, reviewReadOrder);
-  const visibleReviewsCount = selectedReviews.total === null ? null : reviewsCount + selectedReviews.total;
+  let incomingUnified = selectedVariant ? selectedVariant.review_summary : product.review_summary;
+  const hasUnified = incomingUnified !== undefined;
+  const selectedReviews = useSelectedReviews(oneClickSku, !hasUnified && tab === 'reviews', externalSummary, reviewReadOrder);
+  const confirmedSubset = (reviewsCount ?? 0) + (externalSummary ?? 0);
+  // A newer full native list can invalidate the product's older total.
+  // Never reuse an average whose underlying count is no longer confirmed.
+  const nativeChanged = hasUnified && reviewsCount !== null && product.reviews_count != null
+    && reviewsCount !== product.reviews_count && nativeReviews.confirmedReadOrder > reviewReadOrder;
+  if (nativeChanged) {
+    if (incomingUnified?.source_count === 0 && externalSummary === 0 && nativeReviews.reviews.length === reviewsCount) {
+      const sum = nativeReviews.reviews.reduce((total, row) => total + row.rating, 0);
+      incomingUnified = { rating: reviewsCount ? Math.round(sum / reviewsCount * 10) / 10 : null,
+        count: reviewsCount, published_count: reviewsCount, source_count: 0, period_start: null, period_end: null };
+    } else {
+      incomingUnified = null;
+    }
+  }
+  const available = incomingUnified?.published_count ?? (reviewsCount !== null && externalSummary !== null
+    ? confirmedSubset : confirmedSubset > 0 ? confirmedSubset : null);
+  const combined = useUnifiedProductReviews(oneClickSku ?? product.id, reviewParams, hasUnified && tab === 'reviews',
+    incomingUnified ?? null, available, nativeChanged ? nativeReviews.confirmedReadOrder : reviewReadOrder);
+  const unified = combined.summary;
+  const incomplete = hasUnified && unified?.count == null;
+  const visibleReviewsCount = hasUnified ? unified?.count ?? (combined.available !== null && combined.available > 0 ? combined.available : null)
+    : selectedReviews.total === null || reviewsCount === null ? null : reviewsCount + selectedReviews.total;
+  const reviews = hasUnified && tab === 'reviews' ? combined : nativeReviews;
 
   // Фото варианта, если они есть; иначе — товара
   const images = productOfferImages(product, selectedVariant);
@@ -134,7 +161,10 @@ export default function ProductContent({ product, isRefreshing, reviewReadOrder 
             city={city}
             cart={cart}
             onGoToReviews={goToReviews}
+            nativeReviewsCount={reviewsCount}
             visibleReviewsCount={visibleReviewsCount}
+            incompleteReviewsCount={incomplete}
+            visibleRating={hasUnified ? unified?.rating ?? null : undefined}
             onOneClick={() => { oneClick.acquire(); setOneClickOpen(true); }}
             delivery={<DeliveryInfo city={city} {...delivery} />}
             titleActions={
@@ -149,17 +179,20 @@ export default function ProductContent({ product, isRefreshing, reviewReadOrder 
           description={description}
           specifications={specifications}
           reviewsCount={visibleReviewsCount}
+          incompleteReviewsCount={incomplete}
           reviews={
             <ReviewsSection
               key={oneClickSku ?? 'none'}
-              rating={product.rating ?? 0}
-              count={reviewsCount}
+              rating={hasUnified ? unified?.rating ?? null : product.rating ?? 0}
+              count={hasUnified ? visibleReviewsCount : reviewsCount}
+              incompleteReviewsCount={incomplete}
+              unifiedSummary={hasUnified ? unified : undefined}
               reviews={reviews.reviews}
               status={reviews.status}
               onWriteReview={writeReview}
               onRetry={reviews.retry}
-              externalProductId={oneClickSku}
-              selection={selectedReviews}
+              externalProductId={hasUnified ? null : oneClickSku}
+              selection={hasUnified ? undefined : selectedReviews}
             />
           }
         />

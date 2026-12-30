@@ -470,7 +470,14 @@ class ProductDetailResource extends JsonResource
             // An unavailable aggregate is unknown, not zero; do not take down the product page.
             $externalReviewCounts = [];
         }
+        try {
+            $unifiedRatings = app(\App\Services\Catalog\Transfer\UnifiedRatingSummary::class)->forOffers($reviewOfferIds, $externalReviewCounts);
+        } catch (\Illuminate\Database\QueryException $error) {
+            report($error);
+            $unifiedRatings = [];
+        }
         foreach ($variants as &$variant) {
+            $variant['review_summary'] = $unifiedRatings[$variant['id']] ?? null;
             $variant['selected_reviews_count'] = $externalReviewCounts[$variant['id']] ?? null;
         }
         unset($variant);
@@ -518,6 +525,7 @@ class ProductDetailResource extends JsonResource
             'rating' => $this->rating ?? 4.8,
             'reviews_count' => $this->reviews_count ?? 0,
             'selected_reviews_count' => $externalReviewCounts[$this->id] ?? null,
+            'review_summary' => $unifiedRatings[$this->id] ?? null,
             'description' => app(ProductDescriptionHtml::class)->forStorefront($this->resource->getEffectiveDescription()),
             //'excerpt' => $this->excerpt,
             'is_variable' => $isVariable,
