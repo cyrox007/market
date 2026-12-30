@@ -262,6 +262,12 @@ class ProductResource extends JsonResource
             'stocks' => $stocks,
             'rating' => $this->rating ?? 0,
             'reviews_count' => $this->reviews_count ?? 0,
+            // Native aggregates remain untouched, and external counts belong
+            // only to the exact visible SKU on this serialized listing page.
+            ...($request->attributes->has('catalog_selected_review_counts') ? [
+                'selected_reviews_count' => $isConcreteSku && $isVisibleInRegion
+                    ? ($request->attributes->get('catalog_selected_review_counts')[$this->id] ?? null) : null,
+            ] : []),
             'is_variable' => $this->isVariable(),
             'is_variant' => $this->isVariant(),
             'is_sellable_bundle' => (bool) $kitRoot?->is_sellable_bundle,

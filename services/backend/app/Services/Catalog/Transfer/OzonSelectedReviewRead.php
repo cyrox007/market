@@ -45,7 +45,8 @@ final class OzonSelectedReviewRead
 
     /** Only aggregates, not review bodies. Revalidate exact mapping only for
      * offers with published ratings, and whether they are still separately sold.
-     * Never add this work to the catalog listing. */
+     * Callers pass only the current PDP offers or concrete cards in one
+     * serialized page/collection, never the entire catalogue or facets. */
     public function countsForOffers(array $ids): array
     {
         $result = array_fill_keys($ids, 0);

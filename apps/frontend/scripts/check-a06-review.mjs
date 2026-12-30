@@ -26,6 +26,16 @@ const imageEvents = [];
 const port = Number(process.env.A06_API_PORT || 19255);
 const resource = (role, ix, size) => 'http://127.0.0.1:' + port + '/img/' + role + '-' + ix + '-' + size + '.jpg';
 const products = Array.from({length:324},(_,i)=>({id:100+i,on_sale:i%2===1, name:i%2?'Удлинённое название товара — обеденный стул для гостиной из массива дуба №'+i:'Тестовый товар '+i,slug:'fixture-chair-'+i,sku:'TEST-'+i, price:i%2?1234567+i:8500+i,old_price:i%2?1987654:null, stock:8,in_stock:true,stock_known:true,rating:4.5,reviews_count:0,images:[resource('product',i,'desktop')],image:resource('product',i,'desktop'),variants:[],colors:[],specifications:[]}));
+const listingReviewFixture = process.env.LISTING_REVIEW_CONTRACT === '1';
+if (listingReviewFixture) {
+  Object.assign(products[0], {is_variant:true,parent_id:999,selected_reviews_count:7,rating:4.5,reviews_count:0});
+  Object.assign(products[1], {is_variant:true,parent_id:999,selected_reviews_count:3,rating:2.4,reviews_count:2});
+  Object.assign(products[2], {selected_reviews_count:0,rating:4.5,reviews_count:0});
+  Object.assign(products[3], {selected_reviews_count:null,rating:3.2,reviews_count:2});
+  Object.assign(products[4], {selected_reviews_count:2,rating:4.5});
+  delete products[4].reviews_count;
+  Object.assign(products[5], {selected_reviews_count:0,rating:4,reviews_count:2});
+}
 const a07Fixture = process.env.A07_FIXTURE === '1';
 const galleryFixture = process.env.A08_FIXTURE === '1';
 const galleryCount = Number(process.env.A08_URL_COUNT ?? 5);
@@ -243,6 +253,7 @@ const api = createServer((req,res)=>{
   if(path.endsWith('/categories')) body={data:allCategories};
   if(path.endsWith('/categories/chairs')) body={category};
   if(path.endsWith('/products/featured')||path.endsWith('/related')||path.endsWith('/bundle')) body={data:products};
+  if(listingReviewFixture && ['/products/featured','/products/new','/products/sale'].some(suffix=>path.endsWith(suffix)))body={data:products.slice(0,12)};
   if(path.endsWith('/products')||path.endsWith('/search')) {
     const per=Number(parsed.searchParams.get('per_page')||24)||24;
     const p=Math.max(1,Number(parsed.searchParams.get('page')||1)||1);

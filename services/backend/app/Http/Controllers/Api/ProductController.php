@@ -611,6 +611,7 @@ class ProductController extends Controller
         $stageStarted = $this->catalogTiming($request, 'catalog_availability_pricing', $stageStarted);
         $request->attributes->set('catalog_serialization_start_ns', $stageStarted);
         $request->attributes->set('include_catalog_card_gallery', true);
+        $this->preloadCatalogReviewCounts($request, $products->getCollection());
 
         return ProductResource::collection($products)->additional([
             'meta' => [
@@ -1497,7 +1498,30 @@ class ProductController extends Controller
             $products->loadMissing('parentProduct.media');
         }
 
-        return ProductResource::collection($this->rankByRegion($request, $products));
+        $ranked = $this->rankByRegion($request, $products);
+        $this->preloadCatalogReviewCounts($request, $ranked);
+
+        return ProductResource::collection($ranked);
+    }
+
+    /** Only the exact cards in this response; no facet/count/global work, no
+     * cached product mutation, and no per-card review lookup. Collections
+     * can be configured larger than one catalogue page, so bound each batch.
+     * A failed batch is unknown, never a false zero. */
+    private function preloadCatalogReviewCounts(Request $request, Collection $products): void
+    {
+        $counts = [];
+        $ids = $products->filter(fn (Product $product): bool => ! $product->isVariable() || $product->isVariant())
+            ->pluck('id')->map(fn ($id): int => (int) $id)->unique()->values()->all();
+        foreach (array_chunk($ids, 100) as $batch) {
+            try {
+                $counts = array_replace($counts, app(\App\Services\Catalog\Transfer\OzonSelectedReviewRead::class)
+                    ->countsForOffers($batch));
+            } catch (\Illuminate\Database\QueryException $error) {
+                report($error);
+            }
+        }
+        $request->attributes->set('catalog_selected_review_counts', $counts);
     }
 
     private function rankByRegion(Request $request, Collection $products): Collection
