@@ -2,7 +2,6 @@
 
 namespace App\Filament\Resources\Reviews\Schemas;
 
-use App\Models\Product\Product;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -12,7 +11,7 @@ use Filament\Schemas\Schema;
 
 class ReviewForm
 {
-    public static function configure(Schema $schema): Schema
+    public static function configure(Schema $schema, bool $includeProduct = true, bool $approvedByDefault = false): Schema
     {
         return $schema
             ->components([
@@ -31,7 +30,7 @@ class ReviewForm
                     ])
                     ->columns(2),
 
-                Section::make('Информация о товаре')
+                ...($includeProduct ? [Section::make('Информация о товаре')
                     ->schema([
                         Select::make('product_id')
                             ->label(__('filament/admin_sv/review_resource.product_id'))
@@ -40,7 +39,7 @@ class ReviewForm
                             ->preload()
                             ->required()
                             ->helperText('Выберите товар, к которому относится отзыв'),
-                    ]),
+                    ])] : []),
 
                 Section::make('Отзыв')
                     ->schema([
@@ -62,7 +61,7 @@ class ReviewForm
 
                         Toggle::make('is_approved')
                             ->label(__('filament/admin_sv/review_resource.is_approved'))
-                            ->default(false)
+                            ->default($approvedByDefault)
                             ->helperText('Одобренные отзывы отображаются на сайте. Новые отзывы требуют модерации'),
                     ]),
             ]);
