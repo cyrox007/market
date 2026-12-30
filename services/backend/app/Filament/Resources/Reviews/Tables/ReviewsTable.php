@@ -100,24 +100,24 @@ class ReviewsTable
             ->recordActions([
                 Action::make('edit_native')
                     ->label('Редактировать')->icon('heroicon-o-pencil-square')
-                    ->visible(fn (ReviewListEntry $record): bool => self::canNative($record, 'update'))
-                    ->url(fn (ReviewListEntry $record): ?string => $record->source === 'site'
+                    ->visible(fn (?ReviewListEntry $record): bool => self::canNative($record, 'update'))
+                    ->url(fn (?ReviewListEntry $record): ?string => $record?->source === 'site'
                         ? ReviewResource::getUrl('edit', ['record' => $record->original_id]) : null),
                 Action::make('approve')
                     ->label('Одобрить')->icon('heroicon-o-check-circle')->color('success')->requiresConfirmation()
-                    ->visible(fn (ReviewListEntry $record): bool => ! $record->is_approved && self::canNative($record, 'update'))
+                    ->visible(fn (?ReviewListEntry $record): bool => self::canNative($record, 'update') && ! $record->is_approved)
                     ->action(fn (ReviewListEntry $record) => self::changeNative(new Collection([$record]), 'approve')),
                 Action::make('reject')
                     ->label('Отклонить')->icon('heroicon-o-x-circle')->color('danger')->requiresConfirmation()
-                    ->visible(fn (ReviewListEntry $record): bool => $record->is_approved && self::canNative($record, 'update'))
+                    ->visible(fn (?ReviewListEntry $record): bool => self::canNative($record, 'update') && $record->is_approved)
                     ->action(fn (ReviewListEntry $record) => self::changeNative(new Collection([$record]), 'reject')),
                 Action::make('delete_native')
                     ->label('Удалить')->icon('heroicon-o-trash')->color('danger')->requiresConfirmation()
-                    ->visible(fn (ReviewListEntry $record): bool => self::canNative($record, 'delete'))
+                    ->visible(fn (?ReviewListEntry $record): bool => self::canNative($record, 'delete'))
                     ->action(fn (ReviewListEntry $record) => self::changeNative(new Collection([$record]), 'delete')),
                 Action::make('withdraw')
                     ->label('Снять публикацию')->requiresConfirmation()
-                    ->visible(fn (ReviewListEntry $record): bool => $record->source === 'ozon'
+                    ->visible(fn (?ReviewListEntry $record): bool => $record?->source === 'ozon'
                         && $record->is_approved && Gate::allows('viewAny', OzonSelectedReview::class)
                         && (auth()->user()?->can('update reviews') ?? false))
                     ->action(function (ReviewListEntry $record): void {
@@ -171,9 +171,9 @@ class ReviewsTable
             ->emptyStateIcon('heroicon-o-chat-bubble-left-right');
     }
 
-    private static function canNative(ReviewListEntry $record, string $ability): bool
+    private static function canNative(?ReviewListEntry $record, string $ability): bool
     {
-        return $record->source === 'site' && (auth()->user()?->can($ability.' reviews') ?? false);
+        return $record?->source === 'site' && (auth()->user()?->can($ability.' reviews') ?? false);
     }
 
     private static function onlySource(Collection $records, string $source): bool

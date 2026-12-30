@@ -26,12 +26,15 @@ final class ReviewListEntry extends Model
         $comment = in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)
             ? 'CONVERT(comment USING utf8mb4) COLLATE utf8mb4_unicode_ci AS comment'
             : 'comment';
+        // Filament sends row keys and filter values as strings. Give both UNION
+        // arms numeric affinity explicitly (SQLite otherwise compares an
+        // untyped computed integer ID with a bound string without coercion).
         $native = DB::table('reviews')->selectRaw(
-            "id * 2 as id, id as original_id, 'site' as source, product_id, name, email, rating, {$comment}, created_at as review_date, is_approved, NULL as article, NULL as ozon_sku, NULL as rights_reference, CASE WHEN TRIM(comment) = '' THEN 0 ELSE 1 END as has_text"
+            "CAST(id * 2 AS DECIMAL(20, 0)) as id, id as original_id, 'site' as source, product_id, name, email, rating, {$comment}, created_at as review_date, CAST(is_approved AS DECIMAL(1, 0)) as is_approved, NULL as article, NULL as ozon_sku, NULL as rights_reference, CAST(CASE WHEN TRIM(comment) = '' THEN 0 ELSE 1 END AS DECIMAL(1, 0)) as has_text"
         );
         if (Gate::allows('viewAny', OzonSelectedReview::class)) {
             $native->unionAll(DB::table('ozon_selected_reviews')->selectRaw(
-                "id * 2 + 1 as id, id as original_id, 'ozon' as source, product_id, NULL as name, NULL as email, rating, {$comment}, REPLACE(REPLACE(source_published_at, 'T', ' '), 'Z', '') as review_date, CASE WHEN approved_at IS NULL THEN 0 ELSE 1 END as is_approved, article, ozon_sku, rights_reference, has_text"
+                "CAST(id * 2 + 1 AS DECIMAL(20, 0)) as id, id as original_id, 'ozon' as source, product_id, NULL as name, NULL as email, rating, {$comment}, REPLACE(REPLACE(source_published_at, 'T', ' '), 'Z', '') as review_date, CAST(CASE WHEN approved_at IS NULL THEN 0 ELSE 1 END AS DECIMAL(1, 0)) as is_approved, article, ozon_sku, rights_reference, CAST(has_text AS DECIMAL(1, 0)) as has_text"
             ));
         }
 

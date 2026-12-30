@@ -74,7 +74,7 @@ final class OzonSelectedReviewModerationTest extends TestCase
         $this->assertSame('Synthetic common rights evidence', $b->fresh()->rights_reference);
         $this->assertNull($other->fresh()->approved_at);
         $this->assertNull($hidden->fresh()->approved_at);
-        Livewire::test(ListReviews::class)->callTableAction('withdraw', $this->row($a))->assertHasNoActionErrors();
+        Livewire::test(ListReviews::class)->callTableAction('withdraw', (string) $this->row($a)->getKey())->assertHasNoActionErrors();
         $this->assertNull($a->fresh()->approved_at);
         $this->assertNull($a->fresh()->rights_reference);
         $this->assertNotNull($b->fresh()->approved_at);
@@ -106,9 +106,22 @@ final class OzonSelectedReviewModerationTest extends TestCase
             ->filterTable('source', 'ozon')
             ->assertCanSeeTableRecords([$ozonRow])
             ->assertCanNotSeeTableRecords([$nativeRow])
-            ->filterTable('has_text', 0)
+            ->filterTable('has_text', '0')
             ->assertCanSeeTableRecords([$this->row($b)])
             ->assertCanNotSeeTableRecords([$ozonRow]);
+
+        // Filament receives a string key from the browser even when the
+        // physical models use numeric IDs. Test actual record resolution,
+        // including malformed and nonexistent keys, before mounting actions.
+        $component = Livewire::test(ListReviews::class)->instance();
+        $this->assertSame('site', $component->getTableRecord((string) $nativeRow->getKey())?->source);
+        $this->assertSame((int) $native->id, (int) $component->getTableRecord((string) $nativeRow->getKey())?->original_id);
+        $this->assertSame('ozon', $component->getTableRecord((string) $ozonRow->getKey())?->source);
+        $this->assertSame((int) $a->id, (int) $component->getTableRecord((string) $ozonRow->getKey())?->original_id);
+        $this->assertNull($component->getTableRecord($nativeRow->getKey().'x'));
+        $this->assertNull($component->getTableRecord('999999999'));
+        Livewire::test(ListReviews::class)->assertTableActionHidden('approve', '999999999');
+        Livewire::test(ListReviews::class)->assertTableActionHidden('approve', (string) $ozonRow->getKey());
 
         // Each action resolves the original record; overlapping source IDs and
         // mixed selections cannot approve, modify or delete the wrong record.
@@ -117,9 +130,16 @@ final class OzonSelectedReviewModerationTest extends TestCase
             data: ['rights_reference' => 'Synthetic evidence', 'confirmed' => true]);
         $this->assertFalse($native->fresh()->is_approved);
         $this->assertNull($a->fresh()->approved_at);
-        Livewire::test(ListReviews::class)->callTableAction('approve', $nativeRow)->assertHasNoActionErrors();
+        Livewire::test(ListReviews::class)->callTableAction('approve', (string) $nativeRow->getKey())->assertHasNoActionErrors();
         $this->assertTrue($native->fresh()->is_approved);
         $this->assertNull($a->fresh()->approved_at);
+        Livewire::test(ListReviews::class)
+            ->filterTable('is_approved', '1')
+            ->assertCanSeeTableRecords([$this->row($native)])
+            ->assertCanNotSeeTableRecords([$ozonRow])
+            ->filterTable('is_approved', '0')
+            ->assertCanSeeTableRecords([$ozonRow])
+            ->assertCanNotSeeTableRecords([$this->row($native)]);
         Livewire::test(ListReviews::class)->callTableAction('reject', $this->row($native))->assertHasNoActionErrors();
         $this->assertFalse($native->fresh()->is_approved);
 
@@ -129,6 +149,7 @@ final class OzonSelectedReviewModerationTest extends TestCase
             ->assertCanSeeTableRecords([$nativeRow])
             ->assertCanNotSeeTableRecords([$ozonRow])
             ->assertTableBulkActionHidden('approve_selected')
+            ->assertTableActionHidden('withdraw', (string) $ozonRow->getKey())
             ->filterTable('source', 'ozon')
             ->assertCanNotSeeTableRecords([$ozonRow, $nativeRow]);
     }
