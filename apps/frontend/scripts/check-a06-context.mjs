@@ -39,6 +39,7 @@ const place={externalId:'1234567890123',name:region.name,label:'Сахалинс
 const kinds=['regular','variable','bundle'];
 const customerPath=(process.env.AUTH_MODE||'restored')==='restored';
 let cartCount=0, items=[], buyer=false, listFailure=0;
+let moderationReviewScenario=false, textWithdrawn=false, ratingWithdrawn=false;
 const applyContext=(v,params,offer)=> {
   const local=params.get('directory_external_id')===place.externalId||params.get('region_id')==='47';
   if(buyer===1&&offer==='42') return {...v,price:420000+v.id,old_price:null,stock:5};
@@ -150,14 +151,15 @@ const api = createServer((req,res)=>{
   if(path.endsWith('/shipping/pickup-options'))body={pickup:[{warehouse_id:47,store_id:47,name:'Тестовый ПВЗ',address:'Тестовая ул., 17',ready:{days_min:1,days_max:1,label:'Завтра'}}]};
   if(productContract && path.includes('/products/fixture-')) {
     const kind=path.split('/').at(-1).replace(/^fixture-/,'');
-    if(kinds.includes(kind)){
+    const moderationKind=ozonContract&&kind==='moderation';
+    if(kinds.includes(kind)||moderationKind){
       const local=parsed.searchParams.has('directory_external_id')||parsed.searchParams.get('region_id')==='47';
-      const n=kinds.indexOf(kind);
+      const n=moderationKind?0:kinds.indexOf(kind);
       const price=local?1476543:1234567;
       body={product:{...products[1],id:100+n,slug:'fixture-'+kind,sku:'TEST-'+n,
-        name:kind==='regular'?'Обычный товар с длинным названием — стул из массива дуба':kind==='bundle'?'Продаваемый комплект — стол и стулья':'Вариативный товар — стол из массива',
-        price,stock:local?3:8,stock_scope:local?'destination':'global',old_price:1987654,reviews_count:ozonContract?(kind==='regular'?1:0):1,
-        ...(ozonContract?{selected_reviews_count:kind==='regular'?21:0,...(kind==='regular'?{rating:3}:{})}:{}),
+        name:(kind==='regular'||moderationKind)?'Обычный товар с длинным названием — стул из массива дуба':kind==='bundle'?'Продаваемый комплект — стол и стулья':'Вариативный товар — стол из массива',
+        price,stock:local?3:8,stock_scope:local?'destination':'global',old_price:1987654,reviews_count:ozonContract?(kind==='regular'||moderationKind?1:0):1,
+        ...(ozonContract?{selected_reviews_count:moderationKind?24:kind==='regular'?21:0,...(kind==='regular'||moderationKind?{rating:3}:{})}:{}),
         ...(descriptionContract?{description:'<p>Описание <strong>товара</strong>.</p><p>Вторая строка.</p>'}:{}),
         ...(kind==='regular'?{images:galleryContract?Array.from({length:8},(_,i)=>resource(i===6?'broken-img':'gallery',i,'desktop')):[resource('broken-img',0,'desktop'),products[1].image]}:{}),
         ...(kind==='variable'?{is_variable:true,variants:variants.map(v=>({...v,...(ozonContract?{selected_reviews_count:v.id===900?1:2}:{}),price:v.price+(local?1000:0),stock:local?3:8})),variation_attributes:[{attribute_slug:'variant',attribute_name:'Цвет',type:'string',values:[{slug:'pine',name:'Сосна'},{slug:'oak',name:'Дуб'}]}]}:{}),
@@ -167,13 +169,25 @@ const api = createServer((req,res)=>{
   }
   if(ozonContract && path.endsWith('/ozon-selected-reviews')){
     const id=Number(path.split('/').at(-2));
-    const total=id===100?21:id===900?1:id===901?2:0;
-    const textCount=id===100?7:id===900?1:0;
     const ratingOnly=parsed.searchParams.get('kind')==='rating_only';
-    const amount=ratingOnly?total-textCount:textCount;
-    body={total,text_count:textCount,rating_only_count:total-textCount,last_page:1,
-      data:Array.from({length:amount},(_,i)=>({id:id*100+i,rating:5,source_published_at:'2026-12-01T05:33:04Z',
-        comment:ratingOnly?'':'Синтетический отзыв '+id+' / '+(i+1)}))};
+    const page=Number(parsed.searchParams.get('page')||1);
+    if(moderationReviewScenario && id===100){
+      if(!ratingOnly && page===2)textWithdrawn=true;
+      if(ratingOnly)ratingWithdrawn=true;
+      const textCount=textWithdrawn?20:21, ratingCount=ratingWithdrawn?2:3;
+      const amount=ratingOnly?ratingCount:textCount;
+      const values=Math.max(0,Math.min(20,amount-(page-1)*20));
+      body={total:textCount+ratingCount,text_count:textCount,rating_only_count:ratingCount,last_page:Math.max(1,Math.ceil(amount/20)),
+        data:Array.from({length:values},(_,i)=>({id:id*100+i+(page-1)*20,rating:5,source_published_at:'2026-12-01T05:33:04Z',
+          comment:ratingOnly?'':'Модерируемый отзыв '+(i+1)}))};
+    }else{
+      const total=id===100?21:id===900?1:id===901?2:0;
+      const textCount=id===100?7:id===900?1:0;
+      const amount=ratingOnly?total-textCount:textCount;
+      body={total,text_count:textCount,rating_only_count:total-textCount,last_page:1,
+        data:Array.from({length:amount},(_,i)=>({id:id*100+i,rating:5,source_published_at:'2026-12-01T05:33:04Z',
+          comment:ratingOnly?'':'Синтетический отзыв '+id+' / '+(i+1)}))};
+    }
   }
   if(productContract && /\/products\/10[0-2]\/reviews$/.test(path))body={data:[{id:1,name:'Тестовый автор',rating:ozonContract?3:5,comment:'Поздний тестовый отзыв',created_at:'2026-01-01T10:00:00Z',is_approved:true}]};
   if (path.endsWith('/tree')) body={tree:[]};
@@ -409,6 +423,28 @@ try {
         assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
         assert.equal(await p.getByRole('region',{name:'Оценка товара'}).count(),0);
         changes.push({width:galleryWidth,regularText:7,nativeText:1,unifiedList:true,ratingOnlyCollapsed:14,variantFirst:900,variantSecond:901,secondText:0,nativeRatingSummaryAbsent:true});
+        // A moderator withdraws the sole item from page 2 while a real PDP
+        // is open. The next rating page also reports a concurrent withdrawal.
+        moderationReviewScenario=true;textWithdrawn=false;ratingWithdrawn=false;
+        try{
+          await p.goto(origin+'/product/fixture-moderation',{waitUntil:'domcontentloaded'});
+          await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+          await p.getByRole('tab',{name:'Отзывы (25)'}).click();
+          const moderation=p.getByRole('region',{name:'Список отзывов'});
+          await moderation.getByText('Модерируемый отзыв 20',{exact:true}).waitFor();
+          await moderation.getByRole('button',{name:'Далее',exact:true}).click();
+          await p.getByRole('tab',{name:'Отзывы (24)'}).waitFor();
+          await moderation.getByText('Модерируемый отзыв 20',{exact:true}).waitFor();
+          assert.equal(await moderation.getByRole('button',{name:'Далее',exact:true}).count(),0);
+          await moderation.getByText('Оценки без текста (3)',{exact:true}).click();
+          await p.getByRole('tab',{name:'Отзывы (23)'}).waitFor();
+          await p.getByRole('button',{name:/3,0\s*на сайте\s*23 отзыва/}).waitFor();
+          await moderation.getByText('Оценки без текста (2)',{exact:true}).waitFor();
+          await moderation.locator('li').first().waitFor();
+          assert.equal(await moderation.locator('li').count(),2);
+          changes.push({width:galleryWidth,moderationPageClamped:true,ratingsCountRefreshed:true});
+        }finally{moderationReviewScenario=false;textWithdrawn=false;ratingWithdrawn=false;}
+
       }else if(descriptionContract){
         const categoryResponse=await p.goto(origin+'/catalog/chairs',{waitUntil:'domcontentloaded'});
         assert.equal(categoryResponse.status(),200);

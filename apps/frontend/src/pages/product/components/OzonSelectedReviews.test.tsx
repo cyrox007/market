@@ -11,8 +11,8 @@ vi.mock('../../../lib/api', () => ({ api: { ozonSelectedReviews: selected } }));
 
 function Panel(extra: Partial<Parameters<typeof ReviewsSection>[0]>) {
   const selection = useSelectedReviews(42);
-  return <ReviewsSection rating={0} count={0} reviews={[]} status="ready"
-    onWriteReview={vi.fn()} onRetry={vi.fn()} externalProductId={42} selection={selection} {...extra} />;
+  return <><output aria-label="Общий счётчик">{selection.total ?? 'неизвестно'}</output><ReviewsSection rating={0} count={0} reviews={[]} status="ready"
+    onWriteReview={vi.fn()} onRetry={vi.fn()} externalProductId={42} selection={selection} {...extra} /></>;
 }
 const setup = (extra: Partial<Parameters<typeof ReviewsSection>[0]> = {}) => render(
   <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
@@ -79,6 +79,82 @@ describe('выбранные отзывы Ozon', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     expect(await screen.findByText('Отзывов пока нет')).toBeVisible();
   });
+  it('переходит на последнюю доступную страницу текста после удаления последнего отзыва на странице 2', async () => {
+    let withdrawn = false;
+    selected.mockReset().mockImplementation(async (_id, page) => {
+      if (page === 2) {
+        withdrawn = true;
+        return { total: 20, text_count: 20, rating_only_count: 0, last_page: 1, data: [] };
+      }
+      return { total: withdrawn ? 20 : 21, text_count: withdrawn ? 20 : 21, rating_only_count: 0,
+        last_page: withdrawn ? 1 : 2,
+        data: [{ id: 1, source_published_at: '2026-12-01T05:33:04Z', comment: withdrawn ? 'Актуальный отзыв' : 'Первый отзыв', rating: 5 }] };
+    });
+    setup();
+    expect(await screen.findByText('Первый отзыв')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', {name:'Далее'}));
+    expect(await screen.findByText('Актуальный отзыв')).toBeVisible();
+    expect(screen.getByLabelText('Общий счётчик')).toHaveTextContent('20');
+    expect(selected).toHaveBeenLastCalledWith(42, 1, {region_id:1}, 'text');
+    expect(screen.queryByText('Отзывов пока нет')).toBeNull();
+    expect(screen.queryByRole('button', {name:'Далее'})).toBeNull();
+  });
+
+  it('при изменении списка оценок обновляет общую сводку и возвращает на последнюю страницу оценок', async () => {
+    let withdrawn = false;
+    selected.mockReset().mockImplementation(async (_id, page, _params, kind) => {
+      if (kind === 'rating_only' && page === 2) {
+        withdrawn = true;
+        return { total: 21, text_count: 1, rating_only_count: 20, last_page: 1, data: [] };
+      }
+      return { total: withdrawn ? 21 : 22, text_count: 1, rating_only_count: withdrawn ? 20 : 21,
+        last_page: kind === 'rating_only' && !withdrawn ? 2 : 1,
+        data: kind === 'rating_only'
+          ? [{ id: 2, source_published_at: withdrawn ? '2026-12-03T05:33:04Z' : '2026-12-02T05:33:04Z', comment: '', rating: 5 }]
+          : [{ id: 1, source_published_at:'2026-12-01T05:33:04Z', comment: 'Текстовый отзыв', rating: 5 }] };
+    });
+    setup();
+    const details = (await screen.findByText('Оценки без текста (21)')).closest('details')!;
+    expect(selected).not.toHaveBeenCalledWith(42,1,{region_id:1},'rating_only');
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    await screen.findByText('2 декабря 2026');
+    fireEvent.click(within(details).getByRole('button', {name:'Далее'}));
+    expect(await screen.findByText('3 декабря 2026')).toBeVisible();
+    expect(screen.getByLabelText('Общий счётчик')).toHaveTextContent('21');
+    expect(screen.getByText('Оценки без текста (20)')).toBeVisible();
+    expect(screen.getByText(/21 выбранная оценка с маркетплейса, из них 1 с текстом/)).toBeVisible();
+    expect(within(details).queryByRole('button', {name:'Далее'})).toBeNull();
+    expect(await screen.findByText('Текстовый отзыв')).toBeVisible();
+  });
+
+  it('учитывает свежую разбивку рейтингов даже при неизменном общем числе', async () => {
+    let changed = false;
+    selected.mockReset().mockImplementation(async (_id, _page, _params, kind) => {
+      if (kind === 'rating_only') changed = true;
+      return { total: 4, text_count: changed ? 1 : 2, rating_only_count: changed ? 3 : 2, last_page: 1,
+        data: kind === 'rating_only' ? [{ id:2, source_published_at:'2026-12-02T05:33:04Z', comment:'',rating:5 }]
+        : [{id:1,source_published_at:'2026-12-01T05:33:04Z',comment:changed?'Новая выборка':'Старая выборка',rating:5}] };
+    });
+    setup();
+    const details = (await screen.findByText('Оценки без текста (2)')).closest('details')!;
+    details.open = true;
+    fireEvent(details,new Event('toggle'));
+    expect(await screen.findByText('Оценки без текста (3)')).toBeVisible();
+    expect(screen.getByText(/4 выбранные оценки с маркетплейса, из них 1 с текстом/)).toBeVisible();
+    expect(await screen.findByText('Новая выборка')).toBeVisible();
+    expect(screen.queryByText('Старая выборка')).toBeNull();
+  });
+
+  it('не показывает снятый собственный отзыв при нуле и существующих внешних оценках', async () => {
+    selected.mockReset().mockResolvedValue({ total: 2, text_count: 0, rating_only_count: 2, last_page: 1, data: [] });
+    setup({count:0, reviews:[{id:1,name:'Покупатель',rating:3,comment:'Снятый отзыв',created_at:'2026-11-01T05:33:04Z'}]});
+    expect(await screen.findByText(/2 выбранные оценки с маркетплейса/)).toBeVisible();
+    expect(screen.queryByText('Снятый отзыв')).toBeNull();
+    expect(screen.queryByRole('region',{name:'Оценка товара'})).toBeNull();
+    expect(screen.getByRole('button',{name:'Написать отзыв'})).toBeVisible();
+  });
+
   it('изолирует подтверждённое число по SKU и региону даже при ошибке нового запроса', async () => {
     selected.mockReset().mockImplementation((_id, _page, params) => params.region_id === 1
       ? Promise.resolve({ total: 4, text_count: 0, rating_only_count: 4, last_page: 1, data: [] })

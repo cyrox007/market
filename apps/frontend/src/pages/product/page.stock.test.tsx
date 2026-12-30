@@ -275,6 +275,41 @@ describe('Product page — плашка наличия вариативной к
     expect(reviewsGet).toHaveBeenCalledTimes(1);
   });
 
+  it('после обновления карточки убирает снятый собственный отзыв и сохраняет внешние оценки', async () => {
+    const payload = (native: number) => ({product:{...mergedProduct, reviews_count:native,
+      variants:mergedProduct.variants.map(v=>({...v,selected_reviews_count:2}))}});
+    productsGet.mockResolvedValueOnce(payload(1)).mockResolvedValueOnce(payload(0));
+    reviewsGet.mockResolvedValue({data:[{id:1,name:'Покупатель',rating:3,comment:'Снятый собственный отзыв',created_at:'2026-11-01T05:33:04Z'}]});
+    ozonGet.mockResolvedValue({total:2,text_count:0,rating_only_count:2,last_page:1,data:[]});
+    renderPage();
+    fireEvent.click(await screen.findByRole('tab',{name:'Отзывы (3)'}));
+    expect(await screen.findByText('Снятый собственный отзыв')).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'Обновить данные товара'}));
+    await screen.findByRole('tab',{name:'Отзывы (2)'});
+    expect(screen.queryByText('Снятый собственный отзыв')).toBeNull();
+    expect(screen.queryByRole('region',{name:'Оценка товара'})).toBeNull();
+    expect(screen.getByText('Оценки без текста (2)')).toBeVisible();
+    expect(screen.getByRole('button',{name:'2 отзыва'})).toBeVisible();
+  });
+
+  it('общий счётчик карточки и вкладки учитывает свежий ответ раскрытого списка оценок', async () => {
+    productsGet.mockResolvedValue({product:{...mergedProduct,reviews_count:0,
+      variants:mergedProduct.variants.map(v=>({...v,selected_reviews_count:4}))}});
+    let changed=false;
+    ozonGet.mockImplementation(async (_id,_page,_params,kind)=>{
+      if(kind==='rating_only') changed=true;
+      return {total:changed?3:4,text_count:1,rating_only_count:changed?2:3,last_page:1,data:[]};
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('tab',{name:'Отзывы (4)'}));
+    const details=(await screen.findByText('Оценки без текста (3)')).closest('details')!;
+    details.open=true;
+    fireEvent(details,new Event('toggle'));
+    await screen.findByRole('tab',{name:'Отзывы (3)'});
+    expect(screen.getByRole('button',{name:'3 отзыва'})).toBeVisible();
+    expect(screen.getByText('Оценки без текста (2)')).toBeVisible();
+  });
+
   it('не объявляет отсутствие отзывов при неизвестном счётчике и ошибке списка', async () => {
     productsGet.mockResolvedValue({ product: { ...mergedProduct, reviews_count: 0 } });
     ozonGet.mockRejectedValue(new Error('synthetic unavailable'));

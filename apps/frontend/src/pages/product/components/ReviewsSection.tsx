@@ -35,7 +35,8 @@ export default function ReviewsSection({
   selection,
 }: Props) {
   const [shown, setShown] = useState(PAGE);
-  const rest = Math.min(PAGE, reviews.length - shown);
+  const visibleReviews = count > 0 ? reviews : [];
+  const rest = Math.min(PAGE, visibleReviews.length - shown);
   if (count === 0 && (externalProductId === null || !selection || (selection.total === 0 && !selection.error))) {
     return <ReviewsEmpty onWriteReview={onWriteReview} />;
   }
@@ -73,14 +74,14 @@ export default function ReviewsSection({
       </section>
 
       <section aria-label="Список отзывов" className="flex w-full min-w-0 flex-1 flex-col gap-3">
-        {status === 'loading' && (
+        {count > 0 && status === 'loading' && (
           <div aria-label="Отзывы загружаются" aria-busy="true" className="flex flex-col gap-3">
             {[0, 1, 2].map((i) => (
               <div key={i} className="h-[128px] animate-pulse rounded-[12px] bg-surface-grey" />
             ))}
           </div>
         )}
-        {status === 'error' && (
+        {count > 0 && status === 'error' && (
           <div className="flex flex-col items-center gap-3 rounded-[12px] border border-surface-border p-6 text-center">
             <p className="text-14 text-ink-secondary">Не удалось загрузить отзывы</p>
             <Button variant="outline" size="sm" shape="rounded" onClick={onRetry}>
@@ -88,7 +89,7 @@ export default function ReviewsSection({
             </Button>
           </div>
         )}
-        {reviews.slice(0, shown).map((review) => (
+        {visibleReviews.slice(0, shown).map((review) => (
           <ReviewCard key={review.id} name={review.name} rating={review.rating} date={review.created_at} comment={review.comment} />
         ))}
         {rest > 0 && (
@@ -104,7 +105,7 @@ export default function ReviewsSection({
             </Button>
           </div>
         )}
-        {externalProductId !== null && selection && <OzonSelectedReviews key={externalProductId} productId={externalProductId} selection={selection} />}
+        {externalProductId !== null && selection && <OzonSelectedReviews key={externalProductId} selection={selection} />}
       </section>
     </div>
   );
