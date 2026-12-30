@@ -42,12 +42,18 @@ function RatingOnly({ productId }: { productId: number }) {
   </div>;
 }
 
-/** Called by the existing review panel; never fetch before opening the tab. */
+/** One request per exact SKU supplies tab count and the review list. */
 export function useSelectedReviews(productId: number | null) {
-  const [page, setPage] = useState(1);
-  const [showRatings, setShowRatings] = useState(false);
+  const [state, setState] = useState({ productId, page: 1, showRatings: false });
+  const current = state.productId === productId ? state : { productId, page: 1, showRatings: false };
+  if (state.productId !== productId) setState(current);
+  const { page, showRatings } = current;
   const { data, error, mutate } = useSelectedPage(productId, page, 'text');
-  return { data, error, mutate, page, setPage, showRatings, setShowRatings };
+  return {
+    data, error, mutate, page, showRatings,
+    setPage: (value: number) => setState({ ...current, page: value }),
+    setShowRatings: (value: boolean) => setState({ ...current, showRatings: value }),
+  };
 }
 
 /** Continuation of the same review list, not a second reviews section. */

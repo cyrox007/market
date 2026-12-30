@@ -2,15 +2,20 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
 import ReviewsSection from './ReviewsSection';
+import { useSelectedReviews } from './OzonSelectedReviews';
 
 const selected = vi.hoisted(() => vi.fn());
 vi.mock('../../../hooks/useLocationParams', () => ({ useLocationParams: () => ({ ready: true, params: { region_id: 1 } }) }));
 vi.mock('../../../lib/api', () => ({ api: { ozonSelectedReviews: selected } }));
 
+function Panel(extra: Partial<Parameters<typeof ReviewsSection>[0]>) {
+  const selection = useSelectedReviews(42);
+  return <ReviewsSection rating={0} count={0} reviews={[]} status="ready"
+    onWriteReview={vi.fn()} onRetry={vi.fn()} externalProductId={42} selection={selection} {...extra} />;
+}
 const setup = (extra: Partial<Parameters<typeof ReviewsSection>[0]> = {}) => render(
   <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-    <ReviewsSection rating={0} count={0} reviews={[]} status="ready"
-      onWriteReview={vi.fn()} onRetry={vi.fn()} externalProductId={42} {...extra} />
+    <Panel {...extra} />
   </SWRConfig>,
 );
 

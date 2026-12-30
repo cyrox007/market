@@ -102,6 +102,7 @@ export default function ProductTabs({
               role="tab"
               id={`product-tab-${tab.id}`}
               aria-selected={active}
+              aria-label={tab.id === 'reviews' && reviewsCount > 0 ? `${tab.label} (${reviewsCount})` : undefined}
               aria-controls={`product-panel-${tab.id}`}
               tabIndex={active ? 0 : -1}
               onClick={() => onTabChange(tab.id)}
@@ -112,7 +113,7 @@ export default function ProductTabs({
             >
               {tab.label}
               {tab.id === 'reviews' && reviewsCount > 0 && (
-                <span className="ml-1 font-normal text-ink-secondary">{reviewsCount}</span>
+                <span className="ml-1 font-normal text-ink-secondary">({reviewsCount})</span>
               )}
               <span
                 aria-hidden

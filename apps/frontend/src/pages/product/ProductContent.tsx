@@ -15,6 +15,7 @@ import ProductContacts from './components/ProductContacts';
 import ProductBreadcrumbs from './components/ProductBreadcrumbs';
 import ReviewModal from './components/ReviewModal';
 import ReviewsSection from './components/ReviewsSection';
+import { useSelectedReviews } from './components/OzonSelectedReviews';
 import ProductTabs, { PRODUCT_DETAILS_ID, type ProductTabId } from './components/ProductTabs';
 import { ProductRecommendations } from './components/RelatedProducts';
 import WishlistCompareButtons from './components/WishlistCompareButtons';
@@ -59,6 +60,8 @@ export default function ProductContent({ product, isRefreshing }: Props) {
   // SKU для прямого оформления: у вариативного родителя без выбранного варианта его нет
   const oneClickSku =
     isVariableParent(product) && !selectedVariant ? null : (selectedVariant?.id ?? product.id);
+  const selectedReviews = useSelectedReviews(oneClickSku);
+  const visibleReviewsCount = reviewsCount + (selectedReviews.data?.total ?? 0);
 
   // Фото варианта, если они есть; иначе — товара
   const images = productOfferImages(product, selectedVariant);
@@ -127,6 +130,7 @@ export default function ProductContent({ product, isRefreshing }: Props) {
             city={city}
             cart={cart}
             onGoToReviews={goToReviews}
+            visibleReviewsCount={visibleReviewsCount}
             onOneClick={() => { oneClick.acquire(); setOneClickOpen(true); }}
             delivery={<DeliveryInfo city={city} {...delivery} />}
             titleActions={
@@ -140,7 +144,7 @@ export default function ProductContent({ product, isRefreshing }: Props) {
           onTabChange={setTab}
           description={description}
           specifications={specifications}
-          reviewsCount={reviewsCount}
+          reviewsCount={visibleReviewsCount}
           reviews={
             <ReviewsSection
               key={oneClickSku ?? 'none'}
@@ -150,7 +154,8 @@ export default function ProductContent({ product, isRefreshing }: Props) {
               status={reviews.status}
               onWriteReview={writeReview}
               onRetry={reviews.retry}
-              externalProductId={tab === 'reviews' ? oneClickSku : null}
+              externalProductId={oneClickSku}
+              selection={selectedReviews}
             />
           }
         />

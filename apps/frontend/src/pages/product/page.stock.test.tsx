@@ -230,7 +230,7 @@ describe('Product page — плашка наличия вариативной к
     expect(screen.queryByRole('region', { name: 'Похожие товары' })).toBeNull();
   });
 
-  it('показывает выбранные отзывы Ozon только в открытой вкладке и по точному торговому предложению', async () => {
+  it('показывает число отзывов до открытия вкладки и не смешивает предложения', async () => {
     productsGet.mockResolvedValue({ product: {
       ...mergedProduct,
       rating: 2,
@@ -248,8 +248,9 @@ describe('Product page — плашка наличия вариативной к
     }));
     renderPage();
     await screen.findByRole('heading', { name: mergedProduct.name });
-    expect(ozonGet).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('tab', { name: /Отзывы/ }));
+    const tab = await screen.findByRole('tab', { name: 'Отзывы (2)' });
+    expect(ozonGet).toHaveBeenCalledExactlyOnceWith(434, 1, { region_id: 1 }, 'text');
+    fireEvent.click(tab);
     expect(await screen.findByText('Синтетический отзыв 434')).toBeVisible();
     const list = screen.getByRole('region', { name: 'Список отзывов' });
     expect(within(list).getByText('Собственный отзыв')).toBeVisible();
@@ -274,6 +275,7 @@ describe('Product page — плашка наличия вариативной к
     await screen.findByRole('heading', { name: mergedProduct.name });
     fireEvent.click(screen.getByRole('tab', { name: /Отзывы/ }));
     expect(await screen.findByText(/21 выбранная оценка с маркетплейса, из них 0 с текстом/)).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Отзывы (21)' })).toBeVisible();
     expect(screen.queryByText('Отзывов пока нет')).toBeNull();
     expect(screen.getByRole('button', { name: 'Написать отзыв' })).toBeVisible();
     expect(reviewsGet).not.toHaveBeenCalled();

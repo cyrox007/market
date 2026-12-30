@@ -5,7 +5,7 @@ import { plural } from '../../../lib/plural';
 import type { ReviewsStatus } from '../hooks/useProductReviews';
 import { formatRating } from '../lib/productText';
 import ReviewCard from './ReviewCard';
-import OzonSelectedReviews, { useSelectedReviews } from './OzonSelectedReviews';
+import OzonSelectedReviews, { type useSelectedReviews } from './OzonSelectedReviews';
 import { ReviewsEmpty } from './ProductEmptyState';
 import RatingStars from './RatingStars';
 
@@ -20,6 +20,7 @@ interface Props {
   onWriteReview: () => void;
   onRetry: () => void;
   externalProductId?: number | null;
+  selection?: ReturnType<typeof useSelectedReviews>;
 }
 
 /** Вкладка «Отзывы»: сводка справа на 1440, над списком ниже 980 (Figma 919:75766, 919:76240, 919:76748) */
@@ -31,11 +32,11 @@ export default function ReviewsSection({
   onWriteReview,
   onRetry,
   externalProductId = null,
+  selection,
 }: Props) {
   const [shown, setShown] = useState(PAGE);
   const rest = Math.min(PAGE, reviews.length - shown);
-  const selection = useSelectedReviews(externalProductId);
-  if (count === 0 && (externalProductId === null || (selection.data?.total === 0 && !selection.error))) {
+  if (count === 0 && (externalProductId === null || !selection || (selection.data?.total === 0 && !selection.error))) {
     return <ReviewsEmpty onWriteReview={onWriteReview} />;
   }
 
@@ -103,7 +104,7 @@ export default function ReviewsSection({
             </Button>
           </div>
         )}
-        {externalProductId !== null && <OzonSelectedReviews key={externalProductId} productId={externalProductId} selection={selection} />}
+        {externalProductId !== null && selection && <OzonSelectedReviews key={externalProductId} productId={externalProductId} selection={selection} />}
       </section>
     </div>
   );

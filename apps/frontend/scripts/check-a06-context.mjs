@@ -25,7 +25,7 @@ const apiRequests = [];
 const imageEvents = [];
 const port = Number(process.env.A06_API_PORT || 19255);
 const resource = (role, ix, size) => 'http://127.0.0.1:' + port + '/img/' + role + '-' + ix + '-' + size + '.jpg';
-const products = Array.from({length:60},(_,i)=>({id:100+i,on_sale:i%2===1, name:i%2?'Удлинённое название товара — обеденный стул для гостиной из массива дуба №'+i:'Тестовый товар '+i,slug:'fixture-chair-'+i,sku:'TEST-'+i, price:i%2?1234567+i:8500+i,old_price:i%2?1987654:null, stock:8,in_stock:true,stock_known:true,rating:4.5,reviews_count:0,images:[resource('product',i,'desktop')],image:resource('product',i,'desktop'),variants:[],colors:[],specifications:[]}));
+const products = Array.from({length:60},(_,i)=>({id:100+i,on_sale:i%2===1, name:i%2?'Удлинённое название товара — обеденный стул для гостиной из массива дуба №'+i:'Тестовый товар '+i,slug:'fixture-chair-'+i,sku:'TEST-'+i, price:i%2?1234567+i:8500+i,old_price:i%2?1987654:null, stock:8,in_stock:true,stock_known:true,rating:4.5,reviews_count:process.env.OZON_SELECTION_CONTRACT==='1'&&i===1?3:0,images:[resource('product',i,'desktop')],image:resource('product',i,'desktop'),variants:[],colors:[],specifications:[]}));
 const galleryContract=process.env.PRODUCT_GALLERY_CONTRACT==='1';
 const galleryBaseline=process.env.PRODUCT_GALLERY_BASELINE==='1';
 const descriptionContract=process.env.DESCRIPTION_CONTRACT==='1';
@@ -355,11 +355,24 @@ try {
         changes.push({width:galleryWidth,arrows:true,keyboard:true,wrap:true,images:imageEvents.filter(e=>e.path.includes('/gallery-')||e.path.includes('/broken-img-')).map(e=>e.path)});
         }
       }else if(ozonContract){
+        const listing=await p.goto(origin+'/catalog/chairs',{waitUntil:'domcontentloaded'});
+        assert.equal(listing.status(),200);
+        await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+        const rated=p.locator('.storefront-listing-card').filter({has:p.locator('a[href="/product/fixture-chair-1"]')}).first();
+        const unrated=p.locator('.storefront-listing-card').filter({has:p.locator('a[href="/product/fixture-chair-0"]')}).first();
+        await rated.getByRole('img',{name:'Средняя оценка 4,5 из 5'}).waitFor();
+        assert.equal(await unrated.locator('[data-product-rating]').count(),0);
+        if(process.env.SHOTS==='1') {
+          await rated.screenshot({path:join(output,tag+'-'+id+'-card.png')});
+          await p.screenshot({path:join(output,tag+'-'+id+'-catalog.png')});
+        }
         const regular=await p.goto(origin+'/product/fixture-regular',{waitUntil:'domcontentloaded'});
         assert.equal(regular.status(),200);
         await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
-        const tab=p.getByRole('tab',{name:/Отзывы/});
-        assert.equal(apiRequests.slice(start).filter(r=>r.path.endsWith('/ozon-selected-reviews')).length,0);
+        const tab=p.getByRole('tab',{name:'Отзывы (22)'});
+        await tab.waitFor();
+        assert.equal(apiRequests.slice(start).filter(r=>r.path.endsWith('/ozon-selected-reviews')&&r.query.includes('kind=text')).length,1);
+        if(process.env.SHOTS==='1')await p.screenshot({path:join(output,tag+'-'+id+'-detail.png'),fullPage:true});
         await tab.click();
         await p.getByText('21 выбранная оценка с маркетплейса, из них 7 с текстом.',{exact:false}).waitFor();
         const section=p.getByRole('region',{name:'Список отзывов'});
@@ -370,7 +383,10 @@ try {
         assert.equal(await p.getByText('Отзывов пока нет',{exact:true}).count(),0);
         assert.equal(await p.getByRole('button',{name:'Написать отзыв',exact:true}).count(),1);
         assert.equal(apiRequests.slice(start).filter(r=>r.path.endsWith('/ozon-selected-reviews')&&r.query.includes('rating_only')).length,0);
-        if(process.env.SHOTS==='1')await p.screenshot({path:join(output,tag+'-'+id+'-compact.png')});
+        if(process.env.SHOTS==='1'){
+          await p.screenshot({path:join(output,tag+'-'+id+'-compact.png')});
+          await p.locator('#product-details').screenshot({path:join(output,tag+'-'+id+'-reviews.png')});
+        }
         await section.getByText('Оценки без текста (14)',{exact:true}).click();
         await section.locator('li').first().waitFor();
         assert.equal(await section.locator('li').count(),14);
@@ -381,8 +397,10 @@ try {
         await option.selectOption('pine');
         await p.getByRole('tab',{name:/Отзывы/}).click();
         await p.getByText('Синтетический отзыв 900 / 1',{exact:true}).waitFor();
+        assert.equal(await p.getByRole('tab',{name:'Отзывы (1)'}).count(),1);
         await option.selectOption('oak');
         await p.getByText('2 выбранные оценки с маркетплейса, из них 0 с текстом.',{exact:false}).waitFor();
+        assert.equal(await p.getByRole('tab',{name:'Отзывы (2)'}).count(),1);
         assert.equal(await p.getByText('Синтетический отзыв 900 / 1',{exact:true}).count(),0);
         assert.equal(await p.getByText('Отзывов пока нет',{exact:true}).count(),0);
         assert.equal(await p.getByRole('region',{name:'Список отзывов'}).locator('article').count(),0);
