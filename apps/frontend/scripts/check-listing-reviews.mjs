@@ -30,7 +30,12 @@ try {
   browser = await chromium.launch({ executablePath: process.env.A08_BROWSER,
     args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1','--disable-background-networking'] });
   results.browser = browser.version();
-  const expected = [
+  const unified = process.env.UNIFIED_RATING_CONTRACT === '1';
+  const expected = unified ? [
+    { count: '9 оценок', rating: 'Средняя оценка 4,4 из 5' }, { count: '5 оценок', rating: 'Средняя оценка 3,6 из 5' },
+    { count: null, rating: null }, { count: '2 доступные оценки', rating: null },
+    { count: '2 доступные оценки', rating: null }, { count: '2 оценки', rating: 'Средняя оценка 4,0 из 5' },
+  ] : [
     { count: '7 оценок', rating: null }, { count: '5 оценок', rating: 'Средняя оценка 2,4 из 5' },
     { count: null, rating: null }, { count: null, rating: 'Средняя оценка 3,2 из 5' },
     { count: null, rating: null }, { count: null, rating: 'Средняя оценка 4,0 из 5' },
@@ -107,6 +112,30 @@ try {
     assert.deepEqual(requests,[],'No review-body requests for product listings');
     results.rows.push({width,path,ssr:true,hydrated:true,cards:snapshots[1],errors,reviewBodyRequests:requests.length});
     save();
+  }
+  if (unified) for (const width of [390,1440]) {
+    const context=await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'});
+    try {
+      await context.route(/^https?:\/\/(?!127\.0\.0\.1(?::|\/))/,route=>route.abort());
+      await context.addInitScript(()=>{localStorage.setItem('region_first_visit_modal_shown','true');localStorage.setItem('cookie_consent_v1','accepted');});
+      const page=await context.newPage(); const requests=[];
+      page.on('request',req=>{if(req.url().includes('/products/101/reviews'))requests.push(req.url());});
+      await page.goto(origin+'/product/fixture-chair-1',{waitUntil:'domcontentloaded'});
+      await page.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+      assert.equal(requests.length,0);
+      const tab=page.getByRole('tab',{name:'Отзывы (5)'});
+      await tab.click();
+      const reviews=page.getByRole('tabpanel',{name:'Отзывы (5)'});
+      await reviews.getByText('Синтетический опубликованный комментарий',{exact:true}).waitFor();
+      assert(await reviews.getByText('Синтетический комментарий покупателя',{exact:true}).isVisible());
+      assert.equal(await reviews.locator('article').count(),2);
+      assert.equal(await reviews.getByText('3,6',{exact:true}).count(),1);
+      assert.equal(await reviews.getByText('5 оценок',{exact:true}).count(),1);
+      assert.equal(requests.filter(url=>url.includes('view=storefront')).length,1);
+      await reviews.screenshot({path:join(output,`${width}-pdp-unified.png`)});
+      results.rows.push({width,path:'/product/fixture-chair-1',weightedRating:3.6,count:5,publishedTexts:2,standardListRequests:1});
+      save();
+    } finally {await context.close();}
   }
 } catch (error) {
   results.error=String(error);

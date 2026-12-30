@@ -364,6 +364,13 @@ trait Cacheable
             Cache::forever('catalog_search_revision:all', (string) \Illuminate\Support\Str::uuid());
         }
 
+        // A new or changed product can make an external article ambiguous
+        // even in another category. Invalidate all rating-order memberships.
+        if ($this->cacheInvalidationWasDeleted || $this->wasRecentlyCreated || $changedFields === []
+            || array_intersect($changedFields, ['sku', 'external_id', 'state', 'parent_product_id', 'is_variable', 'sold_only_in_bundle']) !== []) {
+            Cache::forever('catalog_rating_revision:all', (string) \Illuminate\Support\Str::uuid());
+        }
+
         $this->flushProductShowCacheByPattern();
         if (static::supportsCacheTags()) {
             try {

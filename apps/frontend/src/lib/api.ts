@@ -660,7 +660,9 @@ export const api = {
       `/products/${productId}/ozon-selected-reviews${locationSearch(params, new URLSearchParams({ page: String(page), kind }))}`,
     ),
   reviews: {
-    list: (productId: number) => fetchAPI<{ data: Review[] }>(`/products/${productId}/reviews`),
+    list: (productId: number, params?: LocationParams) => fetchAPI<{ data: Review[]; review_summary?: StorefrontReviewSummary | null; published_count?: number }>(
+      `/products/${productId}/reviews${params ? locationSearch(params, new URLSearchParams({ view: 'storefront' })) : ''}`,
+    ),
     create: (
       productId: number,
       data: { name: string; email?: string; rating: number; comment: string },
@@ -884,6 +886,7 @@ export interface Product extends WarehouseStockInfo {
   reviews_count: number;
   /** Published selected external ratings of this exact SKU; null/absent = unknown. */
   selected_reviews_count?: number | null;
+  review_summary?: StorefrontReviewSummary | null;
   is_variable?: boolean;
   is_variant?: boolean;
   is_sellable_bundle?: boolean;
@@ -936,6 +939,7 @@ export interface ProductVariant extends WarehouseStockInfo {
   id: number;
   /** Published external selection for this exact offer; null/absent = unknown. */
   selected_reviews_count?: number | null;
+  review_summary?: StorefrontReviewSummary | null;
   sku: string;
   external_id?: string | null;
   /** У предложения своя страница: каталог ведёт на неё (market-docs/catalog-individual-sku-api.md) */
@@ -1328,9 +1332,18 @@ export interface OzonSelectedReview {
   comment: string;
 }
 
+export interface StorefrontReviewSummary {
+  rating: number | null;
+  count: number | null;
+  published_count?: number | null;
+  source_count: number | null;
+  period_start: string | null;
+  period_end: string | null;
+}
+
 export interface Review {
   id: number;
-  name: string;
+  name?: string;
   email?: string | null;
   rating: number;
   comment: string;

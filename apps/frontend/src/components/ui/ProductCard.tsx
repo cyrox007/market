@@ -114,12 +114,19 @@ function ProductCard({
   const unavailable = availabilityUnconfirmed || (!variableParent && availability.status === 'out');
   // Как в Price: зачёркнутая цена видна, когда old_price задан
   const onSale = product.old_price != null;
-  const hasRating = product.reviews_count > 0 && Number.isFinite(product.rating) && product.rating >= 1 && product.rating <= 5;
+  const unified = product.review_summary;
+  const hasUnified = unified !== undefined;
+  const displayRating = hasUnified ? unified?.rating ?? 0 : product.rating;
+  const incomplete = hasUnified && unified?.count == null;
+  const validCount = (value: number | null | undefined) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  const displayCount = hasUnified ? unified?.count ?? unified?.published_count
+    ?? (validCount(product.selected_reviews_count) + validCount(product.reviews_count)) : product.reviews_count;
+  const hasRating = !availabilityUnconfirmed && displayCount > 0 && Number.isFinite(displayRating) && displayRating >= 1 && displayRating <= 5;
   // The selected marketplace subset supplies a count, never a substitute
   // average. Don't expose a partial total when either source is unknown, or
   // transfer a sibling's selection to a variable parent card.
   const selectedCount = product.selected_reviews_count;
-  const totalCount = !variableParent && !availabilityUnconfirmed
+  const totalCount = hasUnified ? (!availabilityUnconfirmed && displayCount > 0 ? displayCount : null) : !variableParent && !availabilityUnconfirmed
     && typeof selectedCount === 'number' && Number.isSafeInteger(selectedCount) && selectedCount > 0
     && Number.isSafeInteger(product.reviews_count) && product.reviews_count >= 0
     && Number.isSafeInteger(selectedCount + product.reviews_count)
@@ -313,10 +320,10 @@ function ProductCard({
             )}
             <span className="relative z-10 block w-fit max-w-full truncate" data-product-title>{product.name}</span>
           </ProductLink>
-          {hasRating && <span role="img" aria-label={`Средняя оценка ${formatRating(product.rating)} из 5`}
+          {hasRating && <span role="img" aria-label={`Средняя оценка ${formatRating(displayRating)} из 5`}
             data-product-rating className="inline-flex shrink-0 items-center gap-1 text-14 font-semibold tabular-nums text-ink">
             <Star aria-hidden="true" className="size-4 fill-brand-yellow text-brand-yellow" />
-            {formatRating(product.rating)}
+            {formatRating(displayRating)}
           </span>}
           <span
             aria-hidden="true"
@@ -336,7 +343,7 @@ function ProductCard({
 
           {totalCount !== null && (
             <span data-product-review-count className="text-12 leading-none text-ink-secondary tabular-nums">
-              {totalCount} {plural(totalCount, ['оценка', 'оценки', 'оценок'])}
+              {totalCount} {plural(totalCount, incomplete ? ['доступная оценка', 'доступные оценки', 'доступных оценок'] : ['оценка', 'оценки', 'оценок'])}
             </span>
           )}
 
@@ -374,6 +381,10 @@ function areEqual(prev: ProductCardProps, next: ProductCardProps): boolean {
     prev.product.rating === next.product.rating &&
     prev.product.reviews_count === next.product.reviews_count &&
     prev.product.selected_reviews_count === next.product.selected_reviews_count &&
+    prev.product.review_summary?.rating === next.product.review_summary?.rating &&
+    prev.product.review_summary?.count === next.product.review_summary?.count &&
+    prev.product.review_summary?.published_count === next.product.review_summary?.published_count &&
+    (prev.product.review_summary === undefined) === (next.product.review_summary === undefined) &&
     prev.product.is_bundle_configured === next.product.is_bundle_configured &&
     prev.product.old_price === next.product.old_price &&
     prev.product.in_stock === next.product.in_stock &&

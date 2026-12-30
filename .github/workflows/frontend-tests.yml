@@ -85,7 +85,9 @@ jobs:
         env:
           LISTING_REVIEW_OUTPUT: ${{ runner.temp }}/market-listing-review-evidence
           A06_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: node apps/frontend/scripts/check-listing-reviews.mjs
+        run: |
+          node apps/frontend/scripts/check-listing-reviews.mjs
+          UNIFIED_RATING_CONTRACT=1 LISTING_REVIEW_OUTPUT="$LISTING_REVIEW_OUTPUT/unified" node apps/frontend/scripts/check-listing-reviews.mjs
       - name: Upload listing review evidence
         if: always()
         uses: actions/upload-artifact@v4

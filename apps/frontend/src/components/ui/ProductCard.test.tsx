@@ -63,6 +63,25 @@ describe('ProductCard', () => {
     expect(container.querySelector('[data-product-review-count]')).toBeNull();
   });
 
+  it('shows the weighted storefront average and count, never the selected subset', () => {
+    const card = (review_summary: Product['review_summary']) => <MemoryRouter>
+      <ProductCard product={{ ...product, rating: 2, reviews_count: 1, selected_reviews_count: 2, review_summary }} />
+    </MemoryRouter>;
+    const { rerender } = render(card({ rating: 3.6, count: 5, source_count: 4, period_start: '2026-01-01', period_end: '2026-12-29' }));
+    expect(screen.getByRole('img', { name: 'Средняя оценка 3,6 из 5' })).toBeVisible();
+    expect(screen.getByText('5 оценок')).toBeVisible();
+    expect(screen.queryByText('3 оценки')).toBeNull();
+    rerender(card({ rating: 4, count: 6, source_count: 5, period_start: '2026-01-01', period_end: '2026-12-29' }));
+    expect(screen.getByRole('img', { name: 'Средняя оценка 4,0 из 5' })).toBeVisible();
+    expect(screen.getByText('6 оценок')).toBeVisible();
+    rerender(card(null));
+    expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
+    expect(screen.getByText('3 доступные оценки')).toBeVisible();
+    rerender(card({ rating: null, count: null, published_count: 7, source_count: null, period_start: null, period_end: null }));
+    expect(screen.getByText('7 доступных оценок')).toBeVisible();
+    expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
+  });
+
   it('renders the same honest count on SSR and hydration for an exact offer', async () => {
     const offer = { ...product, is_variant: true, reviews_count: 0, rating: 5, selected_reviews_count: 11 };
     const html = renderToString(<StaticRouter location="/catalog"><ProductCard product={offer} /></StaticRouter>);
