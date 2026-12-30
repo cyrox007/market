@@ -61,7 +61,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         // Единый JSON-формат ошибок API; CORS-заголовки навешивает HandleCors (config/cors.php).
         $exceptions->render(function (\Throwable $e, $request) {
-            $privateCustomerApi = $request->is('api/v1/native-pilot/*', 'api/v1/notifications', 'api/v1/notifications/*', 'api/v1/support/*', 'api/v1/newsletter/confirm');
+            $privateCustomerApi = $request->is('api/v1/native-pilot/*', 'api/v1/notifications', 'api/v1/notifications/*', 'api/v1/support/*', 'api/v1/newsletter/confirm', 'api/v1/interior-preparations', 'api/v1/interior-preparations/*');
             $isProductExportValidation = $e instanceof ValidationException
                 && $request->is('api/v1/integration/1c/products');
 

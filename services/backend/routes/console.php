@@ -145,6 +145,19 @@ Schedule::call(fn () => app(\App\Services\SupportChat\SpamClassifier::class)->pu
 Schedule::call(fn () => app(\App\Services\Newsletter\GuestConsent::class)->pruneExpired())
     ->name('newsletter:prune-unconfirmed')->daily()->withoutOverlapping(10);
 
+// AI-04: cleanup remains active even when the pilot is disabled. Generation dispatch is default OFF.
+Schedule::call(fn () => app(\App\Services\Interior\RoomPreparations::class)->prune())
+    ->name('interior:prune-preparations')->hourly()->withoutOverlapping(10);
+if (config('interior_visualization.enabled') === true) {
+    Schedule::call(fn () => app(\App\Services\Interior\RoomPreparations::class)->dispatchPending())
+        ->name('interior:recover-preparation-dispatch')->everyMinute()->withoutOverlapping(5);
+}
+if (config('interior_visualization.generation.enabled') === true) {
+    Schedule::call(fn () => app(\App\Services\Interior\Generation\RoomGeneration::class)->dispatchPending())
+        ->name('interior:dispatch-generation')->everyMinute()->withoutOverlapping(5);
+}
+Schedule::call(fn () => app(\App\Services\Interior\Generation\DatabaseSubmissionLedger::class)->prune())
+    ->name('interior:prune-attempts')->daily()->withoutOverlapping(10);
 Schedule::command('audit:prune-activity')->hourly()->withoutOverlapping(10);
 Schedule::call(fn () => app(OneCOrdersAccessTokens::class)->pruneRevoked())
     ->name('onec:prune-revoked-access-tokens')->daily()->withoutOverlapping(10);

@@ -7002,6 +7002,828 @@
         }
       }
     },
+    "/api/v1/interior-preparations/availability": {
+      "get": {
+        "operationId": "interiorPreparationAvailability",
+        "summary": "Доступность приватной подготовки и условной генерации",
+        "tags": [
+          "Products"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние подготовки, disabled/unconfigured/available генерации, версия отдельного согласия и CSRF текущей авторизованной сессии, private no-store",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "preparation_enabled",
+                    "generation",
+                    "csrf_token",
+                    "consent_version",
+                    "consent_description"
+                  ],
+                  "properties": {
+                    "preparation_enabled": {
+                      "type": "boolean"
+                    },
+                    "generation": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "unconfigured",
+                        "available"
+                      ]
+                    },
+                    "csrf_token": {
+                      "type": "string",
+                      "description": "Только для текущей авторизованной сессии, не сохранять в browser storage"
+                    },
+                    "consent_version": {
+                      "type": "string"
+                    },
+                    "consent_description": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Запись не найдена или недоступна"
+          },
+          "429": {
+            "description": "Превышен лимит"
+          }
+        }
+      }
+    },
+    "/api/v1/interior-preparations": {
+      "get": {
+        "operationId": "listInteriorPreparationsForSku",
+        "summary": "Восстановить собственные подготовки выбранного SKU",
+        "tags": [
+          "Products"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Только доступные проекты владельца, до пяти",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "maxItems": 5,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "status",
+                          "product_id",
+                          "media_id",
+                          "reference_sha256",
+                          "room",
+                          "expires_at",
+                          "generation",
+                          "generated",
+                          "generation_status"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "uploading",
+                              "queued",
+                              "prepared",
+                              "failed",
+                              "cancelled"
+                            ]
+                          },
+                          "product_id": {
+                            "type": "integer"
+                          },
+                          "media_id": {
+                            "type": "integer"
+                          },
+                          "reference_sha256": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          },
+                          "room": {
+                            "type": "object",
+                            "properties": {
+                              "width": {
+                                "type": "integer"
+                              },
+                              "height": {
+                                "type": "integer"
+                              },
+                              "bytes": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "expires_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "failure_code": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "generation": {
+                            "type": "string",
+                            "enum": [
+                              "disabled",
+                              "unconfigured",
+                              "available"
+                            ]
+                          },
+                          "generated": {
+                            "type": "boolean",
+                            "description": "true только после проверенного приватного импорта результата"
+                          },
+                          "cleanup_pending": {
+                            "type": "boolean"
+                          },
+                          "generation_status": {
+                            "type": "string",
+                            "nullable": true,
+                            "enum": [
+                              "queued",
+                              "submitting",
+                              "accepted",
+                              "completed",
+                              "failed",
+                              "unknown",
+                              null
+                            ],
+                            "description": "null для локальной подготовки без генерации; accepted означает принятую задачу, не готовое изображение"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "422": {
+            "description": "Требуется точный ID SKU"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createInteriorPreparation",
+        "summary": "Подготовка приватного фото и, при отдельном согласии, одна визуализация (пилот OFF)",
+        "tags": [
+          "Products"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CSRF-TOKEN",
+            "in": "header",
+            "required": true,
+            "description": "CSRF-токен текущей сессии (либо штатный X-XSRF-TOKEN).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "photo",
+                  "product_id",
+                  "media_id",
+                  "reference_sha256",
+                  "consent",
+                  "consent_version"
+                ],
+                "properties": {
+                  "photo": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "JPEG/PNG/WebP до 8 МиБ, до 12 Мп, полностью декодируется и преобразуется в приватный JPEG без метаданных"
+                  },
+                  "product_id": {
+                    "type": "integer"
+                  },
+                  "media_id": {
+                    "type": "integer"
+                  },
+                  "reference_sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "consent": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "consent_version": {
+                    "type": "string",
+                    "maxLength": 48,
+                    "description": "Точная актуальная версия из availability; локальное согласие не разрешает внешнюю генерацию."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Принята подготовка входов; не подтверждение готовой визуализации",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "status",
+                    "product_id",
+                    "media_id",
+                    "reference_sha256",
+                    "room",
+                    "expires_at",
+                    "generation",
+                    "generated",
+                    "generation_status"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "uploading",
+                        "queued",
+                        "prepared",
+                        "failed",
+                        "cancelled"
+                      ]
+                    },
+                    "product_id": {
+                      "type": "integer"
+                    },
+                    "media_id": {
+                      "type": "integer"
+                    },
+                    "reference_sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "room": {
+                      "type": "object",
+                      "properties": {
+                        "width": {
+                          "type": "integer"
+                        },
+                        "height": {
+                          "type": "integer"
+                        },
+                        "bytes": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "failure_code": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "generation": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "unconfigured",
+                        "available"
+                      ]
+                    },
+                    "generated": {
+                      "type": "boolean",
+                      "description": "true только после проверенного приватного импорта результата"
+                    },
+                    "cleanup_pending": {
+                      "type": "boolean"
+                    },
+                    "generation_status": {
+                      "type": "string",
+                      "nullable": true,
+                      "enum": [
+                        "queued",
+                        "submitting",
+                        "accepted",
+                        "completed",
+                        "failed",
+                        "unknown",
+                        null
+                      ],
+                      "description": "null для локальной подготовки без генерации; accepted означает принятую задачу, не готовое изображение"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ключ использован для других входов"
+          },
+          "410": {
+            "description": "Подготовка удалена или истекла"
+          },
+          "419": {
+            "description": "Неверный CSRF"
+          },
+          "422": {
+            "description": "Непригодное фото, ссылка или согласие"
+          },
+          "503": {
+            "description": "Подготовка/сохранение временно недоступны"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Запись не найдена или недоступна"
+          },
+          "429": {
+            "description": "Превышен лимит"
+          }
+        }
+      }
+    },
+    "/api/v1/interior-preparations/{id}": {
+      "get": {
+        "operationId": "getInteriorPreparation",
+        "summary": "Состояние подготовки владельца",
+        "tags": [
+          "Products"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние входов и отдельно генерации; accepted не означает готовность результата",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "status",
+                    "product_id",
+                    "media_id",
+                    "reference_sha256",
+                    "room",
+                    "expires_at",
+                    "generation",
+                    "generated",
+                    "generation_status"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "uploading",
+                        "queued",
+                        "prepared",
+                        "failed",
+                        "cancelled"
+                      ]
+                    },
+                    "product_id": {
+                      "type": "integer"
+                    },
+                    "media_id": {
+                      "type": "integer"
+                    },
+                    "reference_sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "room": {
+                      "type": "object",
+                      "properties": {
+                        "width": {
+                          "type": "integer"
+                        },
+                        "height": {
+                          "type": "integer"
+                        },
+                        "bytes": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "failure_code": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "generation": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "unconfigured",
+                        "available"
+                      ]
+                    },
+                    "generated": {
+                      "type": "boolean",
+                      "description": "true только после проверенного приватного импорта результата"
+                    },
+                    "cleanup_pending": {
+                      "type": "boolean"
+                    },
+                    "generation_status": {
+                      "type": "string",
+                      "nullable": true,
+                      "enum": [
+                        "queued",
+                        "submitting",
+                        "accepted",
+                        "completed",
+                        "failed",
+                        "unknown",
+                        null
+                      ],
+                      "description": "null для локальной подготовки без генерации; accepted означает принятую задачу, не готовое изображение"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Запись не найдена или недоступна"
+          },
+          "429": {
+            "description": "Превышен лимит"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "cancelInteriorPreparation",
+        "summary": "Немедленно закрыть доступ и удалить приватные фото и результат",
+        "tags": [
+          "Products"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-TOKEN",
+            "in": "header",
+            "required": true,
+            "description": "CSRF-токен текущей сессии (либо штатный X-XSRF-TOKEN).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Файл удалён"
+          },
+          "202": {
+            "description": "Доступ закрыт, очистка будет повторена"
+          },
+          "419": {
+            "description": "Неверный CSRF"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Запись не найдена или недоступна"
+          },
+          "429": {
+            "description": "Превышен лимит"
+          }
+        }
+      }
+    },
+    "/api/v1/interior-preparations/{id}/photo": {
+      "get": {
+        "operationId": "previewInteriorRoomPhoto",
+        "summary": "Приватный JPEG только для владельца",
+        "tags": [
+          "Products"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Нормализованное фото, private no-store",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Запись не найдена или недоступна"
+          },
+          "429": {
+            "description": "Превышен лимит"
+          }
+        }
+      }
+    },
+    "/api/v1/interior-preparations/{id}/result": {
+      "get": {
+        "operationId": "previewInteriorGenerationResult",
+        "summary": "Приватный JPEG завершённой визуализации только для владельца",
+        "tags": [
+          "Products"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Нормализованный и проверенный результат, private no-store",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Результат отсутствует, недоступен, ещё не готов, повреждён или истёк TTL"
+          },
+          "429": {
+            "description": "Превышен лимит"
+          }
+        }
+      }
+    },
+    "/api/v1/products/{id}/visualization-reference": {
+      "get": {
+        "operationId": "getCatalogVisualizationReference",
+        "summary": "AI-01: кандидаты фотографии точного SKU для визуализации",
+        "description": "Только активный самостоятельный товар или конкретное активное ТП активного родителя. Комплекты, наследованные фотографии, отсутствие или непригодные локальные оригиналы явно обозначаются. До трех собственных оригиналов public диска: SHA-256 фактических байтов, размер и заголовок изображения; не подтверждает качество, право передачи или готовность маски. Цены, наличие, склад и внешние вызовы не входят в контракт.",
+        "tags": [
+          "Products"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Точный SKU и результат предварительной проверки; candidate не означает результат генерации",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "product_id",
+                    "parent_id",
+                    "sku",
+                    "name",
+                    "slug",
+                    "status",
+                    "references"
+                  ],
+                  "properties": {
+                    "product_id": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "parent_id": {
+                      "type": "integer",
+                      "format": "int64",
+                      "nullable": true
+                    },
+                    "sku": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "slug": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "candidate",
+                        "no_own_photo",
+                        "inherited_photo_only",
+                        "no_usable_photo",
+                        "bundle_not_supported"
+                      ]
+                    },
+                    "references": {
+                      "type": "array",
+                      "maxItems": 3,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "media_id",
+                          "source",
+                          "sha256",
+                          "bytes",
+                          "mime_type",
+                          "width",
+                          "height"
+                        ],
+                        "properties": {
+                          "media_id": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "own_catalog_photo"
+                            ]
+                          },
+                          "sha256": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          },
+                          "bytes": {
+                            "type": "integer",
+                            "maximum": 8388608
+                          },
+                          "mime_type": {
+                            "type": "string",
+                            "enum": [
+                              "image/jpeg",
+                              "image/png",
+                              "image/webp"
+                            ]
+                          },
+                          "width": {
+                            "type": "integer",
+                            "minimum": 256
+                          },
+                          "height": {
+                            "type": "integer",
+                            "minimum": 256
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SKU не найден, неактивен, является родителем группы или не продается отдельно"
+          },
+          "429": {
+            "description": "Превышено ограничение запросов"
+          }
+        }
+      }
+    },
     "/api/v1/products/{id}/related": {
       "get": {
         "operationId": "getRelatedProducts",

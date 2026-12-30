@@ -131,6 +131,21 @@ jobs:
         run: |
           vendor/bin/phpunit tests/Feature/Admin/OzonSelectedReviewModerationTest.php tests/Feature/Catalog/OzonSelectedReviewsTest.php tests/Feature/Catalog/UnifiedProductRatingsTest.php
           vendor/bin/phpunit tests/Feature/Api/FulfillmentFrontContractTest.php --filter test_regional_products_come_first_under_any_sort_and_across_pages
+      - name: AI-02/04 private room preparation and generation on isolated MySQL
+        run: |
+          vendor/bin/phpunit tests/Feature/Api/CatalogVisualizationReferenceTest.php tests/Feature/Api/InteriorPreparationTest.php
+          php artisan migrate:fresh --force
+          set -o pipefail
+          php tests/Manual/InteriorRoomPreparationMysqlRace.php | tee /tmp/interior-preparation-mysql.log
+          grep -Fxq INTERIOR_PREPARATION_MYSQL_RACE_PASS /tmp/interior-preparation-mysql.log
+          grep -Fxq INTERIOR_GENERATION_MYSQL_RACE_PASS /tmp/interior-preparation-mysql.log
+      - name: Upload AI-02 MySQL race evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interior-preparation-mysql
+          path: /tmp/interior-preparation-mysql.log
+          if-no-files-found: ignore
       - name: Версии составных форм ТП и комплектов на MySQL
         run: |
           php artisan migrate:fresh --force

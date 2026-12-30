@@ -10,6 +10,7 @@ import BuyBlock from './components/BuyBlock';
 import DeliveryInfo from './components/DeliveryInfo';
 import ConformityDocuments from './components/ConformityDocuments';
 import Gallery from './components/Gallery';
+import InteriorPreparationControl from './components/InteriorPreparationControl';
 import PhotoViewer from './components/PhotoViewer';
 import OneClickModal from './components/OneClickModal';
 import ProductContacts from './components/ProductContacts';
@@ -142,6 +143,15 @@ export default function ProductContent({ product, isRefreshing, reviewReadOrder 
                 setViewerOpen(true);
               }}
             />
+            {import.meta.env.VITE_INTERIOR_PREPARATION_PILOT === 'true' && (
+              <InteriorPreparationControl
+                key={`${oneClickSku ?? 'none'}:${auth.user?.id ?? 'guest'}:${auth.sessionRevision}`}
+                skuId={oneClickSku}
+                productName={selectedVariant?.name ?? product.name ?? 'Товар'}
+                isAuthenticated={auth.isAuthenticated}
+                isAuthLoading={auth.isLoading || isRefreshing}
+              />
+            )}
             <PhotoViewer
               open={viewerOpen}
               images={images}

@@ -1091,6 +1091,12 @@ class ProductController extends Controller
         return response()->json($payload);
     }
 
+    /** AI-01: read-only catalogue image candidates for the exact selected SKU. */
+    public function visualizationReference(int $id, \App\Services\Product\CatalogVisualizationReference $references): JsonResponse
+    {
+        return response()->json($references->resolve($id))->header('Cache-Control', 'no-store');
+    }
+
     /**
      * ID родителя для тегированного кэша карточки (родитель или parent вариации по slug).
      */

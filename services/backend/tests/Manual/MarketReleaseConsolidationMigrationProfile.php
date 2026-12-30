@@ -68,6 +68,7 @@ $migrator->run(array_values($release));
 requireIntegration($repository->getRan() === array_keys($release), 'Release ledger incomplete');
 requireIntegration(!Schema::hasTable('staff_push_subscriptions') && !Schema::hasColumn('staff_notification_deliveries','recipient_key'), 'Expected pre-integration staff schema');
 requireIntegration(Schema::hasColumn('products','onec_price_locked') && Schema::hasTable('onec_order_stock_fences'), 'Missing approved release protections');
+requireIntegration(!Schema::hasTable('interior_room_preparations') && !Schema::hasTable('interior_generation_attempts'), 'Unpublished AI migrations must not enter historical release');
 
 $product = Product::withoutEvents(fn () => Product::factory()->create(['external_id'=>'SYNTHETIC-CONSOLIDATION-SKU','price'=>1200,'stock'=>9,'onec_price_locked'=>true]));
 $warehouse = Warehouse::withoutEvents(fn () => Warehouse::create(['external_id'=>'SYNTHETIC-CONSOLIDATION-WH','name'=>'Synthetic warehouse']));
@@ -105,7 +106,22 @@ requireIntegration(array_column(array_slice($actual, count($oldLedger)), 'migrat
 requireIntegration(Schema::hasTable('staff_push_subscriptions') && (int) DB::table('users')->where('id',$user->id)->value('staff_push_consent_revision')===0, 'Staff Push upgrade absent');
 requireIntegration(DB::table('staff_notification_deliveries')->where('id',$delivery)->value('recipient_key')==='legacy', 'Legacy mail recipient was not preserved');
 requireIntegration($snapshot() === $before, 'Existing stock/price lock/fence/template/staff rows changed');
+requireIntegration(Schema::hasTable('interior_room_preparations') && Schema::hasTable('interior_generation_attempts') && DB::table('interior_room_preparations')->count() === 0 && DB::table('interior_generation_attempts')->count() === 0, 'AI migration must add empty private tables without creating tasks');
 requireIntegration(Schema::hasColumn('orders','payment_exported_to_1c') && DB::table('orders')->where('id',$oldOrder)->value('payment_exported_to_1c')===null && (int) DB::table('orders')->where('id',$pendingOrder)->value('payment_exported_to_1c')===0, 'Historical 1C acknowledgement reconciliation failed');
 $migrator->run(array_values($all));
 requireIntegration(DB::table('migrations')->count() === count($all) && $snapshot() === $before, 'Repeated migrate changed release data');
+// Only the new, empty AI tables may be rolled back on this synthetic fixture.
+$ai = array_intersect_key($all, array_flip(['2026_12_30_231000_create_interior_room_preparations', '2026_12_30_232000_add_interior_generation']));
+requireIntegration(count($ai) === 2 && array_slice(array_keys($all), -2) === array_keys($ai), 'Expected AI migrations at the end of the release');
+$beforeAi = DB::table('migrations')->orderBy('id')->limit(count($all) - 2)->get()->map(static fn ($row) => (array) $row)->all();
+$migrator->rollback(array_values($ai), ['step' => 2]);
+requireIntegration(!Schema::hasTable('interior_room_preparations') && !Schema::hasTable('interior_generation_attempts'), 'Empty AI rollback incomplete');
+requireIntegration(DB::table('migrations')->orderBy('id')->get()->map(static fn ($row) => (array) $row)->all() === $beforeAi && $snapshot() === $before, 'AI rollback modified earlier history or existing rows');
+$migrator->run(array_values($ai));
+$afterReapply = DB::table('migrations')->orderBy('id')->get()->map(static fn ($row) => (array) $row)->all();
+// The real release ledger batches the older-dated staff migration only on upgrade;
+// compare the exact historical rows and appended names rather than global filename order.
+requireIntegration(array_slice($afterReapply, 0, count($beforeAi)) === $beforeAi
+    && array_column(array_slice($afterReapply, count($beforeAi)), 'migration') === array_keys($ai), 'AI reapply modified earlier history');
+requireIntegration(DB::table('interior_room_preparations')->count() === 0 && DB::table('interior_generation_attempts')->count() === 0 && $snapshot() === $before, 'AI reapply created state or modified existing rows');
 echo 'MARKET_RELEASE_CONSOLIDATION_UPGRADE_PASS'.PHP_EOL;

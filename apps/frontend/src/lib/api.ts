@@ -27,7 +27,9 @@ const needsTimeout = (endpoint: string) =>
       endpoint === prefix || endpoint.startsWith(`${prefix}/`) || endpoint.startsWith(`${prefix}?`),
   );
 
-async function fetchAPI<T>(endpoint: string, options?: RequestInit, privateOffer?: string | null): Promise<T> {
+type ApiResponseMode = 'json' | 'jpeg' | 'json-or-empty';
+
+async function fetchAPI<T>(endpoint: string, options?: RequestInit, privateOffer?: string | null, responseMode: ApiResponseMode = 'json'): Promise<T> {
   // Убеждаемся, что endpoint начинается с /, а API_BASE_URL не заканчивается на /
   const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const cleanBaseUrl = API_BASE_URL.endsWith('/') ? API_BASE_URL.slice(0, -1) : API_BASE_URL;
@@ -42,7 +44,7 @@ async function fetchAPI<T>(endpoint: string, options?: RequestInit, privateOffer
   const controller = !options?.signal && needsTimeout(cleanEndpoint) ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), API_TIMEOUT_MS) : undefined;
   try {
-    const result = await request<T>(url, { ...options, signal: controller?.signal ?? options?.signal }, cleanEndpoint, method, privateOffer);
+    const result = await request<T>(url, { ...options, signal: controller?.signal ?? options?.signal }, cleanEndpoint, method, privateOffer, responseMode);
     if (method !== 'GET' && method !== 'HEAD') {
       const path = cleanEndpoint.split('?')[0];
       if (/^\/cart(?:\/|$)/.test(path) || path === '/orders') markSessionChanged('cart');
@@ -67,6 +69,7 @@ async function request<T>(
   endpoint: string,
   method: string,
   privateOffer?: string | null,
+  responseMode: ApiResponseMode = 'json',
 ): Promise<T> {
   // Product reads bind the offer to their SWR key rather than a later browser location.
   const offer = privateOffer === undefined && typeof window !== 'undefined'
@@ -77,7 +80,7 @@ async function request<T>(
     ...options,
     ...(__MARKET_PWA_ENABLED__ ? { cache: 'no-store' as const } : {}),
     headers: {
-      'Content-Type': 'application/json',
+      ...(typeof FormData !== 'undefined' && options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       Accept: 'application/json',
       ...(offer && /^\d+$/.test(offer) ? { 'X-Private-Price-Context': offer } : {}),
       ...options?.headers,
@@ -117,6 +120,11 @@ async function request<T>(
   }
 
   const contentType = responseHeaders.get('content-type');
+  if (responseMode === 'json-or-empty' && response.status === 204) return undefined as T;
+  if (responseMode === 'jpeg') {
+    if (contentType?.split(';', 1)[0].trim().toLowerCase() !== 'image/jpeg') throw createInvalidApiResponseError();
+    return await response.blob() as T;
+  }
   if (contentType && !isJsonContentType(contentType)) {
     throw createInvalidApiResponseError();
   }
@@ -221,7 +229,38 @@ export interface SupportGuestContact { first_name: string; email: string; last_n
 export interface SupportSession { csrf: string; authenticated: boolean; challenge: { id: string; question: string } | null }
 export interface SupportMessages { conversation: SupportConversation | null; data: SupportMessage[]; next_before?: string | null; has_more?: boolean; retry?: boolean; poll_after_ms?: number }
 
+export interface VisualizationReference {
+  product_id: number; parent_id: number | null; sku: string; name: string; slug: string;
+  status: 'candidate' | 'no_own_photo' | 'inherited_photo_only' | 'no_usable_photo' | 'bundle_not_supported';
+  references: { media_id: number; source: 'own_catalog_photo'; sha256: string; bytes: number; mime_type: string; width: number; height: number }[];
+}
+export interface RoomPreparationAvailability {
+  preparation_enabled: boolean; generation: 'disabled' | 'unconfigured' | 'available'; csrf_token: string;
+  consent_version: string; consent_description: string;
+}
+export interface RoomPreparation {
+  id: string; status: 'uploading' | 'queued' | 'prepared' | 'failed' | 'cancelled'; product_id: number; media_id: number; reference_sha256: string;
+  room: { width: number; height: number; bytes: number }; expires_at: string; failure_code: string | null;
+  generation: 'disabled' | 'unconfigured' | 'available'; generation_status?: 'queued' | 'submitting' | 'accepted' | 'completed' | 'failed' | 'unknown' | null; generated: boolean; cleanup_pending: boolean;
+}
+
 export const api = {
+  roomPreparation: {
+    availability: (signal?: AbortSignal) => fetchAPI<RoomPreparationAvailability>('/interior-preparations/availability', {signal, cache: 'no-store'}, null),
+    references: (productId: number, signal?: AbortSignal) => fetchAPI<VisualizationReference>(`/products/${productId}/visualization-reference`, {signal, cache: 'no-store'}, null),
+    projects: (productId: number, signal?: AbortSignal) => fetchAPI<{data: RoomPreparation[]}>(`/interior-preparations?product_id=${productId}`, {signal, cache: 'no-store'}, null),
+    create: (photo: File, productId: number, reference: VisualizationReference['references'][number], consentVersion: string, csrfToken: string, key: string, signal?: AbortSignal) => {
+      const body = new FormData();
+      body.set('photo', photo); body.set('product_id', String(productId)); body.set('media_id', String(reference.media_id));
+      body.set('reference_sha256', reference.sha256); body.set('consent', '1'); body.set('consent_version', consentVersion);
+      return fetchAPI<RoomPreparation>('/interior-preparations', {method: 'POST', body, signal, cache: 'no-store', headers: {'X-CSRF-TOKEN': csrfToken, 'Idempotency-Key': key}}, null);
+    },
+    get: (id: string, signal?: AbortSignal) => fetchAPI<RoomPreparation>(`/interior-preparations/${encodeURIComponent(id)}`, {signal, cache: 'no-store'}, null),
+    photo: (id: string, signal?: AbortSignal) => fetchAPI<Blob>(`/interior-preparations/${encodeURIComponent(id)}/photo`, {signal, cache: 'no-store'}, null, 'jpeg'),
+    result: (id: string, signal?: AbortSignal) => fetchAPI<Blob>(`/interior-preparations/${encodeURIComponent(id)}/result`, {signal, cache: 'no-store'}, null, 'jpeg'),
+    cancel: (id: string, csrfToken: string, signal?: AbortSignal) => fetchAPI<{status:'cancelled';cleanup_pending:true} | undefined>(`/interior-preparations/${encodeURIComponent(id)}`, {method:'DELETE', signal, cache: 'no-store', headers:{'X-CSRF-TOKEN':csrfToken}}, null, 'json-or-empty'),
+  },
+
   support: {
     session: (signal?: AbortSignal) => fetchAPI<SupportSession>('/support/session', { method: 'POST', signal }),
     list: (before?: string | null, signal?: AbortSignal) => fetchAPI<{ data: SupportConversation[]; next_before: string | null }>(`/support/conversations${before ? `?before=${encodeURIComponent(before)}` : ''}`, { signal }),
@@ -940,6 +979,7 @@ export interface ProductVariant extends WarehouseStockInfo {
   /** Published external selection for this exact offer; null/absent = unknown. */
   selected_reviews_count?: number | null;
   review_summary?: StorefrontReviewSummary | null;
+  name?: string | null;
   sku: string;
   external_id?: string | null;
   /** У предложения своя страница: каталог ведёт на неё (market-docs/catalog-individual-sku-api.md) */

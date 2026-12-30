@@ -133,6 +133,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/sale', [ProductController::class, 'sale']);
         Route::get('/search', [ProductController::class, 'search']);
         Route::get('/collections/{slug}', [ProductController::class, 'collection']);
+        Route::get('/{id}/visualization-reference', [ProductController::class, 'visualizationReference'])->where('id', '[1-9][0-9]{0,17}')->middleware('throttle:20,1');
         Route::get('/{id}/bundle', [ProductController::class, 'bundle']);
         Route::get('/{id}/related', [ProductController::class, 'related']);
         Route::get('/{id}/ozon-selected-reviews', [ProductController::class, 'ozonSelectedReviews']);
@@ -257,6 +258,16 @@ Route::prefix('v1')->group(function () {
     });
     // Используем api-session для поддержки сессий и auth:sanctum для проверки аутентификации
     Route::middleware(['api-session', 'auth:sanctum'])->group(function () {
+        Route::prefix('interior-preparations')->middleware([\App\Http\Middleware\InteriorPreparationPrivacy::class, \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class, 'throttle:30,1,interior-preparations'])->group(function () {
+            Route::get('/availability', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'availability']);
+            Route::get('/', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'index']);
+            Route::post('/', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'store'])->middleware('throttle:5,1,interior-upload');
+            Route::get('/{id}', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'show'])->whereUuid('id');
+            Route::get('/{id}/result', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'result'])->whereUuid('id');
+            Route::get('/{id}/photo', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'photo'])->whereUuid('id');
+            Route::delete('/{id}', [\App\Http\Controllers\Api\InteriorPreparationController::class, 'cancel'])->whereUuid('id');
+        });
+
         Route::prefix('notifications')->middleware('throttle:60,1')->group(function () {
             Route::get('/', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'index']);
             Route::get('/summary', [\App\Http\Controllers\Api\CustomerNotificationController::class, 'summary']);
