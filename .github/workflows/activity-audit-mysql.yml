@@ -128,7 +128,9 @@ jobs:
           vendor/bin/phpunit tests/Feature/Pricing/VisualPricingTest.php
           vendor/bin/phpunit tests/Feature/Api/ProductProgressiveLoadingTest.php
       - name: Общий список отзывов и счётчики SKU на MySQL
-        run: vendor/bin/phpunit tests/Feature/Admin/OzonSelectedReviewModerationTest.php tests/Feature/Catalog/OzonSelectedReviewsTest.php
+        run: |
+          vendor/bin/phpunit tests/Feature/Admin/OzonSelectedReviewModerationTest.php tests/Feature/Catalog/OzonSelectedReviewsTest.php tests/Feature/Catalog/UnifiedProductRatingsTest.php
+          vendor/bin/phpunit tests/Feature/Api/FulfillmentFrontContractTest.php --filter test_regional_products_come_first_under_any_sort_and_across_pages
       - name: Версии составных форм ТП и комплектов на MySQL
         run: |
           php artisan migrate:fresh --force

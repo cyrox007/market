@@ -627,7 +627,12 @@ class FulfillmentFrontContractTest extends TestCase
         $this->warehouse($regional, ['latitude' => null, 'longitude' => null]);
         $this->warehouse($older, profile: ['is_active' => false]);
         $this->warehouse($newest, quantity: 0);
-        foreach (['' => [$regional, $newest, $older], '&sort_by=price&sort_order=desc' => [$regional, $older, $newest]] as $sort => $expected) {
+        foreach ([[$regional, 2], [$older, 4], [$newest, 5]] as [$product, $rating]) {
+            $product->reviews()->create(['name' => 'Покупатель', 'rating' => $rating, 'comment' => 'Тестовый отзыв', 'is_approved' => true]);
+        }
+        foreach (['' => [$regional, $newest, $older], '&sort_by=price&sort_order=desc' => [$regional, $older, $newest],
+            '&sort_by=rating&sort_order=desc' => [$regional, $newest, $older],
+            '&sort_by=rating&sort_order=asc' => [$regional, $older, $newest]] as $sort => $expected) {
             foreach ($expected as $index => $sku) {
                 $this->getJson('/api/v1/products?directory_external_id=house&per_page=1&page='.($index + 1).$sort)->assertOk()
                     ->assertJsonPath('data.0.id', $sku->id)->assertJsonPath('data.0.available_in_region', $sku->is($regional));

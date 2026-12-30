@@ -17,6 +17,9 @@ final class UnifiedRatingSummary
     /** Exact current identity and collation-aware ambiguity checks, not a SKU inheritance. */
     private function sourceRows(?array $ids = null): array
     {
+        if ($ids === []) {
+            return [];
+        }
         $rows = DB::table('ozon_rating_snapshots')->when($ids !== null, fn ($q) => $q->whereIn('product_id', $ids))->get();
         if ($rows->isEmpty()) {
             return [];
@@ -75,12 +78,20 @@ final class UnifiedRatingSummary
     /** Same exact weighted sum/count as the card, applied before pagination. */
     public function sort(Builder $query, string $direction): void
     {
-        $valid = $this->sourceRows();
+        // The unpaginated, already filtered catalog is the candidate set.
+        // Restrict expensive mapping revalidation to its offers which have
+        // source evidence. A narrow search must not scan unrelated ratings.
+        // Ambiguity checks still consider every product (including hidden and
+        // out-of-filter aliases) in the shared matcher.
+        $candidates = (clone $query)->setEagerLoads([])->reorder()
+            ->where(fn (Builder $scope) => $scope
+                ->whereIn('products.id', DB::table('ozon_rating_snapshots')->select('product_id'))
+                ->orWhereIn('products.id', DB::table('ozon_selected_reviews')->whereNotNull('approved_at')
+                    ->whereNotNull('rights_reference')->where('rating', 5)->select('product_id')))
+            ->select('products.id')->distinct()->pluck('products.id')->map(fn ($id) => (int) $id)->all();
+        $valid = $this->sourceRows($candidates);
         // Missing or incomplete snapshots have no comparable overall rating.
-        // Match the source identity once per bounded batch, not per catalog row.
-        $selectedIds = DB::table('ozon_selected_reviews')->whereNotNull('approved_at')
-            ->whereNotNull('rights_reference')->where('rating', 5)->distinct()->pluck('product_id')->all();
-        $selected = app(OzonSelectedReviewRead::class)->countsForOffers($selectedIds);
+        $selected = app(OzonSelectedReviewRead::class)->countsForOffers($candidates);
         $unknown = [];
         foreach ($selected as $id => $total) {
             if ($total > (int) ($valid[$id]->rating_count ?? 0)) {
@@ -91,14 +102,16 @@ final class UnifiedRatingSummary
         $native = DB::table('reviews')->where('is_approved', true)
             ->selectRaw('product_id AS native_product, COUNT(*) AS native_count, SUM(rating) AS native_sum')
             ->groupBy('product_id');
-        $source = DB::table('ozon_rating_snapshots')->whereIn('product_id', array_keys($valid))
-            ->selectRaw('product_id AS source_product, rating_count AS source_count, rating_sum AS source_sum');
-        $count = '(COALESCE(native_rating.native_count, 0) + COALESCE(source_rating.source_count, 0))';
-        $sum = '(COALESCE(native_rating.native_sum, 0) + COALESCE(source_rating.source_sum, 0))';
+        // Join the verified source table directly by its primary key. Avoid
+        // materializing a redundant derived SELECT of the same snapshot rows.
+        $count = '(COALESCE(native_rating.native_count, 0) + COALESCE(source_rating.rating_count, 0))';
+        $sum = '(COALESCE(native_rating.native_sum, 0) + COALESCE(source_rating.rating_sum, 0))';
         $query->leftJoinSub($native, 'native_rating', function ($join): void {
             $join->on('native_rating.native_product', '=', DB::raw('COALESCE(products.parent_product_id, products.id)'));
-        })->leftJoinSub($source, 'source_rating', 'source_rating.source_product', '=', 'products.id')
-            ->addSelect('products.*')
+        })->leftJoin('ozon_rating_snapshots AS source_rating', function ($join) use ($valid): void {
+            $join->on('source_rating.product_id', '=', 'products.id')->whereIn('source_rating.product_id', array_keys($valid));
+        })
+            ->select('products.id')
             ->orderByRaw("CASE WHEN {$count} = 0".($unknown ? ' OR products.id IN ('.implode(',', $unknown).')' : '')." THEN 1 ELSE 0 END")
             ->orderByRaw("CASE ".($unknown ? 'WHEN products.id IN ('.implode(',', $unknown).') THEN NULL ' : '')."WHEN {$count} = 0 THEN NULL ELSE 1.0 * {$sum} / NULLIF({$count}, 0) END ".($direction === 'asc' ? 'ASC' : 'DESC'));
     }
