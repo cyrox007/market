@@ -398,7 +398,7 @@ class ProductController extends Controller
             ? app(RegionalAvailability::class)->warehouses($destination)->modelKeys()
             : [];
         $fulfillmentRevision = $this->fulfillmentRevisionForWarehouses($regionalWarehouseIds);
-        $cacheKey = 'idx:sku-page-v4:'.sha1($cacheKey.json_encode($destination).$fulfillmentRevision.app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
+        $cacheKey = ($sortBy === 'rating' ? 'idx:sku-rating-page-v5:' : 'idx:sku-page-v4:').sha1($cacheKey.json_encode($destination).$fulfillmentRevision.app(\App\Services\Pricing\PricingEngine::class)->cacheContext($location));
         if ($location) {
             $request->merge(['_region_id' => $location->id, '_region' => $location]);
             if (! $countOnly) {
@@ -558,12 +558,22 @@ class ProductController extends Controller
                 $cacheKey,
                 function () use ($query, $perPage, $page, &$pageCacheMiss, $countCacheKey, $sortBy, $sortOrder) {
                     $pageCacheMiss = true;
-                    // Revalidate the complete source snapshot only on cache miss.
+                    // Build exact rating order only on cache miss.
+                    $total = null;
                     if ($sortBy === 'rating') {
+                        // Membership/count never depends on rating. Do not
+                        // execute the joins or regional sorting for COUNT(*).
+                        $total = Cache::remember($countCacheKey, 60, fn () => (clone $query)->reorder()->count('products.id'));
+                        if ($total === 0 || ($page - 1) * $perPage >= $total) {
+                            return ['total' => $total, 'rows' => []];
+                        }
                         $query = clone $query;
                         $this->applyCatalogSort($query, $sortBy, $sortOrder);
+                        // Only the ordered IDs are cached. Sorting full product
+                        // descriptions/BLOBs forces needless disk filesorts.
+                        $query->select('products.id');
                     }
-                    return $this->fetchProductsForCache($query, $perPage, $page, $countCacheKey);
+                    return $this->fetchProductsForCache($query, $perPage, $page, $countCacheKey, $total);
                 },
                 $indexTtl,
                 singleFlight: true
@@ -838,9 +848,9 @@ class ProductController extends Controller
     }
 
     /** Cache only the ordered SKU IDs, pagination total and query-specific projections. */
-    protected function fetchProductsForCache(\Illuminate\Database\Eloquent\Builder $query, int $perPage, int $page, string $countCacheKey): array
+    protected function fetchProductsForCache(\Illuminate\Database\Eloquent\Builder $query, int $perPage, int $page, string $countCacheKey, ?int $total = null): array
     {
-        $total = Cache::remember($countCacheKey, 60, fn () => (clone $query)->reorder()->count('products.id'));
+        $total ??= Cache::remember($countCacheKey, 60, fn () => (clone $query)->reorder()->count('products.id'));
         $rows = (clone $query)->setEagerLoads([])->forPage($page, $perPage)->get();
 
         return [
