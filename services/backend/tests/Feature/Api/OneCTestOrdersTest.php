@@ -93,8 +93,16 @@ final class OneCTestOrdersTest extends TestCase
         $this->ack($combined, [self::DELIVERY], 'payment')->assertOk();
         $this->read($combined)->assertOk()->assertJsonCount(1, 'data');
         $this->read($legacy)->assertOk()->assertJsonCount(1, 'data');
-        $this->ack($legacy, [self::PICKUP], 'order')->assertOk();
-        $this->ack($legacy, [self::PICKUP], 'payment')->assertOk();
+        $this->ack($legacy, [self::PICKUP], 'order')->assertUnauthorized();
+        $this->read($legacy, ['number' => self::PICKUP])->assertOk()
+            ->assertJsonPath('data.0.exported_to_1c', false)
+            ->assertJsonPath('data.0.payment_exported_to_1c', false);
+        $this->ack($combined, [self::PICKUP], 'order')->assertOk();
+        $this->ack($legacy, [self::PICKUP], 'payment')->assertUnauthorized();
+        $this->read($legacy, ['number' => self::PICKUP])->assertOk()
+            ->assertJsonPath('data.0.exported_to_1c', true)
+            ->assertJsonPath('data.0.payment_exported_to_1c', false);
+        $this->ack($combined, [self::PICKUP], 'payment')->assertOk();
         $this->read($combined)->assertOk()->assertJsonCount(0, 'data');
         $this->withHeader('X-1C-Orders-Token', $combined)->getJson('/api/v1/integration/1c/orders')
             ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.number', $order->number);
