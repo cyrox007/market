@@ -69,6 +69,13 @@ describe('отзывы', () => {
     expect(screen.getByLabelText('Отзывы загружаются')).toBeInTheDocument();
   });
 
+  it('неизвестное число собственных отзывов не показывает ложную пустую заглушку', () => {
+    setup({ count: null, reviews: [], status: 'error' });
+    expect(screen.queryByText('Отзывов пока нет')).toBeNull();
+    expect(screen.getByText('Не удалось загрузить отзывы')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Написать отзыв' })).toBeVisible();
+  });
+
   it('ошибка — сообщение и «Повторить»', () => {
     const onRetry = vi.fn();
     setup({ reviews: [], status: 'error', onRetry });

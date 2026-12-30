@@ -47,8 +47,8 @@ export default function ProductContent({ product, isRefreshing, reviewReadOrder 
   const { locality, region } = useRegion();
   const city = locality?.name ?? region?.name ?? null;
   const delivery = useDeliveryQuote(product, selectedVariant, cart.quantity);
-  const reviewsCount = product.reviews_count ?? 0;
-  const reviews = useProductReviews(product.id, reviewsCount);
+  const reviews = useProductReviews(product.id, product.reviews_count ?? null, reviewReadOrder);
+  const reviewsCount = reviews.confirmedCount;
   const contacts = useProductContacts(city);
   const auth = useAuth();
   const review = useWriteReview(auth);
@@ -65,7 +65,8 @@ export default function ProductContent({ product, isRefreshing, reviewReadOrder 
     : selectedVariant ? selectedVariant.selected_reviews_count ?? null
     : product.selected_reviews_count ?? null;
   const selectedReviews = useSelectedReviews(oneClickSku, tab === 'reviews', externalSummary, reviewReadOrder);
-  const visibleReviewsCount = selectedReviews.total === null ? null : reviewsCount + selectedReviews.total;
+  const visibleReviewsCount = selectedReviews.total === null || reviewsCount === null ? null
+    : reviewsCount + selectedReviews.total;
 
   // Фото варианта, если они есть; иначе — товара
   const images = productOfferImages(product, selectedVariant);
@@ -134,6 +135,7 @@ export default function ProductContent({ product, isRefreshing, reviewReadOrder 
             city={city}
             cart={cart}
             onGoToReviews={goToReviews}
+            nativeReviewsCount={reviewsCount}
             visibleReviewsCount={visibleReviewsCount}
             onOneClick={() => { oneClick.acquire(); setOneClickOpen(true); }}
             delivery={<DeliveryInfo city={city} {...delivery} />}

@@ -30,7 +30,8 @@ const galleryContract=process.env.PRODUCT_GALLERY_CONTRACT==='1';
 const galleryBaseline=process.env.PRODUCT_GALLERY_BASELINE==='1';
 const descriptionContract=process.env.DESCRIPTION_CONTRACT==='1';
 const ozonContract=process.env.OZON_SELECTION_CONTRACT==='1';
-const productContract=galleryContract||descriptionContract||ozonContract||process.env.PRODUCT_CONTRACT==='1';
+const nativeReviewContract=process.env.NATIVE_REVIEW_CONTRACT==='1';
+const productContract=galleryContract||descriptionContract||ozonContract||nativeReviewContract||process.env.PRODUCT_CONTRACT==='1';
 const customer={id:73,name:'Тестовый покупатель',email:'synthetic@example.test'};
 const customerB={id:74,name:'Второй покупатель',email:'buyer-b@example.test'};
 const currentBuyer=()=>buyer===2 ? customerB : buyer ? customer : null;
@@ -40,6 +41,7 @@ const kinds=['regular','variable','bundle'];
 const customerPath=(process.env.AUTH_MODE||'restored')==='restored';
 let cartCount=0, items=[], buyer=false, listFailure=0;
 let moderationReviewScenario=false, textWithdrawn=false, ratingWithdrawn=false;
+let nativeWithdrawn=false, nativeFailOnce=false, nativeLatestCount=1;
 const applyContext=(v,params,offer)=> {
   const local=params.get('directory_external_id')===place.externalId||params.get('region_id')==='47';
   if(buyer===1&&offer==='42') return {...v,price:420000+v.id,old_price:null,stock:5};
@@ -152,13 +154,15 @@ const api = createServer((req,res)=>{
   if(productContract && path.includes('/products/fixture-')) {
     const kind=path.split('/').at(-1).replace(/^fixture-/,'');
     const moderationKind=ozonContract&&kind==='moderation';
-    if(kinds.includes(kind)||moderationKind){
+    const nativeKind=nativeReviewContract&&['native-moderation','native-moderation-race'].includes(kind);
+    if(kinds.includes(kind)||moderationKind||nativeKind){
       const local=parsed.searchParams.has('directory_external_id')||parsed.searchParams.get('region_id')==='47';
-      const n=moderationKind?0:kinds.indexOf(kind);
+      const n=moderationKind||nativeKind?0:kinds.indexOf(kind);
       const price=local?1476543:1234567;
       body={product:{...products[1],id:100+n,slug:'fixture-'+kind,sku:'TEST-'+n,
-        name:(kind==='regular'||moderationKind)?'Обычный товар с длинным названием — стул из массива дуба':kind==='bundle'?'Продаваемый комплект — стол и стулья':'Вариативный товар — стол из массива',
-        price,stock:local?3:8,stock_scope:local?'destination':'global',old_price:1987654,reviews_count:ozonContract?(kind==='regular'||moderationKind?1:0):1,
+        name:(kind==='regular'||moderationKind||nativeKind)?'Обычный товар с длинным названием — стул из массива дуба':kind==='bundle'?'Продаваемый комплект — стол и стулья':'Вариативный товар — стол из массива',
+        price,stock:local?3:8,stock_scope:local?'destination':'global',old_price:1987654,reviews_count:nativeKind?(nativeWithdrawn?1:2):ozonContract?(kind==='regular'||moderationKind?1:0):1,
+        ...(nativeKind?{selected_reviews_count:0,rating:3}:{}),
         ...(ozonContract?{selected_reviews_count:moderationKind?24:kind==='regular'?21:0,...(kind==='regular'||moderationKind?{rating:3}:{})}:{}),
         ...(descriptionContract?{description:'<p>Описание <strong>товара</strong>.</p><p>Вторая строка.</p>'}:{}),
         ...(kind==='regular'?{images:galleryContract?Array.from({length:8},(_,i)=>resource(i===6?'broken-img':'gallery',i,'desktop')):[resource('broken-img',0,'desktop'),products[1].image]}:{}),
@@ -190,6 +194,18 @@ const api = createServer((req,res)=>{
     }
   }
   if(productContract && /\/products\/10[0-2]\/reviews$/.test(path))body={data:[{id:1,name:'Тестовый автор',rating:ozonContract?3:5,comment:'Поздний тестовый отзыв',created_at:'2026-01-01T10:00:00Z',is_approved:true}]};
+  if(nativeReviewContract && path.endsWith('/ozon-selected-reviews'))body={total:0,text_count:0,rating_only_count:0,last_page:1,data:[]};
+  if(nativeReviewContract && path.endsWith('/products/100/reviews')){
+    if(nativeWithdrawn&&nativeFailOnce){
+      nativeFailOnce=false;
+      return setTimeout(()=>res.writeHead(503,{'Content-Type':'application/json'}).end('{}'),400);
+    }
+    const retained={id:1,name:'Тестовый автор',rating:3,comment:'Сохранившийся собственный отзыв',created_at:'2026-01-01T10:00:00Z'};
+    const removed={...retained,id:2,comment:'Снятый SSR отзыв'};
+    const replacement={...retained,id:3,comment:'Новый собственный отзыв'};
+    body={data:nativeWithdrawn?(nativeLatestCount===0?[]:nativeLatestCount===2?[replacement,retained]:[retained]):[removed,retained]};
+  }
+
   if (path.endsWith('/tree')) body={tree:[]};
   if (path.endsWith('/contact')) body={contact:{home_meta_title:'Market fixture',social_networks:[],phones:[],working_hours:[]}};
   if (path.endsWith('/sliders/home')) body={data:{
@@ -257,7 +273,7 @@ try {
     cartCount=0;
     items=[];
     listFailure=0;
-    const galleryWidth=(galleryContract||ozonContract)?Number(id):1440;
+    const galleryWidth=(galleryContract||ozonContract||nativeReviewContract)?Number(id):1440;
     const c=await browser.newContext({viewport:{width:galleryWidth,height:900},reducedMotion:'reduce',...(galleryContract&&galleryWidth<768?{hasTouch:true,isMobile:true}: {})});
     await c.route(/^https?:\/\/(?!127\.0\.0\.1(?::|\/))/,r=>r.abort());
     await c.route(/^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/api\/v1(?:\/|$)/,async r=>{
@@ -281,13 +297,19 @@ try {
     };
     const back=async()=>{ await p.goBack({waitUntil:'commit'}); await p.waitForURL('**/catalog/chairs'); };
     const login=async()=>{
-      await p.getByRole('button',{name:'Войти',exact:true}).filter({visible:true}).first().click();
-      await p.getByRole('dialog',{name:'Меню профиля'}).getByRole('button',{name:'Войти',exact:true}).click();
+      if(galleryWidth<550){
+        await p.getByRole('navigation',{name:'Нижнее меню'}).getByRole('button',{name:'Профиль',exact:true}).click();
+      }else{
+        await p.getByRole('button',{name:'Войти',exact:true}).filter({visible:true}).first().click();
+        await p.getByRole('dialog',{name:'Меню профиля'}).getByRole('button',{name:'Войти',exact:true}).click();
+      }
       const dlg=p.getByRole('dialog',{name:'Авторизация / Регистрация'});
       await dlg.getByRole('textbox',{name:'Email'}).fill('synthetic@example.test');
       await dlg.getByLabel('Пароль',{exact:true}).fill('fixture-not-a-real-password');
       await dlg.getByRole('button',{name:'Войти',exact:true}).click();
-      await p.getByRole('button',{name:'Кабинет',exact:true}).filter({visible:true}).first().waitFor();
+      if(galleryWidth<550){
+        await p.waitForFunction(()=>document.querySelector('nav[aria-label="Нижнее меню"] button[aria-label="Профиль"]')?.getAttribute('aria-expanded')==='false');
+      }else await p.getByRole('button',{name:'Кабинет',exact:true}).filter({visible:true}).first().waitFor();
     };
     try{
       if(galleryContract){
@@ -368,6 +390,79 @@ try {
         assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
         changes.push({width:galleryWidth,arrows:true,keyboard:true,wrap:true,images:imageEvents.filter(e=>e.path.includes('/gallery-')||e.path.includes('/broken-img-')).map(e=>e.path)});
         }
+      }else if(nativeReviewContract){
+        nativeWithdrawn=false;nativeFailOnce=false;nativeLatestCount=1;
+        try{
+          const response=await p.goto(origin+'/product/fixture-native-moderation',{waitUntil:'domcontentloaded'});
+          assert.equal(response.status(),200);
+          const initialHtml=await response.text();
+          assert.match(initialHtml,/Снятый SSR отзыв/);
+          assert.match(initialHtml,/Сохранившийся собственный отзыв/);
+          await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+          await p.getByRole('tab',{name:'Отзывы (2)'}).click();
+          const section=p.getByRole('region',{name:'Список отзывов'});
+          await section.getByText('Снятый SSR отзыв',{exact:true}).waitFor();
+          await section.getByText('Сохранившийся собственный отзыв',{exact:true}).waitFor();
+          const ownReads=()=>apiRequests.slice(start).filter(r=>r.path.endsWith('/products/100/reviews')&&r.via==='browser');
+          assert.equal(ownReads().length,0,'valid SSR seed must not duplicate native request on hydration');
+          if(process.env.SHOTS==='1')await p.locator('#product-details').screenshot({path:join(output,tag+'-'+id+'-before.png')});
+          // Real login changes the buyer context and refreshes the product
+          // while the same document/SSR seed stays alive, without dev hooks.
+          nativeWithdrawn=true;nativeFailOnce=true;
+          await login();
+          const updatedTab=p.getByRole('tab',{name:'Отзывы (1)'});
+          await updatedTab.waitFor();
+          await updatedTab.click();
+          await section.getByText('Не удалось загрузить отзывы',{exact:true}).waitFor();
+          assert.equal(await section.getByText('Снятый SSR отзыв',{exact:true}).count(),0);
+          assert.equal(await section.locator('article').count(),0);
+          assert.equal(ownReads().length,1);
+          await section.getByRole('button',{name:'Повторить',exact:true}).click();
+          await section.getByText('Сохранившийся собственный отзыв',{exact:true}).waitFor();
+          assert.equal(await section.getByText('Снятый SSR отзыв',{exact:true}).count(),0);
+          assert.equal(await section.locator('article').count(),1);
+          assert.equal(ownReads().length,2);
+          assert.equal(await p.getByRole('tab',{name:'Отзывы (1)'}).count(),1);
+          await p.getByRole('tab',{name:'Описание'}).click();
+          await updatedTab.click();
+          await section.getByText('Сохранившийся собственный отзыв',{exact:true}).waitFor();
+          assert.equal(ownReads().length,2);
+          if(process.env.SHOTS==='1')await p.locator('#product-details').screenshot({path:join(output,tag+'-'+id+'-after.png')});
+          changes.push({width:galleryWidth,ssrNative:2,hydrationNativeRequests:0,withdrawnAbsentOnError:true,newNative:1,browserNativeRequests:2,retryRestored:true});
+
+          // A complete, successful native response may itself be newer than
+          // the fresh product count of one. Exercise both directions using
+          // real browser navigation/auth, with a fresh document and SSR seed.
+          buyer=false;nativeWithdrawn=false;nativeFailOnce=false;
+          const raceOffset=apiRequests.length;
+          await p.goto(origin+'/product/fixture-native-moderation-race',{waitUntil:'domcontentloaded'});
+          await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
+          await p.getByRole('tab',{name:'Отзывы (2)'}).click();
+          await p.getByText('Снятый SSR отзыв',{exact:true}).waitFor();
+          const raceReads=()=>apiRequests.slice(raceOffset).filter(r=>r.path.endsWith('/products/100/reviews')&&r.via==='browser');
+          assert.equal(raceReads().length,0);
+          nativeLatestCount=galleryWidth<550?0:2;
+          nativeWithdrawn=true;
+          await login();
+          if(nativeLatestCount===0){
+            await p.getByRole('tab',{name:'Отзывы',exact:true}).click();
+            await p.getByText('Отзывов пока нет',{exact:true}).waitFor();
+            await p.getByRole('button',{name:'Нет отзывов',exact:true}).waitFor();
+            assert.equal(await p.getByRole('region',{name:'Оценка товара'}).count(),0);
+          }else{
+            await p.getByRole('tab',{name:'Отзывы (2)'}).click();
+            await p.getByText('Новый собственный отзыв',{exact:true}).waitFor();
+            const latest=p.getByRole('region',{name:'Список отзывов'});
+            assert.equal(await latest.locator('article').count(),2);
+            await p.getByRole('button',{name:/3,0\s*на сайте\s*2 отзыва/}).waitFor();
+            assert.match(await p.getByRole('region',{name:'Оценка товара'}).innerText(),/2 отзыва на сайте/);
+          }
+          assert.equal(await p.getByText('Снятый SSR отзыв',{exact:true}).count(),0);
+          assert.equal(raceReads().length,1);
+          if(process.env.SHOTS==='1')await p.locator('#product-details').screenshot({path:join(output,tag+'-'+id+'-concurrent.png')});
+          changes.push({width:galleryWidth,summaryNative:1,latestNative:nativeLatestCount,headerTabListConsistent:true,browserNativeRequests:1});
+
+        }finally{nativeWithdrawn=false;nativeFailOnce=false;nativeLatestCount=1;}
       }else if(ozonContract){
         const listing=await p.goto(origin+'/catalog/chairs',{waitUntil:'domcontentloaded'});
         assert.equal(listing.status(),200);

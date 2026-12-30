@@ -14,7 +14,7 @@ const REVIEW_FORMS = ['отзыв', 'отзыва', 'отзывов'] as const;
 
 interface Props {
   rating: number;
-  count: number;
+  count: number | null;
   reviews: Review[];
   status: ReviewsStatus;
   onWriteReview: () => void;
@@ -35,7 +35,8 @@ export default function ReviewsSection({
   selection,
 }: Props) {
   const [shown, setShown] = useState(PAGE);
-  const visibleReviews = count > 0 ? reviews : [];
+  const hasCount = count !== null && count > 0;
+  const visibleReviews = count !== 0 ? reviews : [];
   const rest = Math.min(PAGE, visibleReviews.length - shown);
   if (count === 0 && (externalProductId === null || !selection || (selection.total === 0 && !selection.error))) {
     return <ReviewsEmpty onWriteReview={onWriteReview} />;
@@ -44,10 +45,10 @@ export default function ReviewsSection({
   return (
     <div className="flex flex-row-reverse items-start gap-6 pt-3 max-md:flex-col">
       <section
-        aria-label={count > 0 ? "Оценка товара" : "Написать отзыв"}
+        aria-label={hasCount ? "Оценка товара" : "Написать отзыв"}
         className="flex w-[442px] shrink-0 flex-col gap-5 rounded-[12px] bg-surface-grey p-6 max-md:w-full max-md:flex-row max-md:items-center max-md:justify-between max-vsm:flex-col max-vsm:items-stretch max-vsm:gap-4 max-vsm:p-4"
       >
-        {count > 0 && <div className="flex items-center gap-3">
+        {count !== null && count > 0 && <div className="flex items-center gap-3">
           <span className="text-24 font-bold text-ink">{formatRating(rating)}</span>
           <div className="flex flex-col gap-1">
             <RatingStars value={rating} />
@@ -74,14 +75,14 @@ export default function ReviewsSection({
       </section>
 
       <section aria-label="Список отзывов" className="flex w-full min-w-0 flex-1 flex-col gap-3">
-        {count > 0 && status === 'loading' && (
+        {count !== 0 && status === 'loading' && (
           <div aria-label="Отзывы загружаются" aria-busy="true" className="flex flex-col gap-3">
             {[0, 1, 2].map((i) => (
               <div key={i} className="h-[128px] animate-pulse rounded-[12px] bg-surface-grey" />
             ))}
           </div>
         )}
-        {count > 0 && status === 'error' && (
+        {count !== 0 && status === 'error' && (
           <div className="flex flex-col items-center gap-3 rounded-[12px] border border-surface-border p-6 text-center">
             <p className="text-14 text-ink-secondary">Не удалось загрузить отзывы</p>
             <Button variant="outline" size="sm" shape="rounded" onClick={onRetry}>
