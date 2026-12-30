@@ -175,6 +175,20 @@ jobs:
         with:
           name: market-ozon-reviews
           path: ${{ runner.temp }}/market-ozon-reviews-evidence
+      - name: Verify withdrawn native SSR review on isolated Chromium
+        env:
+          NATIVE_REVIEW_CONTRACT: '1'
+          SCENARIOS: '390,1440'
+          A06_OUTPUT: ${{ runner.temp }}/market-native-review-evidence
+          A06_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SHOTS: '1'
+        run: node apps/frontend/scripts/check-a06-context.mjs native-review-withdrawal
+      - name: Upload native SSR review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-native-review-browser
+          path: ${{ runner.temp }}/market-native-review-evidence
       - name: Verify normalized category and product descriptions on SSR routes
         env:
           DESCRIPTION_CONTRACT: '1'
