@@ -113,7 +113,7 @@ export default function ProductTabs({
             >
               {tab.label}
               {tab.id === 'reviews' && reviewsCount > 0 && (
-                <span className="ml-1 font-normal text-ink-secondary">({reviewsCount})</span>
+                <>{' '}<span className="font-normal text-ink-secondary">({reviewsCount})</span></>
               )}
               <span
                 aria-hidden
