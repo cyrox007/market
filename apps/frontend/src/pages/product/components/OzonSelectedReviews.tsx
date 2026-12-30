@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import useSWR from 'swr';
 import { api } from '../../../lib/api';
 import { useLocationParams } from '../../../hooks/useLocationParams';
@@ -6,12 +6,13 @@ import Button from '../../../components/ui/primitives/Button';
 import RatingStars from './RatingStars';
 import { formatReviewDate } from '../lib/reviewDate';
 import { plural } from '../../../lib/plural';
+import ReviewCard from './ReviewCard';
 
-function useSelectedPage(productId: number, page: number, kind: 'text' | 'rating_only') {
+function useSelectedPage(productId: number | null, page: number, kind: 'text' | 'rating_only') {
   const { params, ready } = useLocationParams();
   return useSWR(
-    ready ? ['ozon-selected-reviews', productId, page, kind, params] : null,
-    () => api.ozonSelectedReviews(productId, page, params, kind),
+    ready && productId !== null ? ['ozon-selected-reviews', productId, page, kind, params] : null,
+    () => api.ozonSelectedReviews(productId!, page, params, kind),
   );
 }
 
@@ -41,55 +42,43 @@ function RatingOnly({ productId }: { productId: number }) {
   </div>;
 }
 
-interface Props {
-  productId: number;
-  /** Only render the former native empty state when neither source contains reviews. */
-  nativeEmpty?: ReactNode;
-  onWriteNative?: () => void;
-}
-
-export default function OzonSelectedReviews({ productId, nativeEmpty, onWriteNative }: Props) {
+/** Called by the existing review panel; never fetch before opening the tab. */
+export function useSelectedReviews(productId: number | null) {
   const [page, setPage] = useState(1);
   const [showRatings, setShowRatings] = useState(false);
   const { data, error, mutate } = useSelectedPage(productId, page, 'text');
-  const nativeWrite = onWriteNative && <div className="flex flex-wrap items-center gap-3 pt-3">
-    <Button variant="muted" size="lg" shape="rounded" onClick={onWriteNative}>Написать отзыв</Button>
-    <p className="text-14 text-ink-secondary">Отзыв появится на сайте после проверки</p>
-  </div>;
+  return { data, error, mutate, page, setPage, showRatings, setShowRatings };
+}
 
-  if (error) return <>{nativeWrite}<p role="alert" className="mt-4 text-14 text-ink-secondary">
-    Не удалось загрузить отзывы.{' '}
+/** Continuation of the same review list, not a second reviews section. */
+export default function OzonSelectedReviews({ productId, selection }: {
+  productId: number;
+  selection: ReturnType<typeof useSelectedReviews>;
+}) {
+  const { data, error, mutate, page, setPage, showRatings, setShowRatings } = selection;
+  if (error) return <p role="alert" className="text-14 text-ink-secondary">
+    Не удалось загрузить оценки с маркетплейса.{' '}
     <Button variant="outline" size="sm" onClick={() => void mutate()}>Повторить</Button>
-  </p></>;
-  if (!data) return <>{nativeWrite}<p role="status" className="mt-3 text-14 text-ink-secondary">Загрузка подборки…</p></>;
-  if (!data.total) return <>{nativeEmpty}</>;
+  </p>;
+  if (!data) return <p role="status" className="text-14 text-ink-secondary">Загрузка отзывов…</p>;
+  if (!data.total) return null;
 
   return (
     <>
-      {nativeWrite}
-      <section className="mt-6 space-y-3" aria-label="Отзывы покупателей с маркетплейса">
-        <h3 className="text-20 font-semibold text-ink">Отзывы</h3>
-        <p className="text-14 text-ink-secondary">
-          {data.total} {plural(data.total, ['выбранная оценка', 'выбранные оценки', 'выбранных оценок'])} с маркетплейса, из них {data.text_count} с текстом.
-          {' '}Все оценки 5 из 5. Не учитываются в рейтинге магазина.
-        </p>
-        {data.data.map((review) => (
-          <article key={review.id} className="space-y-2 rounded-[12px] border border-surface-border bg-white p-5">
-            <div className="flex items-center justify-between gap-3">
-              <time className="text-14 text-ink-secondary" dateTime={review.source_published_at}>{formatReviewDate(review.source_published_at)}</time>
-              <RatingStars value={review.rating} />
-            </div>
-            <p className="whitespace-pre-wrap break-words text-14 text-ink">{review.comment}</p>
-          </article>
-        ))}
-        <Pagination page={page} lastPage={data.last_page} onPage={setPage} />
-        {data.rating_only_count > 0 && (
-          <details onToggle={(event) => setShowRatings(event.currentTarget.open)} className="rounded-[12px] border border-surface-border p-3">
-            <summary className="cursor-pointer">Оценки без текста ({data.rating_only_count})</summary>
-            {showRatings && <RatingOnly productId={productId} />}
-          </details>
-        )}
-      </section>
+      <p className="text-14 text-ink-secondary">
+        {data.total} {plural(data.total, ['выбранная оценка', 'выбранные оценки', 'выбранных оценок'])} с маркетплейса, из них {data.text_count} с текстом.
+        {' '}Все оценки 5 из 5. Не учитываются в рейтинге магазина.
+      </p>
+      {data.data.map((review) => (
+        <ReviewCard key={review.id} rating={review.rating} date={review.source_published_at} comment={review.comment} />
+      ))}
+      <Pagination page={page} lastPage={data.last_page} onPage={setPage} />
+      {data.rating_only_count > 0 && (
+        <details open={showRatings} onToggle={(event) => setShowRatings(event.currentTarget.open)} className="rounded-[12px] border border-surface-border p-3">
+          <summary className="cursor-pointer">Оценки без текста ({data.rating_only_count})</summary>
+          {showRatings && <RatingOnly productId={productId} />}
+        </details>
+      )}
     </>
   );
 }

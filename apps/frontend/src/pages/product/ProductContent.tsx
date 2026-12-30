@@ -13,10 +13,8 @@ import PhotoViewer from './components/PhotoViewer';
 import OneClickModal from './components/OneClickModal';
 import ProductContacts from './components/ProductContacts';
 import ProductBreadcrumbs from './components/ProductBreadcrumbs';
-import { ReviewsEmpty } from './components/ProductEmptyState';
 import ReviewModal from './components/ReviewModal';
 import ReviewsSection from './components/ReviewsSection';
-import OzonSelectedReviews from './components/OzonSelectedReviews';
 import ProductTabs, { PRODUCT_DETAILS_ID, type ProductTabId } from './components/ProductTabs';
 import { ProductRecommendations } from './components/RelatedProducts';
 import WishlistCompareButtons from './components/WishlistCompareButtons';
@@ -144,28 +142,16 @@ export default function ProductContent({ product, isRefreshing }: Props) {
           specifications={specifications}
           reviewsCount={reviewsCount}
           reviews={
-            <>
-              {reviewsCount > 0 ? (
-                <ReviewsSection
-                  rating={product.rating ?? 0}
-                  count={reviewsCount}
-                  reviews={reviews.reviews}
-                  status={reviews.status}
-                  onWriteReview={writeReview}
-                  onRetry={reviews.retry}
-                />
-              ) : (tab !== 'reviews' || oneClickSku === null) ? (
-                <ReviewsEmpty onWriteReview={writeReview} />
-              ) : null}
-              {tab === 'reviews' && oneClickSku !== null && (
-                <OzonSelectedReviews
-                  key={oneClickSku}
-                  productId={oneClickSku}
-                  nativeEmpty={reviewsCount === 0 ? <ReviewsEmpty onWriteReview={writeReview} /> : undefined}
-                  onWriteNative={reviewsCount === 0 ? writeReview : undefined}
-                />
-              )}
-            </>
+            <ReviewsSection
+              key={oneClickSku ?? 'none'}
+              rating={product.rating ?? 0}
+              count={reviewsCount}
+              reviews={reviews.reviews}
+              status={reviews.status}
+              onWriteReview={writeReview}
+              onRetry={reviews.retry}
+              externalProductId={tab === 'reviews' ? oneClickSku : null}
+            />
           }
         />
 

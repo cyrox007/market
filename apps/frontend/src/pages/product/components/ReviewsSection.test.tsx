@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Review } from '../../../lib/api';
 import ReviewsSection from './ReviewsSection';
 
+vi.mock('../../../hooks/useLocationParams', () => ({ useLocationParams: () => ({ ready: true, params: {} }) }));
+
 const review = (i: number): Review => ({
   id: i,
   name: `Покупатель ${i}`,

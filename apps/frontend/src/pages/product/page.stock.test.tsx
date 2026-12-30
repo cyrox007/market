@@ -1,5 +1,5 @@
 import { MemoryRouter } from 'react-router-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { within, act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
 import ProductPage from './page';
@@ -241,7 +241,7 @@ describe('Product page — плашка наличия вариативной к
         values: [...mergedProduct.variation_attributes[0].values, { slug: 'oak', name: 'Дуб', code: null }],
       }],
     } });
-    reviewsGet.mockResolvedValue({ data: [] });
+    reviewsGet.mockResolvedValue({ data: [{ id: 434, name: 'Покупатель', rating: 2, comment: 'Собственный отзыв', created_at: '2026-11-01T05:33:04Z' }] });
     ozonGet.mockImplementation(async (id: number) => ({
       data: [{ id, source_published_at: '2026-12-01T05:33:04Z', comment: `Синтетический отзыв ${id}`, rating: 5 }],
       total: 1, text_count: 1, rating_only_count: 0, last_page: 1,
@@ -251,6 +251,11 @@ describe('Product page — плашка наличия вариативной к
     expect(ozonGet).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('tab', { name: /Отзывы/ }));
     expect(await screen.findByText('Синтетический отзыв 434')).toBeVisible();
+    const list = screen.getByRole('region', { name: 'Список отзывов' });
+    expect(within(list).getByText('Собственный отзыв')).toBeVisible();
+    expect(within(list).getAllByRole('article')).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Написать отзыв' })).toHaveLength(1);
+    expect(within(list).queryByRole('heading', { name: 'Отзывы', exact: true })).toBeNull();
     expect(ozonGet).toHaveBeenCalledExactlyOnceWith(434, 1, { region_id: 1 }, 'text');
     expect(screen.getByRole('region', { name: 'Оценка товара' })).toHaveTextContent('2');
     fireEvent.change(screen.getByRole('combobox', { name: 'Вариант:' }), { target: { value: 'oak' } });

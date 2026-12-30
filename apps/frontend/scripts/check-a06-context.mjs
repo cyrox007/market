@@ -156,7 +156,8 @@ const api = createServer((req,res)=>{
       const price=local?1476543:1234567;
       body={product:{...products[1],id:100+n,slug:'fixture-'+kind,sku:'TEST-'+n,
         name:kind==='regular'?'Обычный товар с длинным названием — стул из массива дуба':kind==='bundle'?'Продаваемый комплект — стол и стулья':'Вариативный товар — стол из массива',
-        price,stock:local?3:8,stock_scope:local?'destination':'global',old_price:1987654,reviews_count:ozonContract?0:1,
+        price,stock:local?3:8,stock_scope:local?'destination':'global',old_price:1987654,reviews_count:ozonContract?(kind==='regular'?1:0):1,
+        ...(ozonContract&&kind==='regular'?{rating:3}:{}),
         ...(descriptionContract?{description:'<p>Описание <strong>товара</strong>.</p><p>Вторая строка.</p>'}:{}),
         ...(kind==='regular'?{images:galleryContract?Array.from({length:8},(_,i)=>resource(i===6?'broken-img':'gallery',i,'desktop')):[resource('broken-img',0,'desktop'),products[1].image]}:{}),
         ...(kind==='variable'?{is_variable:true,variants:variants.map(v=>({...v,price:v.price+(local?1000:0),stock:local?3:8})),variation_attributes:[{attribute_slug:'variant',attribute_name:'Цвет',type:'string',values:[{slug:'pine',name:'Сосна'},{slug:'oak',name:'Дуб'}]}]}:{}),
@@ -361,8 +362,11 @@ try {
         assert.equal(apiRequests.slice(start).filter(r=>r.path.endsWith('/ozon-selected-reviews')).length,0);
         await tab.click();
         await p.getByText('21 выбранная оценка с маркетплейса, из них 7 с текстом.',{exact:false}).waitFor();
-        const section=p.getByRole('region',{name:'Отзывы покупателей с маркетплейса'});
-        assert.equal(await section.locator('article').count(),7);
+        const section=p.getByRole('region',{name:'Список отзывов'});
+        await section.getByText('Поздний тестовый отзыв',{exact:true}).waitFor();
+        assert.equal(await section.locator('article').count(),8);
+        assert.equal(await section.getByRole('heading',{name:'Отзывы',exact:true}).count(),0);
+        assert.equal(await p.getByRole('region',{name:'Оценка товара'}).count(),1);
         assert.equal(await p.getByText('Отзывов пока нет',{exact:true}).count(),0);
         assert.equal(await p.getByRole('button',{name:'Написать отзыв',exact:true}).count(),1);
         assert.equal(apiRequests.slice(start).filter(r=>r.path.endsWith('/ozon-selected-reviews')&&r.query.includes('rating_only')).length,0);
@@ -370,7 +374,7 @@ try {
         await section.getByText('Оценки без текста (14)',{exact:true}).click();
         await section.locator('li').first().waitFor();
         assert.equal(await section.locator('li').count(),14);
-        assert.equal(await section.locator('article').count(),7);
+        assert.equal(await section.locator('article').count(),8);
         await p.goto(origin+'/product/fixture-variable',{waitUntil:'domcontentloaded'});
         await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
         const option=p.getByRole('combobox',{name:'Цвет:'});
@@ -381,10 +385,10 @@ try {
         await p.getByText('2 выбранные оценки с маркетплейса, из них 0 с текстом.',{exact:false}).waitFor();
         assert.equal(await p.getByText('Синтетический отзыв 900 / 1',{exact:true}).count(),0);
         assert.equal(await p.getByText('Отзывов пока нет',{exact:true}).count(),0);
-        assert.equal(await p.getByRole('region',{name:'Отзывы покупателей с маркетплейса'}).locator('article').count(),0);
+        assert.equal(await p.getByRole('region',{name:'Список отзывов'}).locator('article').count(),0);
         assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
         assert.equal(await p.getByRole('region',{name:'Оценка товара'}).count(),0);
-        changes.push({width:galleryWidth,regularText:7,ratingOnlyCollapsed:14,variantFirst:900,variantSecond:901,secondText:0,nativeRatingSummaryAbsent:true});
+        changes.push({width:galleryWidth,regularText:7,nativeText:1,unifiedList:true,ratingOnlyCollapsed:14,variantFirst:900,variantSecond:901,secondText:0,nativeRatingSummaryAbsent:true});
       }else if(descriptionContract){
         const categoryResponse=await p.goto(origin+'/catalog/chairs',{waitUntil:'domcontentloaded'});
         assert.equal(categoryResponse.status(),200);

@@ -31,11 +31,17 @@ final class OzonSelectedReviewResource extends Resource
 
     protected static ?int $navigationSort = 91;
 
-    protected static ?string $navigationLabel = 'Отзывы с Ozon';
+    protected static ?string $navigationLabel = 'Импортированные отзывы';
 
-    protected static ?string $pluralModelLabel = 'Отзывы с Ozon';
+    protected static ?string $pluralModelLabel = 'Импортированные отзывы';
 
     protected static ?string $modelLabel = 'Оценка Ozon';
+
+    /** Imported records are managed from the existing Reviews entry. */
+    public static function shouldRegisterNavigation(): bool
+    {
+        return false;
+    }
 
     public static function canCreate(): bool
     {

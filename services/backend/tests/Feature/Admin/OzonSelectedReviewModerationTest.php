@@ -3,6 +3,9 @@
 namespace Tests\Feature\Admin;
 
 use App\Filament\Resources\OzonSelectedReviews\Pages\ListOzonSelectedReviews;
+use App\Filament\Resources\OzonSelectedReviews\OzonSelectedReviewResource;
+use App\Filament\Resources\Reviews\Pages\ListReviews;
+use App\Filament\Resources\Reviews\ReviewResource;
 use App\Models\Product\OzonSelectedReview;
 use App\Models\Product\Product;
 use App\Models\User;
@@ -75,6 +78,19 @@ final class OzonSelectedReviewModerationTest extends TestCase
         $this->assertNull($a->fresh()->approved_at);
         $this->assertNull($a->fresh()->rights_reference);
         $this->assertNotNull($b->fresh()->approved_at);
+    }
+
+    public function test_imported_reviews_are_reached_from_the_existing_reviews_menu_with_permissions(): void
+    {
+        $user = $this->operator(update: false);
+        $this->assertTrue(ReviewResource::shouldRegisterNavigation());
+        $this->assertFalse(OzonSelectedReviewResource::shouldRegisterNavigation());
+        Livewire::test(ListReviews::class)->assertActionVisible('importedReviews');
+        Livewire::test(ListOzonSelectedReviews::class)->assertActionVisible('storeReviews');
+        $user->revokePermissionTo('view reviews');
+        $this->actingAs($user->fresh(), 'web');
+        Livewire::test(ListReviews::class)->assertActionHidden('importedReviews');
+        Livewire::test(ListOzonSelectedReviews::class)->assertForbidden();
     }
 
     public function test_viewer_cannot_publish_or_open_without_review_permissions(): void
