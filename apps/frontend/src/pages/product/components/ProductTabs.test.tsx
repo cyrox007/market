@@ -27,7 +27,8 @@ describe('вкладки карточки товара', () => {
   it('три вкладки, у отзывов — число; активна «Описание»', () => {
     render(<Tabs />);
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Описание', 'Характеристики', 'Отзывы12']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['Описание', 'Характеристики', 'Отзывы (12)']);
+    expect(screen.getByRole('tab', { name: 'Отзывы (12)' })).toBeVisible();
     expect(screen.getByRole('tab', { name: 'Описание' })).toHaveAttribute('aria-selected', 'true');
   });
 

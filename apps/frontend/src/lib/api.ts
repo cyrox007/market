@@ -932,6 +932,8 @@ export interface SelectedVariationItem {
 
 export interface ProductVariant extends WarehouseStockInfo {
   id: number;
+  /** Published external selection for this exact offer; null/absent = unknown. */
+  selected_reviews_count?: number | null;
   sku: string;
   external_id?: string | null;
   /** У предложения своя страница: каталог ведёт на неё (market-docs/catalog-individual-sku-api.md) */
@@ -988,6 +990,7 @@ export interface ProductDocument {
 }
 
 export interface ProductDetail extends Product {
+  selected_reviews_count?: number | null;
   external_id?: string | null;
   color_options?: { key: string; element: { name: string; slug: string } | null; options: { key: string; solution: ColorSolution; variant_ids: number[] }[] }[];
   palette?: { element: { name: string; slug: string } | null; solutions: ColorSolution[] }[];

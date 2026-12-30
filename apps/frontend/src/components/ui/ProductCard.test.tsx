@@ -20,6 +20,19 @@ const product = {
 } as unknown as Product;
 
 describe('ProductCard', () => {
+  it('shows only a valid average and updates it when reviews change', () => {
+    const card = (rating: number, reviews_count: number) => <MemoryRouter>
+      <ProductCard product={{ ...product, rating, reviews_count }} />
+    </MemoryRouter>;
+    const { rerender } = render(card(4.5, 0));
+    expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
+    rerender(card(4.5, 3));
+    expect(screen.getByRole('img', { name: 'Средняя оценка 4,5 из 5' })).toBeVisible();
+    rerender(card(3.2, 4));
+    expect(screen.getByRole('img', { name: 'Средняя оценка 3,2 из 5' })).toBeVisible();
+    rerender(card(0, 4));
+    expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
+  });
   it('shows sibling material palette rather than only the selected SKU color', () => {
     const solution = (id: number) => ({
       id,

@@ -42,6 +42,15 @@ describe('useProductReviews', () => {
     expect(list).not.toHaveBeenCalled();
   });
 
+  it('свежий подтверждённый ноль скрывает старый SSR отзыв без запроса', () => {
+    ssr = { productReviews: { productId: 7, data: [r] } };
+    const { result, rerender } = renderHook(({count}) => useProductReviews(7, count), { wrapper, initialProps: {count:1} });
+    expect(result.current.reviews).toEqual([r]);
+    rerender({count:0});
+    expect(result.current).toMatchObject({reviews:[],status:'ready'});
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it('SSR другого товара не подставляет', async () => {
     ssr = { productReviews: { productId: 8, data: [] } };
     const { result } = renderHook(() => useProductReviews(7, 1), { wrapper });

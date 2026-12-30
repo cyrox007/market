@@ -8,6 +8,7 @@ import { useAuth } from '../../../hooks/useAuth';
 import { useLocationParams } from '../../../hooks/useLocationParams';
 import { getProductKey, getProductRelatedKey } from '../../../utils/ssr-to-swr';
 import { isDirectoryUnavailable, PRODUCT_CORE_PARAMS } from '../../../lib/product-list-search';
+import { nextReviewReadOrder } from '../lib/reviewReadOrder';
 
 export type ProductPageStatus = 'ready' | 'loading' | 'not-found' | 'error';
 
@@ -44,9 +45,9 @@ export function useProductPage(slug: string | undefined) {
   const matchesSnapshot = ssrOffer === offer && matchesBuyer && snapshotIsFresh &&
     !params.directory_external_id && params.region_id === ssrContext?.region?.id;
   const ssrMissing = Boolean(matchesSnapshot && slug && ssrContext?.productNotFoundSlug === slug);
-  const ssrPayload: ProductPagePayload | undefined =
+  const ssrPayload: (ProductPagePayload & { reviewReadOrder: number }) | undefined =
     ssr?.product && ssr.product.slug === slug && matchesSnapshot
-      ? { product: ssr.product, variant_info: ssr.variant_info }
+      ? { product: ssr.product, variant_info: ssr.variant_info, reviewReadOrder: 0 }
       : undefined;
 
   const coreParams = { ...params, ...PRODUCT_CORE_PARAMS };
@@ -54,8 +55,11 @@ export function useProductPage(slug: string | undefined) {
   const key = slug && !ssrMissing && !authPending && (ready || ssrPayload)
     ? getProductKey(slug, coreParams) + pricingKey
     : null;
-  const { data, error, isLoading, isValidating, mutate } = useSWR(key, () =>
-    offer ? api.products.get(slug!, coreParams, offer) : api.products.get(slug!, coreParams), {
+  const { data, error, isLoading, isValidating, mutate } = useSWR(key, async () => {
+    const reviewReadOrder = nextReviewReadOrder();
+    const payload = await (offer ? api.products.get(slug!, coreParams, offer) : api.products.get(slug!, coreParams));
+    return { ...payload, reviewReadOrder };
+  }, {
     fallbackData: ssrPayload,
     // SSR пункт не знает (он в localStorage): с пунктом ответ сервера перезапрашиваем
     revalidateOnMount: !ssrPayload || Boolean(params.directory_external_id),
@@ -82,7 +86,7 @@ export function useProductPage(slug: string | undefined) {
     status = 'loading';
   else status = 'not-found';
 
-  return { product, status, isRefreshing, directoryUnavailable: isDirectoryUnavailable(error), retry: () => mutate() };
+  return { product, reviewReadOrder: data?.reviewReadOrder ?? 0, status, isRefreshing, directoryUnavailable: isDirectoryUnavailable(error), retry: () => mutate() };
 }
 
 /** Start when the core product exposes its ID; this request does not gate the page. */

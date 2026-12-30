@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeftRight, ChevronsRight, Heart, ShoppingCart } from 'lucide-react';
+import { ArrowLeftRight, ChevronsRight, Heart, ShoppingCart, Star } from 'lucide-react';
 import ProductLink from './ProductLink';
 import { Badge, IconButton, Tooltip } from './primitives';
 import { ColorSwatches, Price, QuantityStepper } from './composites';
@@ -9,6 +9,7 @@ import type { Product } from '../../lib/api';
 import { isUnconfiguredKit, isVariableParent, needsVariantChoice } from '../../utils/cartProduct';
 import { availabilityOf } from '../../lib/availability';
 import { cn } from '../../lib/cn';
+import { formatRating } from '../../pages/product/lib/productText';
 import { useCartPanel } from '../../contexts/cart-panel-context';
 import { PRODUCT_CARD_LAYOUT } from './product-card-layout';
 import { ProductCardGallery, sameCardGallery, useProductCardGallery } from './ProductCardGallery';
@@ -112,6 +113,7 @@ function ProductCard({
   const unavailable = availabilityUnconfirmed || (!variableParent && availability.status === 'out');
   // Как в Price: зачёркнутая цена видна, когда old_price задан
   const onSale = product.old_price != null;
+  const hasRating = product.reviews_count > 0 && Number.isFinite(product.rating) && product.rating >= 1 && product.rating <= 5;
 
   const handleCartClick = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -282,6 +284,7 @@ function ProductCard({
 
         <div className={PRODUCT_CARD_LAYOUT.body}>
           {/* after:inset-0 растягивает ссылку на всю карточку, не вкладывая в неё кнопки */}
+          <div className="flex items-center gap-2">
           <ProductLink
             to={`/product/${product.slug}`}
             onClick={handleProductLinkClick}
@@ -290,7 +293,7 @@ function ProductCard({
             aria-keyshortcuts={gallery.hydrated && gallery.sources.length > 1 ? 'ArrowLeft ArrowRight' : undefined}
             className={cn(
               PRODUCT_CARD_LAYOUT.title,
-              'peer/title text-ink outline-none after:absolute after:inset-0 focus-visible:underline',
+              'min-w-0 flex-1 peer/title text-ink outline-none after:absolute after:inset-0 focus-visible:underline',
             )}
           >
             {gallery.hydrated && gallery.sources.length > 1 && (
@@ -300,6 +303,11 @@ function ProductCard({
             )}
             <span className="relative z-10 block w-fit max-w-full truncate" data-product-title>{product.name}</span>
           </ProductLink>
+          {hasRating && <span role="img" aria-label={`Средняя оценка ${formatRating(product.rating)} из 5`}
+            data-product-rating className="inline-flex shrink-0 items-center gap-1 text-14 font-semibold tabular-nums text-ink">
+            <Star aria-hidden="true" className="size-4 fill-brand-yellow text-brand-yellow" />
+            {formatRating(product.rating)}
+          </span>}
           <span
             aria-hidden="true"
             className={cn(
@@ -314,6 +322,7 @@ function ProductCard({
           >
             {product.name}
           </span>
+          </div>
 
           <div className={PRODUCT_CARD_LAYOUT.pricing}>
             {availabilityUnconfirmed || isUnconfiguredKit(product) ? (
@@ -346,6 +355,8 @@ function areEqual(prev: ProductCardProps, next: ProductCardProps): boolean {
     prev.availabilityUnconfirmed === next.availabilityUnconfirmed &&
     prev.product.id === next.product.id &&
     prev.product.price === next.product.price &&
+    prev.product.rating === next.product.rating &&
+    prev.product.reviews_count === next.product.reviews_count &&
     prev.product.is_bundle_configured === next.product.is_bundle_configured &&
     prev.product.old_price === next.product.old_price &&
     prev.product.in_stock === next.product.in_stock &&
