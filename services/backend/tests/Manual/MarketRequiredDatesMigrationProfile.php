@@ -151,7 +151,7 @@ function requiredDatesBehavior(int $document): void
     DB::table('interior_room_preparations')->where('id',$room['id'])->update(['dispatch_attempts'=>1]);
     $roomDates=DB::table('interior_room_preparations')->where('id',$room['id'])->first(['consented_at','expires_at']);
     requireDates($roomDates->consented_at===$date && $roomDates->expires_at===$later, 'Preparation retry altered consent or TTL');
-    try { (require database_path('migrations/2026_12_28_160000_create_interior_room_preparations.php'))->down(); throw new RuntimeException('Interior rollback accepted pending private files'); }
+    try { (require database_path('migrations/2026_12_30_231000_create_interior_room_preparations.php'))->down(); throw new RuntimeException('Interior rollback accepted pending private files'); }
     catch (RuntimeException $error) { requireDates(str_contains($error->getMessage(),'подготовок комнаты'), 'Unexpected rollback result'); }
     DB::table('interior_room_preparations')->where('id',$room['id'])->delete();
 

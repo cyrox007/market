@@ -33,7 +33,7 @@ class RequiredTimestampMigrationTest extends TestCase
             'legal acceptance' => ['2026_12_25_120000_extend_site_document_revisions.php', [
                 'legal_document_acceptances' => ['accepted_at'],
             ]],
-            'interior preparation' => ['2026_12_28_160000_create_interior_room_preparations.php', [
+            'interior preparation' => ['2026_12_30_231000_create_interior_room_preparations.php', [
                 'interior_room_preparations' => ['consented_at', 'expires_at'],
             ]],
             'telegram' => ['2026_12_25_180000_create_telegram_adapter_tables.php', [
