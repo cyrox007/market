@@ -81,6 +81,17 @@ jobs:
           npm exec -- vite build --outDir dist/client --manifest
           npm exec -- vite build --ssr src/entry-server.tsx --outDir dist/server
           npm exec -- vite build --ssr src/lib/api-ssr.ts --outDir dist/server/lib
+      - name: Check truthful selected review counts on homepage, catalog and search
+        env:
+          LISTING_REVIEW_OUTPUT: ${{ runner.temp }}/market-listing-review-evidence
+          A06_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node apps/frontend/scripts/check-listing-reviews.mjs
+      - name: Upload listing review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-listing-review-browser
+          path: ${{ runner.temp }}/market-listing-review-evidence
       - name: Check first-visit city and regional context on isolated Chromium
         env:
           CITY_API_PORT: '19450'

@@ -882,6 +882,8 @@ export interface Product extends WarehouseStockInfo {
   is_bundle_configured?: boolean | null;
   rating: number;
   reviews_count: number;
+  /** Published selected external ratings of this exact SKU; null/absent = unknown. */
+  selected_reviews_count?: number | null;
   is_variable?: boolean;
   is_variant?: boolean;
   is_sellable_bundle?: boolean;
@@ -990,7 +992,6 @@ export interface ProductDocument {
 }
 
 export interface ProductDetail extends Product {
-  selected_reviews_count?: number | null;
   external_id?: string | null;
   color_options?: { key: string; element: { name: string; slug: string } | null; options: { key: string; solution: ColorSolution; variant_ids: number[] }[] }[];
   palette?: { element: { name: string; slug: string } | null; solutions: ColorSolution[] }[];

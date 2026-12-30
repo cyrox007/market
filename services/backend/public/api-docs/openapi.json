@@ -435,6 +435,12 @@
           "reviews_count": {
             "type": "integer"
           },
+          "selected_reviews_count": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true,
+            "description": "На главной, в каталоге и поиске: число одобренных выбранных внешних оценок именно этого SKU. null — неизвестно; вне этих списков поле может отсутствовать. Не входит в собственный reviews_count, рейтинг, сортировку и SEO."
+          },
           "is_visible_in_region": {
             "type": "boolean",
             "nullable": true

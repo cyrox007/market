@@ -2,8 +2,11 @@
 
 namespace Tests\Feature\Catalog;
 
+use App\Models\Product\Category;
 use App\Models\Product\OzonSelectedReview;
 use App\Models\Product\Product;
+use App\Models\Product\ProductCollection;
+use App\Models\Shipping\ShippingLocation;
 use App\Models\Product\Review;
 use App\Services\Catalog\Transfer\OzonSelectedReviewImport;
 use App\Services\Catalog\Transfer\OzonSelectedReviewModeration;
@@ -276,6 +279,157 @@ final class OzonSelectedReviewsTest extends TestCase
 
         $this->getJson("/api/v1/products/{$ids[2]}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', 0);
         $this->getJson("/api/v1/products/{$ids[3]}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', $expectedCaseCount);
+    }
+
+
+    private function listingReview(Product $product, string $article, string $suffix, bool $publish = true): OzonSelectedReview
+    {
+        $review = OzonSelectedReview::create([
+            'product_id' => $product->id, 'article' => $article, 'article_key' => hash('sha256', $article),
+            'ozon_sku' => (string) (100000 + $product->id), 'source_published_at' => '2026-12-01T05:33:04Z',
+            'rating' => 5, 'comment' => 'Synthetic private review fixture '.$suffix,
+            'has_text' => true, 'fingerprint' => hash('sha256', 'listing-'.$suffix),
+        ]);
+        if ($publish) {
+            app(OzonSelectedReviewModeration::class)->approve([$review->id], 'Synthetic rights basis');
+        }
+
+        return $review;
+    }
+
+    /** Exercise real catalog, search, homepage and selected-collection API
+     * paths; group selection expands to exact child cards, never a sum. */
+    public function test_card_counts_are_exact_for_catalog_search_and_all_home_blocks(): void
+    {
+        $category = Category::factory()->create();
+        $region = ShippingLocation::factory()->create(['is_active' => true]);
+        $name = 'Review listing synthetic';
+        $simple = $this->product('LIST-SIMPLE', ['name' => $name.' A', 'stock' => 0]);
+        $simple->taxons()->attach($category);
+        $parent = $this->product('LIST-PARENT', ['name' => $name.' parent', 'is_variable' => true]);
+        $parent->taxons()->attach($category);
+        $a = $this->product('LIST-A', ['name' => $name.' B', 'parent_product_id' => $parent->id]);
+        $b = $this->product('LIST-B', ['name' => $name.' C', 'parent_product_id' => $parent->id]);
+        $hidden = $this->product('LIST-HIDDEN', ['name' => $name.' hidden', 'parent_product_id' => $parent->id]);
+        $this->listingReview($simple, 'LIST-SIMPLE', 'simple');
+        $this->listingReview($a, 'LIST-A', 'a1');
+        $withdrawn = $this->listingReview($a, 'LIST-A', 'a2');
+        $this->listingReview($b, 'LIST-B', 'b-pending', false);
+        $this->listingReview($hidden, 'LIST-HIDDEN', 'hidden');
+        $hidden->update(['sold_only_in_bundle' => true]);
+        Review::factory()->create(['product_id' => $parent->id, 'rating' => 2, 'is_approved' => true]);
+        // Having native reviews for the parent must not change any external count.
+        foreach (['featured', 'new', 'sale', 'review-listing'] as $slug) {
+            $collection = ProductCollection::create([
+                'name' => $slug, 'slug' => $slug, 'is_auto' => false, 'is_active' => true, 'limit' => 12,
+            ]);
+            $collection->products()->attach([$simple->id, $parent->id]);
+        }
+        $routes = [
+            '/api/v1/products?category_slug='.$category->slug.'&include_filters=false',
+            '/api/v1/products/search?q='.rawurlencode($name).'&include_filters=false',
+            '/api/v1/products?category_slug='.$category->slug.'&include_filters=false&region_id='.$region->id,
+            '/api/v1/products/search?q='.rawurlencode($name).'&include_filters=false&region_id='.$region->id,
+        ];
+        foreach (['featured', 'new', 'sale', 'collections/review-listing'] as $path) {
+            $routes[] = '/api/v1/products/'.$path.'?region_id='.$region->id;
+        }
+        foreach ($routes as $route) {
+            $response = $this->getJson($route)->assertOk();
+            $cards = collect($response->json('data'))->keyBy('id');
+            $this->assertSame(1, $cards[$simple->id]['selected_reviews_count'], $route);
+            $this->assertSame(2, $cards[$a->id]['selected_reviews_count'], $route);
+            $this->assertSame(0, $cards[$b->id]['selected_reviews_count'], $route);
+            $this->assertFalse($cards->has($parent->id), $route);
+            $this->assertFalse($cards->has($hidden->id), $route);
+            $this->assertSame(0, $cards[$simple->id]['reviews_count']);
+            $this->assertEquals(0, $cards[$simple->id]['rating']);
+            $this->assertSame(1, $cards[$a->id]['reviews_count']);
+            $this->assertEquals(2, $cards[$a->id]['rating']);
+            $this->assertSame(1, $cards[$b->id]['reviews_count']);
+            $this->assertStringNotContainsString('Synthetic private review fixture', $response->getContent());
+            $this->assertStringNotContainsString('Synthetic rights basis', $response->getContent());
+        }
+        // Counts are query-specific and fresh even if the existing card/home
+        // membership cache is warm: moderation or a newly ambiguous article
+        // cannot be masked by a cached model.
+        app(OzonSelectedReviewModeration::class)->withdraw($withdrawn->id);
+        $catalog = collect($this->getJson($routes[0])->assertOk()->json('data'))->keyBy('id');
+        $this->assertSame(1, $catalog[$a->id]['selected_reviews_count']);
+        $home = collect($this->getJson('/api/v1/products/featured?region_id='.$region->id)->assertOk()->json('data'))->keyBy('id');
+        $this->assertSame(1, $home[$a->id]['selected_reviews_count']);
+        $a->update(['sku' => 'LIST-A-LOCAL']);
+        $this->product('LIST-CONFLICT', ['sku' => 'LIST-A', 'state' => 'draft']);
+        $cards = collect($this->getJson($routes[0])->assertOk()->json('data'))->keyBy('id');
+        $this->assertSame(0, $cards[$a->id]['selected_reviews_count']);
+        $this->assertSame(0, $cards[$b->id]['selected_reviews_count']);
+    }
+
+    public function test_listing_review_queries_are_bounded_by_the_serialized_page_and_not_run_for_facets(): void
+    {
+        $category = Category::factory()->create();
+        for ($i = 1; $i <= 12; $i++) {
+            $code = 'PAGE-'.$i;
+            $product = $this->product($code, ['name' => sprintf('Review page %02d', $i)]);
+            $product->taxons()->attach($category);
+            $this->listingReview($product, $code, 'page-'.$i);
+        }
+        $url = '/api/v1/products?category_slug='.$category->slug.'&include_filters=false&sort_by=name&sort_order=asc';
+        $reviewQueries = fn (array $queries): array => array_values(array_filter($queries, fn (array $q): bool =>
+            str_contains(strtolower($q['query']), 'ozon_selected_reviews')
+            || str_contains(strtolower($q['query']), 'requested_article_index')
+            || preg_match('/select\s+["`]?id["`]?\s*,\s*["`]?external_id["`]?\s*,\s*["`]?sku["`]?\s+from\s+["`]?products\b/i', $q['query'])));
+        foreach ([1, 10] as $limit) {
+            DB::enableQueryLog();
+            try {
+                DB::flushQueryLog();
+                $cards = $this->getJson($url.'&per_page='.$limit)->assertOk()->assertJsonCount($limit, 'data')->json('data');
+                $queries = $reviewQueries(DB::getQueryLog());
+            } finally {
+                DB::disableQueryLog();
+                DB::flushQueryLog();
+            }
+            $this->assertCount(3, $queries, 'One aggregate, one eligibility read and one batched matcher, not one lookup per card.');
+            $aggregate = collect($queries)->first(fn ($query) => str_contains(strtolower($query['query']), 'ozon_selected_reviews'));
+            $this->assertNotNull($aggregate);
+            $this->assertEqualsCanonicalizing(array_column($cards, 'id'), array_slice($aggregate['bindings'], 1));
+            foreach ($cards as $card) {
+                $this->assertSame(1, $card['selected_reviews_count']);
+            }
+        }
+        DB::enableQueryLog();
+        try {
+            DB::flushQueryLog();
+            $this->getJson('/api/v1/products/count?category_slug='.$category->slug)->assertOk();
+            $this->getJson('/api/v1/products/filters?category_slug='.$category->slug)->assertOk();
+            $this->assertSame([], $reviewQueries(DB::getQueryLog()));
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+    }
+
+    public function test_listing_review_query_failure_is_unknown_not_zero_and_does_not_break_cards(): void
+    {
+        $category = Category::factory()->create();
+        $product = $this->product('LIST-ERROR');
+        $product->taxons()->attach($category);
+        Review::factory()->create(['product_id' => $product->id, 'rating' => 3, 'is_approved' => true]);
+        // Do not drop a production-style table or break the transaction on
+        // MySQL: exercise the controller's query-failure boundary explicitly.
+        app()->instance(OzonSelectedReviewRead::class, new class {
+            public function countsForOffers(array $ids): array
+            {
+                throw new \Illuminate\Database\QueryException('synthetic', 'select count(*)', [], new \RuntimeException('Fixture unavailable'));
+            }
+        });
+        $response = $this->getJson('/api/v1/products?category_slug='.$category->slug.'&include_filters=false')->assertOk()
+            ->assertJsonPath('data.0.id', $product->id)
+            ->assertJsonPath('data.0.reviews_count', 1);
+        $card = $response->json('data.0');
+        $this->assertArrayHasKey('selected_reviews_count', $card);
+        $this->assertNull($card['selected_reviews_count']);
+        $this->assertEquals(3, $card['rating']);
     }
 
 }
