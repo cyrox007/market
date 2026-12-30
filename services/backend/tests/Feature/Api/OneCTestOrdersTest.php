@@ -33,18 +33,19 @@ final class OneCTestOrdersTest extends TestCase
         return $this->withHeader('X-1C-Orders-Token', $token)->postJson(self::ROOT.'/status', ['order_numbers' => $numbers, 'acknowledgement' => $stage]);
     }
 
-    public function test_disabled_by_default_and_distinct_scopes_cannot_cross_real_or_test_routes(): void
+    public function test_disabled_by_default_and_dedicated_test_credentials_cannot_access_real_routes(): void
     {
         $read = $this->token([OneCOrdersAccessTokens::TEST_READ_ABILITY]);
         $write = $this->token([OneCOrdersAccessTokens::TEST_WRITE_ABILITY]);
         $real = $this->token([OneCOrdersAccessTokens::READ_ABILITY, OneCOrdersAccessTokens::WRITE_STATUS_ABILITY]);
         $this->read($read)->assertNotFound();
         $this->ack($write, [self::DELIVERY], 'order')->assertNotFound();
+        $this->read($real)->assertNotFound();
+        $this->ack($real, [self::DELIVERY], 'order')->assertNotFound();
         config(['onec_test_orders.enabled' => true, 'onec_order_status_write.enabled' => true,
             'onec_orders_read.enabled' => true, 'onec_orders_read.token' => 'legacy-test-token-longer-than-32-chars']);
-        $this->read($real)->assertUnauthorized();
-        $this->ack($real, [self::DELIVERY], 'order')->assertUnauthorized();
-        $this->read('legacy-test-token-longer-than-32-chars')->assertUnauthorized();
+        $this->read($real)->assertOk()->assertJsonCount(2, 'data');
+        $this->read('legacy-test-token-longer-than-32-chars')->assertOk()->assertJsonCount(2, 'data');
         $this->read($write)->assertUnauthorized();
         $this->ack($read, [self::DELIVERY], 'order')->assertUnauthorized();
         $this->withHeader('X-1C-Orders-Token', $read)->getJson('/api/v1/integration/1c/orders')->assertUnauthorized();
@@ -64,6 +65,66 @@ final class OneCTestOrdersTest extends TestCase
         $this->assertNotNull($tokens->authenticate($issued['token'], null, OneCOrdersAccessTokens::TEST_READ_ABILITY));
         $this->expectException(ValidationException::class);
         $this->token([OneCOrdersAccessTokens::READ_ABILITY, OneCOrdersAccessTokens::TEST_WRITE_ABILITY]);
+    }
+
+    public function test_working_tokens_use_matching_permissions_and_preserve_test_isolation(): void
+    {
+        config(['onec_test_orders.enabled' => true, 'onec_order_status_write.enabled' => true,
+            'onec_orders_read.enabled' => true, 'onec_orders_read.token' => 'legacy-test-token-longer-than-32-chars']);
+        $read = $this->token([OneCOrdersAccessTokens::READ_ABILITY]);
+        $write = $this->token([OneCOrdersAccessTokens::WRITE_STATUS_ABILITY]);
+        $products = $this->token([OneCOrdersAccessTokens::READ_PRODUCTS_ABILITY]);
+        $combined = $this->token([OneCOrdersAccessTokens::READ_ABILITY, OneCOrdersAccessTokens::WRITE_STATUS_ABILITY]);
+        $legacy = 'legacy-test-token-longer-than-32-chars';
+        $order = Order::factory()->create(['status' => 'assembling', 'cooling_until' => now()->subHours(2)]);
+        Queue::fake();
+        Http::preventStrayRequests()->fake();
+        $this->read($read)->assertOk()->assertJsonCount(2, 'data')->assertHeader('X-1C-Test-Mode', '1');
+        $this->ack($read, [self::DELIVERY], 'order')->assertUnauthorized();
+        $this->read($write)->assertUnauthorized();
+        $this->read($products)->assertUnauthorized();
+        $this->ack($products, [self::DELIVERY], 'order')->assertUnauthorized();
+        $this->ack($write, [$order->number], 'order')->assertUnprocessable();
+        $this->ack($write, [self::DELIVERY], 'payment')->assertConflict();
+        $this->ack($combined, [self::DELIVERY], 'order')->assertOk();
+        $this->read($combined, ['number' => self::DELIVERY])->assertOk()
+            ->assertJsonPath('data.0.exported_to_1c', true)
+            ->assertJsonPath('data.0.payment_exported_to_1c', false);
+        $this->ack($combined, [self::DELIVERY], 'payment')->assertOk();
+        $this->read($combined)->assertOk()->assertJsonCount(1, 'data');
+        $this->read($legacy)->assertOk()->assertJsonCount(1, 'data');
+        $this->ack($legacy, [self::PICKUP], 'order')->assertUnauthorized();
+        $this->read($legacy, ['number' => self::PICKUP])->assertOk()
+            ->assertJsonPath('data.0.exported_to_1c', false)
+            ->assertJsonPath('data.0.payment_exported_to_1c', false);
+        $this->ack($combined, [self::PICKUP], 'order')->assertOk();
+        $this->ack($legacy, [self::PICKUP], 'payment')->assertUnauthorized();
+        $this->read($legacy, ['number' => self::PICKUP])->assertOk()
+            ->assertJsonPath('data.0.exported_to_1c', true)
+            ->assertJsonPath('data.0.payment_exported_to_1c', false);
+        $this->ack($combined, [self::PICKUP], 'payment')->assertOk();
+        $this->read($combined)->assertOk()->assertJsonCount(0, 'data');
+        $this->withHeader('X-1C-Orders-Token', $combined)->getJson('/api/v1/integration/1c/orders')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.number', $order->number);
+        $this->assertFalse($order->fresh()->exported_to_1c);
+        $this->assertDatabaseCount(OneCTestOrders::TABLE, 2);
+        Queue::assertNothingPushed();
+        Http::assertNothingSent();
+    }
+
+    public function test_working_token_restrictions_also_apply_on_test_routes(): void
+    {
+        config(['onec_test_orders.enabled' => true]);
+        $actor = User::factory()->create();
+        $tokens = app(OneCOrdersAccessTokens::class);
+        $limited = $tokens->issue('IP restricted', null, ['192.0.2.1'], $actor->id, null, [OneCOrdersAccessTokens::READ_ABILITY]);
+        $revoked = $tokens->issue('Revoked', null, [], $actor->id, null, [OneCOrdersAccessTokens::READ_ABILITY]);
+        $tokens->revoke($revoked['id'], $actor->id);
+        $expired = $tokens->issue('Expired', null, [], $actor->id, null, [OneCOrdersAccessTokens::READ_ABILITY]);
+        DB::table('onec_orders_access_tokens')->where('id', $expired['id'])->update(['expires_at' => now()->subDay()]);
+        foreach ([$limited['token'], $revoked['token'], $expired['token'], str_repeat('x', 69)] as $secret) {
+            $this->read($secret)->assertUnauthorized();
+        }
     }
 
     public function test_exact_two_synthetic_orders_and_pagination_use_full_old_api_shape(): void
