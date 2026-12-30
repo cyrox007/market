@@ -38,7 +38,7 @@ interface Props {
   city: string | null;
   cart: BuyBlockCart;
   onGoToReviews: () => void;
-  visibleReviewsCount?: number;
+  visibleReviewsCount?: number | null;
   onOneClick: () => void;
   /** «Сравнить» и «Избранное» справа от названия */
   titleActions?: ReactNode;
@@ -76,10 +76,8 @@ export default function BuyBlock({
   const oldPrice = item.old_price && item.old_price > price ? item.old_price : null;
   const discount = oldPrice ? Math.round((1 - price / oldPrice) * 100) : 0;
   const nativeReviews = product.reviews_count ?? 0;
-  // Keep the count beside the average scoped to the same ratings.
-  // The tab itself counts all displayed feedback; without a native average
-  // the header is only a shortcut to the available reviews.
-  const reviews = nativeReviews > 0 ? nativeReviews : (visibleReviewsCount ?? 0);
+  // The total is the same as the tab; native rating provenance is explicit.
+  const reviews = visibleReviewsCount === undefined ? nativeReviews : visibleReviewsCount;
   const notForSale = productOfferNeedsPriceConfirmation(product, selectedVariant);
   const parts = notForSale ? [] : bundleParts(product, selectedVariant);
 
@@ -100,9 +98,10 @@ export default function BuyBlock({
             {nativeReviews > 0 && <span className="flex items-center gap-1 font-semibold text-ink">
               <Star aria-hidden="true" className="size-4 fill-brand-yellow text-brand-yellow" />
               {formatRating(product.rating ?? 0)}
+              <span className="font-normal text-ink-secondary">на сайте</span>
             </span>}
             <span className="font-medium text-ink-secondary">
-              {reviews > 0
+              {reviews === null ? 'Отзывы' : reviews > 0
                 ? `${reviews} ${plural(reviews, ['отзыв', 'отзыва', 'отзывов'])}`
                 : 'Нет отзывов'}
             </span>

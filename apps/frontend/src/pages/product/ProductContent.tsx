@@ -60,8 +60,11 @@ export default function ProductContent({ product, isRefreshing }: Props) {
   // SKU для прямого оформления: у вариативного родителя без выбранного варианта его нет
   const oneClickSku =
     isVariableParent(product) && !selectedVariant ? null : (selectedVariant?.id ?? product.id);
-  const selectedReviews = useSelectedReviews(oneClickSku);
-  const visibleReviewsCount = reviewsCount + (selectedReviews.data?.total ?? 0);
+  const externalSummary = oneClickSku === null ? 0
+    : selectedVariant ? selectedVariant.selected_reviews_count ?? null
+    : product.selected_reviews_count ?? null;
+  const selectedReviews = useSelectedReviews(oneClickSku, tab === 'reviews', externalSummary);
+  const visibleReviewsCount = selectedReviews.total === null ? null : reviewsCount + selectedReviews.total;
 
   // Фото варианта, если они есть; иначе — товара
   const images = productOfferImages(product, selectedVariant);

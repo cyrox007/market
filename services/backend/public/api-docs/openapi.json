@@ -570,6 +570,12 @@
           "id": {
             "type": "integer"
           },
+          "selected_reviews_count": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true,
+            "description": "Количество одобренных выбранных внешних оценок именно этого предложения; null — неизвестно. Не включается в reviews_count или rating."
+          },
           "sku": {
             "type": "string"
           },
@@ -739,6 +745,12 @@
           },
           "reviews_count": {
             "type": "integer"
+          },
+          "selected_reviews_count": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true,
+            "description": "Количество одобренных выбранных внешних оценок именно этого предложения; null — неизвестно. Не включается в reviews_count или rating."
           },
           "description": {
             "type": "string",

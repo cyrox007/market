@@ -1,11 +1,12 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
 import ReviewsSection from './ReviewsSection';
 import { useSelectedReviews } from './OzonSelectedReviews';
 
 const selected = vi.hoisted(() => vi.fn());
-vi.mock('../../../hooks/useLocationParams', () => ({ useLocationParams: () => ({ ready: true, params: { region_id: 1 } }) }));
+const location = vi.hoisted(() => ({ region_id: 1 }));
+vi.mock('../../../hooks/useLocationParams', () => ({ useLocationParams: () => ({ ready: true, params: { ...location } }) }));
 vi.mock('../../../lib/api', () => ({ api: { ozonSelectedReviews: selected } }));
 
 function Panel(extra: Partial<Parameters<typeof ReviewsSection>[0]>) {
@@ -78,4 +79,30 @@ describe('выбранные отзывы Ozon', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     expect(await screen.findByText('Отзывов пока нет')).toBeVisible();
   });
+  it('изолирует подтверждённое число по SKU и региону даже при ошибке нового запроса', async () => {
+    selected.mockReset().mockImplementation((_id, _page, params) => params.region_id === 1
+      ? Promise.resolve({ total: 4, text_count: 0, rating_only_count: 4, last_page: 1, data: [] })
+      : Promise.reject(new Error('new region unavailable')));
+    function Count({ active }: { active: boolean }) {
+      const selection = useSelectedReviews(42, active);
+      return <output aria-label="Счётчик">{selection.total ?? 'неизвестно'}</output>;
+    }
+    const config = { provider: () => new Map(), dedupingInterval: 0, shouldRetryOnError: false };
+    const tree = (active: boolean) => <SWRConfig value={config}><Count active={active} /></SWRConfig>;
+    const ui = render(tree(false));
+    expect(screen.getByLabelText('Счётчик')).toHaveTextContent('неизвестно');
+    expect(selected).not.toHaveBeenCalled();
+    ui.rerender(tree(true));
+    await waitFor(() => expect(screen.getByLabelText('Счётчик')).toHaveTextContent('4'));
+    try {
+      location.region_id = 2;
+      ui.rerender(tree(true));
+      expect(screen.getByLabelText('Счётчик')).toHaveTextContent('неизвестно');
+      await waitFor(() => expect(selected).toHaveBeenLastCalledWith(42, 1, {region_id: 2}, 'text'));
+      expect(screen.getByLabelText('Счётчик')).toHaveTextContent('неизвестно');
+    } finally {
+      location.region_id = 1;
+    }
+  });
+
 });

@@ -59,18 +59,25 @@ final class OzonSelectedReviewsTest extends TestCase
         $this->assertStringNotContainsString('PRIVATE-ORDER-FIXTURE', OzonSelectedReview::all()->toJson());
         $this->artisan('catalog:import-ozon-selected-reviews', ['csv' => $path, '--commit' => hash_file('sha256', $path)])->assertExitCode(0);
         $this->assertDatabaseCount('ozon_selected_reviews', 2);
+        $detail = "/api/v1/products/{$product->slug}?include_related=0&include_bundle=0";
+        $this->getJson($detail)->assertOk()->assertJsonPath('product.selected_reviews_count', 0);
         $this->getJson("/api/v1/products/{$product->id}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', 0);
         $record = OzonSelectedReview::where('comment', $row[5])->firstOrFail();
         $this->artisan('catalog:moderate-ozon-selected-review', ['id' => $record->id, '--approve' => 'Synthetic rights record #1'])->assertExitCode(0);
         $this->getJson("/api/v1/products/{$product->id}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', 1)
             ->assertJsonPath('data.0.comment', $row[5])->assertJsonPath('data.0.source_published_at', $row[6])
             ->assertJsonMissingPath('data.0.rights_reference')->assertJsonMissingPath('data.0.article')->assertJsonMissingPath('data.0.ozon_sku');
+        $summary = $this->getJson($detail)->assertOk()->assertJsonPath('product.selected_reviews_count', 1)
+            ->assertJsonPath('product.reviews_count', 1)->assertJsonMissingPath('product.ozon_selected_reviews');
+        $this->assertStringNotContainsString('Подлинный синтетический текст', $summary->getContent());
         $this->getJson("/api/v1/products/{$other->id}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', 0);
         $this->getJson("/api/v1/products/{$product->id}/reviews")->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.rating', 2);
         $this->assertSame(1, $product->fresh()->reviews_count);
         $this->assertEquals(2, $product->fresh()->rating);
         $this->artisan('catalog:moderate-ozon-selected-review', ['id' => $record->id, '--withdraw' => true])->assertExitCode(0);
         $this->getJson("/api/v1/products/{$product->id}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', 0);
+        $this->getJson($detail)->assertOk()->assertJsonPath('product.selected_reviews_count', 0);
+
     }
 
     public function test_minimized_csv_rejects_ambiguous_malformed_and_mismatched_offer_without_remapping(): void
@@ -91,6 +98,20 @@ final class OzonSelectedReviewsTest extends TestCase
         $this->getJson("/api/v1/products/{$a->id}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', 1);
         $this->getJson("/api/v1/products/{$b->id}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', 0);
         $this->getJson("/api/v1/products/{$parent->id}/ozon-selected-reviews")->assertNotFound();
+        $detail = "/api/v1/products/{$parent->slug}?include_related=0&include_bundle=0";
+        $variants = collect($this->getJson($detail)->assertOk()
+            ->assertJsonPath('product.selected_reviews_count', 0)->json('product.variants'))->keyBy('id');
+        $this->assertSame(1, $variants[$a->id]['selected_reviews_count']);
+        $this->assertSame(0, $variants[$b->id]['selected_reviews_count']);
+        $this->getJson("/api/v1/products/{$a->id}?include_related=0&include_bundle=0")->assertOk()
+            ->assertJsonPath('product.selected_reviews_count', 1);
+        $a->update(['sku' => 'A-LOCAL']);
+        $conflict = $this->product('CONFLICT', ['sku' => 'A']);
+        $this->getJson("/api/v1/products/{$a->id}/ozon-selected-reviews")->assertOk()->assertJsonPath('total', 0);
+        $this->getJson($detail)->assertOk()->assertJsonPath('product.selected_reviews_count', 0);
+        $afterConflict = collect($this->getJson($detail)->assertOk()->json('product.variants'))->keyBy('id');
+        $this->assertSame(0, $afterConflict[$a->id]['selected_reviews_count']);
+        $conflict->update(['sku' => 'CONFLICT']);
         $a->update(['sold_only_in_bundle' => true]);
         $this->getJson("/api/v1/products/{$a->id}/ozon-selected-reviews")->assertNotFound();
         $this->artisan('catalog:moderate-ozon-selected-review', ['id' => $record->id, '--approve' => 'Synthetic permission'])->assertExitCode(1);

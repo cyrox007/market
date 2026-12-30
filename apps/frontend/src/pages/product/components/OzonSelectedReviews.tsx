@@ -8,11 +8,12 @@ import { formatReviewDate } from '../lib/reviewDate';
 import { plural } from '../../../lib/plural';
 import ReviewCard from './ReviewCard';
 
-function useSelectedPage(productId: number | null, page: number, kind: 'text' | 'rating_only') {
+function useSelectedPage(productId: number | null, page: number, kind: 'text' | 'rating_only', enabled = true) {
   const { params, ready } = useLocationParams();
   return useSWR(
-    ready && productId !== null ? ['ozon-selected-reviews', productId, page, kind, params] : null,
+    enabled && ready && productId !== null ? ['ozon-selected-reviews', productId, page, kind, params] : null,
     () => api.ozonSelectedReviews(productId!, page, params, kind),
+    { keepPreviousData: false },
   );
 }
 
@@ -42,15 +43,25 @@ function RatingOnly({ productId }: { productId: number }) {
   </div>;
 }
 
-/** One request per exact SKU supplies tab count and the review list. */
-export function useSelectedReviews(productId: number | null) {
-  const [state, setState] = useState({ productId, page: 1, showRatings: false });
-  const current = state.productId === productId ? state : { productId, page: 1, showRatings: false };
-  if (state.productId !== productId) setState(current);
+/** Counts come with the product. Fetch bodies only in the open reviews tab.
+ * A successful page can refresh the count; preserve it when paging or retrying,
+ * but never carry it across an offer/region change. */
+export function useSelectedReviews(productId: number | null, enabled = true, summary: number | null = null) {
+  const { params } = useLocationParams();
+  const scope = JSON.stringify([productId, params.region_id ?? null, params.directory_external_id ?? null]);
+  const initial = { scope, page: 1, showRatings: false, lastTotal: null as number | null };
+  const [state, setState] = useState(initial);
+  const current = state.scope === scope ? state : initial;
   const { page, showRatings } = current;
-  const { data, error, mutate } = useSelectedPage(productId, page, 'text');
+  const { data, error, mutate } = useSelectedPage(productId, page, 'text', enabled);
+  // Only a successful response for this key updates the remembered count.
+  const received = data?.total;
+  const total = received ?? current.lastTotal ?? summary;
+  if (state.scope !== scope || (received !== undefined && current.lastTotal !== received)) {
+    setState({ ...current, lastTotal: received ?? current.lastTotal });
+  }
   return {
-    data, error, mutate, page, showRatings,
+    data, error, mutate, total, page, showRatings,
     setPage: (value: number) => setState({ ...current, page: value }),
     setShowRatings: (value: boolean) => setState({ ...current, showRatings: value }),
   };

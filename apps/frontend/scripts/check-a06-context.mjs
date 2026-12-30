@@ -157,10 +157,10 @@ const api = createServer((req,res)=>{
       body={product:{...products[1],id:100+n,slug:'fixture-'+kind,sku:'TEST-'+n,
         name:kind==='regular'?'Обычный товар с длинным названием — стул из массива дуба':kind==='bundle'?'Продаваемый комплект — стол и стулья':'Вариативный товар — стол из массива',
         price,stock:local?3:8,stock_scope:local?'destination':'global',old_price:1987654,reviews_count:ozonContract?(kind==='regular'?1:0):1,
-        ...(ozonContract&&kind==='regular'?{rating:3}:{}),
+        ...(ozonContract?{selected_reviews_count:kind==='regular'?21:0,...(kind==='regular'?{rating:3}:{})}:{}),
         ...(descriptionContract?{description:'<p>Описание <strong>товара</strong>.</p><p>Вторая строка.</p>'}:{}),
         ...(kind==='regular'?{images:galleryContract?Array.from({length:8},(_,i)=>resource(i===6?'broken-img':'gallery',i,'desktop')):[resource('broken-img',0,'desktop'),products[1].image]}:{}),
-        ...(kind==='variable'?{is_variable:true,variants:variants.map(v=>({...v,price:v.price+(local?1000:0),stock:local?3:8})),variation_attributes:[{attribute_slug:'variant',attribute_name:'Цвет',type:'string',values:[{slug:'pine',name:'Сосна'},{slug:'oak',name:'Дуб'}]}]}:{}),
+        ...(kind==='variable'?{is_variable:true,variants:variants.map(v=>({...v,...(ozonContract?{selected_reviews_count:v.id===900?1:2}:{}),price:v.price+(local?1000:0),stock:local?3:8})),variation_attributes:[{attribute_slug:'variant',attribute_name:'Цвет',type:'string',values:[{slug:'pine',name:'Сосна'},{slug:'oak',name:'Дуб'}]}]}:{}),
         ...(kind==='bundle'?{is_sellable_bundle:true,is_bundle_configured:true,sellable_bundle_components:[{id:3001,product_id:100,sku:'CHAIR',name:'Состав: тестовый стул',quantity:2,unit_price:2000,total:4000}]}:{}),
       }};
     }
@@ -371,11 +371,12 @@ try {
         await p.waitForFunction(()=>performance.getEntriesByName('storefront-route-ready').length>0);
         const tab=p.getByRole('tab',{name:'Отзывы (22)'});
         await tab.waitFor();
-        await p.getByRole('button',{name:/3,0\s*1 отзыв/}).waitFor();
-        assert.equal(apiRequests.slice(start).filter(r=>r.path.endsWith('/ozon-selected-reviews')&&r.query.includes('kind=text')).length,1);
+        await p.getByRole('button',{name:/3,0\s*на сайте\s*22 отзыва/}).waitFor();
+        assert.equal(apiRequests.slice(start).filter(r=>r.path.endsWith('/ozon-selected-reviews')&&r.query.includes('kind=text')).length,0);
         if(process.env.SHOTS==='1')await p.screenshot({path:join(output,tag+'-'+id+'-detail.png'),fullPage:true});
         await tab.click();
         await p.getByText('21 выбранная оценка с маркетплейса, из них 7 с текстом.',{exact:false}).waitFor();
+        assert.equal(apiRequests.slice(start).filter(r=>r.path.endsWith('/ozon-selected-reviews')&&r.query.includes('kind=text')).length,1);
         const section=p.getByRole('region',{name:'Список отзывов'});
         await section.getByText('Поздний тестовый отзыв',{exact:true}).waitFor();
         assert.equal(await section.locator('article').count(),8);

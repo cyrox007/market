@@ -460,6 +460,21 @@ class ProductDetailResource extends JsonResource
             ? null : (isset($cheapest) ? ($cheapest['old_price'] ?? null) : app(\App\Services\Pricing\PricingEngine::class)->oldPrice($this->resource, $region, $productPrice));
         $displayCategories = $this->taxons->isNotEmpty() ? $this->taxons : $sourceProduct->taxons;
 
+        // Aggregate only the currently visible offers, outside the cached product model.
+        $reviewOfferIds = array_values(array_unique([$this->id, ...array_column($variants, 'id')]));
+        try {
+            $externalReviewCounts = app(\App\Services\Catalog\Transfer\OzonSelectedReviewRead::class)
+                ->countsForOffers($reviewOfferIds);
+        } catch (\Illuminate\Database\QueryException $error) {
+            report($error);
+            // An unavailable aggregate is unknown, not zero; do not take down the product page.
+            $externalReviewCounts = [];
+        }
+        foreach ($variants as &$variant) {
+            $variant['selected_reviews_count'] = $externalReviewCounts[$variant['id']] ?? null;
+        }
+        unset($variant);
+
         return [
             'id' => $this->id,
             'name' => $this->name,
@@ -502,6 +517,7 @@ class ProductDetailResource extends JsonResource
             'backorder' => (bool) $this->backorder,
             'rating' => $this->rating ?? 4.8,
             'reviews_count' => $this->reviews_count ?? 0,
+            'selected_reviews_count' => $externalReviewCounts[$this->id] ?? null,
             'description' => app(ProductDescriptionHtml::class)->forStorefront($this->resource->getEffectiveDescription()),
             //'excerpt' => $this->excerpt,
             'is_variable' => $isVariable,

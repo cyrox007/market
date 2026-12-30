@@ -36,7 +36,7 @@ export default function ReviewsSection({
 }: Props) {
   const [shown, setShown] = useState(PAGE);
   const rest = Math.min(PAGE, reviews.length - shown);
-  if (count === 0 && (externalProductId === null || !selection || (selection.data?.total === 0 && !selection.error))) {
+  if (count === 0 && (externalProductId === null || !selection || (selection.total === 0 && !selection.error))) {
     return <ReviewsEmpty onWriteReview={onWriteReview} />;
   }
 
@@ -51,7 +51,7 @@ export default function ReviewsSection({
           <div className="flex flex-col gap-1">
             <RatingStars value={rating} />
             <span className="text-14 text-ink-secondary">
-              {count} {plural(count, REVIEW_FORMS)}
+              {count} {plural(count, REVIEW_FORMS)} на сайте
             </span>
           </div>
         </div>}

@@ -1118,18 +1118,7 @@ class ProductController extends Controller
             abort_unless($this->regionRuleService->isVisibleInRegion($parent, $region, $product->isVariant() ? $product : null), 404);
         }
 
-        $article = (string) ($product->external_id ?: $product->sku);
-        try {
-            $matched = app(\App\Services\Catalog\Transfer\OzonTransfer::class)->match($article);
-        } catch (\DomainException) {
-            $matched = null;
-        }
-        if (! $matched || (int) $matched->id !== $id || ! \App\Services\Catalog\Transfer\OzonSelectedReviewImport::matchesExactly($matched, $article)) {
-            return response()->json(['data' => [], 'total' => 0, 'text_count' => 0, 'rating_only_count' => 0, 'last_page' => 1])->header('Cache-Control', 'private, no-store');
-        }
-        $selection = \App\Models\Product\OzonSelectedReview::where('product_id', $id)
-            ->where('article_key', hash('sha256', $article))->whereNotNull('approved_at')->whereNotNull('rights_reference')
-            ->where('rating', 5);
+        $selection = app(\App\Services\Catalog\Transfer\OzonSelectedReviewRead::class)->forOffer($product);
         $counts = (clone $selection)->selectRaw('COUNT(*) AS total, SUM(CASE WHEN has_text = 1 THEN 1 ELSE 0 END) AS text_count')->first();
         $total = (int) $counts->total;
         $textCount = (int) $counts->text_count;
