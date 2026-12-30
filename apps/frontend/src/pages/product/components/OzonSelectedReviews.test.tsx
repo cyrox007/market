@@ -18,8 +18,10 @@ describe('выбранные отзывы Ozon', () => {
         : [{ id: 1, source_published_at: '2026-12-01T05:33:04Z', rating: 5, comment: '<b>Синтетический текст</b>' }],
     }));
     setup({ nativeEmpty: <p>Пустые отзывы сайта</p>, onWriteNative: vi.fn() });
-    const section = await screen.findByRole('region', { name: 'Отзывы с Ozon' });
-    expect(within(section).getByText(/26 выбранных оценок с Ozon, из них 21 с текстом/)).toBeInTheDocument();
+    const section = await screen.findByRole('region', { name: 'Отзывы покупателей с маркетплейса' });
+    expect(within(section).getByRole('heading', { name: 'Отзывы', exact: true })).toBeVisible();
+    expect(within(section).queryByText(/Отзывы с Ozon/)).not.toBeInTheDocument();
+    expect(within(section).getByText(/26 выбранных оценок с маркетплейса, из них 21 с текстом/)).toBeInTheDocument();
     expect(within(section).getByText('Не учитываются в рейтинге магазина.', { exact: false })).toBeInTheDocument();
     expect(within(section).getByText('<b>Синтетический текст</b>')).toBeInTheDocument();
     expect(section.querySelector('b')).toBeNull();
@@ -44,7 +46,7 @@ describe('выбранные отзывы Ozon', () => {
   it('показывает только компактную сводку при отсутствии текста, нативная пустая форма только при нуле источника', async () => {
     selected.mockReset().mockResolvedValue({ total: 21, text_count: 0, rating_only_count: 21, last_page: 1, data: [] });
     const ui = setup({ nativeEmpty: <p>Нет отзывов</p> });
-    expect(await screen.findByText(/21 выбранная оценка с Ozon, из них 0 с текстом/)).toBeVisible();
+    expect(await screen.findByText(/21 выбранная оценка с маркетплейса, из них 0 с текстом/)).toBeVisible();
     expect(screen.queryAllByRole('article')).toHaveLength(0);
     expect(screen.queryByText('Нет отзывов')).toBeNull();
     ui.unmount();
@@ -59,7 +61,7 @@ describe('выбранные отзывы Ozon', () => {
     setup({ nativeEmpty: <p>Нет отзывов</p>, onWriteNative: vi.fn() });
     expect(screen.queryByText('Нет отзывов')).toBeNull();
     expect(screen.getByRole('button', { name: 'Написать отзыв' })).toBeVisible();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить отзывы с Ozon');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить отзывы');
     expect(screen.queryByText('Нет отзывов')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     expect(await screen.findByText('Нет отзывов')).toBeVisible();
