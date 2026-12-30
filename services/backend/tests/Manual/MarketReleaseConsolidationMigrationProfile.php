@@ -118,6 +118,10 @@ $migrator->rollback(array_values($ai), ['step' => 2]);
 requireIntegration(!Schema::hasTable('interior_room_preparations') && !Schema::hasTable('interior_generation_attempts'), 'Empty AI rollback incomplete');
 requireIntegration(DB::table('migrations')->orderBy('id')->get()->map(static fn ($row) => (array) $row)->all() === $beforeAi && $snapshot() === $before, 'AI rollback modified earlier history or existing rows');
 $migrator->run(array_values($ai));
-requireIntegration($repository->getRan() === array_keys($all) && DB::table('migrations')->orderBy('id')->limit(count($all) - 2)->get()->map(static fn ($row) => (array) $row)->all() === $beforeAi, 'AI reapply modified earlier history');
+$afterReapply = DB::table('migrations')->orderBy('id')->get()->map(static fn ($row) => (array) $row)->all();
+// The real release ledger batches the older-dated staff migration only on upgrade;
+// compare the exact historical rows and appended names rather than global filename order.
+requireIntegration(array_slice($afterReapply, 0, count($beforeAi)) === $beforeAi
+    && array_column(array_slice($afterReapply, count($beforeAi)), 'migration') === array_keys($ai), 'AI reapply modified earlier history');
 requireIntegration(DB::table('interior_room_preparations')->count() === 0 && DB::table('interior_generation_attempts')->count() === 0 && $snapshot() === $before, 'AI reapply created state or modified existing rows');
 echo 'MARKET_RELEASE_CONSOLIDATION_UPGRADE_PASS'.PHP_EOL;
