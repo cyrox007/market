@@ -13029,7 +13029,7 @@
           "Integration 1C"
         ],
         "summary": "ТЕСТ: подтвердить два синтетических заказа",
-        "description": "Действующий X-1C-Orders-Token с orders:status:write либо отдельным test:orders:status:write (также включённый резервный токен). Идемпотентные 2 ACK, не изменяют реальные заказы. Платёжный ACK требует первого ACK. Номера строго тестового набора.",
+        "description": "Действующий X-1C-Orders-Token с orders:status:write либо отдельным test:orders:status:write. Резервный токен чтения не принимается (HTTP 401). Идемпотентные 2 ACK, не изменяют реальные заказы. Платёжный ACK требует первого ACK. Номера строго тестового набора.",
         "security": [
           {
             "oneCOrdersToken": []
