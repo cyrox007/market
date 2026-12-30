@@ -33,20 +33,20 @@ describe('ProductCard', () => {
     rerender(card(0, 4));
     expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
   });
-  it('shows the confirmed total only for published selections without inventing a site mean', () => {
+  it('never shows a count or invents a site mean from a selected subset', () => {
     const card = (overrides: Partial<Product>, availabilityUnconfirmed = false) => <MemoryRouter>
       <ProductCard product={{ ...product, rating: 4.5, reviews_count: 0, selected_reviews_count: 3, ...overrides }}
         availabilityUnconfirmed={availabilityUnconfirmed} />
     </MemoryRouter>;
     const { rerender, container } = render(card({}));
-    expect(screen.getByText('3 оценки')).toBeVisible();
+    expect(screen.queryByText('3 оценки')).toBeNull();
     expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
 
-    // Selected count changes without a new product identity; memo must update.
+    // Selected counts do not produce a label; genuine average still updates.
     rerender(card({ selected_reviews_count: 7 }));
-    expect(screen.getByText('7 оценок')).toBeVisible();
+    expect(screen.queryByText('7 оценок')).toBeNull();
     rerender(card({ selected_reviews_count: 3, reviews_count: 2, rating: 2.4 }));
-    expect(screen.getByText('5 оценок')).toBeVisible();
+    expect(screen.queryByText('5 оценок')).toBeNull();
     expect(screen.getByRole('img', { name: 'Средняя оценка 2,4 из 5' })).toBeVisible();
     expect(screen.queryByText('5,0')).toBeNull();
 
@@ -63,40 +63,40 @@ describe('ProductCard', () => {
     expect(container.querySelector('[data-product-review-count]')).toBeNull();
   });
 
-  it('shows the weighted storefront average and count, never the selected subset', () => {
+  it('shows only the weighted storefront average, never any count', () => {
     const card = (review_summary: Product['review_summary']) => <MemoryRouter>
       <ProductCard product={{ ...product, rating: 2, reviews_count: 1, selected_reviews_count: 2, review_summary }} />
     </MemoryRouter>;
     const { rerender } = render(card({ rating: 3.6, count: 5, source_count: 4, period_start: '2026-01-01', period_end: '2026-12-29' }));
     expect(screen.getByRole('img', { name: 'Средняя оценка 3,6 из 5' })).toBeVisible();
-    expect(screen.getByText('5 оценок')).toBeVisible();
+    expect(screen.queryByText('5 оценок')).toBeNull();
     expect(screen.queryByText('3 оценки')).toBeNull();
     rerender(card({ rating: 4, count: 6, source_count: 5, period_start: '2026-01-01', period_end: '2026-12-29' }));
     expect(screen.getByRole('img', { name: 'Средняя оценка 4,0 из 5' })).toBeVisible();
-    expect(screen.getByText('6 оценок')).toBeVisible();
+    expect(screen.queryByText('6 оценок')).toBeNull();
     rerender(card(null));
     expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
-    expect(screen.getByText('3 доступные оценки')).toBeVisible();
+    expect(screen.queryByText('3 доступные оценки')).toBeNull();
     rerender(card({ rating: null, count: null, published_count: 7, source_count: null, period_start: null, period_end: null }));
-    expect(screen.getByText('7 доступных оценок')).toBeVisible();
+    expect(screen.queryByText('7 доступных оценок')).toBeNull();
     expect(screen.queryByRole('img', { name: /Средняя оценка/ })).toBeNull();
   });
 
-  it('renders the same honest count on SSR and hydration for an exact offer', async () => {
-    const offer = { ...product, is_variant: true, reviews_count: 0, rating: 5, selected_reviews_count: 11 };
+  it('renders the same average without any count on SSR and hydration for an exact offer', async () => {
+    const offer = { ...product, is_variant: true, reviews_count: 0, rating: 5, selected_reviews_count: 11, review_summary: { rating: 4.7, count: 13, source_count: 13, period_start: '2026-01-01', period_end: '2026-12-29' } };
     const html = renderToString(<StaticRouter location="/catalog"><ProductCard product={offer} /></StaticRouter>);
     const host = document.createElement('div');
     host.innerHTML = html;
-    const label = host.querySelector('[data-product-review-count]');
-    expect(label).toHaveTextContent('11 оценок');
-    expect(host.querySelector('[data-product-rating]')).toBeNull();
+    expect(host.querySelector('[data-product-review-count]')).toBeNull();
+    const label = host.querySelector('[data-product-rating]');
+    expect(label).toHaveTextContent('4,7');
     const recoverable = vi.fn();
     const root = hydrateRoot(host, <MemoryRouter initialEntries={['/catalog']}><ProductCard product={offer} /></MemoryRouter>,
       { onRecoverableError: recoverable });
     try {
       await act(async () => {});
-      expect(host.querySelector('[data-product-review-count]')).toBe(label);
-      expect(host.querySelector('[data-product-rating]')).toBeNull();
+      expect(host.querySelector('[data-product-review-count]')).toBeNull();
+      expect(host.querySelector('[data-product-rating]')).toBe(label);
       expect(recoverable).not.toHaveBeenCalled();
     } finally { act(() => root.unmount()); }
   });

@@ -10,7 +10,6 @@ import { isUnconfiguredKit, isVariableParent, needsVariantChoice } from '../../u
 import { availabilityOf } from '../../lib/availability';
 import { cn } from '../../lib/cn';
 import { formatRating } from '../../pages/product/lib/productText';
-import { plural } from '../../lib/plural';
 import { useCartPanel } from '../../contexts/cart-panel-context';
 import { PRODUCT_CARD_LAYOUT } from './product-card-layout';
 import { ProductCardGallery, sameCardGallery, useProductCardGallery } from './ProductCardGallery';
@@ -117,20 +116,9 @@ function ProductCard({
   const unified = product.review_summary;
   const hasUnified = unified !== undefined;
   const displayRating = hasUnified ? unified?.rating ?? 0 : product.rating;
-  const incomplete = hasUnified && unified?.count == null;
-  const validCount = (value: number | null | undefined) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
-  const displayCount = hasUnified ? unified?.count ?? unified?.published_count
-    ?? (validCount(product.selected_reviews_count) + validCount(product.reviews_count)) : product.reviews_count;
+  // A curated subset or an unavailable aggregate never supplies an average.
+  const displayCount = hasUnified ? unified?.count ?? 0 : product.reviews_count;
   const hasRating = !availabilityUnconfirmed && displayCount > 0 && Number.isFinite(displayRating) && displayRating >= 1 && displayRating <= 5;
-  // The selected marketplace subset supplies a count, never a substitute
-  // average. Don't expose a partial total when either source is unknown, or
-  // transfer a sibling's selection to a variable parent card.
-  const selectedCount = product.selected_reviews_count;
-  const totalCount = hasUnified ? (!availabilityUnconfirmed && displayCount > 0 ? displayCount : null) : !variableParent && !availabilityUnconfirmed
-    && typeof selectedCount === 'number' && Number.isSafeInteger(selectedCount) && selectedCount > 0
-    && Number.isSafeInteger(product.reviews_count) && product.reviews_count >= 0
-    && Number.isSafeInteger(selectedCount + product.reviews_count)
-    ? selectedCount + product.reviews_count : null;
 
   const handleCartClick = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -340,12 +328,6 @@ function ProductCard({
             {product.name}
           </span>
           </div>
-
-          {totalCount !== null && (
-            <span data-product-review-count className="text-12 leading-none text-ink-secondary tabular-nums">
-              {totalCount} {plural(totalCount, incomplete ? ['доступная оценка', 'доступные оценки', 'доступных оценок'] : ['оценка', 'оценки', 'оценок'])}
-            </span>
-          )}
 
           <div className={PRODUCT_CARD_LAYOUT.pricing}>
             {availabilityUnconfirmed || isUnconfiguredKit(product) ? (
