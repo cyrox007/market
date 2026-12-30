@@ -58,7 +58,7 @@ export default function OzonSelectedReviews({ productId, nativeEmpty, onWriteNat
   </div>;
 
   if (error) return <>{nativeWrite}<p role="alert" className="mt-4 text-14 text-ink-secondary">
-    Не удалось загрузить отзывы с Ozon.{' '}
+    Не удалось загрузить отзывы.{' '}
     <Button variant="outline" size="sm" onClick={() => void mutate()}>Повторить</Button>
   </p></>;
   if (!data) return <>{nativeWrite}<p role="status" className="mt-3 text-14 text-ink-secondary">Загрузка подборки…</p></>;
@@ -67,10 +67,10 @@ export default function OzonSelectedReviews({ productId, nativeEmpty, onWriteNat
   return (
     <>
       {nativeWrite}
-      <section className="mt-6 space-y-3" aria-label="Отзывы с Ozon">
-        <h3 className="text-20 font-semibold text-ink">Отзывы с Ozon</h3>
+      <section className="mt-6 space-y-3" aria-label="Отзывы покупателей с маркетплейса">
+        <h3 className="text-20 font-semibold text-ink">Отзывы</h3>
         <p className="text-14 text-ink-secondary">
-          {data.total} {plural(data.total, ['выбранная оценка', 'выбранные оценки', 'выбранных оценок'])} с Ozon, из них {data.text_count} с текстом.
+          {data.total} {plural(data.total, ['выбранная оценка', 'выбранные оценки', 'выбранных оценок'])} с маркетплейса, из них {data.text_count} с текстом.
           {' '}Все оценки 5 из 5. Не учитываются в рейтинге магазина.
         </p>
         {data.data.map((review) => (
