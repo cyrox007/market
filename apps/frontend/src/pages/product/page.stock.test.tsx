@@ -268,7 +268,7 @@ describe('Product page — плашка наличия вариативной к
     renderPage();
     await screen.findByRole('heading', { name: mergedProduct.name });
     fireEvent.click(screen.getByRole('tab', { name: /Отзывы/ }));
-    expect(await screen.findByText(/21 выбранная оценка с Ozon, из них 0 с текстом/)).toBeVisible();
+    expect(await screen.findByText(/21 выбранная оценка с маркетплейса, из них 0 с текстом/)).toBeVisible();
     expect(screen.queryByText('Отзывов пока нет')).toBeNull();
     expect(screen.getByRole('button', { name: 'Написать отзыв' })).toBeVisible();
     expect(reviewsGet).not.toHaveBeenCalled();
