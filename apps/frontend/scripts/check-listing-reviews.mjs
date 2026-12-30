@@ -32,11 +32,11 @@ try {
   results.browser = browser.version();
   const unified = process.env.UNIFIED_RATING_CONTRACT === '1';
   const expected = unified ? [
-    { count: '9 оценок', rating: 'Средняя оценка 4,4 из 5' }, { count: '5 оценок', rating: 'Средняя оценка 3,6 из 5' },
-    { count: null, rating: null }, { count: '2 доступные оценки', rating: null },
-    { count: '2 доступные оценки', rating: null }, { count: '2 оценки', rating: 'Средняя оценка 4,0 из 5' },
+    { count: null, rating: 'Средняя оценка 4,4 из 5' }, { count: null, rating: 'Средняя оценка 3,6 из 5' },
+    { count: null, rating: null }, { count: null, rating: null },
+    { count: null, rating: null }, { count: null, rating: 'Средняя оценка 4,0 из 5' },
   ] : [
-    { count: '7 оценок', rating: null }, { count: '5 оценок', rating: 'Средняя оценка 2,4 из 5' },
+    { count: null, rating: null }, { count: null, rating: 'Средняя оценка 2,4 из 5' },
     { count: null, rating: null }, { count: null, rating: 'Средняя оценка 3,2 из 5' },
     { count: null, rating: null }, { count: null, rating: 'Средняя оценка 4,0 из 5' },
   ];
@@ -76,29 +76,26 @@ try {
           const rating = card.locator('[data-product-rating]');
           assert.equal(await count.count(), expectedCard.count ? 1 : 0, `${path} / ${i} count`);
           assert.equal(await rating.count(), expectedCard.rating ? 1 : 0, `${path} / ${i} native rating`);
-          if (expectedCard.count) {
-            assert.equal(await count.textContent(),expectedCard.count);
-            if (javascript) {
-              const geometry = await count.evaluate(el => {
+          if (javascript && expectedCard.rating) {
+            const geometry = await rating.evaluate(el => {
               const box=el.getBoundingClientRect(), card=el.closest('.storefront-listing-card').getBoundingClientRect();
               return {height:box.height,overflow:el.scrollWidth>el.clientWidth+1||box.right>card.right+1||box.left<card.left-1};
             });
-              assert(!geometry.overflow && geometry.height<=24, 'Count must stay compact within the card');
-            }
+            assert(!geometry.overflow && geometry.height<=24, 'Rating must stay compact within the card');
           }
           if (expectedCard.rating) assert.equal(await rating.getAttribute('aria-label'),expectedCard.rating);
           if (javascript && i<2) {
             // Centre the whole card above the fixed mobile bar, so evidence
-            // captures the title, rating, count and price, not just its photo.
+            // captures the title, rating and price, not just its photo.
             await card.evaluate(el=>el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
             await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-            const unobscured=await count.evaluate(el=>{
+            const unobscured=await (expectedCard.rating ? rating : card.locator('[data-product-title]')).evaluate(el=>{
               const rect=el.getBoundingClientRect();
               const bar=document.querySelector('nav[aria-label="Нижнее меню"]');
               const barTop=bar?.getClientRects().length?bar.getBoundingClientRect().top:innerHeight;
               return rect.top>=0 && rect.bottom<barTop;
             });
-            assert(unobscured,'Review count must be visible above the fixed navigation');
+            assert(unobscured,'Rating or title must be visible above the fixed navigation');
             await card.screenshot({path:join(output,`${width}-${routeName}-sku${i}.png`)});
           }
           snapshot.push({sku:i,count:expectedCard.count,rating:expectedCard.rating});
